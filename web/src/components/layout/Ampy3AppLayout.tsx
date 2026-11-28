@@ -1,4 +1,4 @@
-import { AppLayout, Button, type NavFooterLink, type NavItem, useTheme } from "@ui";
+import { AppLayout, Button, type NavFooterLink, type NavItem, useIsDark, useTheme } from "@ui";
 import { ThemedToaster } from "@ui/adapters/themed-sonner";
 import {
   Cog,
@@ -71,6 +71,19 @@ function ThemeToggle() {
   );
 }
 
+function GitHubIcon() {
+  const dark = useIsDark();
+  return (
+    <img
+      src={dark ? ICONS.githubLight : ICONS.github}
+      alt="GitHub"
+      width={16}
+      height={16}
+      className="shrink-0"
+    />
+  );
+}
+
 export function Ampy3AppLayout() {
   const { user, logout, requireAuth } = useAuth();
   const { version, repositoryUrl } = useVersion();
@@ -81,7 +94,7 @@ export function Ampy3AppLayout() {
           href: repositoryUrl,
           label: "GitHub",
           title: "View on GitHub",
-          icon: <img src={ICONS.github} alt="GitHub" width={16} height={16} className="shrink-0" />,
+          icon: <GitHubIcon />,
         },
       ]
     : [];

@@ -2,6 +2,7 @@
 export const ICONS = {
   ampy3: "/ampy3.svg",
   github: "/github.svg",
+  githubLight: "/github-light.svg",
   deezer: "/deezer.svg",
   jellyfin: "/jellyfin.svg",
   plex: "/plex.svg",
