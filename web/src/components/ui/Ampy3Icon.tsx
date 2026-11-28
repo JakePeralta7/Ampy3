@@ -1,4 +1,4 @@
-import ampy3Svg from "../../assets/ampy3.svg";
+import { ICONS } from "../../lib/icons";
 
 interface Ampy3IconProps {
   size?: number;
@@ -8,7 +8,7 @@ interface Ampy3IconProps {
 export function Ampy3Icon({ size = 56, className = "" }: Ampy3IconProps) {
   return (
     <img
-      src={ampy3Svg}
+      src={ICONS.ampy3}
       alt="Ampy3"
       width={size}
       height={size}

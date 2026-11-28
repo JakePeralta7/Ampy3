@@ -1,16 +1,17 @@
 import { Button, Card, FormField, PageLayout, Skeleton, StatusBadge } from "@ui";
 import { CheckCircle, Plug, Save, Server, XCircle } from "lucide-react";
-import jellyfinSvg from "../assets/jellyfin.svg";
-import plexSvg from "../assets/plex.svg";
 import { useTargets } from "../hooks/useTargets";
 import { TARGET_JELLYFIN, TARGET_PLEX } from "../lib/constants";
+import { ICONS } from "../lib/icons";
 
 function PlexIcon({ size = 20 }: { size?: number }) {
-  return <img src={plexSvg} alt="Plex" width={size} height={size} className="shrink-0" />;
+  return <img src={ICONS.plex} alt="Plex" width={size} height={size} className="shrink-0" />;
 }
 
 function JellyfinIcon({ size = 20 }: { size?: number }) {
-  return <img src={jellyfinSvg} alt="Jellyfin" width={size} height={size} className="shrink-0" />;
+  return (
+    <img src={ICONS.jellyfin} alt="Jellyfin" width={size} height={size} className="shrink-0" />
+  );
 }
 
 function TargetSection({

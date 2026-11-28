@@ -4,6 +4,7 @@
 .gitattributes
 web/ui-components/.git
 web/ui-components/storybook-static
+web/icons/.git
 
 # Documentation
 README.md

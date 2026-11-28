@@ -1,19 +1,16 @@
 import type { PipelineStatusResponse } from "../../api/syncs";
-import deezerSvg from "../../assets/deezer.svg";
-import jellyfinSvg from "../../assets/jellyfin.svg";
-import plexSvg from "../../assets/plex.svg";
-import ytmusicSvg from "../../assets/ytmusic.svg";
 import { getSourceLabel, TARGET_JELLYFIN, TARGET_PLEX } from "../../lib/constants";
+import { ICONS } from "../../lib/icons";
 import { PipelineNode, type PipelineStatus } from "./PipelineNode";
 
 const SOURCE_ICONS: Record<string, string> = {
-  deezer: deezerSvg,
-  youtube_music: ytmusicSvg,
+  deezer: ICONS.deezer,
+  youtube_music: ICONS.ytmusic,
 };
 
 const TARGET_ICONS: Record<string, string> = {
-  [TARGET_PLEX]: plexSvg,
-  [TARGET_JELLYFIN]: jellyfinSvg,
+  [TARGET_PLEX]: ICONS.plex,
+  [TARGET_JELLYFIN]: ICONS.jellyfin,
 };
 
 function toPipelineStatus(status: string): PipelineStatus {
@@ -48,7 +45,7 @@ interface SyncPipelineProps {
 }
 
 export function SyncPipeline({ pipeline }: SyncPipelineProps) {
-  const sourceIcon = SOURCE_ICONS[pipeline.source] ?? ytmusicSvg;
+  const sourceIcon = SOURCE_ICONS[pipeline.source] ?? ICONS.ytmusic;
 
   return (
     <div className="space-y-2 py-1">
@@ -84,7 +81,7 @@ export function SyncPipeline({ pipeline }: SyncPipelineProps) {
               status={toPipelineStatus(target.status)}
               icon={
                 <img
-                  src={TARGET_ICONS[target.target_id] ?? plexSvg}
+                  src={TARGET_ICONS[target.target_id] ?? ICONS.plex}
                   alt={target.target_id}
                   width={16}
                   height={16}

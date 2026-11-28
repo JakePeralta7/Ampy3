@@ -1,5 +1,4 @@
-import deezerSvg from "../../assets/deezer.svg";
-import ytmusicSvg from "../../assets/ytmusic.svg";
+import { ICONS } from "../../lib/icons";
 
 interface SourceIconProps {
   size?: number;
@@ -7,10 +6,10 @@ interface SourceIconProps {
 
 export function YouTubeMusicIcon({ size = 28 }: SourceIconProps) {
   return (
-    <img src={ytmusicSvg} alt="YouTube Music" width={size} height={size} className="shrink-0" />
+    <img src={ICONS.ytmusic} alt="YouTube Music" width={size} height={size} className="shrink-0" />
   );
 }
 
 export function DeezerIcon({ size = 28 }: SourceIconProps) {
-  return <img src={deezerSvg} alt="Deezer" width={size} height={size} className="shrink-0" />;
+  return <img src={ICONS.deezer} alt="Deezer" width={size} height={size} className="shrink-0" />;
 }

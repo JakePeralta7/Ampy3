@@ -66,6 +66,9 @@ jobs:
       - name: Token check
         run: pnpm run check:tokens
 
+      - name: Icon check
+        run: pnpm run check:icons
+
       - name: Type check
         run: npx tsc --noEmit
 

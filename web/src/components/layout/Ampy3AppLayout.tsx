@@ -16,9 +16,9 @@ import {
   SlidersHorizontal,
   Sun,
 } from "lucide-react";
-import githubSvg from "../../assets/github.svg";
 import { useAuth } from "../../contexts/AuthContext";
 import { useVersion } from "../../hooks/useVersion";
+import { ICONS } from "../../lib/icons";
 import { AppRoutes } from "../../router";
 import { Ampy3Icon } from "../ui/Ampy3Icon";
 import { DeezerIcon, YouTubeMusicIcon } from "../ui/SourceIcon";
@@ -81,7 +81,7 @@ export function Ampy3AppLayout() {
           href: repositoryUrl,
           label: "GitHub",
           title: "View on GitHub",
-          icon: <img src={githubSvg} alt="GitHub" width={16} height={16} className="shrink-0" />,
+          icon: <img src={ICONS.github} alt="GitHub" width={16} height={16} className="shrink-0" />,
         },
       ]
     : [];
