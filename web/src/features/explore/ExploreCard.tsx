@@ -25,6 +25,7 @@ export function ExploreCard({ item, onSelect }: ExploreCardProps) {
 
   return (
     <button
+      type="button"
       onClick={() => onSelect(item)}
       className="group flex w-44 shrink-0 flex-col gap-2 rounded-lg p-2 text-left transition-colors duration-fast hover:bg-bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-border-focus"
     >

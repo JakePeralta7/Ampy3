@@ -1,4 +1,4 @@
-import { Button } from "@ui";
+import { Alert, Card, Field, FormActions, Input } from "@ui";
 import { AlertCircle, CheckCircle2, Database, Loader } from "lucide-react";
 import { useEffect, useState } from "react";
 import { type AppSettings, type SettingsUpdate, settingsAPI } from "../api/settings";
@@ -87,75 +87,66 @@ export function ServerSettingsPage() {
         </div>
 
         {error && (
-          <div className="mb-6 p-4 bg-red-50 border border-red-200 rounded-lg flex gap-3">
-            <AlertCircle className="h-5 w-5 text-red-600 shrink-0 mt-0.5" />
-            <p className="text-sm text-red-700">{error}</p>
-          </div>
+          <Alert variant="error" className="mb-6 flex gap-3">
+            <AlertCircle className="h-5 w-5 shrink-0 mt-0.5" />
+            <p className="text-sm">{error}</p>
+          </Alert>
         )}
 
         {success && (
-          <div className="mb-6 p-4 bg-green-50 border border-green-200 rounded-lg flex gap-3">
-            <CheckCircle2 className="h-5 w-5 text-green-600 shrink-0 mt-0.5" />
-            <p className="text-sm text-green-700">Settings saved successfully</p>
-          </div>
+          <Alert variant="success" className="mb-6 flex gap-3">
+            <CheckCircle2 className="h-5 w-5 shrink-0 mt-0.5" />
+            <p className="text-sm">Settings saved successfully</p>
+          </Alert>
         )}
 
         <form onSubmit={handleSubmit} className="space-y-6">
-          {/* Application Settings */}
-          <div className="bg-bg-surface rounded-lg border border-border p-6">
+          <Card>
             <h3 className="font-semibold text-fg mb-4">Application</h3>
 
-            <div className="mb-4">
-              <label className="block text-sm font-medium text-fg mb-2">App URL</label>
-              <input
-                type="url"
-                value={formData.app_url}
-                onChange={(e) => handleInputChange("app_url", e.target.value)}
-                placeholder="https://ampy3.example.com"
-                className="w-full px-3 py-2 border border-border rounded-md bg-bg text-fg text-sm"
-                disabled={saving}
-              />
-              <p className="text-xs text-fg-muted mt-1">
-                Public URL where this application is accessible
-              </p>
-            </div>
+            <div className="space-y-4">
+              <Field
+                id="app-url"
+                label="App URL"
+                hint="Public URL where this application is accessible"
+              >
+                <Input
+                  id="app-url"
+                  type="url"
+                  value={formData.app_url}
+                  onChange={(e) => handleInputChange("app_url", e.target.value)}
+                  placeholder="https://ampy3.example.com"
+                  disabled={saving}
+                />
+              </Field>
 
-            <div>
-              <label className="block text-sm font-medium text-fg mb-2">Plex Client ID</label>
-              <input
-                type="text"
-                value={formData.plex_client_id}
-                onChange={(e) => handleInputChange("plex_client_id", e.target.value)}
-                placeholder="ampy3-client"
-                className="w-full px-3 py-2 border border-border rounded-md bg-bg text-fg text-sm"
-                disabled={saving}
-              />
-              <p className="text-xs text-fg-muted mt-1">
-                Unique identifier for this Plex application
-              </p>
+              <Field
+                id="plex-client-id"
+                label="Plex Client ID"
+                hint="Unique identifier for this Plex application"
+              >
+                <Input
+                  id="plex-client-id"
+                  type="text"
+                  value={formData.plex_client_id}
+                  onChange={(e) => handleInputChange("plex_client_id", e.target.value)}
+                  placeholder="ampy3-client"
+                  disabled={saving}
+                />
+              </Field>
             </div>
-          </div>
+          </Card>
 
-          {/* Database Settings */}
-          <div className="bg-bg-surface rounded-lg border border-border p-6">
+          <Card>
             <h3 className="font-semibold text-fg mb-4">Database</h3>
             <p className="text-sm text-fg-muted bg-bg-muted p-3 rounded">
               ℹ️ Database connection is configured at deployment time via environment variables
               (DATABASE_USERNAME, DATABASE_PASSWORD) and cannot be changed in the UI.
             </p>
-          </div>
+          </Card>
 
-          <div className="flex gap-3 pt-4">
-            <Button type="submit" disabled={saving}>
-              {saving ? (
-                <>
-                  <Loader className="h-4 w-4 mr-2 animate-spin" />
-                  Saving...
-                </>
-              ) : (
-                "Save Changes"
-              )}
-            </Button>
+          <div className="pt-4">
+            <FormActions loading={saving} saveLabel="Save Changes" />
           </div>
         </form>
       </div>

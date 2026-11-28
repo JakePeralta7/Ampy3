@@ -8,16 +8,16 @@ interface MoodGridProps {
 }
 
 const gradients = [
-  "from-blue-600 to-indigo-700",
-  "from-emerald-600 to-teal-700",
-  "from-purple-600 to-fuchsia-700",
-  "from-amber-500 to-orange-600",
-  "from-rose-600 to-red-700",
-  "from-cyan-500 to-sky-600",
-  "from-pink-500 to-rose-600",
-  "from-lime-600 to-green-700",
-  "from-violet-600 to-purple-700",
-  "from-orange-500 to-amber-600",
+  "from-accent-500 to-accent-700",
+  "from-success-500 to-success-600",
+  "from-warning-500 to-warning-700",
+  "from-danger-500 to-danger-600",
+  "from-accent-600 to-accent-700",
+  "from-success-500 to-accent-600",
+  "from-warning-500 to-danger-600",
+  "from-accent-500 to-success-600",
+  "from-danger-500 to-accent-700",
+  "from-warning-700 to-danger-500",
 ];
 
 function gradientFor(name: string): string {
@@ -38,6 +38,7 @@ export function MoodGrid({ moods, selectedMoodId, onSelect, isCompact }: MoodGri
           const selected = mood.id === selectedMoodId;
           return (
             <button
+              type="button"
               key={mood.id}
               onClick={() => onSelect(selected ? null : mood.id)}
               className={`rounded-full border px-3 py-1 text-xs font-medium transition-colors ${
@@ -62,6 +63,7 @@ export function MoodGrid({ moods, selectedMoodId, onSelect, isCompact }: MoodGri
           const selected = mood.id === selectedMoodId;
           return (
             <button
+              type="button"
               key={mood.id}
               onClick={() => onSelect(selected ? null : mood.id)}
               className={`relative flex h-24 w-40 shrink-0 flex-col justify-end overflow-hidden rounded-lg bg-gradient-to-br p-3 text-left text-white transition-transform duration-fast hover:scale-[1.02] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-border-focus ${gradientFor(

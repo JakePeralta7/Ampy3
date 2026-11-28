@@ -1,4 +1,4 @@
-import { Alert, Button, Card, PageLayout, Skeleton } from "@ui";
+import { Alert, Button, Card, CheckboxField, Field, PageLayout, Skeleton, Textarea } from "@ui";
 import { AlertCircle, Save } from "lucide-react";
 import { useNetworkSettings } from "../hooks/useNetworkSettings";
 
@@ -40,17 +40,12 @@ export function NetworkSettingsPage() {
 
           <div className="space-y-4">
             <div className="space-y-2">
-              <label className="flex items-center gap-3 cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={values.behind_proxy}
-                  onChange={(e) => setField("behind_proxy", e.target.checked)}
-                  className="w-4 h-4 rounded border-input border bg-bg-base cursor-pointer"
-                />
-                <span className="text-sm font-medium text-fg">
-                  Behind a reverse proxy (nginx, Traefik, Cloudflare, etc.)
-                </span>
-              </label>
+              <CheckboxField
+                id="behind-proxy"
+                label="Behind a reverse proxy (nginx, Traefik, Cloudflare, etc.)"
+                checked={values.behind_proxy}
+                onChange={(checked) => setField("behind_proxy", checked)}
+              />
               <p className="text-xs text-fg-muted ml-7">
                 Enable when Ampy3 runs behind a reverse proxy. Allows the app to read
                 X-Forwarded-For headers to identify the real client IP for rate limiting. Only trust
@@ -60,30 +55,28 @@ export function NetworkSettingsPage() {
 
             {values.behind_proxy && (
               <div className="space-y-2 p-4 bg-bg-muted rounded border border-border">
-                <label htmlFor="trusted-proxies" className="block text-sm font-medium text-fg">
-                  Trusted proxy IP ranges (CIDR)
-                </label>
-                <textarea
+                <Field
                   id="trusted-proxies"
-                  value={trustedProxiesText}
-                  onChange={(e) =>
-                    setField(
-                      "trusted_proxies",
-                      e.target.value
-                        .split("\n")
-                        .map((line) => line.trim())
-                        .filter((line) => line.length > 0),
-                    )
-                  }
-                  placeholder="10.0.0.0/8&#10;192.168.0.0/16&#10;172.17.0.1/32"
-                  rows={6}
-                  className="w-full px-3 py-2 text-sm bg-bg-base border border-input rounded font-mono"
-                />
-                <p className="text-xs text-fg-muted">
-                  Enter one CIDR range per line. Only requests from these IP ranges will have their
-                  X-Forwarded-For headers trusted. Examples: 10.0.0.0/8, 192.168.1.0/24,
-                  172.17.0.1/32
-                </p>
+                  label="Trusted proxy IP ranges (CIDR)"
+                  hint="Enter one CIDR range per line. Only requests from these IP ranges will have their X-Forwarded-For headers trusted. Examples: 10.0.0.0/8, 192.168.1.0/24, 172.17.0.1/32"
+                >
+                  <Textarea
+                    id="trusted-proxies"
+                    value={trustedProxiesText}
+                    onChange={(e) =>
+                      setField(
+                        "trusted_proxies",
+                        e.target.value
+                          .split("\n")
+                          .map((line) => line.trim())
+                          .filter((line) => line.length > 0),
+                      )
+                    }
+                    placeholder={"10.0.0.0/8\n192.168.0.0/16\n172.17.0.1/32"}
+                    rows={6}
+                    className="font-mono"
+                  />
+                </Field>
 
                 {values.behind_proxy && values.trusted_proxies.length === 0 && (
                   <Alert variant="error">
@@ -106,6 +99,7 @@ export function NetworkSettingsPage() {
 
           <div className="flex items-center gap-3 pt-4">
             <Button
+              type="button"
               onClick={save}
               disabled={!hasChanges || saving}
               icon={<Save size={14} />}
@@ -140,7 +134,7 @@ export function NetworkSettingsPage() {
                 href="https://docs.ampy3.dev/getting-started/configuration#reverse-proxy"
                 target="_blank"
                 rel="noreferrer"
-                className="underline text-link-default hover:text-link-hover"
+                className="underline text-accent-500 hover:text-accent-600"
               >
                 Reverse proxy documentation
               </a>{" "}

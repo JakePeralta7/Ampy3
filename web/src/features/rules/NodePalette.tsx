@@ -24,6 +24,7 @@ export function NodePalette({ onAddNode }: NodePaletteProps) {
             .filter((n) => ESSENTIAL_NODES.has(n.type))
             .map((node) => (
               <button
+                type="button"
                 key={node.type}
                 draggable
                 onDragStart={(e) => handleDragStart(e, node.type)}

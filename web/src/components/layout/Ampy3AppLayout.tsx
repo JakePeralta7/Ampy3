@@ -100,7 +100,7 @@ export function Ampy3AppLayout() {
       onLogout={requireAuth ? logout : undefined}
       storageKey="ampy3:sidebar-collapsed"
       footerLinks={footerLinks}
-      hideNavOn={["/login"]}
+      hideNavOn={["/login", "/setup"]}
       toaster={<AppToaster />}
     >
       <AppRoutes />

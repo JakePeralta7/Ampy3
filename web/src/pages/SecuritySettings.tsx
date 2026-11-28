@@ -1,4 +1,4 @@
-import { Button } from "@ui";
+import { Alert, Button, Card, CheckboxField, FormActions } from "@ui";
 import { AlertCircle, CheckCircle2, Key, Loader, Lock, RotateCcw } from "lucide-react";
 import { useEffect, useState } from "react";
 import { type AppSettings, settingsAPI } from "../api/settings";
@@ -119,56 +119,55 @@ export function SecuritySettingsPage() {
         </div>
 
         {error && (
-          <div className="mb-6 p-4 bg-red-50 border border-red-200 rounded-lg flex gap-3">
-            <AlertCircle className="h-5 w-5 text-red-600 shrink-0 mt-0.5" />
-            <p className="text-sm text-red-700">{error}</p>
-          </div>
+          <Alert variant="error" className="mb-6 flex gap-3">
+            <AlertCircle className="h-5 w-5 shrink-0 mt-0.5" />
+            <p className="text-sm">{error}</p>
+          </Alert>
         )}
 
         {success && (
-          <div className="mb-6 p-4 bg-green-50 border border-green-200 rounded-lg flex gap-3">
-            <CheckCircle2 className="h-5 w-5 text-green-600 shrink-0 mt-0.5" />
-            <p className="text-sm text-green-700">Settings saved successfully</p>
-          </div>
+          <Alert variant="success" className="mb-6 flex gap-3">
+            <CheckCircle2 className="h-5 w-5 shrink-0 mt-0.5" />
+            <p className="text-sm">Settings saved successfully</p>
+          </Alert>
         )}
 
         {rotateSuccess && (
-          <div className="mb-6 p-4 bg-blue-50 border border-blue-200 rounded-lg space-y-3">
+          <Alert variant="success" className="mb-6 space-y-3">
             <div className="flex items-center gap-3">
-              <Key className="h-5 w-5 text-blue-600 shrink-0" />
-              <div className="flex-1">
-                <p className="font-medium text-blue-800">New Secret Key Generated</p>
-                <p className="text-sm text-blue-700">
+              <Key className="h-5 w-5 shrink-0" />
+              <div className="flex-1 text-fg">
+                <p className="font-medium">New Secret Key Generated</p>
+                <p className="text-sm text-fg-muted">
                   Copy this key immediately — it will not be shown again.
                 </p>
               </div>
             </div>
             <div className="flex gap-2">
-              <code className="flex-1 bg-blue-100 px-3 py-2 rounded text-sm font-mono break-all text-blue-900">
+              <code className="flex-1 bg-bg-inset px-3 py-2 rounded text-sm font-mono break-all text-fg">
                 {rotateSuccess}
               </code>
-              <Button onClick={handleCopyNewKey} variant="secondary" size="sm">
+              <Button type="button" onClick={handleCopyNewKey} variant="secondary" size="sm">
                 Copy
               </Button>
             </div>
-          </div>
+          </Alert>
         )}
 
         <form onSubmit={handleSubmit} className="space-y-6">
-          {/* Secret Key Status */}
-          <div className="bg-bg-surface rounded-lg border border-border p-6">
+          <Card>
             <h3 className="font-semibold text-fg mb-4">Secret Key</h3>
             <div className="flex items-center gap-3">
               {settings?.secret_key_set ? (
                 <>
-                  <CheckCircle2 className="h-5 w-5 text-green-600" />
+                  <CheckCircle2 className="h-5 w-5 text-success-500" />
                   <span className="text-sm text-fg-muted">
                     Secret key is configured and encrypted at rest
                   </span>
                 </>
               ) : (
                 <>
-                  <AlertCircle className="h-5 w-5 text-yellow-600" />
+                  <AlertCircle className="h-5 w-5 text-warning-700" />
                   <span className="text-sm text-fg-muted">Secret key is not configured</span>
                 </>
               )}
@@ -199,52 +198,40 @@ export function SecuritySettingsPage() {
                 Generates a new secret key and re-encrypts all sensitive config.
               </p>
             </div>
-          </div>
+          </Card>
 
-          {/* Require Auth */}
-          <div className="bg-bg-surface rounded-lg border border-border p-6">
-            <div className="flex items-center justify-between mb-3">
-              <label className="text-sm font-medium text-fg">Require Authentication</label>
-              <div className="flex items-center gap-3">
-                <input
-                  type="checkbox"
+          <Card>
+            <div className="flex items-center justify-between gap-3 mb-3">
+              <fieldset disabled={saving}>
+                <CheckboxField
+                  id="require_auth"
+                  label="Require Authentication"
                   checked={formData.require_auth}
-                  onChange={(e) => handleInputChange("require_auth", e.target.checked)}
-                  className="rounded border-border cursor-pointer w-4 h-4"
-                  disabled={saving}
+                  onChange={(checked) => handleInputChange("require_auth", checked)}
                 />
-                <span
-                  className={
-                    formData.require_auth
-                      ? "text-green-600 text-sm font-medium"
-                      : "text-fg-muted text-sm"
-                  }
-                >
-                  {formData.require_auth ? "Enabled" : "Disabled"}
-                </span>
-              </div>
+              </fieldset>
+              <span
+                className={
+                  formData.require_auth
+                    ? "text-success-500 text-sm font-medium"
+                    : "text-fg-muted text-sm"
+                }
+              >
+                {formData.require_auth ? "Enabled" : "Disabled"}
+              </span>
             </div>
             <p className="text-xs text-fg-muted">
               When enabled, users must authenticate via Plex SSO to access the application
             </p>
             {!formData.require_auth && (
-              <p className="text-xs text-yellow-600 mt-3 font-medium">
+              <p className="text-xs text-warning-700 mt-3 font-medium">
                 ⚠️ Authentication is disabled. The application is publicly accessible without login.
               </p>
             )}
-          </div>
+          </Card>
 
-          <div className="flex gap-3 pt-4">
-            <Button type="submit" disabled={saving}>
-              {saving ? (
-                <>
-                  <Loader className="h-4 w-4 mr-2 animate-spin" />
-                  Saving...
-                </>
-              ) : (
-                "Save Changes"
-              )}
-            </Button>
+          <div className="pt-4">
+            <FormActions loading={saving} saveLabel="Save Changes" />
           </div>
         </form>
       </div>

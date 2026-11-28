@@ -94,7 +94,7 @@ export function TargetSelectDropdown({
             {availableTargets.map((target) => (
               <label
                 key={target}
-                className="flex items-center gap-2 px-3 py-2 hover:bg-bg-elevated cursor-pointer transition-colors"
+                className="flex items-center gap-2 px-3 py-2 hover:bg-bg-muted cursor-pointer transition-colors"
               >
                 <input
                   type="checkbox"

@@ -1,4 +1,4 @@
-import { Button, Card, FormField, PageLayout, Skeleton } from "@ui";
+import { Button, Card, FormField, PageLayout, Skeleton, StatusBadge } from "@ui";
 import { CheckCircle, Plug, Save, Server, XCircle } from "lucide-react";
 import jellyfinSvg from "../assets/jellyfin.svg";
 import plexSvg from "../assets/plex.svg";
@@ -11,19 +11,6 @@ function PlexIcon({ size = 20 }: { size?: number }) {
 
 function JellyfinIcon({ size = 20 }: { size?: number }) {
   return <img src={jellyfinSvg} alt="Jellyfin" width={size} height={size} className="shrink-0" />;
-}
-
-function StatusBadge({ configured }: { configured: boolean }) {
-  return configured ? (
-    <span className="inline-flex items-center gap-1 text-xs font-medium text-success-500 bg-success-50 rounded-full px-2 py-0.5">
-      <CheckCircle size={12} />
-      Configured
-    </span>
-  ) : (
-    <span className="inline-flex items-center gap-1 text-xs font-medium text-fg-subtle bg-bg-muted rounded-full px-2 py-0.5">
-      Not configured
-    </span>
-  );
 }
 
 function TargetSection({
@@ -70,7 +57,10 @@ function TargetSection({
           {icon}
           {title}
         </div>
-        <StatusBadge configured={configured} />
+        <StatusBadge
+          status={configured ? "connected" : "unknown"}
+          label={configured ? "Configured" : "Not configured"}
+        />
       </div>
 
       {fields.map((field) => (

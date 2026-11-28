@@ -298,6 +298,7 @@ export function SchedulesList({
               </Button>
             </div>
             <button
+              type="button"
               onClick={() => setSelectedIds(new Set())}
               className="ml-auto text-xs text-fg-muted hover:text-fg"
             >

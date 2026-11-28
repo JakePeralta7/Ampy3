@@ -139,7 +139,7 @@ export function RuleProgramPage() {
           onClone={handleClone}
           saving={saving}
         />
-        <div className="border-t border-border bg-bg-subtle p-3 text-xs text-gray-500">
+        <div className="border-t border-border bg-bg-muted p-3 text-xs text-fg-subtle">
           <UpdateTimestamp lastUpdated={lastUpdated} />
         </div>
       </div>

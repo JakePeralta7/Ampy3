@@ -63,6 +63,9 @@ jobs:
       - name: Biome check
         run: pnpm run lint
 
+      - name: Token check
+        run: pnpm run check:tokens
+
       - name: Type check
         run: npx tsc --noEmit
 

@@ -68,7 +68,7 @@ export function NodeInspector({
                 <div className="space-y-3">
                   {visibleFields.map((field) => (
                     <div key={field.key}>
-                      <label className="block text-xs text-fg-muted mb-1">{field.label}</label>
+                      <div className="block text-xs text-fg-muted mb-1">{field.label}</div>
                       {field.type === "boolean" && (
                         <label className="flex items-center gap-2 cursor-pointer">
                           <input

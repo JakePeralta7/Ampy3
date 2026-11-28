@@ -10,6 +10,7 @@ interface ExploreHeroProps {
 export function ExploreHero({ item, onSelect }: ExploreHeroProps) {
   return (
     <button
+      type="button"
       onClick={() => onSelect(item)}
       className="group relative block w-full overflow-hidden rounded-xl text-left shadow-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-border-focus focus-visible:ring-offset-2 focus-visible:ring-offset-bg-app"
     >

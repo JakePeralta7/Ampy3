@@ -148,7 +148,7 @@ export const TrackSourceNode = memo(({ data, selected }: NodeProps) => {
     <div
       className={`rounded-lg border-2 bg-bg-surface shadow-sm min-w-[140px] ${selected ? "ring-2 ring-accent-500 border-accent-500" : "border-border"}`}
     >
-      <div className="px-3 py-2 text-xs font-semibold text-white rounded-t-md bg-indigo-500 flex items-center gap-1.5">
+      <div className="px-3 py-2 text-xs font-semibold text-white rounded-t-md bg-accent-500 flex items-center gap-1.5">
         <span>♫</span>
         <span>Track Source</span>
       </div>
@@ -165,7 +165,7 @@ export const ConstantNode = memo(({ data, selected }: NodeProps) => {
     <div
       className={`rounded-lg border-2 bg-bg-surface shadow-sm min-w-[140px] ${selected ? "ring-2 ring-accent-500 border-accent-500" : "border-border"}`}
     >
-      <div className="px-3 py-1.5 text-xs font-semibold text-white rounded-t-md bg-purple-500">
+      <div className="px-3 py-1.5 text-xs font-semibold text-white rounded-t-md bg-accent-600">
         Constant
       </div>
       <div className="px-3 py-1.5 text-xs text-fg-muted font-mono">

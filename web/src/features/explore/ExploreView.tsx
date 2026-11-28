@@ -1,4 +1,4 @@
-import { Alert, Button, PageLayout } from "@ui";
+import { Alert, Button, Input, PageLayout } from "@ui";
 import { Loader2, RefreshCw, Search, X } from "lucide-react";
 import { useEffect, useState } from "react";
 import type { ExploreItemOut } from "../../api/explore";
@@ -6,7 +6,6 @@ import { settingsAPI } from "../../api/settings";
 import { DeezerIcon, YouTubeMusicIcon } from "../../components/ui/SourceIcon";
 import { useExplore } from "../../hooks/useExplore";
 import { SOURCE_YOUTUBE_MUSIC } from "../../lib/constants";
-import { INPUT_STYLES } from "../../lib/styles";
 import { AuthNotice } from "./AuthNotice";
 import { ExploreHero } from "./ExploreHero";
 import { ExploreSection } from "./ExploreSection";
@@ -110,11 +109,12 @@ export function ExploreView({
               size={16}
               className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-fg-subtle"
             />
-            <input
+            <Input
+              aria-label="Search playlists"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
               placeholder="Search playlists…"
-              className={`${INPUT_STYLES} pl-9`}
+              className="pl-9"
             />
           </div>
           <Button type="submit" variant="primary" disabled={!query.trim()}>

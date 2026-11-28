@@ -76,6 +76,7 @@ export function SyncHistory({ syncId }: SyncHistoryProps) {
               className="bg-bg-surface rounded-lg border border-border overflow-hidden"
             >
               <button
+                type="button"
                 onClick={() => selectRun(run)}
                 disabled={run.status === "running"}
                 aria-disabled={run.status === "running"}

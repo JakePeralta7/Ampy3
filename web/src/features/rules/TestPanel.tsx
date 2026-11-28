@@ -161,8 +161,11 @@ export function TestPanel({ ruleId }: TestPanelProps) {
         {/* Input form */}
         <div className="flex items-end gap-2">
           <div className="flex-1">
-            <label className="block text-xs text-fg-subtle mb-1">Title *</label>
+            <label htmlFor="test-title" className="block text-xs text-fg-subtle mb-1">
+              Title *
+            </label>
             <input
+              id="test-title"
               type="text"
               value={title}
               onChange={(e) => setTitle(e.target.value)}
@@ -173,8 +176,11 @@ export function TestPanel({ ruleId }: TestPanelProps) {
             />
           </div>
           <div className="flex-1">
-            <label className="block text-xs text-fg-subtle mb-1">Artist</label>
+            <label htmlFor="test-artist" className="block text-xs text-fg-subtle mb-1">
+              Artist
+            </label>
             <input
+              id="test-artist"
               type="text"
               value={artist}
               onChange={(e) => setArtist(e.target.value)}
@@ -185,8 +191,11 @@ export function TestPanel({ ruleId }: TestPanelProps) {
             />
           </div>
           <div className="flex-1">
-            <label className="block text-xs text-fg-subtle mb-1">Album</label>
+            <label htmlFor="test-album" className="block text-xs text-fg-subtle mb-1">
+              Album
+            </label>
             <input
+              id="test-album"
               type="text"
               value={album}
               onChange={(e) => setAlbum(e.target.value)}
@@ -197,8 +206,11 @@ export function TestPanel({ ruleId }: TestPanelProps) {
             />
           </div>
           <div>
-            <label className="block text-xs text-fg-subtle mb-1">Target</label>
+            <label htmlFor="test-target" className="block text-xs text-fg-subtle mb-1">
+              Target
+            </label>
             <select
+              id="test-target"
               value={targetId}
               onChange={(e) => setTargetId(e.target.value)}
               className="px-2.5 py-1.5 text-xs bg-bg-surface border border-border rounded-sm focus:outline-none focus:ring-1 focus:ring-border-focus text-fg"
@@ -232,6 +244,7 @@ export function TestPanel({ ruleId }: TestPanelProps) {
             <div className="flex items-center justify-between px-3 py-2 border-b border-border bg-bg-muted">
               <span className="text-xs font-medium text-fg-muted">Unmatched Tracks</span>
               <button
+                type="button"
                 onClick={() => setPickerOpen(false)}
                 className="text-fg-subtle hover:text-fg-muted"
               >
@@ -267,6 +280,7 @@ export function TestPanel({ ruleId }: TestPanelProps) {
               ) : (
                 filteredPickerTracks.map((track) => (
                   <button
+                    type="button"
                     key={track.sync_id}
                     onClick={() => selectFromPicker(track)}
                     className="w-full px-3 py-2 text-left hover:bg-bg-muted transition-colors duration-fast border-b border-border last:border-0"
@@ -395,6 +409,7 @@ export function TestPanel({ ruleId }: TestPanelProps) {
                       className="bg-bg-surface rounded-lg border border-border overflow-hidden"
                     >
                       <button
+                        type="button"
                         onClick={() => toggleTrace(trace.rule_id)}
                         className="w-full flex items-center justify-between px-3 py-2 text-xs hover:bg-bg-muted transition-colors duration-fast"
                         aria-expanded={isExpanded}
@@ -433,6 +448,7 @@ export function TestPanel({ ruleId }: TestPanelProps) {
                             return (
                               <div key={step.node_id}>
                                 <button
+                                  type="button"
                                   onClick={() => toggleStep(stepKey)}
                                   className="w-full flex items-center gap-2 px-3 py-1.5 text-xs hover:bg-bg-muted/50 transition-colors duration-fast"
                                 >

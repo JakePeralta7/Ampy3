@@ -562,7 +562,7 @@ export function ProgramCanvasInner({
                 width: 150,
                 height: 100,
                 backgroundColor: "#1f2937",
-                borderRadius: "var(--radius-lg)",
+                borderRadius: "var(--token-radius-lg)",
               }}
             />
           </ReactFlow>

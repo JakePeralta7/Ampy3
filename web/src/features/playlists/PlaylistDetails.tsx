@@ -226,6 +226,7 @@ export function PlaylistDetails({
             <div className="flex items-center gap-1">
               <span className="text-danger-500 font-bold">✗</span>
               <button
+                type="button"
                 onClick={(e) => {
                   e.stopPropagation();
                   handleMatch(

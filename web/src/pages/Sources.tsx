@@ -1,21 +1,8 @@
-import { Button, Card, FormField, PageLayout, Skeleton } from "@ui";
+import { Button, Card, FormField, PageLayout, Skeleton, StatusBadge } from "@ui";
 import { CheckCircle, Info, Plug, Radio, Save, XCircle } from "lucide-react";
 import { DeezerIcon, YouTubeMusicIcon } from "../components/ui/SourceIcon";
 import { useSources } from "../hooks/useSources";
 import { SOURCE_YOUTUBE_MUSIC } from "../lib/constants";
-
-function StatusBadge({ authenticated }: { authenticated: boolean }) {
-  return authenticated ? (
-    <span className="inline-flex items-center gap-1 text-xs font-medium text-success-500 bg-success-50 rounded-full px-2 py-0.5">
-      <CheckCircle size={12} />
-      Authenticated
-    </span>
-  ) : (
-    <span className="inline-flex items-center gap-1 text-xs font-medium text-fg-subtle bg-bg-muted rounded-full px-2 py-0.5">
-      Not configured
-    </span>
-  );
-}
 
 function YouTubeMusicSection({
   authSet,
@@ -45,7 +32,10 @@ function YouTubeMusicSection({
           <YouTubeMusicIcon size={20} />
           YouTube Music
         </div>
-        <StatusBadge authenticated={authSet} />
+        <StatusBadge
+          status={authSet ? "connected" : "unknown"}
+          label={authSet ? "Authenticated" : "Not configured"}
+        />
       </div>
 
       <FormField

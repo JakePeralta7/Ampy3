@@ -1,10 +1,9 @@
-import { Alert, Button } from "@ui";
+import { Alert, Button, Field, Input, Select } from "@ui";
 import type React from "react";
 import { useCallback, useEffect, useState } from "react";
 import type { CreateScheduledSyncInput, ScheduledSync } from "../../api/schedules";
 import { TargetSelectDropdown } from "../../components/ui/TargetSelectDropdown";
 import { SOURCE_DEEZER, SOURCE_YOUTUBE_MUSIC, TARGET_PLEX } from "../../lib/constants";
-import { INPUT_STYLES, SELECT_STYLES } from "../../lib/styles";
 
 export interface ScheduleFormPrefill {
   sourceUrl: string;
@@ -120,59 +119,47 @@ export function ScheduleForm({
       <div className="space-y-4">
         {(formError || error) && <Alert>{formError || error}</Alert>}
 
-        <div>
-          <label className="block text-sm font-medium text-fg-muted mb-1">Source *</label>
-          <select
-            value={source}
-            onChange={(e) => setSource(e.target.value)}
-            className={SELECT_STYLES}
-            disabled={isLoading}
-          >
+        <Field id="schedule-source" label="Source *">
+          <Select value={source} onChange={(e) => setSource(e.target.value)} disabled={isLoading}>
             {SOURCES.map((s) => (
               <option key={s.value} value={s.value}>
                 {s.label}
               </option>
             ))}
-          </select>
-        </div>
+          </Select>
+        </Field>
 
         <div>
-          <label className="block text-sm font-medium text-fg-muted mb-2">
-            Targets * (select multiple)
-          </label>
+          <p className="mb-2 text-sm font-medium text-fg-muted">Targets * (select multiple)</p>
           <TargetSelectDropdown value={targetIds} onChange={setTargetIds} disabled={isLoading} />
         </div>
 
-        <div>
-          <label className="block text-sm font-medium text-fg-muted mb-1">Playlist URL *</label>
-          <input
+        <Field id="schedule-source-url" label="Playlist URL *">
+          <Input
+            id="schedule-source-url"
             type="url"
             value={sourceUrl}
             onChange={(e) => setSourceUrl(e.target.value)}
             placeholder="https://music.youtube.com/playlist?list=..."
-            className={INPUT_STYLES}
             disabled={isLoading}
           />
-        </div>
+        </Field>
 
-        <div>
-          <label className="block text-sm font-medium text-fg-muted mb-1">Playlist Name *</label>
-          <input
+        <Field id="schedule-name" label="Playlist Name *">
+          <Input
+            id="schedule-name"
             type="text"
             value={targetPlaylistName}
             onChange={(e) => setTargetPlaylistName(e.target.value)}
             placeholder="e.g., Synced Playlist"
-            className={INPUT_STYLES}
             disabled={isLoading}
           />
-        </div>
+        </Field>
 
-        <div>
-          <label className="block text-sm font-medium text-fg-muted mb-1">Sync Frequency *</label>
-          <select
+        <Field id="schedule-interval" label="Sync Frequency *">
+          <Select
             value={scheduleInterval}
             onChange={(e) => setScheduleInterval(e.target.value)}
-            className={SELECT_STYLES}
             disabled={isLoading}
           >
             {SCHEDULE_INTERVALS.map((s) => (
@@ -180,8 +167,8 @@ export function ScheduleForm({
                 {s.label}
               </option>
             ))}
-          </select>
-        </div>
+          </Select>
+        </Field>
 
         <div className="flex gap-2 pt-4">
           <Button type="submit" variant="primary" loading={isLoading}>

@@ -1,4 +1,4 @@
-import { Card } from "@ui";
+import { Alert, Button, Card, CheckboxField, Field, Input } from "@ui";
 import { AlertCircle, CheckCircle, Loader2, Server, Wifi, WifiOff } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Navigate, useNavigate, useSearchParams } from "react-router-dom";
@@ -296,12 +296,18 @@ export function UnifiedSetupPage() {
         {/* Step 1: System Configuration */}
         {step === "system" && (
           <Card className="p-6 space-y-4">
-            <div>
-              <label className="block text-sm font-medium text-fg mb-2">
-                Secret Key <span className="text-error-500">*</span>
-              </label>
+            <Field
+              id="secret-key"
+              label={
+                <>
+                  Secret Key <span className="text-danger-500">*</span>
+                </>
+              }
+              error={errors.secret_key}
+            >
               <div className="flex gap-2">
-                <input
+                <Input
+                  id="secret-key"
                   type="password"
                   placeholder="Min 32 characters (for encryption)"
                   value={systemConfig.secret_key}
@@ -311,12 +317,12 @@ export function UnifiedSetupPage() {
                       setErrors({ ...errors, secret_key: "" });
                     }
                   }}
-                  className={`flex-1 px-3 py-2 border rounded-lg bg-bg-subtle text-fg placeholder-fg-muted text-sm focus:outline-none focus:ring-2 focus:ring-accent-500 ${
-                    errors.secret_key ? "border-error-500" : "border-border"
-                  }`}
+                  className={`flex-1 ${errors.secret_key ? "border-danger-500" : ""}`}
                 />
-                <button
+                <Button
                   type="button"
+                  variant="secondary"
+                  size="sm"
                   onClick={() => {
                     // Generate a 64-character hex string (32 random bytes = 64 hex chars)
                     const randomBytes = new Uint8Array(32);
@@ -329,45 +335,29 @@ export function UnifiedSetupPage() {
                       setErrors({ ...errors, secret_key: "" });
                     }
                   }}
-                  className="px-3 py-2 rounded-lg bg-bg-muted hover:bg-bg-subtle border border-border font-medium text-sm transition-colors whitespace-nowrap"
                 >
                   Generate
-                </button>
+                </Button>
               </div>
-              {errors.secret_key && (
-                <p className="text-xs text-error-500 mt-1">{errors.secret_key}</p>
-              )}
-            </div>
+            </Field>
 
-            <div className="flex items-center gap-3 pt-2">
-              <input
-                type="checkbox"
+            <div className="pt-2">
+              <CheckboxField
                 id="require_auth"
+                label="Require authentication (Plex SSO login)"
                 checked={systemConfig.require_auth}
-                onChange={(e) =>
-                  setSystemConfig({ ...systemConfig, require_auth: e.target.checked })
-                }
-                className="rounded border-border cursor-pointer"
+                onChange={(checked) => setSystemConfig({ ...systemConfig, require_auth: checked })}
               />
-              <label htmlFor="require_auth" className="text-sm text-fg cursor-pointer">
-                Require authentication (Plex SSO login)
-              </label>
             </div>
 
-            <button
+            <Button
+              type="button"
               onClick={handleSystemConfigSubmit}
-              disabled={submittingSystem}
-              className="w-full px-4 py-2 rounded-lg bg-accent-500 text-accent-fg hover:bg-accent-600 disabled:opacity-50 font-medium text-sm transition-colors flex items-center justify-center gap-2"
+              loading={submittingSystem}
+              className="w-full"
             >
-              {submittingSystem ? (
-                <>
-                  <Loader2 className="h-4 w-4 animate-spin" />
-                  Configuring...
-                </>
-              ) : (
-                "Continue to Target Setup"
-              )}
-            </button>
+              {submittingSystem ? "Configuring..." : "Continue to Target Setup"}
+            </Button>
           </Card>
         )}
 
@@ -391,16 +381,13 @@ export function UnifiedSetupPage() {
                   )}
 
                   {serversError && !fetchingServers && (
-                    <Card className="p-4 text-center space-y-3 border-error-500 bg-red-50">
-                      <AlertCircle className="h-8 w-8 mx-auto text-error-500" />
-                      <p className="text-sm text-fg-muted">{serversError}</p>
-                      <button
-                        onClick={fetchPlexServers}
-                        className="text-sm text-accent-500 hover:underline"
-                      >
+                    <Alert variant="error" className="text-center space-y-3">
+                      <AlertCircle className="h-8 w-8 mx-auto" />
+                      <p className="text-sm text-fg">{serversError}</p>
+                      <Button type="button" variant="ghost" size="sm" onClick={fetchPlexServers}>
                         Retry
-                      </button>
-                    </Card>
+                      </Button>
+                    </Alert>
                   )}
 
                   {!fetchingServers && !serversError && servers.length > 0 && (
@@ -421,8 +408,9 @@ export function UnifiedSetupPage() {
                             const isSelected =
                               selectedTarget?.serverIdx === si && selectedTarget?.connIdx === ci;
                             return (
-                              <button
+                              <Button
                                 type="button"
+                                variant="ghost"
                                 key={conn.uri}
                                 onClick={() =>
                                   setSelectedTarget({
@@ -430,8 +418,8 @@ export function UnifiedSetupPage() {
                                     connIdx: ci,
                                   })
                                 }
-                                className={`w-full flex items-center gap-3 px-5 py-3 text-left transition-colors hover:bg-bg-muted ${
-                                  isSelected ? "bg-accent-50" : ""
+                                className={`w-full justify-start gap-3 rounded-none px-5 py-3 h-auto text-left hover:bg-bg-muted ${
+                                  isSelected ? "bg-accent-50! hover:bg-accent-50!" : ""
                                 }`}
                               >
                                 <div
@@ -457,7 +445,7 @@ export function UnifiedSetupPage() {
                                     Remote
                                   </span>
                                 )}
-                              </button>
+                              </Button>
                             );
                           })}
                         </Card>
@@ -466,38 +454,30 @@ export function UnifiedSetupPage() {
                   )}
 
                   {!fetchingServers && !serversError && servers.length === 0 && (
-                    <Card className="p-6 text-center space-y-4 border-warning-500 bg-yellow-50">
-                      <AlertCircle className="h-10 w-10 mx-auto text-warning-500" />
-                      <p className="text-sm text-fg-muted">
+                    <Alert variant="warning" className="text-center space-y-4">
+                      <AlertCircle className="h-10 w-10 mx-auto" />
+                      <p className="text-sm text-fg">
                         No Plex Media Servers found on your account.
                       </p>
-                      <p className="text-xs text-fg-subtle">
+                      <p className="text-xs text-fg-muted">
                         Make sure you have a Plex Media Server set up and you're logged into the
                         same Plex account.
                       </p>
-                      <button
-                        onClick={fetchPlexServers}
-                        className="text-sm text-accent-500 hover:underline"
-                      >
+                      <Button type="button" variant="ghost" size="sm" onClick={fetchPlexServers}>
                         Retry Discovery
-                      </button>
-                    </Card>
+                      </Button>
+                    </Alert>
                   )}
 
-                  <button
+                  <Button
+                    type="button"
                     onClick={handleTargetSetup}
-                    disabled={savingTarget || selectedTarget === null}
-                    className="w-full px-4 py-2 rounded-lg bg-accent-500 text-accent-fg hover:bg-accent-600 disabled:opacity-50 font-medium text-sm transition-colors flex items-center justify-center gap-2"
+                    disabled={selectedTarget === null}
+                    loading={savingTarget}
+                    className="w-full"
                   >
-                    {savingTarget ? (
-                      <>
-                        <Loader2 className="h-4 w-4 animate-spin" />
-                        Configuring...
-                      </>
-                    ) : (
-                      "Continue"
-                    )}
-                  </button>
+                    {savingTarget ? "Configuring..." : "Continue"}
+                  </Button>
                 </Card>
               </div>
             ) : (
@@ -511,103 +491,117 @@ export function UnifiedSetupPage() {
 
                   {!manualMode ? (
                     <div className="flex gap-4 mb-4">
-                      <button
+                      <Button
                         type="button"
+                        variant={targetType === "plex" ? "primary" : "secondary"}
                         onClick={() => {
                           setTargetType("plex");
                           setManualMode(true);
                         }}
-                        className={`flex-1 px-4 py-2 rounded-lg border font-medium text-sm transition-colors ${
-                          targetType === "plex"
-                            ? "bg-accent-500 border-accent-500 text-accent-fg"
-                            : "bg-bg-muted border-border text-fg hover:bg-bg-subtle"
-                        }`}
+                        className="flex-1 h-auto py-2"
                       >
-                        <Server className="h-4 w-4 mx-auto mb-1" /> Plex
-                      </button>
-                      <button
+                        <span className="flex flex-col items-center gap-1">
+                          <Server className="h-4 w-4" />
+                          Plex
+                        </span>
+                      </Button>
+                      <Button
                         type="button"
+                        variant={targetType === "jellyfin" ? "primary" : "secondary"}
                         onClick={() => {
                           setTargetType("jellyfin");
                           setManualMode(true);
                         }}
-                        className={`flex-1 px-4 py-2 rounded-lg border font-medium text-sm transition-colors ${
-                          targetType === "jellyfin"
-                            ? "bg-accent-500 border-accent-500 text-accent-fg"
-                            : "bg-bg-muted border-border text-fg hover:bg-bg-subtle"
-                        }`}
+                        className="flex-1 h-auto py-2"
                       >
-                        <svg
-                          className="h-4 w-4 mx-auto mb-1"
-                          viewBox="0 0 24 24"
-                          fill="currentColor"
-                          aria-label="Jellyfin"
-                        >
-                          <path
-                            d="M12 2L2 7l10 5 10-5-10-5zM2 17l10 5 10-5M2 12l10 5 10-5"
-                            stroke="currentColor"
-                            strokeWidth="2"
-                            strokeLinecap="round"
-                            strokeLinejoin="round"
-                          />
-                        </svg>
-                        Jellyfin
-                      </button>
+                        <span className="flex flex-col items-center gap-1">
+                          <svg
+                            className="h-4 w-4"
+                            viewBox="0 0 24 24"
+                            fill="currentColor"
+                            aria-label="Jellyfin"
+                          >
+                            <path
+                              d="M12 2L2 7l10 5 10-5-10-5zM2 17l10 5 10-5M2 12l10 5 10-5"
+                              stroke="currentColor"
+                              strokeWidth="2"
+                              strokeLinecap="round"
+                              strokeLinejoin="round"
+                            />
+                          </svg>
+                          Jellyfin
+                        </span>
+                      </Button>
                     </div>
                   ) : (
                     <div className="space-y-4" style={{ animation: "fadeIn 0.2s ease-out" }}>
                       {targetType === "plex" && (
                         <div className="space-y-4">
-                          <div>
-                            <label className="block text-sm font-medium text-fg mb-2">
-                              Plex Host <span className="text-error-500">*</span>
-                            </label>
-                            <input
+                          <Field
+                            id="plex-host"
+                            label={
+                              <>
+                                Plex Host <span className="text-danger-500">*</span>
+                              </>
+                            }
+                          >
+                            <Input
+                              id="plex-host"
                               type="text"
                               placeholder="192.168.1.100:32400"
                               value={manualConfig.plex_host}
                               onChange={(e) =>
                                 setManualConfig({ ...manualConfig, plex_host: e.target.value })
                               }
-                              className="w-full px-3 py-2 border border-border rounded-lg bg-bg-subtle text-fg placeholder-fg-muted text-sm focus:outline-none focus:ring-2 focus:ring-accent-500"
                             />
-                          </div>
+                          </Field>
 
-                          <div>
-                            <label className="block text-sm font-medium text-fg mb-2">
-                              Plex API Token <span className="text-error-500">*</span>
-                            </label>
-                            <input
+                          <Field
+                            id="plex-token"
+                            label={
+                              <>
+                                Plex API Token <span className="text-danger-500">*</span>
+                              </>
+                            }
+                            hint={
+                              <>
+                                Find your token at{" "}
+                                <a
+                                  href="https://www.plex.tv/api/v2/user"
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  className="text-accent-500 hover:underline"
+                                >
+                                  plex.tv/api/v2/user
+                                </a>
+                              </>
+                            }
+                          >
+                            <Input
+                              id="plex-token"
                               type="password"
                               placeholder="Your Plex API token"
                               value={manualConfig.plex_token}
                               onChange={(e) =>
                                 setManualConfig({ ...manualConfig, plex_token: e.target.value })
                               }
-                              className="w-full px-3 py-2 border border-border rounded-lg bg-bg-subtle text-fg placeholder-fg-muted text-sm focus:outline-none focus:ring-2 focus:ring-accent-500"
                             />
-                            <p className="text-xs text-fg-muted mt-1">
-                              Find your token at{" "}
-                              <a
-                                href="https://www.plex.tv/api/v2/user"
-                                target="_blank"
-                                rel="noopener noreferrer"
-                                className="text-accent-500 hover:underline"
-                              >
-                                plex.tv/api/v2/user
-                              </a>
-                            </p>
-                          </div>
+                          </Field>
                         </div>
                       )}
 
                       {targetType === "jellyfin" && (
                         <div className="space-y-4">
-                          <div>
-                            <label className="block text-sm font-medium text-fg mb-2">
-                              Jellyfin Server URL <span className="text-error-500">*</span>
-                            </label>
-                            <input
+                          <Field
+                            id="jellyfin-server-url"
+                            label={
+                              <>
+                                Jellyfin Server URL <span className="text-danger-500">*</span>
+                              </>
+                            }
+                          >
+                            <Input
+                              id="jellyfin-server-url"
                               type="url"
                               placeholder="http://192.168.1.100:8096"
                               value={manualConfig.jellyfin_server_url}
@@ -617,14 +611,18 @@ export function UnifiedSetupPage() {
                                   jellyfin_server_url: e.target.value,
                                 })
                               }
-                              className="w-full px-3 py-2 border border-border rounded-lg bg-bg-subtle text-fg placeholder-fg-muted text-sm focus:outline-none focus:ring-2 focus:ring-accent-500"
                             />
-                          </div>
-                          <div>
-                            <label className="block text-sm font-medium text-fg mb-2">
-                              Jellyfin API Key <span className="text-error-500">*</span>
-                            </label>
-                            <input
+                          </Field>
+                          <Field
+                            id="jellyfin-api-key"
+                            label={
+                              <>
+                                Jellyfin API Key <span className="text-danger-500">*</span>
+                              </>
+                            }
+                          >
+                            <Input
+                              id="jellyfin-api-key"
                               type="password"
                               placeholder="Your Jellyfin API key"
                               value={manualConfig.jellyfin_api_key}
@@ -634,14 +632,15 @@ export function UnifiedSetupPage() {
                                   jellyfin_api_key: e.target.value,
                                 })
                               }
-                              className="w-full px-3 py-2 border border-border rounded-lg bg-bg-subtle text-fg placeholder-fg-muted text-sm focus:outline-none focus:ring-2 focus:ring-accent-500"
                             />
-                          </div>
-                          <div>
-                            <label className="block text-sm font-medium text-fg mb-2">
-                              Jellyfin User ID
-                            </label>
-                            <input
+                          </Field>
+                          <Field
+                            id="jellyfin-user-id"
+                            label="Jellyfin User ID"
+                            hint="Leave empty to use the API key's associated user"
+                          >
+                            <Input
+                              id="jellyfin-user-id"
                               type="text"
                               placeholder="Optional: specific user ID"
                               value={manualConfig.jellyfin_user_id}
@@ -651,40 +650,32 @@ export function UnifiedSetupPage() {
                                   jellyfin_user_id: e.target.value,
                                 })
                               }
-                              className="w-full px-3 py-2 border border-border rounded-lg bg-bg-subtle text-fg placeholder-fg-muted text-sm focus:outline-none focus:ring-2 focus:ring-accent-500"
                             />
-                            <p className="text-xs text-fg-muted mt-1">
-                              Leave empty to use the API key's associated user
-                            </p>
-                          </div>
+                          </Field>
                         </div>
                       )}
 
-                      <button
+                      <Button
                         type="button"
+                        variant="ghost"
+                        size="sm"
                         onClick={() => setManualMode(false)}
-                        className="text-sm text-fg-muted hover:text-fg underline underline-offset-2"
+                        className="underline underline-offset-2"
                       >
                         Back to target selection
-                      </button>
+                      </Button>
                     </div>
                   )}
 
                   {manualMode && (
-                    <button
+                    <Button
+                      type="button"
                       onClick={handleTargetSetup}
-                      disabled={savingTarget}
-                      className="w-full px-4 py-2 rounded-lg bg-accent-500 text-accent-fg hover:bg-accent-600 disabled:opacity-50 font-medium text-sm transition-colors flex items-center justify-center gap-2"
+                      loading={savingTarget}
+                      className="w-full"
                     >
-                      {savingTarget ? (
-                        <>
-                          <Loader2 className="h-4 w-4 animate-spin" />
-                          Configuring...
-                        </>
-                      ) : (
-                        "Continue"
-                      )}
-                    </button>
+                      {savingTarget ? "Configuring..." : "Continue"}
+                    </Button>
                   )}
                 </Card>
               </div>
