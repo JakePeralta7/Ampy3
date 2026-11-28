@@ -1,3 +1,4 @@
+import { ReactRouterUiProvider } from "@ui/adapters/react-router";
 import ReactDOM from "react-dom/client";
 import { BrowserRouter } from "react-router-dom";
 import { Ampy3AppLayout } from "./components/layout/Ampy3AppLayout";
@@ -7,8 +8,10 @@ import "./globals.css";
 const root = ReactDOM.createRoot(document.getElementById("root") as HTMLElement);
 root.render(
   <BrowserRouter>
-    <AuthProvider>
-      <Ampy3AppLayout />
-    </AuthProvider>
+    <ReactRouterUiProvider>
+      <AuthProvider>
+        <Ampy3AppLayout />
+      </AuthProvider>
+    </ReactRouterUiProvider>
   </BrowserRouter>,
 );

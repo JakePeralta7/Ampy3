@@ -5,11 +5,60 @@
 
 @source "../ui-components/src";
 
-.react-flow__attribution {
-  display: none;
+:root,
+.light {
+  --brand-plex: 39 89% 46%;
+  --brand-plex-hover: 39 89% 40%;
+  --brand-plex-fg: 222 25% 12%;
+
+  --graph-node-input: 239 84% 67%;
+  --graph-node-string: 189 94% 43%;
+  --graph-node-logic: 24 95% 53%;
+  --graph-node-plex: 347 77% 50%;
+  --graph-node-compare: 160 84% 39%;
+  --graph-node-default: 215 16% 47%;
+  --graph-port-any: 215 20% 65%;
+  --graph-port-string: 142 71% 45%;
+  --graph-port-number: 217 91% 60%;
+  --graph-port-boolean: 24 95% 53%;
+  --graph-port-dict: 271 91% 65%;
+  --graph-port-list: 330 81% 60%;
+  --graph-port-track: 239 84% 67%;
+  --graph-canvas-edge: 213 94% 68%;
+  --graph-canvas-edge-muted: 215 20% 65%;
 }
 
-.react-flow__minimap {
-  background: hsl(var(--bg-inset));
-  border: 1px solid hsl(var(--border-default));
+.dark {
+  --brand-plex: 39 89% 46%;
+  --brand-plex-hover: 39 89% 52%;
+  --brand-plex-fg: 222 25% 12%;
+
+  --graph-node-input: 239 84% 67%;
+  --graph-node-string: 189 94% 43%;
+  --graph-node-logic: 24 95% 53%;
+  --graph-node-plex: 347 77% 50%;
+  --graph-node-compare: 160 84% 39%;
+  --graph-node-default: 215 14% 55%;
+  --graph-port-any: 215 20% 65%;
+  --graph-port-string: 142 71% 45%;
+  --graph-port-number: 217 91% 60%;
+  --graph-port-boolean: 24 95% 53%;
+  --graph-port-dict: 271 91% 65%;
+  --graph-port-list: 330 81% 60%;
+  --graph-port-track: 239 84% 67%;
+  --graph-canvas-edge: 213 94% 68%;
+  --graph-canvas-edge-muted: 215 20% 65%;
+}
+
+@theme inline {
+  /* ui-token-allow: undefined-token */
+  --color-brand-plex: hsl(var(--brand-plex));
+  /* ui-token-allow: undefined-token */
+  --color-brand-plex-hover: hsl(var(--brand-plex-hover));
+  /* ui-token-allow: undefined-token */
+  --color-brand-plex-fg: hsl(var(--brand-plex-fg));
+}
+
+.react-flow__attribution {
+  display: none;
 }

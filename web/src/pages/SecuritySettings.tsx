@@ -1,4 +1,4 @@
-import { Alert, Button, Card, CheckboxField, FormActions } from "@ui";
+import { Alert, Button, Card, CheckboxField, FormActions, PageLayout } from "@ui";
 import { AlertCircle, CheckCircle2, Key, Loader, Lock, RotateCcw } from "lucide-react";
 import { useEffect, useState } from "react";
 import { type AppSettings, settingsAPI } from "../api/settings";
@@ -106,135 +106,128 @@ export function SecuritySettingsPage() {
   }
 
   return (
-    <div className="flex-1 overflow-auto">
-      <div className="max-w-3xl mx-auto px-8 py-6">
-        <div className="mb-8">
+    <PageLayout
+      title="Security"
+      subtitle="Authentication and encryption settings"
+      icon={<Lock className="h-6 w-6 text-accent-600" />}
+      maxWidth="md"
+    >
+      {error && (
+        <Alert variant="error" className="mb-6 flex gap-3">
+          <AlertCircle className="mt-0.5 h-5 w-5 shrink-0" />
+          <p className="text-sm">{error}</p>
+        </Alert>
+      )}
+
+      {success && (
+        <Alert variant="success" className="mb-6 flex gap-3">
+          <CheckCircle2 className="mt-0.5 h-5 w-5 shrink-0" />
+          <p className="text-sm">Settings saved successfully</p>
+        </Alert>
+      )}
+
+      {rotateSuccess && (
+        <Alert variant="success" className="mb-6 space-y-3">
           <div className="flex items-center gap-3">
-            <Lock className="h-8 w-8 text-accent-600" />
-            <div>
-              <h2 className="text-2xl font-bold text-fg">Security</h2>
-              <p className="text-fg-muted mt-1">Authentication and encryption settings</p>
+            <Key className="h-5 w-5 shrink-0" />
+            <div className="flex-1 text-fg">
+              <p className="font-medium">New Secret Key Generated</p>
+              <p className="text-sm text-fg-muted">
+                Copy this key immediately — it will not be shown again.
+              </p>
             </div>
           </div>
-        </div>
+          <div className="flex gap-2">
+            <code className="flex-1 bg-bg-inset px-3 py-2 rounded text-sm font-mono break-all text-fg">
+              {rotateSuccess}
+            </code>
+            <Button type="button" onClick={handleCopyNewKey} variant="secondary" size="sm">
+              Copy
+            </Button>
+          </div>
+        </Alert>
+      )}
 
-        {error && (
-          <Alert variant="error" className="mb-6 flex gap-3">
-            <AlertCircle className="h-5 w-5 shrink-0 mt-0.5" />
-            <p className="text-sm">{error}</p>
-          </Alert>
-        )}
-
-        {success && (
-          <Alert variant="success" className="mb-6 flex gap-3">
-            <CheckCircle2 className="h-5 w-5 shrink-0 mt-0.5" />
-            <p className="text-sm">Settings saved successfully</p>
-          </Alert>
-        )}
-
-        {rotateSuccess && (
-          <Alert variant="success" className="mb-6 space-y-3">
-            <div className="flex items-center gap-3">
-              <Key className="h-5 w-5 shrink-0" />
-              <div className="flex-1 text-fg">
-                <p className="font-medium">New Secret Key Generated</p>
-                <p className="text-sm text-fg-muted">
-                  Copy this key immediately — it will not be shown again.
-                </p>
-              </div>
-            </div>
-            <div className="flex gap-2">
-              <code className="flex-1 bg-bg-inset px-3 py-2 rounded text-sm font-mono break-all text-fg">
-                {rotateSuccess}
-              </code>
-              <Button type="button" onClick={handleCopyNewKey} variant="secondary" size="sm">
-                Copy
-              </Button>
-            </div>
-          </Alert>
-        )}
-
-        <form onSubmit={handleSubmit} className="space-y-6">
-          <Card>
-            <h3 className="font-semibold text-fg mb-4">Secret Key</h3>
-            <div className="flex items-center gap-3">
-              {settings?.secret_key_set ? (
+      <form onSubmit={handleSubmit} className="space-y-6">
+        <Card>
+          <h3 className="mb-4 text-section-title text-fg">Secret Key</h3>
+          <div className="flex items-center gap-3">
+            {settings?.secret_key_set ? (
+              <>
+                <CheckCircle2 className="h-5 w-5 text-success-500" />
+                <span className="text-sm text-fg-muted">
+                  Secret key is configured and encrypted at rest
+                </span>
+              </>
+            ) : (
+              <>
+                <AlertCircle className="h-5 w-5 text-warning-700" />
+                <span className="text-sm text-fg-muted">Secret key is not configured</span>
+              </>
+            )}
+          </div>
+          <p className="text-xs text-fg-muted mt-3">
+            The secret key is used to encrypt sensitive credentials at rest and sign session
+            cookies. It cannot be viewed or changed via this interface.
+          </p>
+          <div className="mt-4 pt-4 border-t border-border">
+            <Button
+              type="button"
+              onClick={handleRotateSecretKey}
+              disabled={saving || rotating}
+              variant="secondary"
+              icon={<RotateCcw size={14} />}
+              className="gap-2"
+            >
+              {rotating ? (
                 <>
-                  <CheckCircle2 className="h-5 w-5 text-success-500" />
-                  <span className="text-sm text-fg-muted">
-                    Secret key is configured and encrypted at rest
-                  </span>
+                  <Loader className="h-4 w-4 animate-spin" />
+                  Rotating...
                 </>
               ) : (
-                <>
-                  <AlertCircle className="h-5 w-5 text-warning-700" />
-                  <span className="text-sm text-fg-muted">Secret key is not configured</span>
-                </>
+                "Rotate Secret Key"
               )}
-            </div>
-            <p className="text-xs text-fg-muted mt-3">
-              The secret key is used to encrypt sensitive credentials at rest and sign session
-              cookies. It cannot be viewed or changed via this interface.
+            </Button>
+            <p className="text-xs text-fg-muted ml-2">
+              Generates a new secret key and re-encrypts all sensitive config.
             </p>
-            <div className="mt-4 pt-4 border-t border-border">
-              <Button
-                type="button"
-                onClick={handleRotateSecretKey}
-                disabled={saving || rotating}
-                variant="secondary"
-                icon={<RotateCcw size={14} />}
-                className="gap-2"
-              >
-                {rotating ? (
-                  <>
-                    <Loader className="h-4 w-4 animate-spin" />
-                    Rotating...
-                  </>
-                ) : (
-                  "Rotate Secret Key"
-                )}
-              </Button>
-              <p className="text-xs text-fg-muted ml-2">
-                Generates a new secret key and re-encrypts all sensitive config.
-              </p>
-            </div>
-          </Card>
-
-          <Card>
-            <div className="flex items-center justify-between gap-3 mb-3">
-              <fieldset disabled={saving}>
-                <CheckboxField
-                  id="require_auth"
-                  label="Require Authentication"
-                  checked={formData.require_auth}
-                  onChange={(checked) => handleInputChange("require_auth", checked)}
-                />
-              </fieldset>
-              <span
-                className={
-                  formData.require_auth
-                    ? "text-success-500 text-sm font-medium"
-                    : "text-fg-muted text-sm"
-                }
-              >
-                {formData.require_auth ? "Enabled" : "Disabled"}
-              </span>
-            </div>
-            <p className="text-xs text-fg-muted">
-              When enabled, users must authenticate via Plex SSO to access the application
-            </p>
-            {!formData.require_auth && (
-              <p className="text-xs text-warning-700 mt-3 font-medium">
-                ⚠️ Authentication is disabled. The application is publicly accessible without login.
-              </p>
-            )}
-          </Card>
-
-          <div className="pt-4">
-            <FormActions loading={saving} saveLabel="Save Changes" />
           </div>
-        </form>
-      </div>
-    </div>
+        </Card>
+
+        <Card>
+          <div className="mb-3 flex items-center justify-between gap-3">
+            <fieldset disabled={saving}>
+              <CheckboxField
+                id="require_auth"
+                label="Require Authentication"
+                checked={formData.require_auth}
+                onChange={(checked) => handleInputChange("require_auth", checked)}
+              />
+            </fieldset>
+            <span
+              className={
+                formData.require_auth
+                  ? "text-sm font-medium text-success-500"
+                  : "text-sm text-fg-muted"
+              }
+            >
+              {formData.require_auth ? "Enabled" : "Disabled"}
+            </span>
+          </div>
+          <p className="text-xs text-fg-muted">
+            When enabled, users must authenticate via Plex SSO to access the application
+          </p>
+          {!formData.require_auth && (
+            <p className="text-xs text-warning-700 mt-3 font-medium">
+              ⚠️ Authentication is disabled. The application is publicly accessible without login.
+            </p>
+          )}
+        </Card>
+
+        <div className="pt-4">
+          <FormActions loading={saving} saveLabel="Save Changes" />
+        </div>
+      </form>
+    </PageLayout>
   );
 }

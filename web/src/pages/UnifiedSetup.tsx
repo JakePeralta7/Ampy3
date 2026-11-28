@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { Navigate, useNavigate, useSearchParams } from "react-router-dom";
 import { toast } from "sonner";
 import { settingsAPI } from "../api/settings";
+import { Ampy3Icon } from "../components/ui/Ampy3Icon";
 import { getErrorMessage } from "../lib/utils";
 
 interface PlexResourceConnection {
@@ -263,10 +264,10 @@ export function UnifiedSetupPage() {
       <div className="w-full max-w-lg mx-auto">
         {/* Header */}
         <div className="text-center mb-8">
-          <div className="h-14 w-14 rounded-xl bg-accent-500 text-accent-fg flex items-center justify-center font-bold text-xl mx-auto mb-4">
-            A
+          <div className="mx-auto mb-4 flex h-14 w-14 items-center justify-center rounded-xl bg-accent-500 text-accent-fg">
+            <Ampy3Icon size={40} className="shrink-0" />
           </div>
-          <h1 className="text-2xl font-semibold text-fg mb-2">Welcome to Ampy3</h1>
+          <h1 className="mb-2 text-page-title text-fg">Welcome to Ampy3</h1>
           <p className="text-sm text-fg-muted">
             {step === "system" && "Configure your system settings"}
             {step === "target" && "Set up your sync target"}
@@ -368,7 +369,7 @@ export function UnifiedSetupPage() {
               // Auth mode: Select from discovered Plex servers
               <div className="space-y-4">
                 <Card className="p-6">
-                  <h2 className="text-xl font-semibold text-fg mb-4">Select Plex Server</h2>
+                  <h2 className="mb-4 text-section-title text-fg">Select Plex Server</h2>
                   <p className="text-sm text-fg-muted mb-6">
                     You're authenticated with Plex. Select the Media Server to sync to:
                   </p>
@@ -484,7 +485,7 @@ export function UnifiedSetupPage() {
               // No-auth mode: Manual configuration (Plex or Jellyfin)
               <div className="space-y-4">
                 <Card className="p-6 space-y-4">
-                  <h2 className="text-xl font-semibold text-fg mb-4">Configure Sync Target</h2>
+                  <h2 className="mb-4 text-section-title text-fg">Configure Sync Target</h2>
                   <p className="text-sm text-fg-muted mb-4">
                     Authentication is disabled. Configure your target server manually.
                   </p>
@@ -534,7 +535,7 @@ export function UnifiedSetupPage() {
                       </Button>
                     </div>
                   ) : (
-                    <div className="space-y-4" style={{ animation: "fadeIn 0.2s ease-out" }}>
+                    <div className="space-y-4 animate-fade-in">
                       {targetType === "plex" && (
                         <div className="space-y-4">
                           <Field

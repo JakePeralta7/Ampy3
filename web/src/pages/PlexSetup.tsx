@@ -41,7 +41,7 @@ export function PlexSetupPage() {
           <div className="h-14 w-14 rounded-xl bg-accent-500 text-accent-fg flex items-center justify-center font-bold text-xl mx-auto mb-4">
             A
           </div>
-          <h1 className="text-xl font-semibold text-fg mb-1">Select Your Plex Server</h1>
+          <h1 className="mb-1 text-section-title text-fg">Select Your Plex Server</h1>
         </div>
 
         {loading && (

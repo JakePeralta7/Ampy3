@@ -272,7 +272,7 @@ export function PlaylistDetails({
         size="lg"
       >
         {loading && !playlistDetails && (
-          <div className="flex items-center justify-center h-full min-h-[200px]">
+          <div className="flex min-h-52 items-center justify-center h-full">
             <p className="text-fg-muted">Loading tracks...</p>
           </div>
         )}
@@ -302,7 +302,7 @@ export function PlaylistDetails({
                       href={openUrl}
                       target="_blank"
                       rel="noopener noreferrer"
-                      className="flex items-center gap-1.5 px-3 py-1.5 rounded bg-accent-500 text-white hover:bg-accent-600 transition-colors text-sm font-medium"
+                      className="flex items-center gap-1.5 rounded bg-accent-500 px-3 py-1.5 text-sm font-medium text-accent-fg transition-colors hover:bg-accent-600"
                       title={`Open in ${selectedTab}`}
                     >
                       Open in {selectedTab}

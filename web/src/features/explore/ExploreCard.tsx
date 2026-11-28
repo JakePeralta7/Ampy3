@@ -43,13 +43,13 @@ export function ExploreCard({ item, onSelect }: ExploreCardProps) {
           </div>
         )}
 
-        <div className="absolute inset-0 flex items-center justify-center bg-black/40 opacity-0 transition-opacity duration-base group-hover:opacity-100">
+        <div className="absolute inset-0 flex items-center justify-center bg-overlay-scrim/40 opacity-0 transition-opacity duration-base group-hover:opacity-100">
           <span className="flex h-12 w-12 items-center justify-center rounded-full bg-fg text-bg-app shadow-lg transition-transform duration-base group-hover:scale-105">
             <Play size={20} className="ml-0.5" fill="currentColor" />
           </span>
         </div>
 
-        <span className="absolute left-2 top-2 rounded-md bg-black/50 px-1.5 py-0.5 text-[10px] font-medium uppercase tracking-wider text-white backdrop-blur-sm">
+        <span className="absolute left-2 top-2 rounded-md bg-overlay-scrim/50 px-1.5 py-0.5 text-caption font-medium uppercase tracking-wider text-overlay-fg backdrop-blur-sm">
           {itemTypeLabel(item.item_type)}
         </span>
       </div>
@@ -58,7 +58,7 @@ export function ExploreCard({ item, onSelect }: ExploreCardProps) {
         <span className="truncate text-sm font-semibold text-fg">{item.title}</span>
         <span className="truncate text-xs text-fg-muted">{item.subtitle}</span>
         {item.source_id && (
-          <span className="text-[10px] uppercase tracking-wider text-fg-subtle">
+          <span className="text-caption uppercase tracking-wider text-fg-subtle">
             {getSourceLabel(item.source_id)}
           </span>
         )}

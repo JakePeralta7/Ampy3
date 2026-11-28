@@ -30,7 +30,7 @@ export function LoginPage() {
             <Ampy3Icon size={56} className="mx-auto" />
           </div>
 
-          <h1 className="text-xl font-semibold text-fg mb-8">Ampy3</h1>
+          <h1 className="mb-8 text-section-title text-fg">Ampy3</h1>
 
           {errorMessage && (
             <Alert variant="error" className="mb-6">
@@ -41,7 +41,7 @@ export function LoginPage() {
           <Button
             type="button"
             onClick={login}
-            className="w-full bg-[#e5a00d]! hover:bg-[#cc8f00]! text-black!"
+            className="w-full bg-brand-plex text-brand-plex-fg hover:bg-brand-plex-hover"
           >
             <svg
               viewBox="0 0 24 24"

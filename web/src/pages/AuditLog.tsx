@@ -81,7 +81,11 @@ export function AuditLogPage({ limit = 100 }: AuditLogPageProps) {
   );
 
   return (
-    <PageLayout title="Audit Log" icon={<ScrollText size={28} className="text-fg-muted" />}>
+    <PageLayout
+      title="Audit Log"
+      subtitle="Recent system and user activity"
+      icon={<ScrollText size={28} className="text-fg-muted" />}
+    >
       <Card padding="none">
         <div className="p-4 pb-0">
           <DataTable columns={columns} data={logs} keyExtractor={(r) => r.id} loading={loading} />

@@ -44,7 +44,7 @@ function SourcePanel({ track }: { track: TrackDetail["source"] }) {
   const hasData = track && (track.title || track.artist_name);
   if (!hasData) {
     return (
-      <div className="flex-1 rounded-lg border-2 border-dashed border-border bg-bg-muted p-6 flex flex-col items-center justify-center min-h-[200px]">
+      <div className="flex min-h-52 flex-1 flex-col items-center justify-center rounded-lg border-2 border-dashed border-border bg-bg-muted p-6">
         <div className="mb-3 text-fg-subtle">
           <Music2 size={40} />
         </div>
@@ -75,7 +75,7 @@ function SourcePanel({ track }: { track: TrackDetail["source"] }) {
 function TargetPanel({ target }: { target: TrackTargetInfo | null }) {
   if (!target || (!target.title && !target.artist_name)) {
     return (
-      <div className="flex-1 rounded-lg border-2 border-dashed border-danger-500/30 bg-danger-500/5 p-6 flex flex-col items-center justify-center min-h-[200px]">
+      <div className="flex min-h-52 flex-1 flex-col items-center justify-center rounded-lg border-2 border-dashed border-danger-500/30 bg-danger-500/5 p-6">
         <div className="mb-3 text-danger-500/40">
           <Music2 size={40} />
         </div>

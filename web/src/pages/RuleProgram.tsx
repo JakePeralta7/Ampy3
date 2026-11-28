@@ -126,7 +126,7 @@ export function RuleProgramPage() {
       icon={<SlidersHorizontal size={28} className="text-fg-muted" />}
       subtitle="Rule program canvas"
     >
-      <div className="h-[calc(100dvh-16rem)] flex flex-col">
+      <div className="flex min-h-0 flex-1 flex-col">
         <ProgramCanvas
           ruleId={numericId}
           ruleName={rule.name}

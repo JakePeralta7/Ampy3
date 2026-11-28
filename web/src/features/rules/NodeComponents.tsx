@@ -1,23 +1,24 @@
+import { graphColor } from "@ui";
 import { Handle, type NodeProps, Position } from "@xyflow/react";
 import { memo } from "react";
 import { getNodeDef, type PortType } from "./nodeTypes";
 
-const PORT_COLORS: Record<PortType, string> = {
-  any: "#94a3b8",
-  string: "#22c55e",
-  number: "#3b82f6",
-  boolean: "#f97316",
-  dict: "#a855f7",
-  list: "#ec4899",
-  track: "#6366f1",
+const PORT_TOKENS: Record<PortType, string> = {
+  any: "--graph-port-any",
+  string: "--graph-port-string",
+  number: "--graph-port-number",
+  boolean: "--graph-port-boolean",
+  dict: "--graph-port-dict",
+  list: "--graph-port-list",
+  track: "--graph-port-track",
 };
 
-const CATEGORY_COLORS: Record<string, string> = {
-  "input-output": "#6366f1",
-  string: "#06b6d4",
-  logic: "#f97316",
-  plex: "#e11d48",
-  compare: "#10b981",
+const CATEGORY_TOKENS: Record<string, string> = {
+  "input-output": "--graph-node-input",
+  string: "--graph-node-string",
+  logic: "--graph-node-logic",
+  plex: "--graph-node-plex",
+  compare: "--graph-node-compare",
 };
 
 interface NodeData {
@@ -30,19 +31,22 @@ interface NodeData {
 
 function BaseNode({ data, selected }: { data: NodeData; selected: boolean }) {
   const def = getNodeDef(data.nodeType);
-  const accentColor = def ? CATEGORY_COLORS[def.category] || "#64748b" : "#64748b";
+  const accentColor = graphColor(
+    def ? CATEGORY_TOKENS[def.category] || "--graph-node-default" : "--graph-node-default",
+    "hsl(var(--accent-500))",
+  );
   const showConfig = data.config && Object.keys(data.config).length > 0;
 
   return (
     <div
-      className={`rounded-lg border-2 bg-bg-surface shadow-sm min-w-[160px] ${
-        selected ? "ring-2 ring-accent-500 border-accent-500" : "border-border"
+      className={`min-w-40 rounded-lg border-2 bg-bg-surface shadow-sm ${
+        selected ? "border-accent-500 ring-2 ring-accent-500" : "border-border"
       }`}
       style={{ borderTopColor: accentColor, borderTopWidth: 3 }}
     >
       {/* Header */}
       <div
-        className="px-3 py-1.5 text-xs font-semibold text-white rounded-t-md flex items-center gap-1.5"
+        className="flex items-center gap-1.5 rounded-t-md px-3 py-1.5 text-xs font-semibold text-fg-on-accent"
         style={{ backgroundColor: accentColor }}
       >
         <span>{def?.icon || "◆"}</span>
@@ -121,8 +125,10 @@ function InputHandle({ id, label, type }: { id: string; label: string; type: Por
       position={Position.Left}
       id={id}
       title={`${label} (${type})`}
-      className="!w-2.5 !h-2.5 !border-2 !border-white"
-      style={{ backgroundColor: PORT_COLORS[type] || PORT_COLORS.any }}
+      className="h-2.5 w-2.5 border-2 border-bg-surface"
+      style={{
+        backgroundColor: graphColor(PORT_TOKENS[type] || PORT_TOKENS.any, "hsl(var(--fg-subtle))"),
+      }}
     />
   );
 }
@@ -135,8 +141,10 @@ function OutputHandle({ id, label, type }: { id: string; label: string; type: Po
       position={Position.Right}
       id={id}
       title={`${label} (${type})`}
-      className="!w-2.5 !h-2.5 !border-2 !border-white"
-      style={{ backgroundColor: PORT_COLORS[type] || PORT_COLORS.any }}
+      className="h-2.5 w-2.5 border-2 border-bg-surface"
+      style={{
+        backgroundColor: graphColor(PORT_TOKENS[type] || PORT_TOKENS.any, "hsl(var(--fg-subtle))"),
+      }}
     />
   );
 }
@@ -146,9 +154,9 @@ export const TrackSourceNode = memo(({ data, selected }: NodeProps) => {
   const _d = data as unknown as NodeData;
   return (
     <div
-      className={`rounded-lg border-2 bg-bg-surface shadow-sm min-w-[140px] ${selected ? "ring-2 ring-accent-500 border-accent-500" : "border-border"}`}
+      className={`min-w-36 rounded-lg border-2 bg-bg-surface shadow-sm ${selected ? "border-accent-500 ring-2 ring-accent-500" : "border-border"}`}
     >
-      <div className="px-3 py-2 text-xs font-semibold text-white rounded-t-md bg-accent-500 flex items-center gap-1.5">
+      <div className="flex items-center gap-1.5 rounded-t-md bg-accent-500 px-3 py-2 text-xs font-semibold text-accent-fg">
         <span>♫</span>
         <span>Track Source</span>
       </div>
@@ -163,12 +171,12 @@ export const ConstantNode = memo(({ data, selected }: NodeProps) => {
   const value = (d.config?.value as string) || "";
   return (
     <div
-      className={`rounded-lg border-2 bg-bg-surface shadow-sm min-w-[140px] ${selected ? "ring-2 ring-accent-500 border-accent-500" : "border-border"}`}
+      className={`min-w-36 rounded-lg border-2 bg-bg-surface shadow-sm ${selected ? "border-accent-500 ring-2 ring-accent-500" : "border-border"}`}
     >
-      <div className="px-3 py-1.5 text-xs font-semibold text-white rounded-t-md bg-accent-600">
+      <div className="rounded-t-md bg-accent-600 px-3 py-1.5 text-xs font-semibold text-accent-fg">
         Constant
       </div>
-      <div className="px-3 py-1.5 text-xs text-fg-muted font-mono">
+      <div className="px-3 py-1.5 font-mono text-xs text-fg-muted">
         &quot;{value || "..."}&quot;
       </div>
       <OutputHandle id="out" label="Value" type="any" />
@@ -180,9 +188,9 @@ export const ConstantNode = memo(({ data, selected }: NodeProps) => {
 export const MatchOutputNode = memo(({ data: _data, selected }: NodeProps) => {
   return (
     <div
-      className={`rounded-lg border-2 bg-bg-surface shadow-sm min-w-[140px] ${selected ? "ring-2 ring-accent-500 border-success-500" : "border-border"}`}
+      className={`min-w-36 rounded-lg border-2 bg-bg-surface shadow-sm ${selected ? "border-success-500 ring-2 ring-success-500" : "border-border"}`}
     >
-      <div className="px-3 py-2 text-xs font-semibold text-white rounded-t-md bg-success-500 flex items-center gap-1.5">
+      <div className="flex items-center gap-1.5 rounded-t-md bg-success-500 px-3 py-2 text-xs font-semibold text-fg-on-accent">
         <span>✓</span>
         <span>Match Output</span>
       </div>

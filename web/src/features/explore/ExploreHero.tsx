@@ -26,17 +26,19 @@ export function ExploreHero({ item, onSelect }: ExploreHeroProps) {
         )}
       </div>
 
-      <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-black/30 to-transparent" />
+      <div className="absolute inset-0 bg-gradient-to-t from-overlay-scrim/80 via-overlay-scrim/30 to-transparent" />
 
       <div className="absolute inset-x-0 bottom-0 flex items-end justify-between gap-4 p-6">
         <div className="min-w-0">
-          <span className="mb-2 inline-block rounded-md bg-white/20 px-2 py-0.5 text-[10px] font-medium uppercase tracking-wider text-white backdrop-blur-sm">
+          <span className="mb-2 inline-block rounded-md bg-overlay-fg/20 px-2 py-0.5 text-caption font-medium uppercase tracking-wider text-overlay-fg backdrop-blur-sm">
             {itemTypeLabel(item.item_type)}
           </span>
-          <h2 className="truncate text-2xl font-bold text-white sm:text-3xl">{item.title}</h2>
-          {item.subtitle && <p className="mt-1 truncate text-sm text-white/80">{item.subtitle}</p>}
+          <h2 className="truncate text-page-title text-overlay-fg">{item.title}</h2>
+          {item.subtitle && (
+            <p className="mt-1 truncate text-sm text-overlay-fg/80">{item.subtitle}</p>
+          )}
         </div>
-        <span className="hidden shrink-0 items-center gap-2 rounded-lg bg-white/20 px-4 py-2 text-sm font-semibold text-white backdrop-blur-sm transition-colors duration-fast group-hover:bg-white/30 sm:inline-flex">
+        <span className="hidden shrink-0 items-center gap-2 rounded-lg bg-overlay-fg/20 px-4 py-2 text-sm font-semibold text-overlay-fg backdrop-blur-sm transition-colors duration-fast group-hover:bg-overlay-fg/30 sm:inline-flex">
           Explore
           <ArrowUpRight size={16} />
         </span>

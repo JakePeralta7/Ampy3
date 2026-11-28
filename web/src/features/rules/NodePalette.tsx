@@ -1,3 +1,4 @@
+import { graphColor } from "@ui";
 import { useCallback } from "react";
 import { NODE_TYPE_DEFS } from "./nodeTypes";
 
@@ -32,8 +33,8 @@ export function NodePalette({ onAddNode }: NodePaletteProps) {
                 className="w-full text-left px-2 py-1.5 rounded-sm text-xs flex items-center gap-2 hover:bg-accent-50 dark:hover:bg-accent-100 transition-colors duration-fast cursor-grab active:cursor-grabbing"
               >
                 <span
-                  className="w-2 h-2 rounded-full flex-shrink-0"
-                  style={{ backgroundColor: node.color }}
+                  className="h-2 w-2 shrink-0 rounded-full"
+                  style={{ backgroundColor: graphColor(node.colorToken, "hsl(var(--accent-500))") }}
                 />
                 <span className="text-fg-muted truncate font-medium">{node.label}</span>
               </button>

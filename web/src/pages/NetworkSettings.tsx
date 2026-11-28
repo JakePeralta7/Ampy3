@@ -1,4 +1,14 @@
-import { Alert, Button, Card, CheckboxField, Field, PageLayout, Skeleton, Textarea } from "@ui";
+import {
+  Alert,
+  Button,
+  Card,
+  CheckboxField,
+  Field,
+  PageHeader,
+  PageLayout,
+  Skeleton,
+  Textarea,
+} from "@ui";
 import { AlertCircle, Save } from "lucide-react";
 import { useNetworkSettings } from "../hooks/useNetworkSettings";
 
@@ -24,7 +34,7 @@ export function NetworkSettingsPage() {
     <PageLayout title="Network" subtitle="Reverse proxy configuration">
       <div className="max-w-2xl space-y-6">
         <Card className="p-6 space-y-4">
-          <h2 className="text-xl font-semibold text-fg">Reverse Proxy Configuration</h2>
+          <PageHeader title="Reverse Proxy Configuration" />
 
           <Alert variant="warning">
             <div className="flex gap-3">

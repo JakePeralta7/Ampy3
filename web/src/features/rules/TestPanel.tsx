@@ -1,4 +1,4 @@
-import { Button } from "@ui";
+import { Button, Field, Input, Select } from "@ui";
 import {
   AlertCircle,
   CheckCircle2,
@@ -160,66 +160,46 @@ export function TestPanel({ ruleId }: TestPanelProps) {
 
         {/* Input form */}
         <div className="flex items-end gap-2">
-          <div className="flex-1">
-            <label htmlFor="test-title" className="block text-xs text-fg-subtle mb-1">
-              Title *
-            </label>
-            <input
-              id="test-title"
+          <Field id="test-title" label="Title *" className="flex-1">
+            <Input
               type="text"
               value={title}
               onChange={(e) => setTitle(e.target.value)}
               onKeyDown={handleKeyDown}
-              className="w-full px-2.5 py-1.5 text-xs bg-bg-surface border border-border rounded-sm focus:outline-none focus:ring-1 focus:ring-border-focus placeholder-fg-subtle"
               placeholder="Song title"
               disabled={loading}
             />
-          </div>
-          <div className="flex-1">
-            <label htmlFor="test-artist" className="block text-xs text-fg-subtle mb-1">
-              Artist
-            </label>
-            <input
-              id="test-artist"
+          </Field>
+          <Field id="test-artist" label="Artist" className="flex-1">
+            <Input
               type="text"
               value={artist}
               onChange={(e) => setArtist(e.target.value)}
               onKeyDown={handleKeyDown}
-              className="w-full px-2.5 py-1.5 text-xs bg-bg-surface border border-border rounded-sm focus:outline-none focus:ring-1 focus:ring-border-focus placeholder-fg-subtle"
               placeholder="Artist name"
               disabled={loading}
             />
-          </div>
-          <div className="flex-1">
-            <label htmlFor="test-album" className="block text-xs text-fg-subtle mb-1">
-              Album
-            </label>
-            <input
-              id="test-album"
+          </Field>
+          <Field id="test-album" label="Album" className="flex-1">
+            <Input
               type="text"
               value={album}
               onChange={(e) => setAlbum(e.target.value)}
               onKeyDown={handleKeyDown}
-              className="w-full px-2.5 py-1.5 text-xs bg-bg-surface border border-border rounded-sm focus:outline-none focus:ring-1 focus:ring-border-focus placeholder-fg-subtle"
               placeholder="Album (optional)"
               disabled={loading}
             />
-          </div>
-          <div>
-            <label htmlFor="test-target" className="block text-xs text-fg-subtle mb-1">
-              Target
-            </label>
-            <select
-              id="test-target"
+          </Field>
+          <Field id="test-target" label="Target">
+            <Select
               value={targetId}
               onChange={(e) => setTargetId(e.target.value)}
-              className="px-2.5 py-1.5 text-xs bg-bg-surface border border-border rounded-sm focus:outline-none focus:ring-1 focus:ring-border-focus text-fg"
               disabled={loading}
             >
               <option value={TARGET_PLEX}>Plex</option>
               <option value={TARGET_JELLYFIN}>Jellyfin</option>
-            </select>
-          </div>
+            </Select>
+          </Field>
           <Button
             onClick={handleRun}
             disabled={loading || !title}

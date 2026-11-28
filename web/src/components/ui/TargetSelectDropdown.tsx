@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { MultiSelect } from "@ui";
 import { useConfiguredTargets } from "../../hooks/useTargets";
 import { TARGET_LABELS } from "../../lib/constants";
 
@@ -14,30 +14,6 @@ export function TargetSelectDropdown({
   disabled = false,
 }: TargetSelectDropdownProps) {
   const { targets: availableTargets, loading } = useConfiguredTargets();
-  const [error] = useState<string | null>(null);
-  const [isOpen, setIsOpen] = useState(false);
-  const dropdownRef = useRef<HTMLDivElement>(null);
-
-  useEffect(() => {
-    const handleClickOutside = (event: MouseEvent) => {
-      if (dropdownRef.current && !dropdownRef.current.contains(event.target as Node)) {
-        setIsOpen(false);
-      }
-    };
-
-    if (isOpen) {
-      document.addEventListener("mousedown", handleClickOutside);
-      return () => document.removeEventListener("mousedown", handleClickOutside);
-    }
-  }, [isOpen]);
-
-  const handleToggle = (target: string) => {
-    if (value.includes(target)) {
-      onChange(value.filter((v) => v !== target));
-    } else {
-      onChange([...value, target]);
-    }
-  };
 
   if (loading) {
     return (
@@ -47,68 +23,26 @@ export function TargetSelectDropdown({
     );
   }
 
-  if (error || availableTargets.length === 0) {
+  if (availableTargets.length === 0) {
     return (
       <div className="text-sm text-danger-500">
-        {error || "No targets configured. Please set up at least one in Settings."}
+        No targets configured. Please set up at least one in Settings.
       </div>
     );
   }
 
   return (
-    <div className="relative" ref={dropdownRef}>
-      <button
-        type="button"
-        onClick={() => setIsOpen(!isOpen)}
-        disabled={disabled}
-        className={`w-full rounded-lg border border-border bg-bg-surface px-3 py-2 text-sm text-left text-fg focus:border-accent-500 focus:outline-none focus:ring-1 focus:ring-accent-500 transition-colors duration-fast cursor-pointer flex items-center justify-between ${
-          disabled ? "opacity-50 cursor-not-allowed" : "hover:border-accent-500/50"
-        } ${isOpen ? "border-accent-500 ring-1 ring-accent-500" : ""}`}
-      >
-        <span className="truncate">
-          {value.length === 0 ? (
-            <span className="text-fg-muted">Select targets...</span>
-          ) : (
-            value.map((v) => TARGET_LABELS[v] || v).join(", ")
-          )}
-        </span>
-        <svg
-          className={`w-4 h-4 transition-transform ${isOpen ? "rotate-180" : ""}`}
-          fill="none"
-          stroke="currentColor"
-          viewBox="0 0 24 24"
-          aria-hidden="true"
-        >
-          <path
-            strokeLinecap="round"
-            strokeLinejoin="round"
-            strokeWidth={2}
-            d="M19 14l-7 7m0 0l-7-7m7 7V3"
-          />
-        </svg>
-      </button>
-
-      {isOpen && (
-        <div className="absolute top-full left-0 right-0 mt-1 bg-bg-surface border border-border rounded-lg shadow-lg z-50">
-          <div className="py-1 max-h-60 overflow-y-auto">
-            {availableTargets.map((target) => (
-              <label
-                key={target}
-                className="flex items-center gap-2 px-3 py-2 hover:bg-bg-muted cursor-pointer transition-colors"
-              >
-                <input
-                  type="checkbox"
-                  checked={value.includes(target)}
-                  onChange={() => handleToggle(target)}
-                  disabled={disabled}
-                  className="rounded border-border cursor-pointer"
-                />
-                <span className="text-sm text-fg">{TARGET_LABELS[target] || target}</span>
-              </label>
-            ))}
-          </div>
-        </div>
-      )}
-    </div>
+    <MultiSelect
+      multiple
+      value={value}
+      onChange={onChange}
+      disabled={disabled}
+      options={availableTargets.map((target) => ({
+        value: target,
+        label: TARGET_LABELS[target] || target,
+      }))}
+      placeholder="Select targets..."
+      emptyMessage="No targets available"
+    />
   );
 }

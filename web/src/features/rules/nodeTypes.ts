@@ -11,7 +11,7 @@ export interface PortDef {
 export interface NodeTypeDef {
   type: string;
   label: string;
-  color: string;
+  colorToken: string;
   icon: string;
   category: "input-output" | "string" | "logic" | "plex" | "external" | "compare";
   inputs: PortDef[];
@@ -62,7 +62,7 @@ export const NODE_TYPE_DEFS: Record<string, NodeTypeDef> = {
   transform: {
     type: "transform",
     label: "Transform",
-    color: "#06b6d4",
+    colorToken: "--graph-node-string",
     icon: "✏️",
     category: "string",
     inputs: [{ id: "in", label: "Input", type: "any" }],
@@ -207,7 +207,7 @@ export const NODE_TYPE_DEFS: Record<string, NodeTypeDef> = {
   search: {
     type: "search",
     label: "Search",
-    color: "#e11d48",
+    colorToken: "--graph-node-plex",
     icon: "🔍",
     category: "plex",
     inputs: [{ id: "in", label: "Track", type: "track" }],
@@ -236,7 +236,7 @@ export const NODE_TYPE_DEFS: Record<string, NodeTypeDef> = {
   compare: {
     type: "compare",
     label: "Compare",
-    color: "#10b981",
+    colorToken: "--graph-node-compare",
     icon: "📊",
     category: "compare",
     inputs: [

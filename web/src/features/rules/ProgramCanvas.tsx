@@ -19,7 +19,7 @@ import { AlignLeft, ChevronLeft, ChevronRight, Copy, LayoutGrid } from "lucide-r
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import "@xyflow/react/dist/style.css";
 
-import { Button } from "@ui";
+import { Button, graphColor } from "@ui";
 import type { MatchRuleCanvas, MatchRuleEdge, MatchRuleNode } from "../../api/rules";
 import { NODE_COMPONENTS } from "./NodeComponents";
 import { NodeInspector } from "./NodeInspector";
@@ -149,6 +149,13 @@ function ruleNodeFromReactFlow(n: Node): MatchRuleNode {
   };
 }
 
+function canvasEdgeStyle() {
+  return {
+    strokeWidth: 1.5,
+    stroke: graphColor("--graph-canvas-edge", "hsl(var(--accent-500))"),
+  };
+}
+
 function reactFlowEdgeFromRule(e: MatchRuleEdge): Edge {
   return {
     id: e.id,
@@ -157,7 +164,7 @@ function reactFlowEdgeFromRule(e: MatchRuleEdge): Edge {
     sourceHandle: e.sourceHandle,
     targetHandle: e.targetHandle,
     animated: true,
-    style: { strokeWidth: 1.5, stroke: "#60a5fa" },
+    style: canvasEdgeStyle(),
   };
 }
 
@@ -201,35 +208,7 @@ export function ProgramCanvasInner({
 
   const nodeTypes = useMemo(() => NODE_COMPONENTS as unknown as NodeTypes, []);
 
-  // Apply dark mode to minimap SVG
-  useEffect(() => {
-    const applyMinimapStyling = () => {
-      const minimap = document.querySelector(".react-flow__minimap");
-      if (minimap) {
-        (minimap as HTMLElement).style.backgroundColor = "#1f2937";
-        const svg = minimap.querySelector("svg");
-        if (svg) {
-          svg.setAttribute(
-            "style",
-            "background-color: #1f2937 !important; background: #1f2937 !important;",
-          );
-        }
-        const rects = minimap.querySelectorAll("rect");
-        rects.forEach((rect) => {
-          const fill = rect.getAttribute("fill");
-          if (!fill || fill === "white" || fill === "#fff" || fill === "rgb(255, 255, 255)") {
-            rect.setAttribute("fill", "#1f2937");
-          }
-        });
-      }
-    };
-    const timer1 = setTimeout(applyMinimapStyling, 100);
-    const timer2 = setTimeout(applyMinimapStyling, 300);
-    return () => {
-      clearTimeout(timer1);
-      clearTimeout(timer2);
-    };
-  }, []);
+  // No minimap DOM mutation: styling comes from shared graph tokens.
 
   // Keyboard shortcuts for toggling panels (Ctrl+Alt+L for left, Ctrl+Alt+R for right)
   useEffect(() => {
@@ -265,7 +244,7 @@ export function ProgramCanvasInner({
           sourceHandle: connection.sourceHandle || "out",
           targetHandle: connection.targetHandle || "in",
           animated: true,
-          style: { strokeWidth: 1.5, stroke: "#60a5fa" },
+          style: canvasEdgeStyle(),
         };
         return addEdge(newEdge, eds);
       });
@@ -546,22 +525,29 @@ export function ProgramCanvasInner({
             deleteKeyCode={isDefault ? null : ["Backspace", "Delete"]}
             nodesDraggable={!isDefault}
             nodesConnectable={!isDefault}
-            connectionLineStyle={{ stroke: "#60a5fa", strokeWidth: 2 }}
+            connectionLineStyle={{
+              stroke: graphColor("--graph-canvas-edge", "hsl(var(--accent-500))"),
+              strokeWidth: 2,
+            }}
             defaultEdgeOptions={{
               animated: true,
-              style: { strokeWidth: 1.5, stroke: "#94a3b8" },
+              style: {
+                strokeWidth: 1.5,
+                stroke: graphColor("--graph-canvas-edge-muted", "hsl(var(--fg-subtle))"),
+              },
             }}
           >
             <Controls />
             <Background variant={BackgroundVariant.Dots} gap={20} size={1} />
             <MiniMap
-              nodeStrokeColor="#1f2937"
-              nodeColor="#374151"
-              maskColor="rgba(0,0,0,0.3)"
+              nodeStrokeColor={graphColor("--bg-inset", "hsl(var(--bg-inset))")}
+              nodeColor={graphColor("--fg-subtle", "hsl(var(--fg-subtle))")}
+              maskColor="hsl(var(--overlay-scrim) / 0.28)"
               style={{
                 width: 150,
                 height: 100,
-                backgroundColor: "#1f2937",
+                backgroundColor: "hsl(var(--bg-inset))",
+                border: "1px solid hsl(var(--border-default))",
                 borderRadius: "var(--token-radius-lg)",
               }}
             />

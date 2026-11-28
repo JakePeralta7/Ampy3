@@ -117,7 +117,7 @@ export function RuleList({
           </span>
 
           {rule.is_default && (
-            <span className="text-[10px] uppercase tracking-wider text-fg-subtle font-semibold shrink-0 px-1">
+            <span className="shrink-0 px-1 text-caption font-semibold uppercase tracking-wider text-fg-subtle">
               Default
             </span>
           )}

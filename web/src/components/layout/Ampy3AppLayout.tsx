@@ -1,19 +1,21 @@
-import { AppLayout, type NavFooterLink, type NavItem } from "@ui";
+import { AppLayout, Button, type NavFooterLink, type NavItem, useTheme } from "@ui";
+import { ThemedToaster } from "@ui/adapters/themed-sonner";
 import {
   Cog,
   Compass,
   Globe,
   LayoutDashboard,
   Lock,
+  Monitor,
+  Moon,
   Music2,
   Radio,
   ScrollText,
   Server,
   Settings,
   SlidersHorizontal,
+  Sun,
 } from "lucide-react";
-import { useEffect, useState } from "react";
-import { Toaster } from "sonner";
 import githubSvg from "../../assets/github.svg";
 import { useAuth } from "../../contexts/AuthContext";
 import { useVersion } from "../../hooks/useVersion";
@@ -50,26 +52,21 @@ const NAV_ITEMS: NavItem[] = [
   },
 ];
 
-function AppToaster() {
-  const [theme, setTheme] = useState<"light" | "dark">(
-    document.documentElement.classList.contains("dark") ? "dark" : "light",
-  );
-
-  useEffect(() => {
-    const observer = new MutationObserver(() => {
-      setTheme(document.documentElement.classList.contains("dark") ? "dark" : "light");
-    });
-    observer.observe(document.documentElement, { attributes: true, attributeFilter: ["class"] });
-    return () => observer.disconnect();
-  }, []);
+function ThemeToggle() {
+  const { theme, setTheme } = useTheme();
+  const next = theme === "system" ? "light" : theme === "light" ? "dark" : "system";
+  const Icon = theme === "system" ? Monitor : theme === "light" ? Sun : Moon;
+  const label =
+    theme === "system" ? "System theme" : theme === "light" ? "Light theme" : "Dark theme";
 
   return (
-    <Toaster
-      theme={theme}
-      position="bottom-right"
-      richColors
-      closeButton
-      toastOptions={{ duration: 4000 }}
+    <Button
+      variant="ghost"
+      size="sm"
+      onClick={() => setTheme(next)}
+      aria-label={`${label}. Switch to ${next} theme.`}
+      title={`${label} (click for ${next})`}
+      icon={<Icon size={16} />}
     />
   );
 }
@@ -101,7 +98,12 @@ export function Ampy3AppLayout() {
       storageKey="ampy3:sidebar-collapsed"
       footerLinks={footerLinks}
       hideNavOn={["/login", "/setup"]}
-      toaster={<AppToaster />}
+      header={
+        <div className="flex justify-end border-b border-border bg-bg-surface px-6 py-2 lg:px-8">
+          <ThemeToggle />
+        </div>
+      }
+      toaster={<ThemedToaster position="bottom-right" richColors closeButton duration={4000} />}
     >
       <AppRoutes />
     </AppLayout>
