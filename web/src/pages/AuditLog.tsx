@@ -1,10 +1,7 @@
+import { Badge, Card, type Column, DataTable, PageLayout } from "@ui";
 import { ScrollText } from "lucide-react";
 import { useMemo } from "react";
 import type { AuditLogEntry } from "../api/audit";
-import { PageLayout } from "../components/layout/PageLayout";
-import { Badge } from "../components/ui/Badge";
-import { Card } from "../components/ui/Card";
-import { type Column, DataTable } from "../components/ui/DataTable";
 import { useAuditLogs } from "../hooks/useAuditLogs";
 import { formatTimestamp } from "../lib/utils";
 

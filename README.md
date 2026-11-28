@@ -7,10 +7,13 @@ Syncs YouTube Music playlists to Plex or Jellyfin using MusicBrainz IDs for meta
 ## Quick Start
 
 ```bash
-git clone https://github.com/JakePeralta7/Ampy3 && cd Ampy3
+git clone --recurse-submodules https://github.com/JakePeralta7/Ampy3 && cd Ampy3
 # Set DATABASE_USERNAME, DATABASE_PASSWORD, and APP_URL in your environment
 docker compose up --build -d
 ```
+
+If you cloned without `--recurse-submodules`, run `git submodule update --init --recursive`
+before building — the frontend imports shared UI source from `web/ui-components` via `@ui`.
 
 Open `http://localhost:8000` — the setup wizard walks you through initial security
 configuration and connects your target server.

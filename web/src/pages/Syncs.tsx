@@ -1,11 +1,9 @@
+import { Button, ConfirmDialog, PageLayout } from "@ui";
 import { Music2, Plus } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { toast } from "sonner";
 import type { CreateScheduledSyncInput, ScheduledSync } from "../api/schedules";
-import { PageLayout } from "../components/layout/PageLayout";
-import { Button } from "../components/ui/Button";
-import { ConfirmDialog } from "../components/ui/ConfirmDialog";
 import { PlaylistDetails } from "../features/playlists/PlaylistDetails";
 import { ScheduleFormModal } from "../features/playlists/ScheduleFormModal";
 import { SchedulesList } from "../features/playlists/SchedulesList";

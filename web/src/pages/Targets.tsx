@@ -1,11 +1,7 @@
+import { Button, Card, FormField, PageLayout, Skeleton } from "@ui";
 import { CheckCircle, Plug, Save, Server, XCircle } from "lucide-react";
 import jellyfinSvg from "../assets/jellyfin.svg";
 import plexSvg from "../assets/plex.svg";
-import { PageLayout } from "../components/layout/PageLayout";
-import { Button } from "../components/ui/Button";
-import { Card } from "../components/ui/Card";
-import { FormField } from "../components/ui/FormField";
-import { Skeleton } from "../components/ui/Skeleton";
 import { useTargets } from "../hooks/useTargets";
 import { TARGET_JELLYFIN, TARGET_PLEX } from "../lib/constants";
 

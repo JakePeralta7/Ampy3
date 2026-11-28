@@ -1,9 +1,5 @@
+import { Alert, Button, Card, PageLayout, Skeleton } from "@ui";
 import { AlertCircle, Save } from "lucide-react";
-import { PageLayout } from "../components/layout/PageLayout";
-import { Alert } from "../components/ui/Alert";
-import { Button } from "../components/ui/Button";
-import { Card } from "../components/ui/Card";
-import { Skeleton } from "../components/ui/Skeleton";
 import { useNetworkSettings } from "../hooks/useNetworkSettings";
 
 export function NetworkSettingsPage() {

@@ -11,7 +11,7 @@ Ampy3 ships as a Docker Compose stack with five services: `web`, `worker`, `post
 ## Docker Compose (recommended)
 
 ```bash
-git clone https://github.com/JakePeralta7/Ampy3
+git clone --recurse-submodules https://github.com/JakePeralta7/Ampy3
 cd Ampy3
 docker compose up --build -d
 ```

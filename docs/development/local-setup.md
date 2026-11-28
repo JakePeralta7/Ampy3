@@ -12,7 +12,7 @@ This page walks through running Ampy3 end-to-end on your laptop, without Docker,
 ## Backend setup
 
 ```bash
-git clone https://github.com/JakePeralta7/Ampy3
+git clone --recurse-submodules https://github.com/JakePeralta7/Ampy3
 cd Ampy3
 
 # Create a virtualenv (uv, poetry, or stdlib — pick your favourite)

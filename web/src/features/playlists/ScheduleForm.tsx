@@ -1,8 +1,7 @@
+import { Alert, Button } from "@ui";
 import type React from "react";
 import { useCallback, useEffect, useState } from "react";
 import type { CreateScheduledSyncInput, ScheduledSync } from "../../api/schedules";
-import { Alert } from "../../components/ui/Alert";
-import { Button } from "../../components/ui/Button";
 import { TargetSelectDropdown } from "../../components/ui/TargetSelectDropdown";
 import { SOURCE_DEEZER, SOURCE_YOUTUBE_MUSIC, TARGET_PLEX } from "../../lib/constants";
 import { INPUT_STYLES, SELECT_STYLES } from "../../lib/styles";

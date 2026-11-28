@@ -1,11 +1,8 @@
+import { Button, ConfirmDialog, PageLayout } from "@ui";
 import { Beaker, Plus, SlidersHorizontal } from "lucide-react";
 import { useCallback, useState } from "react";
 import { useNavigate } from "react-router-dom";
-
 import type { MatchRule } from "../api/rules";
-import { PageLayout } from "../components/layout/PageLayout";
-import { Button } from "../components/ui/Button";
-import { ConfirmDialog } from "../components/ui/ConfirmDialog";
 import { RuleList } from "../features/rules/RuleList";
 import { TestPanel } from "../features/rules/TestPanel";
 import { useMatchRules } from "../hooks/useMatchRules";

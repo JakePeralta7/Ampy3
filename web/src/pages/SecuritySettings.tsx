@@ -1,7 +1,7 @@
+import { Button } from "@ui";
 import { AlertCircle, CheckCircle2, Key, Loader, Lock, RotateCcw } from "lucide-react";
 import { useEffect, useState } from "react";
 import { type AppSettings, settingsAPI } from "../api/settings";
-import { Button } from "../components/ui/Button";
 import { getErrorMessage } from "../lib/utils";
 
 export function SecuritySettingsPage() {

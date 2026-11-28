@@ -81,7 +81,7 @@ python migrate.py autogen
 
 Total loss (new VM, empty disks):
 
-1. `git clone https://github.com/JakePeralta7/Ampy3 && cd Ampy3`
+1. `git clone --recurse-submodules https://github.com/JakePeralta7/Ampy3 && cd Ampy3`
 2. Restore Postgres: `docker compose up -d postgres && docker compose exec -T postgres pg_restore ...` (this restores your YouTube Music auth too)
 3. `docker compose up --build -d`
 4. Verify: `curl http://localhost:8000/health`

@@ -1,10 +1,8 @@
+import { Alert, Button, Modal } from "@ui";
 import { ExternalLink } from "lucide-react";
 import { useState } from "react";
 import type { ExploreItemOut } from "../../api/explore";
 import { type CreateScheduledSyncInput, scheduledSyncsAPI } from "../../api/schedules";
-import { Alert } from "../../components/ui/Alert";
-import { Button } from "../../components/ui/Button";
-import { Modal } from "../../components/ui/Modal";
 import { getSourceLabel, SOURCE_YOUTUBE_MUSIC } from "../../lib/constants";
 import { getErrorMessage } from "../../lib/utils";
 import { ScheduleFormModal } from "../playlists/ScheduleFormModal";

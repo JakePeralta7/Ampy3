@@ -7,20 +7,22 @@ Ampy3 uses a component-based architecture with React. This guide clarifies the c
 ## Directory Structure
 
 ```
-src/
-├── components/              # Shared, reusable components
-│   ├── auth/                # Auth guards (ProtectedRoute, RequireServer)
-│   ├── layout/              # Page layout wrappers (AppLayout, PageLayout)
-│   ├── Settings/            # Settings-specific sub-components
-│   └── ui/                  # Design-system primitives (Button, Modal, Card, ...)
-├── features/                # Feature-scoped components, grouped by domain
-│   ├── explore/             # Explore feature (ExploreSection, MoodGrid, ...)
-│   ├── playlists/           # Playlists feature (PlaylistDetails, Schedules, ...)
-│   └── rules/               # Match rules feature (RuleList, TestPanel, ...)
-├── hooks/                   # Custom hooks (one per API domain)
-├── api/                     # API clients (one folder per backend resource)
-├── lib/                     # Shared utilities & constants
-└── pages/                   # Top-level route components
+web/
+├── ui-components/           # Git submodule with shared primitives/layouts (import via @ui)
+└── src/
+    ├── components/
+    │   ├── auth/            # Auth guards (ProtectedRoute, RequireServer)
+    │   ├── layout/          # Ampy3AppLayout — app-specific shell wiring
+    │   ├── Settings/        # Settings-specific sub-components
+    │   └── ui/              # App-only primitives (Ampy3Icon, SourceIcon, TargetSelectDropdown)
+    ├── features/            # Feature-scoped components, grouped by domain
+    │   ├── explore/         # Explore feature (ExploreSection, MoodGrid, ...)
+    │   ├── playlists/       # Playlists feature (PlaylistDetails, Schedules, ...)
+    │   └── rules/           # Match rules feature (RuleList, TestPanel, ...)
+    ├── hooks/               # Custom hooks (one per API domain)
+    ├── api/                 # API clients (one folder per backend resource)
+    ├── lib/                 # Shared utilities & constants
+    └── pages/               # Top-level route components
 ```
 
 ## Component Types
@@ -41,16 +43,15 @@ src/
 
 ### Common/Shared Components
 
-- Located in `src/components/ui/`
-- Used across multiple features
-- Should be stateless or have minimal state
-- Examples: Buttons, modals, form inputs, cards
+- Shared primitives (Button, Modal, Card, FormField, DataTable, ...) live in `web/ui-components`
+- Import them from `@ui`; do not duplicate them in `src/components/ui/`
+- `src/components/ui/` is reserved for app-specific primitives: `Ampy3Icon`, `SourceIcon`, `TargetSelectDropdown`
+- Keep shared components stateless or with minimal state
 
 ### Layout Components
 
-- Located in `src/components/layout/`
-- Provide consistent structure and styling across pages
-- Examples: Header, footer, sidebar, navigation
+- Shared `AppLayout`, `Nav`, and `PageLayout` live in `web/ui-components` and are imported from `@ui`
+- `src/components/layout/Ampy3AppLayout.tsx` supplies app-specific nav items, auth state, branding, version and toaster to the shared `AppLayout`
 
 ### Auth Components
 
@@ -63,7 +64,7 @@ src/
 - **Files**: PascalCase (e.g., `SettingsLayout.tsx`)
 - **Components**: PascalCase export (e.g., `export function SettingsLayout()`)
 - **CSS Modules**: `.module.css` for component-scoped styles (e.g., `SettingsLayout.module.css`)
-- **Global styles**: `globals.css` in `src/`
+- **Global styles**: `globals.css` in `src/`, which imports shared tokens/theme from `web/ui-components/src/styles`
 
 ## Styling
 

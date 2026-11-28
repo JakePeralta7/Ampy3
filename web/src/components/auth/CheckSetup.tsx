@@ -1,6 +1,6 @@
+import { LoadingSpinner } from "@ui";
 import { useEffect, useState } from "react";
 import { Navigate } from "react-router-dom";
-import { LoadingSpinner } from "../ui/LoadingSpinner";
 
 export function CheckSetup({ children }: { children: React.ReactNode }) {
   const [setupComplete, setSetupComplete] = useState<boolean | null>(null);

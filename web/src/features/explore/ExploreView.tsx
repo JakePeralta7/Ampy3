@@ -1,10 +1,8 @@
+import { Alert, Button, PageLayout } from "@ui";
 import { Loader2, RefreshCw, Search, X } from "lucide-react";
 import { useEffect, useState } from "react";
 import type { ExploreItemOut } from "../../api/explore";
 import { settingsAPI } from "../../api/settings";
-import { PageLayout } from "../../components/layout/PageLayout";
-import { Alert } from "../../components/ui/Alert";
-import { Button } from "../../components/ui/Button";
 import { DeezerIcon, YouTubeMusicIcon } from "../../components/ui/SourceIcon";
 import { useExplore } from "../../hooks/useExplore";
 import { SOURCE_YOUTUBE_MUSIC } from "../../lib/constants";

@@ -1,8 +1,6 @@
+import { Badge, CopyButton, Modal } from "@ui";
 import { Album, ArrowRight, Clock, Hash, Music2, User } from "lucide-react";
 import type { TrackDetail, TrackTargetInfo } from "../../api/syncs";
-import { Badge } from "../../components/ui/Badge";
-import { CopyButton } from "../../components/ui/CopyButton";
-import { Modal } from "../../components/ui/Modal";
 import { formatDuration, formatDurationMs } from "../../lib/utils";
 
 interface TrackDetailModalProps {

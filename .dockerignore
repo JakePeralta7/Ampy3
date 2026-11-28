@@ -2,6 +2,8 @@
 .git
 .gitignore
 .gitattributes
+web/ui-components/.git
+web/ui-components/storybook-static
 
 # Documentation
 README.md

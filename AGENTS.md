@@ -22,13 +22,14 @@ src/                  # Python backend (FastAPI + Celery)
     settings.py       # Pydantic BaseSettings — deployment env vars only, all config from database
     constants.py      # Platform IDs, SENSITIVE_CONFIG_KEYS, interval mapping
 web/                  # React SPA (Vite + Tailwind + Biome)
+  ui-components/        # Git submodule: shared UI source, tokens, and layouts (import via @ui)
   src/
     features/<domain>/  # Feature components grouped by domain: explore/, playlists/, rules/
     hooks/              # Custom hooks, one per API domain (usePlaylistDetails, useSyncHistory, ...)
     api/<resource>/     # API clients, one folder per backend resource + client.ts HTTP wrapper
     components/
-      ui/               # Design-system primitives (Button, Modal, FormField, SourceIcon, ...)
-      layout/           # AppLayout, PageLayout, Nav
+      ui/               # App-only primitives (Ampy3Icon, SourceIcon, TargetSelectDropdown)
+      layout/           # Ampy3AppLayout — app-specific wiring for the shared AppLayout
       auth/             # Route guards (ProtectedRoute, RequireServer)
     lib/                # Shared utils/constants/styles (formatTimestamp, getErrorMessage, ...)
     pages/              # Top-level route components
@@ -114,6 +115,7 @@ Alembic migrations run automatically at API startup via `src/app/db.py:init_db()
 - **SPA serving**: `src/main.py` mounts `web/dist/` as static and serves `index.html` for non-API routes. Build the frontend before running the API if you want the UI.
 - **Frontend dev server**: Vite on `:5173` proxies `/api` to `:8000`. No API key or auth needed in dev. App redirects to setup wizard if not configured.
 - **pnpm only**: The frontend uses pnpm (`packageManager` pinned in `web/package.json`, consumed by Corepack/CI). Do not add `package-lock.json` — it is git-ignored; install with `pnpm install --frozen-lockfile`.
+- **Shared UI components**: `web/ui-components` is a Git submodule of `JakePeralta7/ui-components`. Import shared primitives/layouts from `@ui`; app-specific icons and wiring stay in `web/src/components`. `web/src/globals.css` imports the shared tokens/theme and registers `@source '../ui-components/src'`. Biome excludes the submodule; Docker copies it and CI checks it out with `submodules: true`. Update deliberately: `cd web/ui-components && git fetch origin && git checkout origin/main`.
 - **pytest asyncio_mode**: Set to `"auto"` in `pyproject.toml` — no need for `@pytest.mark.asyncio`.
 - **No conftest.py**: Tests rely on individual monkeypatching; there's no shared test fixture file.
 

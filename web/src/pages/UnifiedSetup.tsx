@@ -1,9 +1,9 @@
+import { Card } from "@ui";
 import { AlertCircle, CheckCircle, Loader2, Server, Wifi, WifiOff } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Navigate, useNavigate, useSearchParams } from "react-router-dom";
 import { toast } from "sonner";
 import { settingsAPI } from "../api/settings";
-import { Card } from "../components/ui/Card";
 import { getErrorMessage } from "../lib/utils";
 
 interface PlexResourceConnection {

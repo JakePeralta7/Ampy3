@@ -1,4 +1,4 @@
-import { Button } from "../../components/ui/Button";
+import { Button } from "@ui";
 import { type ConfigFieldDef, getNodeDef, getVisibleConfigFields } from "./nodeTypes";
 
 interface NodeInspectorProps {

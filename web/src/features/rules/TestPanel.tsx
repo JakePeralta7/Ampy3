@@ -1,3 +1,4 @@
+import { Button } from "@ui";
 import {
   AlertCircle,
   CheckCircle2,
@@ -16,7 +17,6 @@ import {
 import { useCallback, useState } from "react";
 import { matchRulesAPI, type TestResponse, type TrackTestInput } from "../../api/rules";
 import { syncsAPI, type UnmatchedTrack } from "../../api/syncs";
-import { Button } from "../../components/ui/Button";
 import { TARGET_JELLYFIN, TARGET_PLEX } from "../../lib/constants";
 import { getErrorMessage } from "../../lib/utils";
 

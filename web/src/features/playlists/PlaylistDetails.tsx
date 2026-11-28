@@ -1,13 +1,10 @@
+import { type Column, CopyButton, DataTable, Slideover, Tabs } from "@ui";
 import { ExternalLink, Loader2, RotateCw } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
 import type { ScheduledSync } from "../../api/schedules";
 import type { SyncTracksResponse, TrackDetail } from "../../api/syncs";
 import { syncsAPI } from "../../api/syncs";
-import { CopyButton } from "../../components/ui/CopyButton";
-import { type Column, DataTable } from "../../components/ui/DataTable";
-import { Slideover } from "../../components/ui/Slideover";
-import { Tabs } from "../../components/ui/Tabs";
 import { getSourceLabel } from "../../lib/constants";
 import { formatDuration } from "../../lib/utils";
 import { SyncHistory } from "./SyncHistory";

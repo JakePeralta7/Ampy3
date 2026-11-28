@@ -1,7 +1,7 @@
+import { Button } from "@ui";
 import { AlertCircle, CheckCircle2, Database, Loader } from "lucide-react";
 import { useEffect, useState } from "react";
 import { type AppSettings, type SettingsUpdate, settingsAPI } from "../api/settings";
-import { Button } from "../components/ui/Button";
 import { getErrorMessage } from "../lib/utils";
 
 export function ServerSettingsPage() {

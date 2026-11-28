@@ -1,7 +1,5 @@
+import { Alert, Badge, LoadingSpinner } from "@ui";
 import { ChevronDown, ChevronRight, GitCompare, Loader2 } from "lucide-react";
-import { Alert } from "../../components/ui/Alert";
-import { Badge } from "../../components/ui/Badge";
-import { LoadingSpinner } from "../../components/ui/LoadingSpinner";
 import { useSyncHistory } from "../../hooks/useSyncHistory";
 import { formatTimestamp } from "../../lib/utils";
 import { SyncPipeline } from "./SyncPipeline";

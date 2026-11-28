@@ -1,8 +1,8 @@
+import { Card } from "@ui";
 import { CheckCircle, Loader2, Server, Wifi, WifiOff } from "lucide-react";
 import { useState } from "react";
 import { Navigate, useNavigate } from "react-router-dom";
 import { toast } from "sonner";
-import { Card } from "../components/ui/Card";
 import { usePlexSetup } from "../hooks/useTargets";
 import { getErrorMessage } from "../lib/utils";
 

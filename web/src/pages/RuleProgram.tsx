@@ -1,11 +1,9 @@
+import { LoadingSpinner, PageLayout, UpdateTimestamp } from "@ui";
 import { SlidersHorizontal } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import { toast } from "sonner";
 import { type MatchRule, type MatchRuleCanvas, matchRulesAPI } from "../api/rules";
-import { PageLayout } from "../components/layout/PageLayout";
-import { LoadingSpinner } from "../components/ui/LoadingSpinner";
-import { UpdateTimestamp } from "../components/ui/UpdateTimestamp";
 import { ProgramCanvas } from "../features/rules/ProgramCanvas";
 import { POLLING_CONFIG } from "../lib/pollingConfig";
 import { getErrorMessage } from "../lib/utils";

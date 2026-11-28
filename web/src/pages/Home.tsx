@@ -1,3 +1,4 @@
+import { Card, PageLayout, StatCard } from "@ui";
 import {
   AlertTriangle,
   CalendarClock,
@@ -9,9 +10,6 @@ import {
   RefreshCw,
 } from "lucide-react";
 import { useMemo } from "react";
-import { PageLayout } from "../components/layout/PageLayout";
-import { Card } from "../components/ui/Card";
-import { StatCard } from "../components/ui/StatCard";
 import { useScheduledSyncs } from "../hooks/useScheduledSyncs";
 import { getSourceLabel } from "../lib/constants";
 import { formatNextSync, formatRelativeTime } from "../lib/utils";

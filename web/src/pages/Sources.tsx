@@ -1,9 +1,5 @@
+import { Button, Card, FormField, PageLayout, Skeleton } from "@ui";
 import { CheckCircle, Info, Plug, Radio, Save, XCircle } from "lucide-react";
-import { PageLayout } from "../components/layout/PageLayout";
-import { Button } from "../components/ui/Button";
-import { Card } from "../components/ui/Card";
-import { FormField } from "../components/ui/FormField";
-import { Skeleton } from "../components/ui/Skeleton";
 import { DeezerIcon, YouTubeMusicIcon } from "../components/ui/SourceIcon";
 import { useSources } from "../hooks/useSources";
 import { SOURCE_YOUTUBE_MUSIC } from "../lib/constants";

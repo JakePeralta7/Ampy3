@@ -1,13 +1,7 @@
+import { Alert, Badge, Button, Card, type Column, ConfirmDialog, CopyButton, DataTable } from "@ui";
 import { Pause, Pencil, Play, RotateCw, Trash2 } from "lucide-react";
 import { useCallback, useMemo, useState } from "react";
 import type { ScheduledSync } from "../../api/schedules";
-import { Alert } from "../../components/ui/Alert";
-import { Badge } from "../../components/ui/Badge";
-import { Button } from "../../components/ui/Button";
-import { Card } from "../../components/ui/Card";
-import { ConfirmDialog } from "../../components/ui/ConfirmDialog";
-import { CopyButton } from "../../components/ui/CopyButton";
-import { type Column, DataTable } from "../../components/ui/DataTable";
 import { getSourceLabel } from "../../lib/constants";
 import { formatTimestamp } from "../../lib/utils";
 
