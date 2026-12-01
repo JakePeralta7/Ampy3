@@ -47,16 +47,14 @@ class Settings(BaseSettings):
         is not installed in the container. The image ships psycopg v3, so
         every synchronous connection must select that dialect explicitly.
         """
-        return (
-            URL.create(
-                drivername="postgresql+psycopg",
-                username=self.database_username,
-                password=self.database_password,
-                host=self.database_host,
-                port=self.database_port,
-                database=self.database_name,
-            ).render_as_string(hide_password=False)
-        )
+        return URL.create(
+            drivername="postgresql+psycopg",
+            username=self.database_username,
+            password=self.database_password,
+            host=self.database_host,
+            port=self.database_port,
+            database=self.database_name,
+        ).render_as_string(hide_password=False)
 
     # Celery / Valkey
     celery_broker_url: str = Field(default="redis://valkey:6379/0")

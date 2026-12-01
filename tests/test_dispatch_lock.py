@@ -274,6 +274,33 @@ async def test_api_trigger_refuses_when_a_run_is_in_flight(monkeypatch):
         await sync_service_module.SyncService().trigger_sync(body, "user-1")
 
 
+def test_dispatch_lock_failure_records_failed_runs_without_an_event_loop(monkeypatch):
+    """The failure path must not call asyncio.run from the dispatch thread."""
+    recorded = []
+
+    monkeypatch.setattr(scheduler_service, "acquire_dispatch_lock", lambda *a, **k: None)
+    monkeypatch.setattr(
+        scheduler_service,
+        "_create_failed_run_sync",
+        lambda *args: recorded.append(args),
+    )
+
+    scheduler_service._dispatch_targets(
+        sync_id=21,
+        source_url="https://www.deezer.com/playlist/1",
+        source="deezer",
+        target_ids=["Plex", "Jellyfin"],
+        target_playlist_name="Mix",
+        user_id="user-1",
+    )
+
+    assert len(recorded) == 1
+    sync_id, target_ids, _execution_id, message = recorded[0]
+    assert sync_id == 21
+    assert target_ids == ["Plex", "Jellyfin"]
+    assert "lock" in message
+
+
 def test_postrun_parent_releases_when_never_spawned(monkeypatch):
     released = []
 

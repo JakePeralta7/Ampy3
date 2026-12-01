@@ -30,6 +30,7 @@ dependencies = [
 dev = [
     "pytest>=9.2.0",
     "pytest-asyncio>=1.4.1.post1",
+    "pytest-cov>=7.0.0",
     "mypy>=2.4.1",
     "ruff>=0.17.4",
     "aiosqlite>=0.22.1",

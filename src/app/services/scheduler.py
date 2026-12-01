@@ -168,25 +168,35 @@ def _child_finished_dispatch_lock(schedule_id: int, token: str) -> None:
         )
 
 
-async def _create_failed_run(
+def _create_failed_run_sync(
     sync_id: int,
     target_ids: list[str],
     execution_id: str,
     error_message: str,
 ) -> None:
-    """Create failed SyncRun entries for all targets when dispatch fails."""
-    async with AsyncSessionLocal() as session, session.begin():
+    """Create failed SyncRun entries for all targets when dispatch fails.
+
+    The dispatch callable runs on its own thread, not on an event loop, so the
+    old ``asyncio.run(...)`` either raised "cannot be called from a running
+    event loop" or bound a pooled asyncpg connection to a throwaway loop. Using
+    the synchronous engine avoids both.
+    """
+    from src.app.db import SessionLocal
+
+    with SessionLocal() as session:
         for target_id in target_ids:
-            run = SyncRun(
-                sync_id=sync_id,
-                target_id=target_id,
-                status="failed",
-                matched_count=0,
-                failed_count=0,
-                execution_id=execution_id,
-                error_message=error_message[:2000],
+            session.add(
+                SyncRun(
+                    sync_id=sync_id,
+                    target_id=target_id,
+                    status="failed",
+                    matched_count=0,
+                    failed_count=0,
+                    execution_id=execution_id,
+                    error_message=error_message[:2000],
+                )
             )
-            session.add(run)
+        session.commit()
 
 
 def dispatch_sync_task(
@@ -242,15 +252,12 @@ def _dispatch_targets(
             sync_id,
         )
         execution_id = uuid.uuid4().hex
-        import asyncio
 
-        asyncio.run(
-            _create_failed_run(
-                sync_id,
-                target_ids,
-                execution_id,
-                "Could not acquire dispatch lock",
-            )
+        _create_failed_run_sync(
+            sync_id,
+            target_ids,
+            execution_id,
+            "Could not acquire dispatch lock",
         )
         return
 

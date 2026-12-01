@@ -43,7 +43,7 @@ docs/                 # MkDocs site (Material + mkdocstrings), published on Read
 ### Backend (Python)
 
 ```bash
-# Lint/format from repo root (CI lints src/ only; local checks also cover tests/)
+# Lint/format from repo root (CI lints src/ and tests/)
 ruff check src/ tests/
 ruff format --check src/ tests/
 ruff format src/ tests/
