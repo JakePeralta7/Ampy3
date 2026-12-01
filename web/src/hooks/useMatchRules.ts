@@ -15,7 +15,7 @@ export interface UseMatchRulesReturn {
     data: { name?: string; is_active?: boolean; yaml_content?: string },
   ) => Promise<MatchRule | null>;
   deleteRule: (id: number) => Promise<void>;
-  reorderRules: (order: { id: number; priority: number }[]) => Promise<void>;
+  reorderRules: (order: { id: number }[]) => Promise<void>;
   lastUpdated: Date | null;
 }
 
@@ -121,7 +121,7 @@ export function useMatchRules(): UseMatchRulesReturn {
   }, []);
 
   const reorderRules = useCallback(
-    async (order: { id: number; priority: number }[]) => {
+    async (order: { id: number }[]) => {
       try {
         const updated = await matchRulesAPI.reorder(order);
         setRules(updated);

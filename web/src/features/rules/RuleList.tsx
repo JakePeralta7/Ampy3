@@ -6,7 +6,7 @@ import type { MatchRule } from "../../api/rules";
 interface RuleListProps {
   rules: MatchRule[];
   onRuleClick: (ruleId: number) => void;
-  onRulesReorder: (order: { id: number; priority: number }[]) => void;
+  onRulesReorder: (order: { id: number }[]) => void;
   onDeleteRule: (ruleId: number) => void;
   onToggleActive: (rule: MatchRule) => void;
   onCloneRule: (ruleId: number) => void;
@@ -55,7 +55,7 @@ export function RuleList({
   const handleDragEnd = useCallback(() => {
     draggedId.current = null;
     if (localRules) {
-      const order = localRules.map((r, i) => ({ id: r.id, priority: i }));
+      const order = localRules.map((r) => ({ id: r.id }));
       const currentOrder = rules.map((r) => r.id).join(",");
       const proposedOrder = localRules.map((r) => r.id).join(",");
       if (currentOrder !== proposedOrder) {

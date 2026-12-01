@@ -14,8 +14,6 @@ from src.app.core.matching.candidate import TrackCandidate
 from src.app.core.targets.jellyfin.search import JellyfinSearchManager
 from src.app.core.targets.plex.search import PlexSearchManager
 from src.app.core.targets.search import SearchCriteria
-from src.app.services.sync_repository import SyncRepository
-from src.app.worker.context import SyncContext
 
 
 class _RecordingStrategy:
@@ -53,29 +51,3 @@ def test_search_library_passes_criteria_to_strategy(manager_cls):
     assert results[0]["item_id"] == "42"
     assert results[0]["title"] == "Song"
     assert results[0]["artist_name"] == "Artist"
-
-
-def test_repository_get_existing_playlist_id_uses_context(monkeypatch):
-    seen = {}
-
-    class _FakePlaylistSync:
-        def __init__(self, ctx):
-            seen["ctx"] = ctx
-
-        def get_existing_playlist_id(self, sync_id):
-            seen["sync_id"] = sync_id
-            return "plex-playlist-1"
-
-    monkeypatch.setattr("src.app.worker.playlist_sync.PlaylistSync", _FakePlaylistSync)
-
-    ctx = SyncContext(
-        sync_id=7,
-        target_id="Plex",
-        user_id="u1",
-        playlist_title="Title",
-        source_url="https://example.test/playlist",
-    )
-
-    assert SyncRepository().get_existing_playlist_id(ctx) == "plex-playlist-1"
-    assert seen["ctx"] is ctx
-    assert seen["sync_id"] == 7

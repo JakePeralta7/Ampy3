@@ -45,9 +45,11 @@ async def test_identity_probe_allows_custom_hostname_when_server_matches(monkeyp
         return ("M1", None)
 
     monkeypatch.setattr(auth_router, "_fetch_machine_identifier", fake_fetch)
-    assert await auth_router._matches_resource_identity(
+    matched, reason = await auth_router._verify_resource_identity(
         "https://plex.mydomain.com", "M1", "token123"
     )
+    assert matched
+    assert reason is None
 
 
 async def test_identity_probe_rejects_mismatched_server(monkeypatch):
@@ -57,9 +59,11 @@ async def test_identity_probe_rejects_mismatched_server(monkeypatch):
         return ("M2", None)  # a different Plex server answers at this URL
 
     monkeypatch.setattr(auth_router, "_fetch_machine_identifier", fake_fetch)
-    assert not await auth_router._matches_resource_identity(
+    matched, reason = await auth_router._verify_resource_identity(
         "https://evil.example.com", "M1", "token123"
     )
+    assert not matched
+    assert reason == "machineIdentifier mismatch (got: M2)"
 
 
 async def test_identity_probe_rejects_unreachable_server(monkeypatch):
@@ -69,9 +73,11 @@ async def test_identity_probe_rejects_unreachable_server(monkeypatch):
         return (None, "Server unreachable")
 
     monkeypatch.setattr(auth_router, "_fetch_machine_identifier", fake_fetch)
-    assert not await auth_router._matches_resource_identity(
+    matched, reason = await auth_router._verify_resource_identity(
         "https://down.example.com", "M1", "token123"
     )
+    assert not matched
+    assert reason == "Server unreachable"
 
 
 async def test_fetch_machine_identifier_parses_identity_response(monkeypatch):

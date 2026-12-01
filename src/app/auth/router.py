@@ -128,9 +128,9 @@ def _cookie_secure(request: Request | None = None) -> bool:
     return False
 
 
-async def _matches_resource_identity(
+async def _verify_resource_identity(
     server_url: str, client_identifier: str, access_token: str
-) -> bool:
+) -> tuple[bool, str | None]:
     """Whether *server_url* is the Plex server identified by *client_identifier*.
 
     Probes the root endpoint of *server_url* and compares the returned
@@ -138,11 +138,17 @@ async def _matches_resource_identity(
     discovered token to the *actual* reachable server, so reverse-proxy /
     custom-DNS / localhost setups are allowed while an arbitrary destination
     fails.
+
+    Returns ``(matched, reason)``; *reason* is only set when the check fails.
     """
     if not client_identifier:
-        return False
-    machine_id, _ = await _fetch_machine_identifier(server_url, access_token)
-    return machine_id is not None and machine_id == client_identifier
+        return False, "missing client identifier"
+    machine_id, error = await _fetch_machine_identifier(server_url, access_token)
+    if machine_id is None:
+        return False, error or "server did not report a machineIdentifier"
+    if machine_id != client_identifier:
+        return False, f"machineIdentifier mismatch (got: {machine_id})"
+    return True, None
 
 
 async def _fetch_machine_identifier(
@@ -613,16 +619,15 @@ async def plex_setup(
 
     working_url = None
     for i, url in enumerate(urls_to_try, 1):
-        machine_id, error = await _fetch_machine_identifier(url, access_token)
-        if machine_id and machine_id == client_identifier:
+        matched, error = await _verify_resource_identity(url, client_identifier, access_token)
+        if matched:
             working_url = url
             logger.info(
                 f"Plex server verified at URL {i}/{len(urls_to_try)}: {url} "
-                f"(machineIdentifier: {machine_id})"
+                f"(machineIdentifier: {client_identifier})"
             )
             break
-        error_msg = error if error else f"machineIdentifier mismatch (got: {machine_id})"
-        logger.warning(f"Plex setup URL {i}/{len(urls_to_try)} failed for {url}: {error_msg}")
+        logger.warning(f"Plex setup URL {i}/{len(urls_to_try)} failed for {url}: {error}")
 
     if not working_url:
         advertised = ", ".join(c.get("uri", "") for c in resource_connections if c.get("uri"))

@@ -95,7 +95,7 @@ export function MatchRulesPage() {
   }, [deleteConfirmRuleId, deleteRule]);
 
   const handleReorder = useCallback(
-    async (order: { id: number; priority: number }[]) => {
+    async (order: { id: number }[]) => {
       await reorderRules(order);
     },
     [reorderRules],

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel
 
 
 class MatchRuleOut(BaseModel):
@@ -50,10 +50,14 @@ class MatchRuleClone(BaseModel):
 
 
 class ReorderInput(BaseModel):
-    """Input schema for reordering match rules."""
+    """Input schema for reordering match rules.
+
+    Only the id is read: the new priority is the item's position in the
+    submitted list. A ``priority`` field is deliberately not accepted, because
+    a value the server recomputes would be silently ignored.
+    """
 
     id: int
-    priority: int = Field(ge=0)
 
 
 class TrackTestInput(BaseModel):
@@ -100,52 +104,3 @@ class MatchRuleDeleteResponse(BaseModel):
     """Response after deleting a match rule."""
 
     success: bool
-
-
-def _model_to_out(rule: Any) -> MatchRuleOut:
-    """Convert a MatchRule ORM model to MatchRuleOut schema.
-
-    The canvas dict is computed on-the-fly from the stored yaml_content
-    using auto-layout — positions are never persisted.
-    """
-    from src.app.match_rules.parser import yaml_to_canvas
-    from src.app.match_rules.validator import validate_rule_yaml
-
-    created_at_str = ""
-    updated_at_str = ""
-
-    if hasattr(rule, "created_at") and rule.created_at:
-        try:
-            created_at_str = rule.created_at.isoformat()
-        except AttributeError, ValueError:
-            created_at_str = str(rule.created_at)
-
-    if hasattr(rule, "updated_at") and rule.updated_at:
-        try:
-            updated_at_str = rule.updated_at.isoformat()
-        except AttributeError, ValueError:
-            updated_at_str = str(rule.updated_at)
-
-    # Compute canvas from YAML; fall back to empty canvas on error
-    canvas: dict[str, Any] = {"nodes": [], "edges": []}
-    description: str | None = None
-    if rule.yaml_content:
-        try:
-            rule_def = validate_rule_yaml(rule.yaml_content)
-            canvas = yaml_to_canvas(rule_def)
-            description = rule_def.description
-        except Exception:
-            pass  # Malformed rule — canvas stays empty
-
-    return MatchRuleOut(
-        id=rule.id,
-        name=rule.name,
-        description=description,
-        priority=rule.priority,
-        is_active=rule.is_active,
-        is_default=rule.is_default,
-        yaml_content=rule.yaml_content or "",
-        canvas=canvas,
-        created_at=created_at_str,
-        updated_at=updated_at_str,
-    )

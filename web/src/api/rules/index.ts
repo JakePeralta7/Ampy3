@@ -95,8 +95,7 @@ export const matchRulesAPI = {
 
   delete: (id: number) => apiDelete(`/v1/match-rules/${id}`),
 
-  reorder: (order: { id: number; priority: number }[]) =>
-    apiPut<MatchRule[]>("/v1/match-rules/reorder", order),
+  reorder: (order: { id: number }[]) => apiPut<MatchRule[]>("/v1/match-rules/reorder", order),
 
   test: (track: TrackTestInput, ruleIds?: number[], targetId?: string) =>
     apiPost<TestResponse>("/v1/match-rules/test", {
