@@ -1,5 +1,5 @@
 import { Alert, Button, Card } from "@ui";
-import { Navigate, useSearchParams } from "react-router-dom";
+import { Navigate, useLocation, useSearchParams } from "react-router-dom";
 import { Ampy3Icon } from "../components/ui/Ampy3Icon";
 import { useAuth } from "../contexts/AuthContext";
 
@@ -14,7 +14,9 @@ const ERROR_MESSAGES: Record<string, string> = {
 
 export function LoginPage() {
   const { login, requireAuth, loading } = useAuth();
+  const location = useLocation();
   const [searchParams] = useSearchParams();
+  const from = (location.state as { from?: string } | null)?.from ?? "/";
   const errorKey = searchParams.get("error");
   const errorMessage = errorKey ? ERROR_MESSAGES[errorKey] || "An error occurred." : null;
 
@@ -40,7 +42,7 @@ export function LoginPage() {
 
           <Button
             type="button"
-            onClick={login}
+            onClick={() => login(from)}
             className="w-full bg-brand-plex text-brand-plex-fg hover:bg-brand-plex-hover"
           >
             <svg

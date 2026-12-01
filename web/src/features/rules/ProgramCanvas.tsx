@@ -506,6 +506,8 @@ export function ProgramCanvasInner({
         {/* Center: Canvas */}
         <div
           ref={reactFlowWrapper}
+          role="application"
+          aria-label="Rule canvas drop area"
           className="flex-1 relative min-h-0"
           onDrop={onDrop}
           onDragOver={onDragOver}

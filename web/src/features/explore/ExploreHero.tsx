@@ -1,5 +1,6 @@
 import { ArrowUpRight } from "lucide-react";
 import type { ExploreItemOut } from "../../api/explore";
+import { safeImageUrl } from "../../lib/urls";
 import { itemTypeLabel } from "./ExploreCard";
 
 interface ExploreHeroProps {
@@ -8,6 +9,8 @@ interface ExploreHeroProps {
 }
 
 export function ExploreHero({ item, onSelect }: ExploreHeroProps) {
+  const thumbnail = safeImageUrl(item.thumbnail_url);
+
   return (
     <button
       type="button"
@@ -15,9 +18,9 @@ export function ExploreHero({ item, onSelect }: ExploreHeroProps) {
       className="group relative block w-full overflow-hidden rounded-xl text-left shadow-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-border-focus focus-visible:ring-offset-2 focus-visible:ring-offset-bg-app"
     >
       <div className="relative aspect-[21/9] w-full sm:aspect-[24/9]">
-        {item.thumbnail_url ? (
+        {thumbnail ? (
           <img
-            src={item.thumbnail_url}
+            src={thumbnail}
             alt={item.title}
             className="h-full w-full object-cover transition-transform duration-base group-hover:scale-105"
           />

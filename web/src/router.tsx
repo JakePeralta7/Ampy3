@@ -21,11 +21,11 @@ import { TargetsPage } from "./pages/Targets";
 import { UnifiedSetupPage } from "./pages/UnifiedSetup";
 
 const protectedServer = (element: React.ReactNode) => (
-  <CheckSetup>
-    <ProtectedRoute>
+  <ProtectedRoute>
+    <CheckSetup>
       <RequireServer>{element}</RequireServer>
-    </ProtectedRoute>
-  </CheckSetup>
+    </CheckSetup>
+  </ProtectedRoute>
 );
 
 export const routes: RouteObject[] = [
@@ -61,11 +61,11 @@ export const routes: RouteObject[] = [
   {
     path: "/settings",
     element: (
-      <CheckSetup>
-        <ProtectedRoute>
+      <ProtectedRoute>
+        <CheckSetup>
           <SettingsLayout />
-        </ProtectedRoute>
-      </CheckSetup>
+        </CheckSetup>
+      </ProtectedRoute>
     ),
     children: [
       { index: true, element: <Navigate to="sources" replace /> },

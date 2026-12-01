@@ -30,28 +30,31 @@ export function useSources(): UseSourcesReturn {
   const [testResult, setTestResult] = useState<"pass" | "fail" | null>(null);
   const [lastUpdated, setLastUpdated] = useState<Date | null>(null);
 
-  const pollIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const isMountedRef = useRef(true);
+  const valuesRef = useRef(values);
+  const originalRef = useRef(original);
 
   const fetchSettings = useCallback(async () => {
     if (!isMountedRef.current) return;
     try {
       const data = await settingsAPI.getSettings();
-      if (isMountedRef.current) {
-        const flat: Record<string, string> = {
-          ytmusic_auth: "",
-          yt_dlp_timeout: String(data.yt_dlp_timeout),
-        };
-        setOriginal(flat);
-        setAuthSet(data.ytmusic_auth_set);
-        setLastUpdated(new Date());
-        // Only update values if no unsaved changes
-        if (
-          !values.ytmusic_auth &&
-          (values.yt_dlp_timeout ?? "") === (original.yt_dlp_timeout ?? "")
-        ) {
-          setValues(flat);
-        }
+      if (!isMountedRef.current) return;
+      const flat: Record<string, string> = {
+        ytmusic_auth: "",
+        yt_dlp_timeout: String(data.yt_dlp_timeout),
+      };
+      const current = valuesRef.current;
+      const previous = originalRef.current;
+      setOriginal(flat);
+      originalRef.current = flat;
+      setAuthSet(data.ytmusic_auth_set);
+      setLastUpdated(new Date());
+      if (
+        !current.ytmusic_auth &&
+        (current.yt_dlp_timeout ?? "") === (previous.yt_dlp_timeout ?? "")
+      ) {
+        setValues(flat);
+        valuesRef.current = flat;
       }
     } catch (err) {
       toast.error(getErrorMessage(err, "Failed to load source settings"));
@@ -60,24 +63,19 @@ export function useSources(): UseSourcesReturn {
         setLoading(false);
       }
     }
-  }, [values, original]);
+  }, []);
 
   useEffect(() => {
     isMountedRef.current = true;
+    void fetchSettings();
 
-    // Initial fetch
-    fetchSettings();
-
-    // Set up polling
-    pollIntervalRef.current = setInterval(() => {
-      fetchSettings();
+    const timer = setInterval(() => {
+      void fetchSettings();
     }, POLLING_CONFIG.DEFAULT_INTERVAL);
 
     return () => {
       isMountedRef.current = false;
-      if (pollIntervalRef.current) {
-        clearInterval(pollIntervalRef.current);
-      }
+      clearInterval(timer);
     };
   }, [fetchSettings]);
 
@@ -86,7 +84,11 @@ export function useSources(): UseSourcesReturn {
     Boolean(values.ytmusic_auth?.trim());
 
   const setField = useCallback((key: string, val: string) => {
-    setValues((prev) => ({ ...prev, [key]: val }));
+    setValues((prev) => {
+      const next = { ...prev, [key]: val };
+      valuesRef.current = next;
+      return next;
+    });
     if (key === "ytmusic_auth") setTestResult(null);
   }, []);
 
@@ -94,7 +96,10 @@ export function useSources(): UseSourcesReturn {
     setTesting(true);
     setTestResult(null);
     try {
-      const result = await settingsAPI.testSource(SOURCE_YOUTUBE_MUSIC, values.ytmusic_auth ?? "");
+      const result = await settingsAPI.testSource(
+        SOURCE_YOUTUBE_MUSIC,
+        valuesRef.current.ytmusic_auth ?? "",
+      );
       setTestResult(result.ok ? "pass" : "fail");
       if (!result.ok) toast.error(result.error ?? "Connection failed");
     } catch (err) {
@@ -103,15 +108,17 @@ export function useSources(): UseSourcesReturn {
     } finally {
       setTesting(false);
     }
-  }, [values.ytmusic_auth]);
+  }, []);
 
   const save = useCallback(async () => {
     setSaving(true);
     try {
       const payload: Record<string, unknown> = {};
-      if ((values.ytmusic_auth ?? "").trim()) payload.ytmusic_auth = values.ytmusic_auth;
-      if ((values.yt_dlp_timeout ?? "") !== (original.yt_dlp_timeout ?? "")) {
-        payload.yt_dlp_timeout = Number(values.yt_dlp_timeout);
+      const current = valuesRef.current;
+      const previous = originalRef.current;
+      if ((current.ytmusic_auth ?? "").trim()) payload.ytmusic_auth = current.ytmusic_auth;
+      if ((current.yt_dlp_timeout ?? "") !== (previous.yt_dlp_timeout ?? "")) {
+        payload.yt_dlp_timeout = Number(current.yt_dlp_timeout);
       }
       const result = await settingsAPI.updateSettings(payload);
       const flat: Record<string, string> = {
@@ -119,7 +126,9 @@ export function useSources(): UseSourcesReturn {
         yt_dlp_timeout: String(result.yt_dlp_timeout),
       };
       setValues(flat);
+      valuesRef.current = flat;
       setOriginal(flat);
+      originalRef.current = flat;
       setAuthSet(result.ytmusic_auth_set);
       setTestResult(null);
       setLastUpdated(new Date());
@@ -129,7 +138,7 @@ export function useSources(): UseSourcesReturn {
     } finally {
       setSaving(false);
     }
-  }, [values, original]);
+  }, []);
 
   return {
     values,

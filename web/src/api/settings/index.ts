@@ -15,8 +15,6 @@ export interface AppSettings {
 
   // Infrastructure
   yt_dlp_timeout: number;
-  celery_broker_url: string;
-  celery_worker_concurrency: number;
   celery_log_level: string;
   log_format: string;
   source_playlist_cache_ttl_seconds: number;

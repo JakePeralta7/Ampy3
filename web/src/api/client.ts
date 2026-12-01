@@ -5,10 +5,40 @@
  * All API calls should use this client or services built on top of it.
  */
 
+import { emitUnauthorized } from "../lib/authEvents";
+
 const API_BASE_URL = "/api";
 
 export interface FetchOptions extends RequestInit {
   timeout?: number;
+}
+
+interface ValidationIssue {
+  loc?: (string | number)[];
+  msg?: string;
+}
+
+function formatApiError(detail: unknown, status: number, statusText: string): string {
+  if (typeof detail === "string" && detail) return detail;
+  if (Array.isArray(detail)) {
+    const issues = detail
+      .map((issue: ValidationIssue | string) => {
+        if (typeof issue === "string") return issue;
+        const location = issue.loc?.filter((part) => part !== "body").join(".");
+        const message = issue.msg ?? "Invalid value";
+        return location ? `${location}: ${message}` : message;
+      })
+      .filter(Boolean);
+    if (issues.length > 0) return issues.join("; ");
+  }
+  if (detail && typeof detail === "object") {
+    try {
+      return JSON.stringify(detail);
+    } catch {
+      // Fall through to the HTTP status.
+    }
+  }
+  return `HTTP ${status}: ${statusText}`;
 }
 
 /**
@@ -24,12 +54,19 @@ export async function apiRequest<T = unknown>(
   options: FetchOptions = {},
 ): Promise<T> {
   const { timeout = 30000, ...fetchOptions } = options;
+  const externalSignal = fetchOptions.signal;
   const url = `${API_BASE_URL}${endpoint}`;
+  const controller = new AbortController();
+  const abortFromCaller = () => controller.abort(externalSignal?.reason);
+
+  if (externalSignal?.aborted) {
+    controller.abort(externalSignal.reason);
+  } else {
+    externalSignal?.addEventListener("abort", abortFromCaller, { once: true });
+  }
+  const timeoutId = setTimeout(() => controller.abort(), timeout);
 
   try {
-    const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), timeout);
-
     const response = await fetch(url, {
       ...fetchOptions,
       signal: controller.signal,
@@ -40,15 +77,13 @@ export async function apiRequest<T = unknown>(
       },
     });
 
-    clearTimeout(timeoutId);
-
     if (!response.ok) {
-      if (response.status === 401 && window.location.pathname !== "/login") {
-        window.location.href = "/login";
+      if (response.status === 401) {
+        emitUnauthorized();
         throw new Error("unauthenticated");
       }
       const errorData = await response.json().catch(() => ({}));
-      throw new Error(errorData.detail || `HTTP ${response.status}: ${response.statusText}`);
+      throw new Error(formatApiError(errorData.detail, response.status, response.statusText));
     }
 
     return await response.json();
@@ -57,6 +92,9 @@ export async function apiRequest<T = unknown>(
       throw error;
     }
     throw new Error("Unknown API error occurred");
+  } finally {
+    clearTimeout(timeoutId);
+    externalSignal?.removeEventListener("abort", abortFromCaller);
   }
 }
 

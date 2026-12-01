@@ -2,6 +2,7 @@ import type { LucideIcon } from "lucide-react";
 import { Disc3, ListMusic, Mic2, Music2, Play, Video } from "lucide-react";
 import type { ExploreItemOut } from "../../api/explore";
 import { getSourceLabel } from "../../lib/constants";
+import { safeImageUrl } from "../../lib/urls";
 
 const typeIcons = {
   album: Disc3,
@@ -23,6 +24,8 @@ interface ExploreCardProps {
 export function ExploreCard({ item, onSelect }: ExploreCardProps) {
   const ItemIcon = typeIcons[item.item_type] ?? Music2;
 
+  const thumbnail = safeImageUrl(item.thumbnail_url);
+
   return (
     <button
       type="button"
@@ -30,9 +33,9 @@ export function ExploreCard({ item, onSelect }: ExploreCardProps) {
       className="group flex w-44 shrink-0 flex-col gap-2 rounded-lg p-2 text-left transition-colors duration-fast hover:bg-bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-border-focus"
     >
       <div className="relative aspect-square w-full overflow-hidden rounded-lg bg-bg-muted shadow-sm">
-        {item.thumbnail_url ? (
+        {thumbnail ? (
           <img
-            src={item.thumbnail_url}
+            src={thumbnail}
             alt={item.title}
             className="h-full w-full object-cover transition-transform duration-base group-hover:scale-105"
             loading="lazy"

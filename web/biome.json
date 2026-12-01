@@ -16,8 +16,8 @@
         "noArrayIndexKey": "warn"
       },
       "a11y": {
-        "noStaticElementInteractions": "off",
-        "useKeyWithClickEvents": "off",
+        "noStaticElementInteractions": "error",
+        "useKeyWithClickEvents": "error",
         "useButtonType": "error",
         "noLabelWithoutControl": "error"
       },

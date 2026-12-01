@@ -1,5 +1,6 @@
 import { ArrowRight, Search } from "lucide-react";
 import type { ExploreItemOut } from "../../api/explore";
+import { isSafeHttpUrl } from "../../lib/urls";
 import { ExploreCard } from "./ExploreCard";
 
 interface ExploreSectionProps {
@@ -18,6 +19,7 @@ export function ExploreSection({
   isSearchResults = false,
 }: ExploreSectionProps) {
   if (items.length === 0) return null;
+  const safeSeeAllLink = isSafeHttpUrl(seeAllLink) ? seeAllLink : null;
 
   return (
     <section>
@@ -26,9 +28,9 @@ export function ExploreSection({
           {isSearchResults && <Search size={18} className="text-fg-muted" />}
           {title}
         </h2>
-        {seeAllLink && (
+        {safeSeeAllLink && (
           <a
-            href={seeAllLink}
+            href={safeSeeAllLink}
             target="_blank"
             rel="noopener noreferrer"
             className="group inline-flex shrink-0 items-center gap-1 text-sm font-medium text-fg-muted transition-colors duration-fast hover:text-accent-500"

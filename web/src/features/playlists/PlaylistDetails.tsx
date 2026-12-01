@@ -6,6 +6,7 @@ import type { ScheduledSync } from "../../api/schedules";
 import type { SyncTracksResponse, TrackDetail } from "../../api/syncs";
 import { syncsAPI } from "../../api/syncs";
 import { getSourceLabel } from "../../lib/constants";
+import { isSafeHttpUrl } from "../../lib/urls";
 import { formatDuration } from "../../lib/utils";
 import { SyncHistory } from "./SyncHistory";
 import { TrackDetailModal } from "./TrackDetailModal";
@@ -111,7 +112,7 @@ export function PlaylistDetails({
     const fetchOpenUrl = async () => {
       try {
         const response = await syncsAPI.getSyncOpenUrl(sync.id, selectedTab);
-        setOpenUrl(response.url);
+        setOpenUrl(isSafeHttpUrl(response.url) ? response.url : null);
       } catch (_err) {
         // Silently fail; if the URL fails to load, we just don't show the link
         setOpenUrl(null);

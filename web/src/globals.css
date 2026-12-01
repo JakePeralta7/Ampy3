@@ -59,6 +59,8 @@
   --color-brand-plex-fg: hsl(var(--brand-plex-fg));
 }
 
+/* React Flow's attribution link must remain visible under its licence. */
 .react-flow__attribution {
-  display: none;
+  font-size: 10px;
+  opacity: 0.65;
 }

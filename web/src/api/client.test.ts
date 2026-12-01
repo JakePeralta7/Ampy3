@@ -1,0 +1,105 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { resetUnauthorized, UNAUTHORIZED_EVENT, type UnauthorizedDetail } from "../lib/authEvents";
+import { apiGet } from "./client";
+
+const fetchMock = vi.fn();
+
+function jsonResponse(body: unknown, status = 200, statusText = "OK"): Response {
+  return {
+    ok: status >= 200 && status < 300,
+    status,
+    statusText,
+    json: async () => body,
+  } as Response;
+}
+
+describe("apiRequest", () => {
+  beforeEach(() => {
+    fetchMock.mockReset();
+    vi.stubGlobal("fetch", fetchMock);
+    resetUnauthorized();
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it("sends API requests with credentials and a JSON content type", async () => {
+    fetchMock.mockResolvedValue(jsonResponse({ value: 42 }));
+
+    await expect(apiGet<{ value: number }>("/thing")).resolves.toEqual({ value: 42 });
+
+    expect(fetchMock).toHaveBeenCalledWith(
+      "/api/thing",
+      expect.objectContaining({ method: "GET", credentials: "include" }),
+    );
+    const init = fetchMock.mock.calls[0][1] as RequestInit;
+    expect(new Headers(init.headers).get("Content-Type")).toBe("application/json");
+  });
+
+  it("forwards caller aborts to the request signal", async () => {
+    const caller = new AbortController();
+    let internalSignal: AbortSignal | undefined;
+    fetchMock.mockImplementation((_url: string, init: RequestInit) => {
+      internalSignal = init.signal ?? undefined;
+      return new Promise((_resolve, reject) => {
+        internalSignal?.addEventListener(
+          "abort",
+          () => reject(internalSignal?.reason ?? new DOMException("Aborted", "AbortError")),
+          { once: true },
+        );
+      });
+    });
+
+    const reason = new Error("cancelled");
+    const request = apiGet("/thing", { signal: caller.signal });
+    caller.abort(reason);
+
+    await expect(request).rejects.toBe(reason);
+    expect(internalSignal).toBeInstanceOf(AbortSignal);
+    expect(internalSignal).not.toBe(caller.signal);
+    expect(internalSignal?.aborted).toBe(true);
+  });
+
+  it("clears its timeout timer after a completed request", async () => {
+    vi.useFakeTimers();
+    try {
+      fetchMock.mockResolvedValue(jsonResponse({ ok: true }));
+
+      await apiGet("/thing");
+
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("formats FastAPI validation issues into a readable message", async () => {
+    fetchMock.mockResolvedValue(
+      jsonResponse(
+        { detail: [{ loc: ["body", "count"], msg: "Input should be at least 1" }] },
+        422,
+        "Unprocessable Entity",
+      ),
+    );
+
+    await expect(apiGet("/thing")).rejects.toThrow("count: Input should be at least 1");
+  });
+
+  it("signals unauthorized responses only once", async () => {
+    const events: UnauthorizedDetail[] = [];
+    const listener = (event: Event) =>
+      events.push((event as CustomEvent<UnauthorizedDetail>).detail);
+    window.addEventListener(UNAUTHORIZED_EVENT, listener);
+    fetchMock.mockResolvedValue(jsonResponse({}, 401, "Unauthorized"));
+
+    try {
+      await expect(apiGet("/one")).rejects.toThrow("unauthenticated");
+      await expect(apiGet("/two")).rejects.toThrow("unauthenticated");
+
+      expect(events).toEqual([{ from: "/" }]);
+    } finally {
+      window.removeEventListener(UNAUTHORIZED_EVENT, listener);
+    }
+  });
+});

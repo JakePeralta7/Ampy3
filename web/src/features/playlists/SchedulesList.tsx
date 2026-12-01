@@ -205,33 +205,49 @@ export function SchedulesList({
         id: "actions",
         header: "Actions",
         cell: (sync: ScheduledSync) => (
-          <div className="flex items-center gap-1" onClick={(e) => e.stopPropagation()}>
+          <div className="flex items-center gap-1">
             <Button
               variant="ghost"
               size="xs"
               icon={<RotateCw size={14} />}
-              onClick={() => onSyncNow(sync)}
+              onClick={(e) => {
+                e.stopPropagation();
+                onSyncNow(sync);
+              }}
+              aria-label={`Sync now: ${sync.target_playlist_name}`}
               title="Sync now"
             />
             <Button
               variant="ghost"
               size="xs"
               icon={sync.is_active ? <Pause size={14} /> : <Play size={14} />}
-              onClick={() => onToggleActive(sync)}
+              onClick={(e) => {
+                e.stopPropagation();
+                onToggleActive(sync);
+              }}
+              aria-label={`${sync.is_active ? "Pause" : "Resume"}: ${sync.target_playlist_name}`}
               title={sync.is_active ? "Pause" : "Resume"}
             />
             <Button
               variant="ghost"
               size="xs"
               icon={<Pencil size={14} />}
-              onClick={() => onEdit(sync)}
+              onClick={(e) => {
+                e.stopPropagation();
+                onEdit(sync);
+              }}
+              aria-label={`Edit: ${sync.target_playlist_name}`}
               title="Edit"
             />
             <Button
               variant="ghost"
               size="xs"
               icon={<Trash2 size={14} />}
-              onClick={() => onDelete(sync)}
+              onClick={(e) => {
+                e.stopPropagation();
+                onDelete(sync);
+              }}
+              aria-label={`Delete: ${sync.target_playlist_name}`}
               title="Delete"
               className="text-danger-500 hover:bg-danger-500/10"
             />

@@ -1,6 +1,6 @@
 import { Alert, Button, Card, CheckboxField, FormActions, PageLayout } from "@ui";
 import { AlertCircle, CheckCircle2, Key, Loader, Lock, RotateCcw } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { type AppSettings, settingsAPI } from "../api/settings";
 import { getErrorMessage } from "../lib/utils";
 
@@ -12,6 +12,8 @@ export function SecuritySettingsPage() {
   const [success, setSuccess] = useState(false);
   const [rotating, setRotating] = useState(false);
   const [rotateSuccess, setRotateSuccess] = useState<string | null>(null);
+  const [copyError, setCopyError] = useState<string | null>(null);
+  const secretKeyRef = useRef<HTMLElement>(null);
 
   const [formData, setFormData] = useState<{ require_auth: boolean }>({
     require_auth: true,
@@ -66,6 +68,7 @@ export function SecuritySettingsPage() {
   const handleRotateSecretKey = async () => {
     setError(null);
     setRotateSuccess(null);
+    setCopyError(null);
     setRotating(true);
 
     try {
@@ -88,13 +91,23 @@ export function SecuritySettingsPage() {
     }
   };
 
-  const handleCopyNewKey = () => {
-    if (rotateSuccess) {
-      navigator.clipboard.writeText(rotateSuccess);
+  const handleCopyNewKey = async () => {
+    if (!rotateSuccess) return;
+    const key = rotateSuccess;
+    try {
+      await navigator.clipboard.writeText(key);
       setRotateSuccess(null);
+      setCopyError(null);
       setSuccess(true);
       setTimeout(() => setSuccess(false), 3000);
+    } catch {
+      setCopyError("Clipboard unavailable — select the key and copy it manually.");
     }
+  };
+
+  const handleSelectNewKey = () => {
+    if (!secretKeyRef.current) return;
+    window.getSelection()?.selectAllChildren(secretKeyRef.current);
   };
 
   if (loading) {
@@ -138,13 +151,20 @@ export function SecuritySettingsPage() {
             </div>
           </div>
           <div className="flex gap-2">
-            <code className="flex-1 bg-bg-inset px-3 py-2 rounded text-sm font-mono break-all text-fg">
+            <code
+              ref={secretKeyRef}
+              className="flex-1 bg-bg-inset px-3 py-2 rounded text-sm font-mono break-all text-fg"
+            >
               {rotateSuccess}
             </code>
             <Button type="button" onClick={handleCopyNewKey} variant="secondary" size="sm">
               Copy
             </Button>
+            <Button type="button" onClick={handleSelectNewKey} variant="ghost" size="sm">
+              Select
+            </Button>
           </div>
+          {copyError && <p className="text-xs text-danger-500">{copyError}</p>}
         </Alert>
       )}
 

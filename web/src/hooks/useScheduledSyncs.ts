@@ -36,7 +36,16 @@ export function useScheduledSyncs(): UseScheduledSyncsReturn {
   const [refreshing, setRefreshing] = useState(false);
   const [lastUpdated, setLastUpdated] = useState<Date | null>(null);
   const fastPollRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const fastPollTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const fastPollGenerationRef = useRef(0);
   const prevSyncsRef = useRef<ScheduledSync[]>([]);
+  const syncsRef = useRef<ScheduledSync[]>([]);
+  const fetchGenerationRef = useRef(0);
+  const inFlightRef = useRef(false);
+
+  useEffect(() => {
+    syncsRef.current = syncs;
+  }, [syncs]);
 
   // Helper to check if syncs have meaningfully changed (only compares UI-relevant fields)
   const hasSyncsChanged = useCallback((newSyncs: ScheduledSync[]): boolean => {
@@ -75,16 +84,24 @@ export function useScheduledSyncs(): UseScheduledSyncsReturn {
   }, []);
 
   const stopFastPoll = useCallback(() => {
+    fastPollGenerationRef.current += 1;
     if (fastPollRef.current) {
       clearInterval(fastPollRef.current);
       fastPollRef.current = null;
-      setRefreshing(false);
     }
+    if (fastPollTimeoutRef.current) {
+      clearTimeout(fastPollTimeoutRef.current);
+      fastPollTimeoutRef.current = null;
+    }
+    setRefreshing(false);
   }, []);
 
   // Fetch syncs
   const refetch = useCallback(
     async (isBackground = false) => {
+      if (inFlightRef.current) return;
+      inFlightRef.current = true;
+      const generation = ++fetchGenerationRef.current;
       if (isBackground) {
         setRefreshing(true);
       } else {
@@ -93,6 +110,7 @@ export function useScheduledSyncs(): UseScheduledSyncsReturn {
       setError(null);
       try {
         const data = await scheduledSyncsAPI.listScheduledSyncs();
+        if (generation !== fetchGenerationRef.current) return;
         // Only update state if data meaningfully changed (prevents unnecessary re-renders)
         if (hasSyncsChanged(data)) {
           setSyncs(data);
@@ -100,10 +118,15 @@ export function useScheduledSyncs(): UseScheduledSyncsReturn {
         }
         setLastUpdated(new Date());
       } catch (err) {
-        setError(getErrorMessage(err, "Failed to load syncs"));
+        if (generation === fetchGenerationRef.current) {
+          setError(getErrorMessage(err, "Failed to load syncs"));
+        }
       } finally {
-        setLoading(false);
-        setRefreshing(false);
+        inFlightRef.current = false;
+        if (generation === fetchGenerationRef.current) {
+          setLoading(false);
+          setRefreshing(false);
+        }
       }
     },
     [hasSyncsChanged],
@@ -155,21 +178,23 @@ export function useScheduledSyncs(): UseScheduledSyncsReturn {
     async (syncId: number): Promise<string> => {
       try {
         const result = await scheduledSyncsAPI.triggerSyncNow(syncId);
-        const syncBefore = syncs.find((s) => s.id === syncId);
+        const syncBefore = syncsRef.current.find((sync) => sync.id === syncId);
         const lastSyncedBefore = syncBefore?.last_synced_at ?? null;
 
         stopFastPoll();
+        const generation = fastPollGenerationRef.current;
         setRefreshing(true);
 
         fastPollRef.current = setInterval(async () => {
+          if (generation !== fastPollGenerationRef.current) return;
           try {
             const data = await scheduledSyncsAPI.listScheduledSyncs();
-            // Only update state if data meaningfully changed
+            if (generation !== fastPollGenerationRef.current) return;
             if (hasSyncsChanged(data)) {
               setSyncs(data);
               prevSyncsRef.current = data;
             }
-            const updated = data.find((s) => s.id === syncId);
+            const updated = data.find((sync) => sync.id === syncId);
             if (updated && updated.last_synced_at !== lastSyncedBefore) {
               stopFastPoll();
             }
@@ -178,8 +203,7 @@ export function useScheduledSyncs(): UseScheduledSyncsReturn {
           }
         }, 3000);
 
-        // Auto-stop fast poll after 60 seconds
-        setTimeout(() => stopFastPoll(), 60000);
+        fastPollTimeoutRef.current = setTimeout(() => stopFastPoll(), 60000);
 
         return result.task_id;
       } catch (err) {
@@ -187,7 +211,7 @@ export function useScheduledSyncs(): UseScheduledSyncsReturn {
         throw err;
       }
     },
-    [syncs, stopFastPoll, hasSyncsChanged],
+    [stopFastPoll, hasSyncsChanged],
   );
 
   // Bulk: trigger sync now for multiple syncs

@@ -82,52 +82,59 @@ export function RuleList({
   }
 
   return (
-    <div className="p-4 space-y-2 overflow-auto">
+    <ul className="p-4 space-y-2 overflow-auto">
       {displayRules.map((rule, index) => (
-        <div
+        <li
           key={rule.id}
           draggable={!rule.is_default}
           onDragStart={(e) => handleDragStart(e, rule.id)}
           onDragOver={(e) => handleDragOver(e, index)}
           onDragEnd={handleDragEnd}
-          onClick={() => onRuleClick(rule.id)}
-          className={`flex items-center gap-3 px-4 py-3 rounded-lg border bg-bg-surface cursor-pointer transition-all hover:shadow-md active:shadow-sm ${
-            draggedId.current === rule.id ? "opacity-50 border-accent-500" : "border-border"
+          className={`flex items-center gap-3 rounded-lg border bg-bg-surface px-4 py-3 transition-all hover:shadow-md active:shadow-sm ${
+            draggedId.current === rule.id ? "border-accent-500 opacity-50" : "border-border"
           } ${rule.is_active ? "" : "opacity-60"}`}
         >
-          {!rule.is_default && (
-            <span className="text-fg-subtle cursor-grab active:cursor-grabbing text-lg leading-none select-none">
-              ⠿
+          <button
+            type="button"
+            onClick={() => onRuleClick(rule.id)}
+            aria-label={`Edit rule ${rule.name}`}
+            className="flex flex-1 items-center gap-3 text-left"
+          >
+            {!rule.is_default && (
+              <span className="select-none text-lg leading-none text-fg-subtle" aria-hidden="true">
+                ⠿
+              </span>
+            )}
+
+            <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-accent-500 text-xs font-bold text-accent-fg">
+              {index + 1}
             </span>
-          )}
 
-          <span className="w-6 h-6 rounded-full bg-accent-500 text-accent-fg text-xs font-bold flex items-center justify-center shrink-0">
-            {index + 1}
-          </span>
+            <span className="flex-1 truncate text-sm font-semibold text-fg">{rule.name}</span>
 
-          <span className="flex-1 text-sm font-semibold text-fg truncate">{rule.name}</span>
+            <Badge variant={rule.is_active ? "success" : "neutral"}>
+              {rule.is_active ? "Active" : "Paused"}
+            </Badge>
 
-          <Badge variant={rule.is_active ? "success" : "neutral"}>
-            {rule.is_active ? "Active" : "Paused"}
-          </Badge>
-
-          <span className="text-xs text-fg-subtle shrink-0">
-            {rule.canvas?.nodes?.length || 0} node
-            {(rule.canvas?.nodes?.length || 0) !== 1 ? "s" : ""}
-          </span>
-
-          {rule.is_default && (
-            <span className="shrink-0 px-1 text-caption font-semibold uppercase tracking-wider text-fg-subtle">
-              Default
+            <span className="shrink-0 text-xs text-fg-subtle">
+              {rule.canvas?.nodes?.length || 0} node
+              {(rule.canvas?.nodes?.length || 0) !== 1 ? "s" : ""}
             </span>
-          )}
 
-          <div className="flex items-center gap-1 shrink-0" onClick={(e) => e.stopPropagation()}>
+            {rule.is_default && (
+              <span className="shrink-0 px-1 text-caption font-semibold uppercase tracking-wider text-fg-subtle">
+                Default
+              </span>
+            )}
+          </button>
+
+          <div className="flex shrink-0 items-center gap-1">
             <Button
               variant="ghost"
               size="xs"
               icon={rule.is_active ? <Pause size={14} /> : <Play size={14} />}
               onClick={() => onToggleActive(rule)}
+              aria-label={rule.is_active ? `Pause ${rule.name}` : `Resume ${rule.name}`}
               title={rule.is_active ? "Pause" : "Resume"}
             />
             <Button
@@ -135,6 +142,7 @@ export function RuleList({
               size="xs"
               icon={<Copy size={14} />}
               onClick={() => onCloneRule(rule.id)}
+              aria-label={`Clone ${rule.name}`}
               title="Clone"
             />
             {!rule.is_default && (
@@ -144,6 +152,7 @@ export function RuleList({
                   size="xs"
                   icon={<Pencil size={14} />}
                   onClick={() => onRuleClick(rule.id)}
+                  aria-label={`Edit ${rule.name}`}
                   title="Edit"
                 />
                 <Button
@@ -151,14 +160,15 @@ export function RuleList({
                   size="xs"
                   icon={<Trash2 size={14} />}
                   onClick={() => onDeleteRule(rule.id)}
+                  aria-label={`Delete ${rule.name}`}
                   title="Delete"
                   className="text-danger-500 hover:bg-danger-500/10"
                 />
               </>
             )}
           </div>
-        </div>
+        </li>
       ))}
-    </div>
+    </ul>
   );
 }

@@ -4,6 +4,7 @@ import { useState } from "react";
 import type { ExploreItemOut } from "../../api/explore";
 import { type CreateScheduledSyncInput, scheduledSyncsAPI } from "../../api/schedules";
 import { getSourceLabel, SOURCE_YOUTUBE_MUSIC } from "../../lib/constants";
+import { isSafeHttpUrl, safeImageUrl } from "../../lib/urls";
 import { getErrorMessage } from "../../lib/utils";
 import { ScheduleFormModal } from "../playlists/ScheduleFormModal";
 
@@ -42,6 +43,8 @@ export function SourcePlaylistModal({
   };
 
   if (!item) return null;
+  const thumbnail = safeImageUrl(item.thumbnail_url);
+  const sourceUrl = isSafeHttpUrl(item.url) ? item.url : null;
 
   return (
     <>
@@ -49,12 +52,8 @@ export function SourcePlaylistModal({
         <div className="flex flex-col gap-5">
           <div className="flex gap-4">
             <div className="relative w-32 h-32 shrink-0 overflow-hidden rounded-lg bg-bg-muted">
-              {item.thumbnail_url ? (
-                <img
-                  src={item.thumbnail_url}
-                  alt={item.title}
-                  className="h-full w-full object-cover"
-                />
+              {thumbnail ? (
+                <img src={thumbnail} alt={item.title} className="h-full w-full object-cover" />
               ) : (
                 <div className="flex h-full w-full items-center justify-center text-fg-subtle text-3xl">
                   🎵
@@ -77,9 +76,9 @@ export function SourcePlaylistModal({
             <Button onClick={() => setShowScheduleForm(true)} variant="primary">
               Create Sync
             </Button>
-            {item.url && (
+            {sourceUrl && (
               <a
-                href={item.url}
+                href={sourceUrl}
                 target="_blank"
                 rel="noopener noreferrer"
                 className="inline-flex items-center gap-1.5 rounded-lg border border-border bg-bg-surface px-4 py-2 text-sm font-medium text-fg-muted hover:bg-bg-muted hover:text-fg transition-colors duration-fast"
@@ -97,7 +96,7 @@ export function SourcePlaylistModal({
         onClose={() => setShowScheduleForm(false)}
         onSubmit={handleCreateSync}
         prefill={{
-          sourceUrl: item.url || "",
+          sourceUrl: sourceUrl ?? "",
           playlistName: item.title,
           source: item.source_id || SOURCE_YOUTUBE_MUSIC,
         }}

@@ -18,17 +18,27 @@ export function RuleProgramPage() {
   const [lastUpdated, setLastUpdated] = useState<Date | null>(null);
 
   const numericId = ruleId ? parseInt(ruleId, 10) : null;
-  const pollIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const isMountedRef = useRef(true);
+  const dirtyRef = useRef(false);
 
   const fetchRule = useCallback(async () => {
     if (!numericId || !isMountedRef.current) return;
     try {
-      const r = await matchRulesAPI.get(numericId);
-      if (isMountedRef.current) {
-        setRule(r);
-        setLastUpdated(new Date());
-      }
+      const remote = await matchRulesAPI.get(numericId);
+      if (!isMountedRef.current) return;
+      // Polling refreshes server-owned metadata only. A rule with unsaved
+      // edits keeps its local name/canvas/YAML until the user saves or resets.
+      setRule((prev) => {
+        if (!prev || !dirtyRef.current) return remote;
+        return {
+          ...remote,
+          name: prev.name,
+          description: prev.description,
+          yaml_content: prev.yaml_content,
+          canvas: prev.canvas,
+        };
+      });
+      setLastUpdated(new Date());
     } catch (err) {
       if (isMountedRef.current) {
         toast.error(getErrorMessage(err, "Failed to reload rule"));
@@ -42,40 +52,30 @@ export function RuleProgramPage() {
 
     if (!numericId) return;
 
+    dirtyRef.current = false;
     setLoading(true);
-    matchRulesAPI
-      .get(numericId)
-      .then((r) => {
-        if (isMountedRef.current) {
-          setRule(r);
-          setLastUpdated(new Date());
-        }
-      })
-      .catch(() => navigate("/settings/matching"))
-      .finally(() => {
-        if (isMountedRef.current) {
-          setLoading(false);
-        }
-      });
+    // One GET serves both first load and the first poll tick.
+    void fetchRule().finally(() => {
+      if (isMountedRef.current) setLoading(false);
+    });
 
-    // Set up polling
-    pollIntervalRef.current = setInterval(() => {
-      fetchRule();
+    const timer = setInterval(() => {
+      void fetchRule();
     }, POLLING_CONFIG.DEFAULT_INTERVAL);
 
     return () => {
       isMountedRef.current = false;
-      if (pollIntervalRef.current) {
-        clearInterval(pollIntervalRef.current);
-      }
+      clearInterval(timer);
     };
-  }, [numericId, navigate, fetchRule]);
+  }, [numericId, fetchRule]);
 
   const handleCanvasChange = useCallback((canvas: MatchRuleCanvas) => {
+    dirtyRef.current = true;
     setRule((prev) => (prev ? { ...prev, canvas } : prev));
   }, []);
 
   const handleNameChange = useCallback((name: string) => {
+    dirtyRef.current = true;
     setRule((prev) => (prev ? { ...prev, name } : prev));
   }, []);
 
@@ -90,6 +90,7 @@ export function RuleProgramPage() {
           yaml_content: yamlContent,
         });
         setRule(updated);
+        dirtyRef.current = false;
         setLastUpdated(new Date());
         toast.success("Rule saved");
       } catch (err) {
@@ -128,6 +129,7 @@ export function RuleProgramPage() {
     >
       <div className="flex min-h-0 flex-1 flex-col">
         <ProgramCanvas
+          key={numericId}
           ruleId={numericId}
           ruleName={rule.name}
           isDefault={rule.is_default}

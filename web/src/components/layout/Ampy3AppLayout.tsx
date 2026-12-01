@@ -19,6 +19,7 @@ import {
 import { useAuth } from "../../contexts/AuthContext";
 import { useVersion } from "../../hooks/useVersion";
 import { ICONS } from "../../lib/icons";
+import { isSafeHttpUrl, safeImageUrl } from "../../lib/urls";
 import { AppRoutes } from "../../router";
 import { Ampy3Icon } from "../ui/Ampy3Icon";
 import { DeezerIcon, YouTubeMusicIcon } from "../ui/SourceIcon";
@@ -87,11 +88,13 @@ function GitHubIcon() {
 export function Ampy3AppLayout() {
   const { user, logout, requireAuth } = useAuth();
   const { version, repositoryUrl } = useVersion();
+  const safeRepositoryUrl = isSafeHttpUrl(repositoryUrl) ? repositoryUrl : null;
+  const userAvatar = safeImageUrl(user?.thumb ?? undefined);
 
-  const footerLinks: NavFooterLink[] = repositoryUrl
+  const footerLinks: NavFooterLink[] = safeRepositoryUrl
     ? [
         {
-          href: repositoryUrl,
+          href: safeRepositoryUrl,
           label: "GitHub",
           title: "View on GitHub",
           icon: <GitHubIcon />,
@@ -106,7 +109,7 @@ export function Ampy3AppLayout() {
       title="Ampy3"
       subtitle={version ? `v${version}` : undefined}
       user={requireAuth ? (user?.username ?? null) : null}
-      userAvatar={requireAuth ? (user?.thumb ?? undefined) : undefined}
+      userAvatar={requireAuth ? userAvatar : undefined}
       onLogout={requireAuth ? logout : undefined}
       storageKey="ampy3:sidebar-collapsed"
       footerLinks={footerLinks}

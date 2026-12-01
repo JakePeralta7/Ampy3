@@ -1,5 +1,12 @@
 import { createContext, type ReactNode, useContext, useEffect, useState } from "react";
+import { useNavigate } from "react-router-dom";
 import { apiGet, apiPost } from "../api/client";
+import {
+  onUnauthorized,
+  RETURN_TO_KEY,
+  resetUnauthorized,
+  safeReturnPath,
+} from "../lib/authEvents";
 
 export interface AuthUser {
   plex_user_id: string;
@@ -12,7 +19,7 @@ interface AuthContextValue {
   user: AuthUser | null;
   requireAuth: boolean;
   loading: boolean;
-  login: () => void;
+  login: (from?: string) => void;
   logout: () => Promise<void>;
 }
 
@@ -29,9 +36,23 @@ export function useAuth() {
 }
 
 export function AuthProvider({ children }: { children: ReactNode }) {
+  const navigate = useNavigate();
   const [user, setUser] = useState<AuthUser | null>(null);
   const [requireAuth, setRequireAuth] = useState(true);
   const [loading, setLoading] = useState(true);
+
+  useEffect(
+    () =>
+      onUnauthorized(({ from }) => {
+        setUser(null);
+        navigate("/login", { replace: true, state: { from } });
+      }),
+    [navigate],
+  );
+
+  useEffect(() => {
+    if (user) resetUnauthorized();
+  }, [user]);
 
   useEffect(() => {
     apiGet<{ require_auth?: boolean }>("/auth/me")
@@ -43,7 +64,22 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       .finally(() => setLoading(false));
   }, []);
 
-  const login = () => {
+  useEffect(() => {
+    if (loading || !user) return;
+    const stored = sessionStorage.getItem(RETURN_TO_KEY);
+    if (!stored) return;
+    sessionStorage.removeItem(RETURN_TO_KEY);
+    const returnTo = safeReturnPath(stored);
+    if (returnTo) navigate(returnTo, { replace: true });
+  }, [loading, user, navigate]);
+
+  const login = (from?: string) => {
+    const returnTo = safeReturnPath(from);
+    if (returnTo && returnTo !== "/login") {
+      sessionStorage.setItem(RETURN_TO_KEY, returnTo);
+    } else {
+      sessionStorage.removeItem(RETURN_TO_KEY);
+    }
     window.location.href = "/api/auth/plex/login";
   };
 

@@ -1,4 +1,5 @@
 import type { MoodCategoryOut } from "../../api/explore";
+import { safeImageUrl } from "../../lib/urls";
 
 interface MoodGridProps {
   moods: MoodCategoryOut[];
@@ -61,6 +62,7 @@ export function MoodGrid({ moods, selectedMoodId, onSelect, isCompact }: MoodGri
       <div className="flex flex-wrap gap-3">
         {moods.map((mood) => {
           const selected = mood.id === selectedMoodId;
+          const icon = safeImageUrl(mood.icon);
           return (
             <button
               type="button"
@@ -70,9 +72,9 @@ export function MoodGrid({ moods, selectedMoodId, onSelect, isCompact }: MoodGri
                 mood.name,
               )} ${selected ? "ring-2 ring-accent-500 ring-offset-2 ring-offset-bg-app" : ""}`}
             >
-              {mood.icon && (
+              {icon && (
                 <img
-                  src={mood.icon}
+                  src={icon}
                   alt=""
                   className="absolute inset-0 h-full w-full object-cover opacity-30"
                 />
