@@ -27,12 +27,12 @@ def _alembic_cfg() -> Config:
         "alembic/alembic.ini",
         attributes={"configure_alembic_logging": True},
     )
-    cfg.set_main_option("sqlalchemy.url", settings.database_url)
+    cfg.set_main_option("sqlalchemy.url", settings.sync_database_url)
     return cfg
 
 
 def _current_revision() -> str | None:
-    engine = create_engine(settings.database_url)
+    engine = create_engine(settings.sync_database_url)
     try:
         with engine.connect() as conn:
             row = conn.execute(text("SELECT version_num FROM alembic_version LIMIT 1")).fetchone()

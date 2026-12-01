@@ -4,15 +4,12 @@ import logging
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query
-from sqlalchemy import select
 
 from src.app.auth.dependencies import get_current_user
 from src.app.constants import DEFAULT_TARGET
-from src.app.models import ScheduledPlaylistSync
 from src.app.schemas.syncs import MatchTrackInput, MatchTrackResponse
-from src.app.services.sync_tasks import register_sync_task_async
-from src.app.services.websocket_manager import broadcast_sync_event
-from src.app.worker.tasks import match_track_task
+from src.app.services import get_sync_service
+from src.app.services.sync_service import SyncNotFoundError
 
 logger = logging.getLogger(__name__)
 
@@ -28,43 +25,17 @@ async def match_track(
     user: dict[str, Any] = Depends(get_current_user),  # noqa: B008
 ):
     """Dispatch a match task for a track via sync ID, running in a Celery worker."""
+    service = get_sync_service()
     try:
-        from src.app.api.syncs import AsyncSessionLocal
-
-        async with AsyncSessionLocal() as session:
-            stmt = select(ScheduledPlaylistSync).where(ScheduledPlaylistSync.id == sync_id)
-            result = await session.execute(stmt)
-            sync_record = result.scalar_one_or_none()
-            if not sync_record:
-                raise HTTPException(status_code=404, detail=f"Sync {sync_id} not found")
-            if sync_record.user_id != user["plex_user_id"]:
-                raise HTTPException(status_code=404, detail=f"Sync {sync_id} not found")
-
-        task = match_track_task.delay(
+        return await service.match_track(
             sync_id=sync_id,
-            item_id=item_id,
-            target_id=target_id,
             user_id=user["plex_user_id"],
+            target_id=target_id,
+            item_id=item_id,
+            title=body.title,
         )
-
-        # Register task → sync before answering so the UI can resolve the
-        # task status immediately, without waiting for a worker to pick it up.
-        await register_sync_task_async(sync_id, task.id)
-
-        # Real-time update for this user's open WebSocket clients only.
-        await broadcast_sync_event(
-            user["plex_user_id"],
-            "match_queued",
-            {"sync_id": sync_id, "item_id": item_id, "target_id": target_id},
-        )
-
-        return MatchTrackResponse(
-            matched=False,
-            message=f"Match queued for '{body.title}'",
-            task_id=task.id,
-        )
-    except HTTPException:
-        raise
+    except SyncNotFoundError as e:
+        raise HTTPException(status_code=404, detail=str(e)) from e
     except Exception as e:
         logger.error(f"Error dispatching match for sync {sync_id}: {e}")
         raise HTTPException(status_code=500, detail="Failed to dispatch match") from e

@@ -2,8 +2,10 @@
 
 from datetime import UTC, datetime, timedelta
 
-from src.app.api.syncs import _select_execution
 from src.app.models import SyncRun
+from src.app.services.sync_service import SyncService
+
+_select_execution = SyncService.select_execution
 
 BASE = datetime(2026, 1, 1, tzinfo=UTC)
 

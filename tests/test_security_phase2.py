@@ -14,6 +14,7 @@ from src.app.core.targets.plex_errors import (
 )
 from src.app.models import ScheduledPlaylistSync
 from src.app.schemas.syncs import SyncTriggerRequest, SyncTriggerResponse
+from src.app.services import sync_service as sync_service_module
 
 # IDEMPOTENCY TESTS
 
@@ -516,15 +517,15 @@ def trigger_env(monkeypatch):
         return FakeTask()
 
     monkeypatch.setattr(
-        syncs_api,
+        sync_service_module,
         "list_sync_targets",
         AsyncMock(return_value=[{"id": "plex", "name": "Plex"}]),
     )
-    monkeypatch.setattr(syncs_api.sync_playlists_task, "delay", fake_delay)
-    monkeypatch.setattr(syncs_api, "log_event", AsyncMock())
+    monkeypatch.setattr(sync_service_module.sync_playlists_task, "delay", fake_delay)
+    monkeypatch.setattr(sync_service_module, "log_event", AsyncMock())
     # The reverse task→sync mapping lives in Valkey; keep the test hermetic.
-    monkeypatch.setattr(syncs_api, "register_sync_task_async", AsyncMock())
-    monkeypatch.setattr(syncs_api, "broadcast_sync_event", AsyncMock())
+    monkeypatch.setattr(sync_service_module, "register_sync_task_async", AsyncMock())
+    monkeypatch.setattr(sync_service_module, "broadcast_sync_event", AsyncMock())
     return enqueued
 
 
@@ -554,7 +555,7 @@ async def test_trigger_sync_commits_the_new_sync_record(monkeypatch, trigger_env
     from src.app.api import syncs as syncs_api
 
     fake = FakeSession()
-    monkeypatch.setattr(syncs_api, "AsyncSessionLocal", lambda: fake)
+    monkeypatch.setattr(sync_service_module, "AsyncSessionLocal", lambda: fake)
 
     response = await syncs_api.trigger_sync(
         body=_request(execution_id="exec-1"),
@@ -575,7 +576,7 @@ async def test_trigger_sync_is_idempotent(monkeypatch, trigger_env):
 
     existing = SimpleNamespace(id=99)
     fake = FakeSession(results=[FakeResult(row=existing)])
-    monkeypatch.setattr(syncs_api, "AsyncSessionLocal", lambda: fake)
+    monkeypatch.setattr(sync_service_module, "AsyncSessionLocal", lambda: fake)
 
     response = await syncs_api.trigger_sync(
         body=_request(execution_id="exec-1"),
@@ -595,7 +596,7 @@ async def test_trigger_sync_persists_execution_id_for_scheduled_syncs(monkeypatc
 
     schedule = SimpleNamespace(id=7, execution_id=None)
     fake = FakeSession(results=[FakeResult(row=None), FakeResult(row=schedule)])
-    monkeypatch.setattr(syncs_api, "AsyncSessionLocal", lambda: fake)
+    monkeypatch.setattr(sync_service_module, "AsyncSessionLocal", lambda: fake)
 
     response = await syncs_api.trigger_sync(
         body=_request(execution_id="exec-2", schedule_id=7),
@@ -614,7 +615,7 @@ async def test_trigger_sync_scopes_the_idempotency_lookup_to_the_request_target(
     from src.app.api import syncs as syncs_api
 
     fake = FakeSession()
-    monkeypatch.setattr(syncs_api, "AsyncSessionLocal", lambda: fake)
+    monkeypatch.setattr(sync_service_module, "AsyncSessionLocal", lambda: fake)
 
     await syncs_api.trigger_sync(
         body=_request(execution_id="exec-1"),
@@ -632,7 +633,7 @@ async def test_trigger_sync_scopes_the_idempotency_lookup_to_the_schedule(monkey
 
     schedule = SimpleNamespace(id=7, execution_id=None)
     fake = FakeSession(results=[FakeResult(row=None), FakeResult(row=schedule)])
-    monkeypatch.setattr(syncs_api, "AsyncSessionLocal", lambda: fake)
+    monkeypatch.setattr(sync_service_module, "AsyncSessionLocal", lambda: fake)
 
     await syncs_api.trigger_sync(
         body=_request(execution_id="exec-2", schedule_id=7),
@@ -649,14 +650,14 @@ async def test_trigger_sync_registers_the_task_mapping_before_answering(monkeypa
     from src.app.api import syncs as syncs_api
 
     fake = FakeSession()
-    monkeypatch.setattr(syncs_api, "AsyncSessionLocal", lambda: fake)
+    monkeypatch.setattr(sync_service_module, "AsyncSessionLocal", lambda: fake)
 
     await syncs_api.trigger_sync(
         body=_request(execution_id="exec-1"),
         _user={"plex_user_id": "user-1"},
     )
 
-    syncs_api.register_sync_task_async.assert_awaited_once_with(123, "task-1")
+    sync_service_module.register_sync_task_async.assert_awaited_once_with(123, "task-1")
 
 
 async def test_trigger_sync_discards_the_record_when_the_broker_refuses(monkeypatch, trigger_env):
@@ -668,10 +669,10 @@ async def test_trigger_sync_discards_the_record_when_the_broker_refuses(monkeypa
     def boom(**kwargs):
         raise RuntimeError("broker down")
 
-    monkeypatch.setattr(syncs_api.sync_playlists_task, "delay", boom)
+    monkeypatch.setattr(sync_service_module.sync_playlists_task, "delay", boom)
 
     fake = FakeSession()
-    monkeypatch.setattr(syncs_api, "AsyncSessionLocal", lambda: fake)
+    monkeypatch.setattr(sync_service_module, "AsyncSessionLocal", lambda: fake)
 
     with pytest.raises(HTTPException) as exc_info:
         await syncs_api.trigger_sync(
@@ -694,13 +695,13 @@ async def test_trigger_sync_restores_the_schedule_key_when_the_broker_refuses(
     def boom(**kwargs):
         raise RuntimeError("broker down")
 
-    monkeypatch.setattr(syncs_api.sync_playlists_task, "delay", boom)
+    monkeypatch.setattr(sync_service_module.sync_playlists_task, "delay", boom)
 
     schedule = SimpleNamespace(id=7, execution_id="old-key")
     fake = FakeSession(
         results=[FakeResult(row=None), FakeResult(row=schedule)], get_result=schedule
     )
-    monkeypatch.setattr(syncs_api, "AsyncSessionLocal", lambda: fake)
+    monkeypatch.setattr(sync_service_module, "AsyncSessionLocal", lambda: fake)
 
     with pytest.raises(HTTPException) as exc_info:
         await syncs_api.trigger_sync(
@@ -721,7 +722,9 @@ class TestExecutionIdConflictDetection:
         return IntegrityError("stmt", {}, Exception(message))
 
     def test_idempotency_index_is_recognized(self):
-        from src.app.api.syncs import _is_execution_id_conflict
+        from src.app.services.sync_service import (
+            is_execution_id_conflict as _is_execution_id_conflict,
+        )
 
         exc = self._integrity_error(
             'duplicate key value violates unique constraint "uq_sync_execution_per_user"'
@@ -730,7 +733,9 @@ class TestExecutionIdConflictDetection:
         assert _is_execution_id_conflict(exc) is True
 
     def test_foreign_key_violation_is_not_an_idempotency_race(self):
-        from src.app.api.syncs import _is_execution_id_conflict
+        from src.app.services.sync_service import (
+            is_execution_id_conflict as _is_execution_id_conflict,
+        )
 
         exc = self._integrity_error(
             'insert or update on table "scheduled_playlist_syncs" violates foreign key '

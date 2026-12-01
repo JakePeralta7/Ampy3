@@ -14,8 +14,6 @@ class SettingsUpdate(BaseModel):
 
     # Infrastructure
     yt_dlp_timeout: int | None = Field(default=None, ge=1)
-    celery_broker_url: str | None = None
-    celery_worker_concurrency: int | None = Field(default=None, ge=1, le=100)
     celery_log_level: str | None = Field(
         default=None, pattern="^(debug|info|warning|error|critical)$"
     )
@@ -45,8 +43,6 @@ class SettingsOut(BaseModel):
 
     # Infrastructure
     yt_dlp_timeout: int
-    celery_broker_url: str
-    celery_worker_concurrency: int
     celery_log_level: str
     log_format: str
     source_playlist_cache_ttl_seconds: int

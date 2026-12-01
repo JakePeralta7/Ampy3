@@ -18,12 +18,18 @@ logger = logging.getLogger(__name__)
 def reset_services() -> None:
     """Reset all service instances (useful for testing)."""
     from src.app.core.clients import reset_clients
+    from src.app.services.match_rules import reset_match_rule_service
+    from src.app.services.settings_service import reset_settings_service
+    from src.app.services.sync_service import reset_sync_service
 
     TargetService.reset()
     CeleryService.reset()
     ValkeyService.reset()
     reset_websocket_manager()
     reset_clients()
+    reset_settings_service()
+    reset_match_rule_service()
+    reset_sync_service()
     logger.info("All services reset")
 
 
@@ -69,6 +75,37 @@ async def list_sync_targets() -> list[dict[str, str]]:
     return TargetRegistry.list_targets()
 
 
+async def get_configured_targets() -> list[str]:
+    """Return list of target IDs that have all required config in DB."""
+    return await TargetService.get_configured_targets()
+
+
+async def test_target_connection(target_id: str, config: dict[str, str]) -> tuple[bool, str | None]:
+    """Test connectivity to a target with merged config (provided + DB fallback)."""
+    return await TargetService.test_target_connection(target_id, config)
+
+
+def get_settings_service():
+    """Dependency injection: Get SettingsService instance (lazy singleton)."""
+    from src.app.services.settings_service import get_settings_service as _get
+
+    return _get()
+
+
+def get_match_rule_service():
+    """Dependency injection: Get MatchRuleService instance (lazy singleton)."""
+    from src.app.services.match_rules import get_match_rule_service as _get
+
+    return _get()
+
+
+def get_sync_service():
+    """Dependency injection: Get SyncService instance (lazy singleton)."""
+    from src.app.services.sync_service import get_sync_service as _get
+
+    return _get()
+
+
 __all__ = [
     "reset_services",
     "get_celery_app",
@@ -77,6 +114,11 @@ __all__ = [
     "get_deezer_client",
     "get_sync_target",
     "list_sync_targets",
+    "get_configured_targets",
+    "test_target_connection",
+    "get_settings_service",
+    "get_match_rule_service",
+    "get_sync_service",
     "get_websocket_manager",
     "reset_websocket_manager",
 ]

@@ -1,79 +1,31 @@
 """Celery application configuration."""
 
-import logging
-import os
-import sys
 from typing import Any
 
 from celery import Celery
 from celery.signals import worker_init
-from sqlalchemy import create_engine, text
-from sqlalchemy.orm import Session
 
+from src.app.core.startup import load_settings_overrides_sync, validate_worker_startup
 from src.app.log_config import setup_logging
 from src.app.settings import settings
 
 
-def _load_db_settings_overrides() -> bool:
-    """Load DB-backed settings.
+def _load_db_settings_overrides() -> bool | None:
+    """Load DB-backed settings through the shared startup path.
 
-    Worker starts after receiving 'app:configured' signal, so DB is guaranteed
-    to be ready and configured. This function loads settings from DB.
+    Returns whether the ``secret_key`` row exists, or ``None`` when the config
+    table could not be read (e.g. before migrations). The entrypoint waits for
+    a configured database, so ``None`` is only a safety valve for local use.
     """
-    try:
-        # Build database URL from environment variables directly
-        # to avoid any issues with imported engine state
-        db_user = os.getenv("DATABASE_USERNAME", "ampy3")
-        db_pass = os.getenv("DATABASE_PASSWORD", "ampy3")
-        db_host = os.getenv("DATABASE_HOST", "postgres")
-        db_port = os.getenv("DATABASE_PORT", "5432")
-        db_name = os.getenv("DATABASE_NAME", "ampy3")
-        database_url = f"postgresql://{db_user}:{db_pass}@{db_host}:{db_port}/{db_name}"
-
-        # Create a brand new engine each time with no pool
-        engine = create_engine(database_url, poolclass=None)
-
-        with Session(engine) as session:
-            # Check if config table has data
-            session.execute(text("SELECT count(*) FROM config")).scalar()
-
-            # Try selecting actual data
-            session.execute(text("SELECT key, value FROM config")).fetchall()
-
-            # Now try ORM
-            from sqlalchemy import select
-            from sqlalchemy.orm import sessionmaker
-
-            from src.app.models import Config as ConfigModel
-
-            session_factory = sessionmaker(bind=engine)
-            with session_factory() as orm_session:
-                orm_rows = orm_session.execute(select(ConfigModel)).scalars().all()
-                overrides = {row.key: row.value for row in orm_rows}
-
-        engine.dispose()
-
-        if overrides:
-            settings.load_overrides(overrides)
-        return True
-    except Exception as exc:
-        logging.getLogger(__name__).error("Failed to load settings overrides: %s", exc)
-        raise RuntimeError(f"Failed to load settings from database: {exc}") from exc
+    overrides = load_settings_overrides_sync()
+    if overrides is None:
+        return None
+    return "secret_key" in overrides
 
 
-def _validate_startup() -> None:
-    """Validate required settings after DB overrides are loaded.
-
-    Worker only starts after 'app:configured' signal, so secret_key
-    is guaranteed to be available from the database.
-    """
-    # Worker only starts after app:configured, so instance is configured.
-    # Validate that secret_key from DB is usable.
-    if not settings.secret_key or len(settings.secret_key) < 32:
-        raise RuntimeError(
-            "SECRET_KEY must be at least 32 characters. "
-            'Generate one with: python -c "import secrets; print(secrets.token_hex(32))"'
-        )
+def _validate_startup(configured: bool | None) -> None:
+    """Delegate to the same validator the API lifespan uses."""
+    validate_worker_startup(configured)
 
 
 # Celery signal handlers
@@ -81,8 +33,8 @@ def _validate_startup() -> None:
 def _on_worker_init(**kwargs: Any) -> None:
     """Load DB settings when worker process starts (after fork)."""
     # Load settings from DB (worker only starts after app:configured signal)
-    _load_db_settings_overrides()
-    _validate_startup()
+    configured = _load_db_settings_overrides()
+    _validate_startup(configured)
 
     # Reconfigure logging now that celery_log_level may have changed
     setup_logging(level=settings.celery_log_level, log_format=settings.log_format)

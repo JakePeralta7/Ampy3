@@ -11,6 +11,7 @@ from src.app.auth.dependencies import SESSION_COOKIE
 from src.app.auth.tokens import verify_session
 from src.app.db import AsyncSessionLocal
 from src.app.models import ScheduledPlaylistSync
+from src.app.services.audit import set_audit_actor
 from src.app.services.crypto import get_session_signing_key
 from src.app.services.websocket_manager import get_websocket_manager
 from src.app.settings import settings
@@ -92,6 +93,10 @@ async def websocket_syncs(websocket: WebSocket):
         await _reject(websocket, WS_CLOSE_UNAUTHORIZED, "Unauthorized")
         return
 
+    # Audit rows written by anything this connection calls belong to the
+    # authenticated user, just as they do for HTTP requests.
+    set_audit_actor(user)
+
     manager = get_websocket_manager()
     try:
         await manager.connect(websocket, "syncs", user_id=user["plex_user_id"])
@@ -130,6 +135,10 @@ async def websocket_pipeline(websocket: WebSocket, sync_id: str):
     if not user:
         await _reject(websocket, WS_CLOSE_UNAUTHORIZED, "Unauthorized")
         return
+
+    # Audit rows written by anything this connection calls belong to the
+    # authenticated user, just as they do for HTTP requests.
+    set_audit_actor(user)
 
     # Verify user owns this sync
     if not sync_id.isdigit():

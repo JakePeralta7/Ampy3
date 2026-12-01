@@ -1,0 +1,157 @@
+"""Regression coverage for match-rule validation, parsing and execution."""
+
+from types import SimpleNamespace
+
+import pytest
+from fastapi import HTTPException
+
+from src.app.api import match_rules as match_rules_api
+from src.app.core.models import TrackMetadata
+from src.app.core.services.matcher import NodeGraphExecutor
+from src.app.match_rules import ValidationError, canvas_to_yaml, validate_rule_yaml, yaml_to_canvas
+from src.app.schemas.match_rules import MatchRuleCreate, MatchRuleUpdate
+from src.app.services.match_rules import MatchRuleService
+
+VALID_YAML = """\
+name: Test Rule
+nodes:
+  source:
+    type: track_source
+  output:
+    type: match_output
+edges:
+  - from: source
+    to: output
+"""
+
+
+def test_validate_rule_yaml_accepts_a_minimal_graph():
+    rule = validate_rule_yaml(VALID_YAML)
+
+    assert rule.name == "Test Rule"
+    canvas = yaml_to_canvas(rule)
+    assert [node["type"] for node in canvas["nodes"]] == ["track_source", "match_output"]
+    assert canvas["edges"][0]["source"] == "source"
+    assert canvas["edges"][0]["target"] == "output"
+
+
+def test_canvas_to_yaml_round_trips_without_positions():
+    canvas = yaml_to_canvas(validate_rule_yaml(VALID_YAML))
+
+    serialized = canvas_to_yaml(canvas, name="Round Trip", description="No positions")
+    reparsed = validate_rule_yaml(serialized)
+
+    assert reparsed.name == "Round Trip"
+    assert reparsed.description == "No positions"
+    assert set(reparsed.nodes) == {"source", "output"}
+    assert "position:" not in serialized
+
+
+def test_validate_rule_yaml_rejects_missing_output():
+    invalid = """\
+name: No Output
+nodes:
+  source:
+    type: track_source
+edges: []
+"""
+
+    with pytest.raises(ValidationError) as exc:
+        validate_rule_yaml(invalid)
+
+    assert any("match_output" in error for error in exc.value.errors)
+
+
+def test_validate_rule_yaml_rejects_cycles():
+    invalid = """\
+name: Cyclic Rule
+nodes:
+  source:
+    type: track_source
+  output:
+    type: match_output
+edges:
+  - from: source
+    to: output
+  - from: output
+    to: source
+"""
+
+    with pytest.raises(ValidationError) as exc:
+        validate_rule_yaml(invalid)
+
+    assert any("cycle" in error.lower() for error in exc.value.errors)
+
+
+async def test_node_graph_executor_emits_track_source_metadata():
+    canvas = {
+        "nodes": [
+            {"id": "source", "type": "track_source", "config": {}},
+            {"id": "output", "type": "match_output", "config": {}},
+        ],
+        "edges": [{"source": "source", "target": "output"}],
+    }
+    track = TrackMetadata(title="Song", artist_name="Artist")
+
+    results = await NodeGraphExecutor(SimpleNamespace()).execute(canvas, track)
+
+    assert len(results) == 1
+    assert results[0]["title"] == "Song"
+    assert results[0]["artist_name"] == "Artist"
+
+
+class _FakeResult:
+    def __init__(self, rows: list) -> None:
+        self._rows = rows
+
+    def scalars(self):
+        return self
+
+    def first(self):
+        return self._rows[0] if self._rows else None
+
+
+class _FakeSession:
+    def __init__(self, rows: list) -> None:
+        self._rows = rows
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, *_args) -> bool:
+        return False
+
+    async def execute(self, _stmt):
+        return _FakeResult(self._rows)
+
+
+async def test_create_rule_rejects_invalid_yaml_before_touching_db(monkeypatch):
+    """Invalid YAML must be rejected before opening a database session."""
+    service = MatchRuleService()
+
+    def fail_if_db_used():
+        pytest.fail("Invalid YAML must be rejected before opening a database session")
+
+    monkeypatch.setattr("src.app.services.match_rules.AsyncSessionLocal", fail_if_db_used)
+
+    with pytest.raises(ValueError) as exc:
+        await service.create_rule("Broken", "nodes: {}")
+
+    assert isinstance(exc.value.args[0], dict)
+    assert "yaml_errors" in exc.value.args[0]
+
+
+async def test_update_default_rule_rejects_yaml_change(monkeypatch):
+    """Default rules are immutable — only is_active can be toggled."""
+    service = MatchRuleService()
+    rule = SimpleNamespace(id=1, name="Default", is_default=True, is_active=True)
+
+    def fake_session():
+        return _FakeSession([rule])
+
+    monkeypatch.setattr("src.app.services.match_rules.AsyncSessionLocal", fake_session)
+
+    with pytest.raises(ValueError) as exc:
+        await service.update_rule(1, yaml_content=VALID_YAML)
+
+    assert "immutable" in str(exc.value)

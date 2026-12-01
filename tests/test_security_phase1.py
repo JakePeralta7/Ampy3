@@ -18,6 +18,7 @@ from src.app.api import audit as audit_api
 from src.app.api import syncs as syncs_api
 from src.app.api import websocket as ws_api
 from src.app.auth import router as auth_router
+from src.app.services import sync_service as sync_service_module
 from src.app.services.websocket_manager import WebSocketConnectionManager
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -267,6 +268,42 @@ async def test_ws_pipeline_allows_owner(monkeypatch):
     assert ws.closed_code is None
 
 
+async def test_ws_syncs_sets_audit_actor(monkeypatch):
+    """Realtime connections attribute downstream audit rows to their user."""
+    actors: list[dict] = []
+    monkeypatch.setattr(ws_api, "set_audit_actor", actors.append)
+    monkeypatch.setattr(ws_api.settings, "require_auth", False)
+    manager = WebSocketConnectionManager()
+    monkeypatch.setattr(ws_api, "get_websocket_manager", lambda: manager)
+
+    await ws_api.websocket_syncs(FakeWebSocket())
+
+    assert len(actors) == 1
+    assert actors[0]["plex_user_id"] == "local"
+
+
+async def test_ws_pipeline_sets_audit_actor_for_authenticated_owner(monkeypatch):
+    """Pipeline sockets use the authenticated owner, not the stub user."""
+    actors: list[dict] = []
+    monkeypatch.setattr(ws_api, "set_audit_actor", actors.append)
+    monkeypatch.setattr(ws_api.settings, "require_auth", True)
+    monkeypatch.setattr(
+        ws_api, "verify_session", AsyncMock(return_value={"plex_user_id": "user-1"})
+    )
+    monkeypatch.setattr(
+        ws_api,
+        "AsyncSessionLocal",
+        lambda: FakeSession(results=[FakeResult(row=SimpleNamespace(id=5, user_id="user-1"))]),
+    )
+    manager = WebSocketConnectionManager()
+    monkeypatch.setattr(ws_api, "get_websocket_manager", lambda: manager)
+
+    await ws_api.websocket_pipeline(FakeWebSocket(), "5")
+
+    assert len(actors) == 1
+    assert actors[0]["plex_user_id"] == "user-1"
+
+
 # ─────────────────────────────────────────────────────────────────────────────
 # User scoping
 # ─────────────────────────────────────────────────────────────────────────────
@@ -275,7 +312,7 @@ async def test_ws_pipeline_allows_owner(monkeypatch):
 async def test_unmatched_tracks_are_scoped_to_the_user(monkeypatch):
     """get_unmatched_tracks must filter on the owning user."""
     fake = FakeSession()
-    monkeypatch.setattr(syncs_api, "AsyncSessionLocal", lambda: fake)
+    monkeypatch.setattr(sync_service_module, "AsyncSessionLocal", lambda: fake)
 
     await syncs_api.get_unmatched_tracks(limit=50, _user={"plex_user_id": "user-1"})
 
@@ -285,9 +322,11 @@ async def test_unmatched_tracks_are_scoped_to_the_user(monkeypatch):
 
 async def test_sync_status_unknown_task_is_not_found(monkeypatch):
     """A task the backend knows about but that cannot be mapped yields 404."""
-    monkeypatch.setattr(syncs_api, "get_sync_id_for_task_async", AsyncMock(return_value=None))
     monkeypatch.setattr(
-        syncs_api,
+        sync_service_module, "get_sync_id_for_task_async", AsyncMock(return_value=None)
+    )
+    monkeypatch.setattr(
+        sync_service_module,
         "get_sync_status_task",
         lambda task_id: {"task_id": task_id, "status": "SUCCESS"},
     )
@@ -304,9 +343,11 @@ async def test_sync_status_returns_pending_while_the_task_is_unmapped(monkeypatc
     The task is enqueued before the mapping is written, so a client that
     starts polling immediately must be told "pending" instead of "not found".
     """
-    monkeypatch.setattr(syncs_api, "get_sync_id_for_task_async", AsyncMock(return_value=None))
     monkeypatch.setattr(
-        syncs_api,
+        sync_service_module, "get_sync_id_for_task_async", AsyncMock(return_value=None)
+    )
+    monkeypatch.setattr(
+        sync_service_module,
         "get_sync_status_task",
         lambda task_id: {"task_id": task_id, "status": "PENDING"},
     )
@@ -320,9 +361,11 @@ async def test_sync_status_returns_pending_while_the_task_is_unmapped(monkeypatc
 
 async def test_sync_status_rejects_non_owner(monkeypatch):
     """A task belonging to another user must not be readable."""
-    monkeypatch.setattr(syncs_api, "get_sync_id_for_task_async", AsyncMock(return_value=42))
     monkeypatch.setattr(
-        syncs_api,
+        sync_service_module, "get_sync_id_for_task_async", AsyncMock(return_value=42)
+    )
+    monkeypatch.setattr(
+        sync_service_module,
         "AsyncSessionLocal",
         lambda: FakeSession(results=[FakeResult(row=SimpleNamespace(id=42, user_id="user-2"))]),
     )
@@ -335,14 +378,16 @@ async def test_sync_status_rejects_non_owner(monkeypatch):
 
 async def test_sync_status_returns_task_status_for_owner(monkeypatch):
     """The owner of a sync gets the task status."""
-    monkeypatch.setattr(syncs_api, "get_sync_id_for_task_async", AsyncMock(return_value=42))
     monkeypatch.setattr(
-        syncs_api,
+        sync_service_module, "get_sync_id_for_task_async", AsyncMock(return_value=42)
+    )
+    monkeypatch.setattr(
+        sync_service_module,
         "AsyncSessionLocal",
         lambda: FakeSession(results=[FakeResult(row=SimpleNamespace(id=42, user_id="user-1"))]),
     )
     monkeypatch.setattr(
-        syncs_api,
+        sync_service_module,
         "get_sync_status_task",
         lambda task_id: {"task_id": task_id, "status": "SUCCESS"},
     )
@@ -645,14 +690,15 @@ async def test_plex_login_resets_after_the_window(monkeypatch, plex_login_env):
     assert (await auth_router.plex_login(request)).status_code == 307
 
 
-async def test_plex_login_fails_open_when_rate_limiting_breaks(monkeypatch, plex_login_env):
-    """A Valkey outage must not lock users out of the login flow."""
+async def test_plex_login_fails_closed_when_rate_limiting_breaks(monkeypatch, plex_login_env):
+    """A Valkey outage must not silently disable PIN brute-force protection."""
     client = FakeAsyncValkey(fail=True)
     _use_valkey(monkeypatch, client)
 
     response = await auth_router.plex_login(make_request("10.0.0.10"))
 
-    assert response.status_code == 307
+    assert response.status_code == 503
+    assert "Rate limiter unavailable" in json.loads(response.body)["detail"]
 
 
 # ─────────────────────────────────────────────────────────────────────────────

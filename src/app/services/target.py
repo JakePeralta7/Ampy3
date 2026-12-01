@@ -63,6 +63,84 @@ class TargetService(ServiceBase):
             return instance
 
     @classmethod
+    async def get_configured_targets(cls) -> list[str]:
+        """Return list of target IDs that have all required config in DB."""
+        from sqlalchemy import select
+
+        import src.app.core.targets  # noqa: F401 — trigger registrations
+        from src.app.core.targets.registry import TargetRegistry
+        from src.app.db import AsyncSessionLocal
+        from src.app.models import Config
+
+        configured = []
+        for target_id in TargetRegistry._targets:
+            factory = TargetRegistry.get_factory(target_id)
+            async with AsyncSessionLocal() as session:
+                stmt = select(Config).where(Config.key.in_(factory.REQUIRED_KEYS))
+                result = await session.execute(stmt)
+                rows = {row.key: row.value for row in result.scalars().all()}
+            # Check all required keys present and non-empty
+            if all(rows.get(k, "").strip() for k in factory.REQUIRED_KEYS):
+                configured.append(target_id)
+        return configured
+
+    @classmethod
+    async def test_target_connection(
+        cls, target_id: str, config: dict[str, str]
+    ) -> tuple[bool, str | None]:
+        """Test connectivity to a target with merged config (provided + DB fallback).
+
+        Args:
+            target_id: Target identifier (e.g., "Plex", "Jellyfin")
+            config: Transient config from request (may be partial)
+
+        Returns:
+            Tuple of (success: bool, error_message: str | None)
+        """
+        from sqlalchemy import select
+
+        import src.app.core.targets  # noqa: F401 — trigger registrations
+        from src.app.core.targets.registry import TargetRegistry
+        from src.app.db import AsyncSessionLocal
+        from src.app.models import Config
+        from src.app.services.crypto import decrypt_token
+
+        # Validate target exists
+        try:
+            factory = TargetRegistry.get_factory(target_id)
+        except KeyError:
+            return False, f"Unknown target: {target_id}"
+
+        # Load existing DB config for fallback
+        expected_keys = factory.REQUIRED_KEYS
+        async with AsyncSessionLocal() as db:
+            result = await db.execute(select(Config).where(Config.key.in_(expected_keys)))
+            db_config = {}
+            for row in result.scalars().all():
+                value = row.value
+                if row.key in factory.SENSITIVE_KEYS:
+                    value = decrypt_token(value)
+                db_config[row.key] = value
+
+        # Merge: provided values take precedence, empty strings fall back to DB
+        merged = {k: (config.get(k, "") or db_config.get(k, "")) for k in expected_keys}
+
+        # Validate all required keys present
+        missing = [k for k in expected_keys if not merged.get(k, "").strip()]
+        if missing:
+            return False, f"Missing required config: {', '.join(missing)}"
+
+        # Build target instance from merged config
+        try:
+            target = factory.target_class(**factory._build_kwargs(merged))
+            await target.test_connection()
+            await target.close()
+            return True, None
+        except Exception as exc:
+            logger.warning("Target test failed for %s: %s", target_id, exc)
+            return False, str(exc)
+
+    @classmethod
     def reset(cls) -> None:
         """Close cached target instances and clear the cache.
 

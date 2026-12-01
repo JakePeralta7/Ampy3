@@ -78,6 +78,9 @@ async def test_fetch_machine_identifier_parses_identity_response(monkeypatch):
     from src.app.auth import router as auth_router
 
     class FakeResp:
+        status_code = 200
+        headers = {}
+
         def json(self):
             return {"MediaContainer": {"machineIdentifier": "M1"}}
 
@@ -111,7 +114,7 @@ async def test_fetch_machine_identifier_parses_identity_response(monkeypatch):
     assert error is None
 
 
-def test_dispatch_lock_blocks_overlap_and_fails_open(monkeypatch):
+def test_dispatch_lock_blocks_overlap_and_fails_closed(monkeypatch):
     from src.app.services import scheduler as scheduler_service
 
     class FakeValkey:
@@ -138,16 +141,14 @@ def test_dispatch_lock_blocks_overlap_and_fails_open(monkeypatch):
     FakeService.client = FakeValkey(True)
     assert scheduler_service._try_acquire_dispatch_lock(7)
 
-    # Valkey outage => fail open (return unstored token), sync proceeds.
+    # Valkey outage => fail closed, so no unguarded duplicate dispatch.
     FakeService.client = FakeValkey(False)
 
     def boom(*args, **kwargs):
         raise RuntimeError("valkey down")
 
     FakeService.get_sync_instance = staticmethod(boom)
-    token = scheduler_service._try_acquire_dispatch_lock(7)
-    assert token  # Token returned (not None), so sync will proceed
-    assert isinstance(token, str)
+    assert scheduler_service._try_acquire_dispatch_lock(7) is None
 
 
 def test_audit_actor_contextvar():

@@ -20,6 +20,7 @@ from src.app.services.crypto import (
     DecryptionError,
     decrypt_token,
     encrypt_token,
+    encrypt_token_with_key,
     reset_crypto_caches,
 )
 from src.app.settings import settings
@@ -37,8 +38,6 @@ USER_CONFIG_KEYS = [
     "ytmusic_auth",
     # Infrastructure
     "yt_dlp_timeout",
-    "celery_broker_url",
-    "celery_worker_concurrency",
     "celery_log_level",
     "log_format",
     "source_playlist_cache_ttl_seconds",
@@ -57,8 +56,6 @@ USER_CONFIG_KEYS = [
 # Keys that require a service restart to take effect.
 # These are read once at startup and cannot be changed at runtime.
 RESTART_REQUIRED_KEYS = {
-    "celery_broker_url",
-    "celery_worker_concurrency",
     "celery_log_level",
     "log_format",
     "plex_client_id",
@@ -125,10 +122,6 @@ class SettingsService:
             jellyfin_user_id=overrides.get("jellyfin_user_id", settings.jellyfin_user_id),
             ytmusic_auth_set=bool(overrides.get("ytmusic_auth", settings.ytmusic_auth)),
             yt_dlp_timeout=int(overrides.get("yt_dlp_timeout", str(settings.yt_dlp_timeout))),
-            celery_broker_url=overrides.get("celery_broker_url", settings.celery_broker_url),
-            celery_worker_concurrency=int(
-                overrides.get("celery_worker_concurrency", str(settings.celery_worker_concurrency))
-            ),
             celery_log_level=overrides.get("celery_log_level", settings.celery_log_level),
             log_format=overrides.get("log_format", settings.log_format),
             source_playlist_cache_ttl_seconds=int(
@@ -192,10 +185,13 @@ class SettingsService:
         settings.require_auth = require_auth
         reset_crypto_caches()
 
-        # Publish "app:configured" signal so worker can start
+        # Persist the configured flag before publishing, so a worker starting
+        # later doesn't miss the signal.
         from src.app.services import get_valkey_client
 
-        await get_valkey_client().publish("app:configured", "1")
+        valkey = get_valkey_client()
+        await valkey.set("app:configured", "1")
+        await valkey.publish("app:configured", "1")
 
         return True, "Setup completed. Please log in."
 
@@ -296,8 +292,9 @@ class SettingsService:
 
         Returns (success, message, new_secret_key_if_auto_generated).
 
-        This uses the new secret_key to re-encrypt all tokens. The new key
-        becomes the primary encryption key.
+        Every sensitive value must decrypt under the current key before anything
+        is changed. Values and the master key are committed in one transaction,
+        and only then does the working key switch. Old keys are not stored.
         """
         # Generate or validate new secret key
         if new_secret_key is not None:
@@ -315,36 +312,42 @@ class SettingsService:
             result = await session.execute(stmt)
             rows = result.scalars().all()
 
-            # Decrypt all current values with the OLD working key
+            # Decrypt every value with the OLD key first. A single undecryptable
+            # value aborts the whole rotation: replacing the master key while
+            # leaving old ciphertext in place would permanently strand credentials.
             decrypted_values: dict[str, str] = {}
+            undecryptable: list[str] = []
             for row in rows:
-                if row.value:
-                    try:
-                        decrypted_values[row.key] = decrypt_token(row.value)
-                    except DecryptionError:
-                        logger.warning("Failed to decrypt %s during secret key rotation", row.key)
-                        decrypted_values[row.key] = ""
-
-            # Switch the working key in memory, then re-encrypt all values
-            settings.secret_key = new_secret_key
-            reset_crypto_caches()
-
-            for key, plaintext in decrypted_values.items():
-                if not plaintext:
+                if not row.value:
                     continue
-                encrypted = encrypt_token(plaintext)
-                row = next((r for r in rows if r.key == key), None)
-                if row:
-                    row.value = encrypted
-                    row.updated_at = datetime.now(UTC)
-                else:
-                    session.add(Config(key=key, value=encrypted, updated_at=datetime.now(UTC)))
+                try:
+                    decrypted_values[row.key] = decrypt_token(row.value)
+                except DecryptionError:
+                    undecryptable.append(row.key)
 
-            # Update the secret_key row itself (stored plaintext)
+            if undecryptable:
+                keys_str = ", ".join(sorted(undecryptable))
+                return (
+                    False,
+                    f"Cannot rotate the secret key: failed to decrypt {keys_str}. "
+                    "Re-enter these credentials in Settings and retry.",
+                    None,
+                )
+
+            # Encrypt with an explicit key so the working key stays unchanged
+            # until the new ciphertext and the master key are committed together.
+            for row in rows:
+                plaintext = decrypted_values.get(row.key)
+                if plaintext is None:
+                    continue
+                row.value = encrypt_token_with_key(plaintext, new_secret_key)
+                row.updated_at = datetime.now(UTC)
+
+            # Update the secret_key row itself (stored plaintext) in the same
+            # transaction as the re-encrypted values.
             stmt = select(Config).where(Config.key == "secret_key")
             result = await session.execute(stmt)
             secret_row = result.scalar_one_or_none()
-
             if secret_row:
                 secret_row.value = new_secret_key
                 secret_row.updated_at = datetime.now(UTC)
@@ -359,7 +362,8 @@ class SettingsService:
 
             await session.commit()
 
-        # Ensure crypto caches are reset with the new key
+        # Only after a successful commit switch the working key.
+        settings.secret_key = new_secret_key
         reset_crypto_caches()
 
         return (

@@ -103,20 +103,12 @@ def test_acquire_returns_none_when_locked(monkeypatch):
     assert "ampy3:dispatch_counter:7" not in valkey.store
 
 
-def test_acquire_returns_unstored_token_on_valkey_outage(monkeypatch):
-    """On Valkey outage, return an unstored token so sync proceeds (fail-open).
-
-    The token won't be stored in Valkey, so release functions treat it as a no-op.
-    This ensures scheduled syncs are never blocked by infrastructure outages.
-    """
+def test_acquire_fails_closed_on_valkey_outage(monkeypatch):
+    """Without the lock there is no duplicate-dispatch protection, so skip."""
     valkey = FakeValkey(fail=True)
     _patch_valkey(monkeypatch, valkey)
 
-    # Should return a token, not None (fail-open behavior)
-    token = scheduler_service._try_acquire_dispatch_lock(7, child_count=2)
-    assert token  # Token is returned (non-None)
-    assert isinstance(token, str)
-    # But it's not stored in Valkey since the service was down
+    assert scheduler_service._try_acquire_dispatch_lock(7, child_count=2) is None
     assert "ampy3:dispatch_lock:7" not in valkey.store
     assert "ampy3:dispatch_counter:7" not in valkey.store
 

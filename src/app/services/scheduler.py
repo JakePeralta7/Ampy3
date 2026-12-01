@@ -6,6 +6,7 @@ persistent job storage in PostgreSQL (asyncpg).
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import uuid
 from datetime import UTC, datetime
@@ -92,9 +93,9 @@ def _try_acquire_dispatch_lock(schedule_id: int, child_count: int = 1) -> str | 
     budget stored alongside the lock (see ``_CHILD_FINISHED_SCRIPT``), and the
     TTL only expires locks whose owner never released.
 
-    Returns ``None`` when a run is already in flight. Fails open: a Valkey
-    outage must never block a scheduled sync, so an *unstored* token is
-    returned in that case (any release is then a no-op).
+    Returns ``None`` when a run is already in flight. Also fails closed on a
+    Valkey outage: without the lock there is no protection against duplicate
+    dispatches, so the run is skipped rather than enqueued unchecked.
     """
     token = uuid.uuid4().hex
     try:
@@ -114,10 +115,9 @@ def _try_acquire_dispatch_lock(schedule_id: int, child_count: int = 1) -> str | 
         )
         return token
     except Exception as e:
-        logger.warning("Could not acquire dispatch lock for schedule %d: %s", schedule_id, e)
-        # Fail open: return the unstored token so the sync proceeds even if Valkey is down.
-        # Release functions check for this and treat it as a no-op (no stored lock to release).
-        return token
+        logger.error("Could not acquire dispatch lock for schedule %d: %s", schedule_id, e)
+        # Fail closed: no lock means no duplicate-dispatch protection.
+        return None
 
 
 def _release_dispatch_lock(schedule_id: int, token: str | None) -> None:
@@ -250,6 +250,7 @@ class SchedulerService(ServiceBase):
     _instance: AsyncScheduler | None = None
     _data_store: SQLAlchemyDataStore | None = None
     _engine = None
+    _reload_lock = asyncio.Lock()
 
     @classmethod
     def create(cls) -> AsyncScheduler:
@@ -344,65 +345,147 @@ class SchedulerService(ServiceBase):
                 cls._engine = None
                 logger.info("Scheduler async engine disposed")
 
-    @classmethod
-    async def reload_schedules(cls) -> None:
-        """Load all active scheduled syncs from database and register them."""
-        scheduler = cls.get_instance()
+    @staticmethod
+    def _is_managed_schedule_id(job_id: str) -> bool:
+        """Only jobs created by Ampy3 may be removed during a reload."""
+        return job_id.startswith("sync_")
 
-        # Clear existing schedules (APScheduler 4.x uses get_schedules + remove_schedule)
-        existing_schedules = await scheduler.get_schedules()
-        for schedule in existing_schedules:
-            await scheduler.remove_schedule(schedule.id)
-        logger.info("Cleared %d existing scheduled jobs", len(existing_schedules))
+    @classmethod
+    def _spec_from_sync(cls, sync: ScheduledPlaylistSync) -> dict[str, Any]:
+        """Build a job specification without touching the scheduler."""
+        return {
+            "id": f"sync_{sync.id}",
+            "trigger": cls._get_trigger(sync.schedule_interval, sync.next_sync_at),
+            "kwargs": {
+                "sync_id": sync.id,
+                "source_url": sync.source_url,
+                "source": sync.source,
+                "target_ids": sync.target_ids,
+                "target_playlist_name": sync.target_playlist_name,
+                "user_id": sync.user_id,
+            },
+        }
+
+    @classmethod
+    async def _add_spec(
+        cls,
+        scheduler: AsyncScheduler,
+        spec: dict[str, Any],
+        *,
+        conflict_policy=ConflictPolicy.replace,
+    ) -> None:
+        await scheduler.add_schedule(
+            _dispatch_targets,
+            trigger=spec["trigger"],
+            id=spec["id"],
+            kwargs=spec["kwargs"],
+            conflict_policy=conflict_policy,
+        )
+
+    @classmethod
+    async def _restore_schedule(cls, scheduler: AsyncScheduler, schedule: Any) -> None:
+        """Re-apply a previously registered schedule during rollback."""
+        await scheduler.add_schedule(
+            _dispatch_targets,
+            schedule.trigger,
+            id=schedule.id,
+            args=schedule.args,
+            kwargs=schedule.kwargs,
+            paused=schedule.paused,
+            coalesce=schedule.coalesce,
+            job_executor=schedule.job_executor,
+            misfire_grace_time=schedule.misfire_grace_time,
+            max_jitter=schedule.max_jitter,
+            job_result_expiration_time=schedule.job_result_expiration_time,
+            conflict_policy=ConflictPolicy.replace,
+        )
+
+    @classmethod
+    async def _apply_schedule_specs(
+        cls, scheduler: AsyncScheduler, specs: list[dict[str, Any]]
+    ) -> None:
+        """Install *specs* with rollback if any scheduler call fails.
+
+        Unlike the old clear-then-rebuild loop, this removes only obsolete
+        jobs after every desired job has been installed. If an install or a
+        removal fails, schedules touched by the attempt are restored from the
+        snapshot taken before any mutation.
+        """
+        previous = [
+            schedule
+            for schedule in await scheduler.get_schedules()
+            if cls._is_managed_schedule_id(schedule.id)
+        ]
+        previous_by_id = {schedule.id: schedule for schedule in previous}
+        desired_ids = {spec["id"] for spec in specs}
+        touched: set[str] = set()
 
         try:
-            async with AsyncSessionLocal() as session:
-                stmt = (
-                    select(ScheduledPlaylistSync)
-                    .where(ScheduledPlaylistSync.is_active)
-                    .options(selectinload(ScheduledPlaylistSync.schedule_targets))
+            for spec in specs:
+                await cls._add_spec(scheduler, spec)
+                touched.add(spec["id"])
+            for schedule in previous:
+                if schedule.id not in desired_ids:
+                    await scheduler.remove_schedule(schedule.id)
+                    touched.add(schedule.id)
+        except Exception:
+            rollback_errors: list[str] = []
+            for job_id in sorted(touched):
+                old_schedule = previous_by_id.get(job_id)
+                if old_schedule is not None:
+                    try:
+                        await cls._restore_schedule(scheduler, old_schedule)
+                    except Exception as rollback_exc:
+                        rollback_errors.append(f"{job_id}: {rollback_exc}")
+                elif job_id in desired_ids:
+                    try:
+                        await scheduler.remove_schedule(job_id)
+                    except Exception as rollback_exc:
+                        rollback_errors.append(f"{job_id}: {rollback_exc}")
+            if rollback_errors:
+                logger.error(
+                    "Scheduler rollback errors: %s",
+                    "; ".join(rollback_errors),
                 )
-                result = await session.execute(stmt)
-                syncs = result.scalars().all()
-
-                logger.info("Found %d active scheduled syncs", len(syncs))
-
-                for sync in syncs:
-                    await cls._register_sync(scheduler, sync)
-        except Exception as e:
-            logger.error("Failed to reload schedules: %s", e)
             raise
+
+    @classmethod
+    async def _load_schedule_specs(cls) -> list[dict[str, Any]]:
+        """Read desired jobs from the database without mutating the scheduler."""
+        async with AsyncSessionLocal() as session:
+            stmt = (
+                select(ScheduledPlaylistSync)
+                .where(ScheduledPlaylistSync.is_active)
+                .options(selectinload(ScheduledPlaylistSync.schedule_targets))
+            )
+            result = await session.execute(stmt)
+            syncs = result.scalars().all()
+
+        logger.info("Found %d active scheduled syncs", len(syncs))
+        return [cls._spec_from_sync(sync) for sync in syncs]
+
+    @classmethod
+    async def reload_schedules(cls) -> None:
+        """Load all active scheduled syncs and atomically replace the job set."""
+        async with cls._reload_lock:
+            scheduler = cls.get_instance()
+            if scheduler is None:
+                raise RuntimeError("Scheduler is not initialized")
+            specs = await cls._load_schedule_specs()
+            await cls._apply_schedule_specs(scheduler, specs)
 
     @classmethod
     async def _register_sync(cls, scheduler: AsyncScheduler, sync: ScheduledPlaylistSync) -> None:
         """Register a single sync with the scheduler."""
-        job_id = f"sync_{sync.id}"
-        target_ids = sync.target_ids
-
+        spec = cls._spec_from_sync(sync)
         try:
-            trigger = cls._get_trigger(sync.schedule_interval, sync.next_sync_at)
-
-            await scheduler.add_schedule(
-                _dispatch_targets,
-                trigger=trigger,
-                id=job_id,
-                conflict_policy=ConflictPolicy.replace,
-                kwargs={
-                    "sync_id": sync.id,
-                    "source_url": sync.source_url,
-                    "source": sync.source,
-                    "target_ids": target_ids,
-                    "target_playlist_name": sync.target_playlist_name,
-                    "user_id": sync.user_id,
-                },
-            )
-
+            await cls._add_spec(scheduler, spec)
             logger.info(
                 "Registered job %s: %s (%s, targets=%s)",
-                job_id,
+                spec["id"],
                 sync.target_playlist_name,
                 sync.schedule_interval,
-                target_ids,
+                sync.target_ids,
             )
         except Exception as e:
             logger.error("Failed to register sync %d: %s", sync.id, e)

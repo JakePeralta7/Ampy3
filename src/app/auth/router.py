@@ -9,14 +9,17 @@ import uuid
 import xml.etree.ElementTree as ET
 from datetime import UTC, datetime
 from typing import Any
+from urllib.parse import urljoin, urlsplit
 
 import httpx
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import JSONResponse, RedirectResponse
 from pydantic import BaseModel
+from sqlalchemy.exc import IntegrityError
 
 from src.app.auth.dependencies import SESSION_COOKIE, get_current_user
 from src.app.auth.tokens import create_session, destroy_session
+from src.app.core.trusted_proxies import forwarded_proto, is_trusted_proxy
 from src.app.core.urls import InvalidServerUrlError, validate_server_url
 from src.app.db import AsyncSessionLocal
 from src.app.models import Config
@@ -70,6 +73,24 @@ async def _get_owner_id() -> str | None:
         return row.value if row else None
 
 
+async def _try_register_owner(plex_user_id: str, auth_token: str) -> bool:
+    """Atomically claim the owner role; return False if another user won.
+
+    ``config.key`` is a primary key, so two simultaneous first logins cannot
+    both insert ``owner_plex_user_id``. The loser gets an IntegrityError and
+    re-reads the stored owner instead of trusting its own read-then-write.
+    """
+    async with AsyncSessionLocal() as session:
+        session.add(Config(key="owner_plex_user_id", value=plex_user_id))
+        session.add(Config(key="owner_plex_token", value=encrypt_token(auth_token)))
+        try:
+            await session.commit()
+            return True
+        except IntegrityError:
+            await session.rollback()
+            return False
+
+
 async def get_owner_plex_token() -> str | None:
     """Return the owner's Plex token, or ``None`` if not stored."""
     async with AsyncSessionLocal() as session:
@@ -93,13 +114,17 @@ async def get_plex_server_url() -> str | None:
 
 
 def _cookie_secure(request: Request | None = None) -> bool:
-    """Cookies must use the Secure flag in production or when behind a proxy with HTTPS."""
+    """Cookies must use the Secure flag in production or behind a trusted HTTPS proxy."""
     if settings.app_env == "production":
         return True
-    if settings.behind_proxy and request:
-        # Check X-Forwarded-Proto header to determine if we're on HTTPS
-        forwarded_proto = request.headers.get("x-forwarded-proto", "")
-        return forwarded_proto == "https"
+    if request:
+        proto = forwarded_proto(
+            request.client.host if request.client else None,
+            request.headers.get("x-forwarded-proto"),
+            behind_proxy=settings.behind_proxy,
+            trusted_proxies=settings.trusted_proxies,
+        )
+        return proto == "https"
     return False
 
 
@@ -130,17 +155,37 @@ async def _fetch_machine_identifier(
 
     Returns: (machine_id, error_reason) where machine_id is None if unreachable/failed.
     """
+    url = server_url.rstrip("/")
     try:
-        url = server_url.rstrip("/")
-        async with httpx.AsyncClient(timeout=15.0, follow_redirects=True) as client:
-            resp = await client.get(
-                url,
-                headers={"X-Plex-Token": access_token},
-            )
-            resp.raise_for_status()
-            root = ET.fromstring(resp.text)
-            machine_id = root.get("machineIdentifier", "")
-            return (machine_id or None, None)
+        parsed = urlsplit(url)
+        if parsed.scheme not in ("http", "https") or not parsed.hostname:
+            return None, "invalid server URL"
+        origin = (parsed.scheme, parsed.hostname.lower(), parsed.port)
+
+        # Follow redirects manually: httpx would attach X-Plex-Token to every
+        # hop, including redirects to a different origin.
+        async with httpx.AsyncClient(timeout=15.0, follow_redirects=False) as client:
+            for _ in range(6):
+                resp = await client.get(url, headers={"X-Plex-Token": access_token})
+                location = resp.headers.get("location")
+                if resp.status_code in (301, 302, 303, 307, 308) and location:
+                    next_url = urljoin(url, location)
+                    next_parsed = urlsplit(next_url)
+                    next_origin = (
+                        next_parsed.scheme,
+                        (next_parsed.hostname or "").lower(),
+                        next_parsed.port,
+                    )
+                    if next_parsed.scheme not in ("http", "https") or next_origin != origin:
+                        return None, "cross-origin redirect blocked"
+                    url = next_url
+                    continue
+
+                resp.raise_for_status()
+                root = ET.fromstring(resp.text)
+                machine_id = root.get("machineIdentifier", "")
+                return (machine_id or None, None)
+        return None, "too many redirects"
     except Exception as exc:
         exc_name = type(exc).__name__
         return (None, f"{exc_name}: {str(exc)}")
@@ -192,24 +237,15 @@ async def plex_login(request: Request):
     # every client behind the proxy shares the proxy's IP — and therefore
     # one rate-limit bucket.
     client_ip = request.client.host if request.client else "unknown"
-    if settings.behind_proxy and request.client:
-        # Verify the request comes from a trusted proxy
-        from ipaddress import ip_address, ip_network
-
-        def _is_trusted_proxy(ip: str) -> bool:
-            for cidr in settings.trusted_proxies:
-                try:
-                    if ip_address(ip) in ip_network(cidr):
-                        return True
-                except ValueError:
-                    continue
-            return False
-
-        if _is_trusted_proxy(request.client.host):
-            forwarded_for = request.headers.get("X-Forwarded-For")
-            if forwarded_for:
-                # Take the first IP in the chain (original client)
-                client_ip = forwarded_for.split(",")[0].strip()
+    if (
+        settings.behind_proxy
+        and request.client
+        and is_trusted_proxy(request.client.host, settings.trusted_proxies)
+    ):
+        forwarded_for = request.headers.get("X-Forwarded-For")
+        if forwarded_for:
+            # Take the first IP in the chain (original client)
+            client_ip = forwarded_for.split(",")[0].strip()
     rate_limit_key = f"ampy3:pin-attempts:{client_ip}"
     rate_limit_window = 300  # 5 minutes
     max_attempts = 10
@@ -232,8 +268,13 @@ async def plex_login(request: Request):
                 content={"detail": "Too many PIN requests. Try again in 5 minutes."},
             )
     except Exception as e:
-        logger.warning(f"Rate limit check failed: {e}")
-        # Fail open: if rate limiting fails, allow the request to proceed
+        logger.error(f"Rate limit check failed: {e}")
+        # Fail closed: an outage must not silently turn off brute-force
+        # protection on the PIN endpoint.
+        return JSONResponse(
+            status_code=503,
+            content={"detail": "Rate limiter unavailable. Try again shortly."},
+        )
 
     client_id = await _get_client_id()
 
@@ -373,19 +414,21 @@ async def plex_callback(
     owner_id = await _get_owner_id()
 
     if owner_id is None:
-        # First user — register as owner and persist their Plex token
-        async with AsyncSessionLocal() as session:
-            session.add(Config(key="owner_plex_user_id", value=plex_user_id))
-            session.add(Config(key="owner_plex_token", value=encrypt_token(auth_token)))
-            await session.commit()
-        logger.info("Owner registered: %s (%s)", username, plex_user_id)
-        await log_event(
-            "owner_registered",
-            f"Owner registered: {username} (plex_user_id={plex_user_id})",
-            resource_type="user",
-            resource_id=plex_user_id,
-        )
-    elif owner_id != plex_user_id:
+        # First user — claim the owner role atomically. A concurrent login may
+        # win the race; in that case re-read the stored owner before deciding.
+        if await _try_register_owner(plex_user_id, auth_token):
+            owner_id = plex_user_id
+            logger.info("Owner registered: %s (%s)", username, plex_user_id)
+            await log_event(
+                "owner_registered",
+                f"Owner registered: {username} (plex_user_id={plex_user_id})",
+                resource_type="user",
+                resource_id=plex_user_id,
+            )
+        else:
+            owner_id = await _get_owner_id()
+
+    if owner_id != plex_user_id:
         logger.warning("Rejected login from non-owner: %s (%s)", username, plex_user_id)
         await log_event(
             "login_rejected",

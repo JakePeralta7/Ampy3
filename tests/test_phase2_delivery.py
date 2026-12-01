@@ -1,0 +1,173 @@
+"""Regressions for Phase 2 reliability and delivery hardening."""
+
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+
+from src.app import worker
+from src.app.core.startup import validate_worker_startup
+from src.app.services import crypto
+from src.app.services.scheduler import SchedulerService
+from src.app.settings import Settings
+
+ROOT = Path(__file__).resolve().parents[1]
+OLD_KEY = "o" * 32
+FOREIGN_KEY = "x" * 32
+
+
+def _settings(**kwargs) -> Settings:
+    return Settings(_env_file=None, database_username="u", database_password="p", **kwargs)
+
+
+def test_load_overrides_records_decrypt_failures(monkeypatch):
+    s = _settings()
+    monkeypatch.setattr(crypto, "settings", s)
+    monkeypatch.setattr(crypto, "_MULTIFERNET", None)
+    monkeypatch.setattr(crypto, "_SESSION_KEY", None)
+    s.secret_key = OLD_KEY
+    foreign = crypto.encrypt_token_with_key("foreign", FOREIGN_KEY)
+
+    s.load_overrides({"secret_key": OLD_KEY, "plex_token": foreign})
+
+    assert s.failed_decryptions == {"plex_token"}
+
+
+def test_load_overrides_ignores_env_only_celery_keys():
+    s = _settings()
+    env_broker = "redis://env-broker:6379/0"
+    s.celery_broker_url = env_broker
+    s.celery_worker_concurrency = 1
+
+    s.load_overrides(
+        {
+            "secret_key": OLD_KEY,
+            "celery_broker_url": "redis://db-broker:6379/0",
+            "celery_worker_concurrency": 8,
+        }
+    )
+
+    assert s.celery_broker_url == env_broker
+    assert s.celery_worker_concurrency == 1
+
+
+def test_worker_startup_fails_closed_on_bad_ciphertext():
+    s = _settings()
+    s.secret_key = OLD_KEY
+    s.failed_decryptions = {"plex_token"}
+
+    with pytest.raises(RuntimeError, match="plex_token"):
+        validate_worker_startup(True, s)
+
+
+def test_worker_uses_shared_startup_validator():
+    source = (ROOT / "src" / "app" / "worker" / "app.py").read_text(encoding="utf-8")
+    assert "load_settings_overrides_sync" in source
+    assert "validate_worker_startup(configured)" in source
+
+
+class FakeScheduler:
+    def __init__(self, schedules):
+        self.schedules = {schedule.id: schedule for schedule in schedules}
+        self.fail_on: set[str] = set()
+
+    async def get_schedules(self):
+        return list(self.schedules.values())
+
+    async def add_schedule(self, func_or_task_id, trigger, **kwargs):
+        job_id = kwargs["id"]
+        if job_id in self.fail_on:
+            raise RuntimeError("add failed")
+        self.schedules[job_id] = SimpleNamespace(
+            id=job_id,
+            task_id=func_or_task_id,
+            trigger=trigger,
+            args=kwargs.get("args", ()),
+            kwargs=kwargs.get("kwargs", {}),
+            paused=kwargs.get("paused", False),
+            coalesce=kwargs.get("coalesce"),
+            job_executor=kwargs.get("job_executor"),
+            misfire_grace_time=kwargs.get("misfire_grace_time"),
+            max_jitter=kwargs.get("max_jitter"),
+            job_result_expiration_time=kwargs.get("job_result_expiration_time", 0),
+        )
+
+    async def remove_schedule(self, job_id):
+        self.schedules.pop(job_id)
+
+
+async def test_failed_schedule_reload_restores_previous_jobs():
+    previous = SimpleNamespace(
+        id="sync_1",
+        task_id="src.app.services.scheduler:_dispatch_targets",
+        trigger="old-trigger",
+        args=(),
+        kwargs={"marker": "old"},
+        paused=False,
+        coalesce=None,
+        job_executor=None,
+        misfire_grace_time=None,
+        max_jitter=None,
+        job_result_expiration_time=0,
+    )
+    scheduler = FakeScheduler([previous])
+    scheduler.fail_on = {"sync_2"}
+    specs = [
+        {"id": "sync_1", "trigger": "new-trigger", "kwargs": {"marker": "new"}},
+        {"id": "sync_2", "trigger": "new-trigger", "kwargs": {"marker": "new"}},
+    ]
+
+    with pytest.raises(RuntimeError, match="add failed"):
+        await SchedulerService._apply_schedule_specs(scheduler, specs)
+
+    assert scheduler.schedules["sync_1"].kwargs == {"marker": "old"}
+    assert "sync_2" not in scheduler.schedules
+
+
+def test_compose_requires_credentials_and_pins_images():
+    compose = (ROOT / "docker-compose.yml").read_text(encoding="utf-8")
+    assert "DATABASE_USERNAME:?Set DATABASE_USERNAME" in compose
+    assert "DATABASE_PASSWORD:?Set DATABASE_PASSWORD" in compose
+    assert "APP_URL=${APP_URL:-http://localhost:8000}" in compose
+    assert "SECRET_KEY=${SECRET_KEY}" not in compose
+    assert compose.count("sha256:") >= 2
+    assert "timeout: 5s" in compose
+
+
+def test_dockerfile_uses_pinned_toolchain_and_includes_migrate_cli():
+    dockerfile = (ROOT / "Dockerfile").read_text(encoding="utf-8")
+    assert "FROM python:3.14-slim AS builder" in dockerfile
+    assert "FROM python:3.14-slim AS base" in dockerfile
+    assert "pnpm@12.4.2" in dockerfile
+    assert "COPY migrate.py ./migrate.py" in dockerfile
+
+
+def test_ci_smoke_test_builds_full_stack_and_cleans_up():
+    ci = (ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
+    assert "workflow_call:" in ci
+    assert "python bump_version.py check" in ci
+    assert "docker compose up --build --wait -d postgres valkey web worker" in ci
+    assert "/api/v1/settings/setup" in ci
+    assert "docker compose restart worker" in ci
+    assert "'celery' in cmd" in ci
+    assert "get_driver_name() == 'psycopg'" in ci
+    assert "if: always()" in ci
+    assert "health/ready" in ci
+
+
+def test_release_is_gated_and_version_checked():
+    release = (ROOT / ".github" / "workflows" / "release.yml").read_text(encoding="utf-8")
+    assert "uses: ./.github/workflows/ci.yml" in release
+    assert "needs: ci" in release
+    assert "cancel-in-progress: false" in release
+    assert "Verify tag matches project version" in release
+
+
+def test_dev_overlay_matches_pinned_pnpm_and_resets_ports():
+    overlay = (ROOT / "docker-compose.dev.yml").read_text(encoding="utf-8")
+    assert "pnpm@12.4.2" in overlay
+    assert "ports: !reset []" in overlay
+
+
+def test_worker_module_exposes_celery_app():
+    assert worker.celery_app.main == "ampy3"

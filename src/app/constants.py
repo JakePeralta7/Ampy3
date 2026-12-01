@@ -44,3 +44,15 @@ SENSITIVE_CONFIG_KEYS: frozenset[str] = frozenset(
         "database_password",
     }
 )
+
+# Deployment-only settings: read from the environment at process start and used
+# to construct clients before the DB overrides are available. Writing these to
+# the config table would create the illusion of a live change while the running
+# Celery app/Valkey client keeps the startup value. Stale rows are ignored.
+ENV_ONLY_CONFIG_KEYS: frozenset[str] = frozenset(
+    {
+        "celery_broker_url",
+        "celery_result_backend",
+        "celery_worker_concurrency",
+    }
+)

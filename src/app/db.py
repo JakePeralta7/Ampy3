@@ -32,7 +32,7 @@ AsyncSessionLocal = async_sessionmaker(
 
 # Create synchronous engine for Celery tasks
 sync_engine = create_engine(
-    settings.database_url,
+    settings.sync_database_url,
     pool_pre_ping=True,
     echo=False,
     pool_size=20,
@@ -71,7 +71,7 @@ def get_sync_session() -> Generator[Session]:
 
 def _alembic_config() -> Config:
     cfg = Config("alembic/alembic.ini")
-    cfg.set_main_option("sqlalchemy.url", settings.database_url)
+    cfg.set_main_option("sqlalchemy.url", settings.sync_database_url)
     return cfg
 
 

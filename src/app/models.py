@@ -120,11 +120,12 @@ class ScheduledPlaylistSync(TimestampMixin, Base):
     user: Mapped[UserSession] = relationship(back_populates="scheduled_syncs")
 
     __table_args__ = (
-        # Mirrors migration 008: the uniqueness only applies to ad-hoc rows
-        # that actually carry an idempotency key. Scheduled syncs store the
-        # key on the schedule row itself, so their scope is the row (one key
-        # per schedule) and they are deliberately not covered here — otherwise
-        # the same client key could not be reused for a second schedule.
+        # Defined by the ORM schema baseline: the uniqueness only applies to
+        # ad-hoc rows that actually carry an idempotency key. Scheduled syncs
+        # store the key on the schedule row itself, so their scope is the row
+        # (one key per schedule) and they are deliberately not covered here —
+        # otherwise the same client key could not be reused for a second
+        # schedule.
         Index(
             "uq_sync_execution_per_user",
             "user_id",

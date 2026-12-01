@@ -33,7 +33,7 @@ def run_migrations_offline() -> None:
     from src.app.settings import settings
 
     configuration = config.get_section(config.config_ini_section)
-    configuration["sqlalchemy.url"] = settings.database_url
+    configuration["sqlalchemy.url"] = settings.sync_database_url
 
     context.configure(
         url=configuration["sqlalchemy.url"],
@@ -54,7 +54,7 @@ def run_migrations_online() -> None:
     from src.app.settings import settings
 
     connectable = create_engine(
-        settings.database_url,
+        settings.sync_database_url,
         poolclass=None,
     )
 

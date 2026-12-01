@@ -5,13 +5,15 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 
 from fastapi import FastAPI, Request
-from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 from src.app import __version__
 from src.app.api import register_routers
 from src.app.auth.tokens import purge_expired_sessions, verify_session
+from src.app.core.cors import DynamicCORSMiddleware, validate_cors_settings
+from src.app.core.startup import enforce_startup_gate as _enforce_startup_gate
+from src.app.core.startup import load_settings_overrides_async, validate_worker_startup
 from src.app.db import close_db, init_db
 from src.app.log_config import setup_logging
 from src.app.services import get_sync_target
@@ -26,68 +28,17 @@ setup_logging(level="debug" if settings.debug else "info", log_format=settings.l
 PUBLIC_PATHS = {
     "/api/auth/plex/login",
     "/api/auth/plex/callback",
+    # First-boot setup is public; the endpoint itself rejects calls once a
+    # secret_key row exists (409), so this is safe to expose pre-auth.
+    "/api/v1/settings/setup",
 }
 
 SESSION_COOKIE = "ampy3_session"
 
 
-async def _load_settings_overrides() -> dict[str, str]:
-    """Load user-editable settings from the config table and apply them.
-
-    This merges DB-stored values over environment defaults. Sensitive keys
-    are decrypted before being applied to the settings object. Returns the raw
-    (still-encrypted) overrides so callers can tell whether the instance has
-    already been set up.
-    """
-    from src.app.db import AsyncSessionLocal
-    from src.app.models import Config
-    from src.app.settings import settings
-
-    async with AsyncSessionLocal() as session:
-        from sqlalchemy import select
-
-        stmt = select(Config)
-        result = await session.execute(stmt)
-        rows = result.scalars().all()
-        overrides = {row.key: row.value for row in rows}
-
-    if overrides:
-        settings.load_overrides(overrides)
-
-    return overrides
-
-
 def enforce_startup_gate(*, allow_unconfigured: bool = False) -> None:
-    """Fail closed when the app is not configured with a usable SECRET_KEY.
-
-    ``SECRET_KEY`` keys both the session signing and the at-rest token
-    encryption, so an empty (or too short) key would silently encrypt
-    credentials with a well-known value.
-
-    The check runs *after* DB-stored settings are applied because the working
-    key lives in the ``config`` table. A fresh install has no key yet: set
-    ``allow_unconfigured=True`` so it can boot into the setup wizard. A
-    configured instance with an unusable key still fails hard.
-    """
-    has_key = bool(settings.secret_key)
-    has_usable_key = has_key and len(settings.secret_key) >= 32
-
-    if has_usable_key:
-        return
-
-    if has_key:
-        raise RuntimeError(
-            "SECRET_KEY must be at least 32 characters. "
-            'Generate one with: python -c "import secrets; print(secrets.token_hex(32))"'
-        )
-
-    # No key at all: if instance is configured (DB has secret_key row), fail hard.
-    # allow_unconfigured=True only for fresh installs (no secret_key in DB).
-    if not allow_unconfigured:
-        raise RuntimeError(
-            "APP_ENV=production requires SECRET_KEY (at least 32 characters). "
-            'Generate one with: python -c "import secrets; print(secrets.token_hex(32))"'
-        )
+    """Shared gate bound to the API's settings object (kept patchable in tests)."""
+    _enforce_startup_gate(settings, allow_unconfigured=allow_unconfigured)
 
 
 # ── Lifespan (replaces deprecated on_event) ─────────────────────────────
@@ -105,7 +56,7 @@ async def lifespan(app: FastAPI):
     # Load DB-stored settings overrides (decrypts sensitive keys) *before*
     # the secret-key gate: the working key normally lives in the config table.
     try:
-        overrides = await _load_settings_overrides()
+        overrides = await load_settings_overrides_async()
         configured = "secret_key" in overrides
     except Exception as e:
         # Unknown config state: fail closed rather than assume a fresh install.
@@ -116,13 +67,22 @@ async def lifespan(app: FastAPI):
     # rest is never keyed from a fixed, well-known value. A fresh install
     # (no secret_key row yet) may boot so the setup wizard can store one.
     enforce_startup_gate(allow_unconfigured=not configured)
+    # Same validator the worker uses: a configured instance must not run with
+    # ciphertext its current key cannot decrypt.
+    validate_worker_startup(configured)
 
-    # Publish "app:configured" signal so worker knows it can start
+    # Validate CORS-related settings (require_auth + app_url) after DB overrides.
+    validate_cors_settings()
+
+    # Persist the configured flag and publish it so the worker can start.
+    # The flag also covers workers starting after the publish.
     if configured:
         try:
             from src.app.services import get_valkey_client
 
-            await get_valkey_client().publish("app:configured", "1")
+            valkey = get_valkey_client()
+            await valkey.set("app:configured", "1")
+            await valkey.publish("app:configured", "1")
             logger.info("Published app:configured signal to Valkey")
         except Exception as e:
             logger.warning("Failed to publish app:configured signal: %s", e)
@@ -214,28 +174,6 @@ app = FastAPI(
     ],
 )
 
-# ── CORS ────────────────────────────────────────────────────────────────
-
-if settings.require_auth:
-    if not settings.app_url:
-        raise RuntimeError("APP_URL must be set when REQUIRE_AUTH=true")
-    cors_origins = [settings.app_url]
-    allow_credentials = True
-else:
-    # When auth disabled: allow all origins but NO credentials
-    # (browsers reject allow_credentials=true with allow_origins=["*"])
-    cors_origins = ["*"]
-    allow_credentials = False
-
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=cors_origins,
-    allow_credentials=allow_credentials,
-    allow_methods=["*"],
-    allow_headers=["*"],
-)
-
-
 # ── Session middleware ──────────────────────────────────────────────────
 
 
@@ -286,6 +224,10 @@ async def session_middleware(request: Request, call_next):
     finally:
         set_audit_actor(None)
 
+
+# CORS must be outermost so unauthenticated OPTIONS preflights get CORS headers
+# instead of a bare 401 from session_middleware.
+app.add_middleware(DynamicCORSMiddleware)
 
 # ── Routers ─────────────────────────────────────────────────────────────
 

@@ -1,4 +1,3 @@
-import json
 import logging
 from typing import Annotated, Any, Literal, Self
 
@@ -26,6 +25,16 @@ class Settings(BaseSettings):
     def database_url(self) -> str:
         """Construct database URL from hardcoded host/port + env-sourced credentials."""
         return f"postgresql://{self.database_username}:{self.database_password}@{self.database_host}:{self.database_port}/{self.database_name}"
+
+    @property
+    def sync_database_url(self) -> str:
+        """SQLAlchemy URL for the synchronous engine (psycopg v3).
+
+        A bare ``postgresql://`` URL resolves to the psycopg2 dialect, which
+        is not installed in the container. The image ships psycopg v3, so
+        every synchronous connection must select that dialect explicitly.
+        """
+        return self.database_url.replace("postgresql://", "postgresql+psycopg://", 1)
 
     # Celery / Valkey
     celery_broker_url: str = Field(default="redis://valkey:6379/0")
@@ -59,6 +68,10 @@ class Settings(BaseSettings):
     behind_proxy: bool = False
     trusted_proxies: list[str] = Field(default_factory=list)
 
+    # Populated by load_overrides(); startup validators use it to fail closed
+    # when a configured instance has ciphertext under the wrong key.
+    failed_decryptions: set[str] = Field(default_factory=set, exclude=True)
+
     @field_validator("celery_log_level", "log_format", mode="before")
     @classmethod
     def _lower_on_reading(cls, value: Any) -> Any:
@@ -79,17 +92,9 @@ class Settings(BaseSettings):
         """Accept a comma-separated list or a JSON array of CIDR ranges."""
         if not isinstance(value, str):
             return value
-        raw = value.strip()
-        if not raw:
-            return []
-        if raw.startswith("["):
-            try:
-                parsed = json.loads(raw)
-            except ValueError:
-                logger.warning("trusted_proxies is not valid JSON — falling back to a plain list")
-            else:
-                return [str(item).strip() for item in parsed if str(item).strip()]
-        return [part.strip() for part in raw.split(",") if part.strip()]
+        from src.app.core.trusted_proxies import parse_trusted_proxies
+
+        return parse_trusted_proxies(value)
 
     # App
     # Default to development mode unless explicitly set to production via env
@@ -118,19 +123,24 @@ class Settings(BaseSettings):
         Sensitive config keys are stored encrypted in the DB; they are
         decrypted here before being applied to the settings object.
         """
-        from src.app.constants import SENSITIVE_CONFIG_KEYS
+        from src.app.constants import ENV_ONLY_CONFIG_KEYS, SENSITIVE_CONFIG_KEYS
         from src.app.services.crypto import DecryptionError, decrypt_token, reset_crypto_caches
+
+        self.failed_decryptions = set()
 
         # Apply the secret key first so dependent values (and the startup
         # gate) see the working key; config row order is not guaranteed.
         items = sorted(overrides.items(), key=lambda item: item[0] != "secret_key")
 
         for key, value in items:
-            if key in self.model_fields:
+            if key in ENV_ONLY_CONFIG_KEYS:
+                continue
+            if key in type(self).model_fields:
                 if key in SENSITIVE_CONFIG_KEYS:
                     try:
                         value = decrypt_token(value)
                     except DecryptionError:
+                        self.failed_decryptions.add(key)
                         logger.warning(
                             "Failed to decrypt config key '%s' — falling back to env default. "
                             "Re-enter the value in Settings if needed.",

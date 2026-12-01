@@ -88,6 +88,17 @@ def encrypt_token(token: str | None) -> str | None:
     return multifernet.encrypt(token.encode()).decode()
 
 
+def encrypt_token_with_key(token: str | None, secret_key: str) -> str | None:
+    """Encrypt with an explicit key without changing the working key.
+
+    Secret-key rotation uses this so the in-memory key is only switched
+    after all re-encrypted values and the new master key are committed.
+    """
+    if not token:
+        return token
+    return _fernet_for(secret_key).encrypt(token.encode()).decode()
+
+
 def decrypt_token(encrypted: str) -> str:
     """Decrypt a token from the database.
 
