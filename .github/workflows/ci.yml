@@ -179,6 +179,32 @@ jobs:
             --hashes --output-file requirements-dev.lock
           git diff --exit-code -- requirements.lock requirements-dev.lock
 
+  type-check:
+    name: Type check (ratchet)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+
+      - name: Install dependencies
+        run: pip install --require-hashes -r requirements-dev.lock
+
+      # Ratchet: modules listed here already pass --strict. Fix a module, add it
+      # to this list, and never remove one. The rest of src/ is not checked yet.
+      - name: mypy (strict baseline)
+        run: |
+          python -m mypy --strict --follow-imports=silent \
+            src/app/core/errors.py \
+            src/app/core/urls.py \
+            src/app/services/__init__.py \
+            src/app/services/schedule_service.py \
+            src/app/services/sync_errors.py \
+            src/app/services/sync_presenters.py \
+            src/app/api/error_handlers.py
+
   dependency-audit:
     name: Dependency audit
     runs-on: ubuntu-latest

@@ -90,7 +90,7 @@ def _schedule_query(
     user_id: str | None = None,
     with_targets: bool = True,
     with_runs: bool = True,
-) -> Select:
+) -> Select[tuple[ScheduledPlaylistSync]]:
     """Build a schedule select, optionally scoped to a user and eager-loaded."""
     query = select(ScheduledPlaylistSync)
     if user_id is not None:
@@ -118,8 +118,8 @@ async def fetch_schedule(
             with_runs=with_runs,
         ).where(ScheduledPlaylistSync.id == sync_id)
     )
-    sync = result.scalar_one_or_none()
-    if not sync:
+    sync: ScheduledPlaylistSync | None = result.scalar_one_or_none()
+    if sync is None:
         raise NotFoundError(f"Scheduled sync with ID {sync_id} not found")
     return sync
 

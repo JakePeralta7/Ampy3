@@ -136,10 +136,38 @@ def test_compose_requires_credentials_and_pins_images():
 
 def test_dockerfile_uses_pinned_toolchain_and_includes_migrate_cli():
     dockerfile = (ROOT / "Dockerfile").read_text(encoding="utf-8")
-    assert "FROM python:3.14-slim AS builder" in dockerfile
-    assert "FROM python:3.14-slim AS base" in dockerfile
+    # Base images are tag+digest pinned so a moved tag cannot change the build.
+    assert "FROM python:3.14-slim@sha256:" in dockerfile
+    assert "FROM node:26-alpine@sha256:" in dockerfile
     assert "pnpm@12.4.2" in dockerfile
     assert "COPY migrate.py ./migrate.py" in dockerfile
+    # Python dependencies come from the hashed lockfile, not pyproject ranges.
+    assert "--require-hashes" in dockerfile
+    assert "requirements.lock" in dockerfile
+
+
+def test_lockfiles_are_committed_and_hashed():
+    """The image and CI must install from pinned, hashed requirement sets."""
+    root = ROOT
+    assert (root / "uv.lock").exists()
+    runtime = (root / "requirements.lock").read_text(encoding="utf-8")
+    dev = (root / "requirements-dev.lock").read_text(encoding="utf-8")
+
+    assert "--hash=sha256:" in runtime
+    assert "--hash=sha256:" in dev
+    # The dev set is the runtime set plus test/tooling deps.
+    assert "pytest==" in dev
+    assert "pytest==" not in runtime
+
+
+def test_ci_enforces_lockfile_audit_secret_scan_and_type_ratchet():
+    ci = (ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
+
+    assert "uv lock --check" in ci
+    assert "pip-audit -r requirements.lock" in ci
+    assert "gitleaks" in ci
+    assert "mypy --strict --follow-imports=silent" in ci
+    assert "pip install --require-hashes -r requirements-dev.lock" in ci
 
 
 def test_ci_smoke_test_builds_full_stack_and_cleans_up():

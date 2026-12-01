@@ -7,8 +7,9 @@ apart so the service stays about data access and dispatch.
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from datetime import UTC, datetime
-from typing import Any
+from typing import Any, Protocol
 
 from src.app.constants import (
     SOURCE_DEEZER,
@@ -16,9 +17,32 @@ from src.app.constants import (
     SOURCE_YOUTUBE_MUSIC,
     SOURCE_YOUTUBE_MUSIC_DISPLAY,
 )
-from src.app.models import ScheduledPlaylistSync
+from src.app.models import ScheduledPlaylistSync, SyncRun
 from src.app.schemas.playlists import TrackDetail, TrackSource, TrackTarget
 from src.app.schemas.syncs import SyncDiffItem, SyncTracksResponse
+
+
+class _TargetLike(Protocol):
+    """A match row: PlaylistTrackTarget or SyncRunTrackTarget."""
+
+    target_id: str
+    item_id: str
+    title: str | None
+    artist_name: str | None
+    album_name: str | None
+    duration: int | None
+
+
+class _TrackLike(Protocol):
+    """A source track carrying match rows: PlaylistTrack or SyncRunTrack."""
+
+    source_title: str | None
+    source_artist: str | None
+    source_album: str | None
+
+    @property
+    def targets(self) -> Sequence[_TargetLike]: ...
+
 
 # A fetch phase that still says "running" after this long is stale: the worker
 # that owned it died and no further update will arrive.
@@ -34,11 +58,11 @@ def get_source_display_name(source: str) -> str:
     return SOURCE_DISPLAY_NAMES.get(source, source)
 
 
-def track_targets(track) -> list[TrackTarget]:  # noqa: ANN001
+def track_targets(track: _TrackLike) -> list[TrackTarget]:
     return [
         TrackTarget(
             target_id=t.target_id,
-            item_id=t.item_id,
+            item_id=t.item_id or "",
             title=t.title,
             artist_name=t.artist_name,
             album_name=t.album_name,
@@ -48,7 +72,7 @@ def track_targets(track) -> list[TrackTarget]:  # noqa: ANN001
     ]
 
 
-def sync_diff_item(track) -> SyncDiffItem:  # noqa: ANN001
+def sync_diff_item(track: _TrackLike) -> SyncDiffItem:
     return SyncDiffItem(
         source_title=track.source_title,
         source_artist=track.source_artist,
@@ -60,7 +84,7 @@ def sync_diff_item(track) -> SyncDiffItem:  # noqa: ANN001
 def build_track_response(
     sync_record: ScheduledPlaylistSync, playlist_id: str
 ) -> SyncTracksResponse:
-    all_rows: list = list(sync_record.tracks)
+    all_rows = list(sync_record.tracks)
     matched_rows = [r for r in all_rows if r.targets]
     unmatched_rows = [r for r in all_rows if not r.targets]
     matched_count = len(matched_rows)
@@ -136,8 +160,8 @@ def build_track_response(
     )
 
 
-def newest_run_per_target(runs: list) -> list:
-    newest: dict[str, Any] = {}
+def newest_run_per_target(runs: list[SyncRun]) -> list[SyncRun]:
+    newest: dict[str, SyncRun] = {}
     for run in runs:
         current = newest.get(run.target_id)
         if current is None or run.id > current.id:
@@ -145,7 +169,7 @@ def newest_run_per_target(runs: list) -> list:
     return [r for r in runs if newest.get(r.target_id) is r]
 
 
-def select_execution(runs: list, run_id: int) -> list:
+def select_execution(runs: list[SyncRun], run_id: int) -> list[SyncRun]:
     """Return the runs belonging to the execution that produced *run_id*.
 
     A run without an execution id stands alone (legacy rows); otherwise every
@@ -170,7 +194,7 @@ def parse_fetch_started(started_iso: str | None) -> datetime | None:
     return ts if ts.tzinfo else ts.replace(tzinfo=UTC)
 
 
-def is_stale_fetch_phase(fetch_phase: dict | None) -> bool:
+def is_stale_fetch_phase(fetch_phase: dict[str, Any] | None) -> bool:
     if not fetch_phase:
         return False
     phase_running = fetch_phase.get("status") == "running"

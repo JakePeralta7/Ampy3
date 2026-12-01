@@ -132,7 +132,7 @@ Alembic migrations run automatically at API startup via `src/app/db.py:init_db()
 - **Python**: Ruff (`pyproject.toml`). Line length 100. Target py314. Ruff selects: E, F, I, N, W, UP, B, SIM. Ignores `F401`.
 - **Frontend**: Biome (`web/biome.json`). Space indent, line width 100. Recommended preset with several a11y rules disabled.
 - **TypeScript type check**: `npx tsc --noEmit` in `web/` (CI runs this separately from Biome; `pnpm run build` runs it first).
-- **mypy**: Strict config exists (`pyproject.toml`) for editor use only — CI does not run it.
+- **mypy**: Strict config exists (`pyproject.toml`). CI runs `mypy --strict` on a ratchet list of modules that already pass (see the `type-check` job); add a module to that list only after fixing it, never remove one.
 - **No pre-commit hooks** in this repo.
 
 ## Gotchas

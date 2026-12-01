@@ -5,12 +5,17 @@ Provides factory functions for creating and retrieving service instances.
 """
 
 import logging
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from src.app.services.celery import CeleryService
 from src.app.services.target import TargetService
 from src.app.services.valkey import ValkeyService
 from src.app.services.websocket_manager import get_websocket_manager, reset_websocket_manager
+
+if TYPE_CHECKING:
+    from src.app.services.match_rules import MatchRuleService
+    from src.app.services.settings_service import SettingsService
+    from src.app.services.sync_service import SyncService
 
 logger = logging.getLogger(__name__)
 
@@ -96,21 +101,21 @@ async def test_target_connection(target_id: str, config: dict[str, str]) -> tupl
     return await TargetService.test_target_connection(target_id, config)
 
 
-def get_settings_service():
+def get_settings_service() -> SettingsService:
     """Dependency injection: Get SettingsService instance (lazy singleton)."""
     from src.app.services.settings_service import get_settings_service as _get
 
     return _get()
 
 
-def get_match_rule_service():
+def get_match_rule_service() -> MatchRuleService:
     """Dependency injection: Get MatchRuleService instance (lazy singleton)."""
     from src.app.services.match_rules import get_match_rule_service as _get
 
     return _get()
 
 
-def get_sync_service():
+def get_sync_service() -> SyncService:
     """Dependency injection: Get SyncService instance (lazy singleton)."""
     from src.app.services.sync_service import get_sync_service as _get
 
