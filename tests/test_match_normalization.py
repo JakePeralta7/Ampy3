@@ -93,6 +93,30 @@ async def test_default_rule_extracts_the_artist_from_a_video_title():
     assert cleaned["artist_name"] == "Disturbed"
 
 
+@pytest.mark.parametrize(
+    "raw_title",
+    [
+        "Scatman (Ski-Ba-Bop-Ba-Dop-Bop)",
+        "Re-Hash",
+        "Mother-In-Law",
+    ],
+)
+async def test_hyphens_inside_a_title_are_not_artist_separators(raw_title):
+    # The separator is " - " with spaces. A bare hyphen used to split the
+    # title, so "Scatman (Ski-Ba-Bop-Ba-Dop-Bop)" was searched as
+    # "Ba-Bop-Ba-Dop-Bop)" by the artist "Scatman (Ski".
+    target = _CapturingTarget()
+    steps = await NodeGraphExecutor(target).execute(
+        _canvas(),
+        TrackMetadata(title=raw_title, artist_name="Scatman John"),
+        collect_trace=True,
+    )
+    cleaned = next(step for step in steps if step["node_type"] == "search")["inputs"]["in"]
+
+    assert cleaned["title"] == raw_title
+    assert cleaned["artist_name"] == "Scatman John"
+
+
 def test_with_reference_overrides_normalized_fields_only():
     track = TrackMetadata(
         title="Disturbed - Down With The Sickness (Official Music Video)",

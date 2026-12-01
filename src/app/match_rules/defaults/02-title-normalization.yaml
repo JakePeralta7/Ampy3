@@ -12,24 +12,28 @@ nodes:
   source:
     type: track_source
 
-  # Extract artist name from "Artist – Title" pattern
+  # Extract artist name from "Artist – Title" pattern. The separator must be
+  # surrounded by spaces: without that, any hyphen inside a title split it
+  # ("Scatman (Ski-Ba-Bop-Ba-Dop-Bop)" became artist "Scatman (Ski", title
+  # "Ba-Bop-Ba-Dop-Bop)"), which lost the track whenever the album strategy
+  # could not rescue it.
   extract_artist:
     type: transform
     config:
       field: title
       target_field: artist_name
       operation: regex_extract
-      pattern: "^(.+?)\\s*[\\u2013\\u2014-]\\s*"
+      pattern: "^(.+?)\\s+[\\u2013\\u2014-]\\s+"
       group: 1
 
-  # Remove "Artist – " prefix from title
+  # Remove the "Artist – " prefix from the title.
   strip_artist_prefix:
     type: transform
     config:
       field: title
       target_field: title
       operation: regex_replace
-      pattern: "^.+?\\s*[\\u2013\\u2014-]\\s*"
+      pattern: "^.+?\\s+[\\u2013\\u2014-]\\s+"
       replacement: ""
 
   # Remove "(ft. …)" / "(feat. …)" / "(featuring …)"
