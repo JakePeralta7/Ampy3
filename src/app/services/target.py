@@ -74,13 +74,16 @@ class TargetService(ServiceBase):
 
         configured = []
         for target_id in TargetRegistry._targets:
-            factory = TargetRegistry.get_factory(target_id)
+            factory_class = TargetRegistry.get_factory_class(target_id)
+            # A target registered with a bare callable declares no required
+            # config; it is always considered available.
+            required_keys = factory_class.REQUIRED_KEYS if factory_class else []
             async with AsyncSessionLocal() as session:
-                stmt = select(Config).where(Config.key.in_(factory.REQUIRED_KEYS))
+                stmt = select(Config).where(Config.key.in_(required_keys))
                 result = await session.execute(stmt)
                 rows = {row.key: row.value for row in result.scalars().all()}
             # Check all required keys present and non-empty
-            if all(rows.get(k, "").strip() for k in factory.REQUIRED_KEYS):
+            if all(rows.get(k, "").strip() for k in required_keys):
                 configured.append(target_id)
         return configured
 
@@ -107,9 +110,13 @@ class TargetService(ServiceBase):
 
         # Validate target exists
         try:
-            factory = TargetRegistry.get_factory(target_id)
+            TargetRegistry.get(target_id)
         except KeyError:
             return False, f"Unknown target: {target_id}"
+
+        factory = TargetRegistry.get_factory_class(target_id)
+        if factory is None:
+            return False, f"Target '{target_id}' does not expose a configurable factory"
 
         # Load existing DB config for fallback
         expected_keys = factory.REQUIRED_KEYS

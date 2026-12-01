@@ -111,7 +111,7 @@ def target_factory(
     def decorator(cls: type[TargetFactory]) -> type[TargetFactory]:
         cls.target_id = target_id
         cls.display_name = display_name or target_id
-        TargetRegistry.register(target_id, cls.target_class, factory=cls.create)
+        TargetRegistry.register(target_id, cls.target_class, factory=cls.create, factory_class=cls)
         return cls
 
     return decorator
