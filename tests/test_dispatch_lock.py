@@ -3,11 +3,14 @@
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
+import pytest
+
 from src.app.services import scheduler as scheduler_service
 from src.app.services.scheduler import (
     _CHILD_FINISHED_SCRIPT,
     _RELEASE_LOCK_SCRIPT,
 )
+from src.app.services.sync_service import SyncConflictError
 from src.app.worker import tasks as worker_tasks
 
 
@@ -89,7 +92,7 @@ def test_acquire_returns_owner_token_and_initializes_counter(monkeypatch):
     valkey = FakeValkey()
     _patch_valkey(monkeypatch, valkey)
 
-    token = scheduler_service._try_acquire_dispatch_lock(7, child_count=2)
+    token = scheduler_service.acquire_dispatch_lock(7, child_count=2)
     assert token
     assert valkey.store["ampy3:dispatch_lock:7"] == token
     assert valkey.store["ampy3:dispatch_counter:7"] == f"{token}:2"
@@ -99,7 +102,7 @@ def test_acquire_returns_none_when_locked(monkeypatch):
     valkey = FakeValkey({"ampy3:dispatch_lock:7": "other-owner"})
     _patch_valkey(monkeypatch, valkey)
 
-    assert scheduler_service._try_acquire_dispatch_lock(7, child_count=2) is None
+    assert scheduler_service.acquire_dispatch_lock(7, child_count=2) is None
     assert "ampy3:dispatch_counter:7" not in valkey.store
 
 
@@ -108,7 +111,7 @@ def test_acquire_fails_closed_on_valkey_outage(monkeypatch):
     valkey = FakeValkey(fail=True)
     _patch_valkey(monkeypatch, valkey)
 
-    assert scheduler_service._try_acquire_dispatch_lock(7, child_count=2) is None
+    assert scheduler_service.acquire_dispatch_lock(7, child_count=2) is None
     assert "ampy3:dispatch_lock:7" not in valkey.store
     assert "ampy3:dispatch_counter:7" not in valkey.store
 
@@ -122,10 +125,10 @@ def test_release_only_deletes_matching_owner_token(monkeypatch):
     )
     _patch_valkey(monkeypatch, valkey)
 
-    scheduler_service._release_dispatch_lock(8, "other-token")
+    scheduler_service.release_dispatch_lock(8, "other-token")
     assert valkey.store["ampy3:dispatch_lock:8"] == "expected-token"
 
-    scheduler_service._release_dispatch_lock(8, "expected-token")
+    scheduler_service.release_dispatch_lock(8, "expected-token")
     assert "ampy3:dispatch_lock:8" not in valkey.store
     assert "ampy3:dispatch_counter:8" not in valkey.store
 
@@ -133,22 +136,22 @@ def test_release_only_deletes_matching_owner_token(monkeypatch):
 def test_release_noops_without_token_or_missing_key(monkeypatch):
     _patch_valkey(monkeypatch, FakeValkey())
 
-    scheduler_service._release_dispatch_lock(9, None)
-    scheduler_service._release_dispatch_lock(9, "token")  # key absent -> no-op
+    scheduler_service.release_dispatch_lock(9, None)
+    scheduler_service.release_dispatch_lock(9, "token")  # key absent -> no-op
 
 
 def test_release_swallows_valkey_errors(monkeypatch):
     valkey = FakeValkey({"ampy3:dispatch_lock:10": "t"}, fail=True)
     _patch_valkey(monkeypatch, valkey)
 
-    scheduler_service._release_dispatch_lock(10, "t")  # must not raise
+    scheduler_service.release_dispatch_lock(10, "t")  # must not raise
 
 
 def test_child_finish_decrements_and_last_child_releases(monkeypatch):
     valkey = FakeValkey()
     _patch_valkey(monkeypatch, valkey)
 
-    token = scheduler_service._try_acquire_dispatch_lock(11, child_count=2)
+    token = scheduler_service.acquire_dispatch_lock(11, child_count=2)
 
     scheduler_service._child_finished_dispatch_lock(11, token)
     assert valkey.store["ampy3:dispatch_counter:11"] == f"{token}:1"
@@ -163,7 +166,7 @@ def test_child_finish_ignores_stale_token(monkeypatch):
     valkey = FakeValkey()
     _patch_valkey(monkeypatch, valkey)
 
-    token = scheduler_service._try_acquire_dispatch_lock(12, child_count=1)
+    token = scheduler_service.acquire_dispatch_lock(12, child_count=1)
     scheduler_service._child_finished_dispatch_lock(12, "some-other-token")
     assert valkey.store["ampy3:dispatch_counter:12"] == f"{token}:1"
     assert "ampy3:dispatch_lock:12" in valkey.store
@@ -211,6 +214,66 @@ async def test_trigger_sync_now_passes_owner_token_to_dispatch(monkeypatch):
     scheduler_service.register_sync_task_async.assert_awaited_once_with(7, "task-1")
 
 
+def test_dispatch_sync_task_forwards_the_full_kwarg_set(monkeypatch):
+    captured = {}
+
+    class FakeTask:
+        @staticmethod
+        def delay(**kwargs):
+            captured.update(kwargs)
+            return object()
+
+    monkeypatch.setattr(scheduler_service, "sync_playlists_task", FakeTask)
+
+    scheduler_service.dispatch_sync_task(
+        playlist_url="https://www.deezer.com/playlist/1",
+        source="deezer",
+        target_ids=["Plex"],
+        target_playlist_name="Mix",
+        user_id="user-1",
+        schedule_id=5,
+        sync_id=9,
+        execution_id="exec-1",
+        dispatch_token="token-1",
+    )
+
+    # Every dispatch path shares this call, so the kwarg set is the contract.
+    assert captured == {
+        "playlist_url": "https://www.deezer.com/playlist/1",
+        "source": "deezer",
+        "target_ids": ["Plex"],
+        "schedule_id": 5,
+        "target_playlist_name": "Mix",
+        "dispatch_token": "token-1",
+        "execution_id": "exec-1",
+        "user_id": "user-1",
+        "sync_id": 9,
+    }
+
+
+async def test_api_trigger_refuses_when_a_run_is_in_flight(monkeypatch):
+    from src.app.services import sync_service as sync_service_module
+
+    monkeypatch.setattr(
+        sync_service_module,
+        "list_sync_targets",
+        AsyncMock(return_value=[{"id": "Plex"}]),
+    )
+    monkeypatch.setattr(scheduler_service, "acquire_dispatch_lock", lambda *a, **k: None)
+
+    body = SimpleNamespace(
+        schedule_id=5,
+        source="deezer",
+        playlist_url="https://www.deezer.com/playlist/1",
+        target_id="Plex",
+        target_playlist_name="Mix",
+        execution_id=None,
+    )
+
+    with pytest.raises(SyncConflictError):
+        await sync_service_module.SyncService().trigger_sync(body, "user-1")
+
+
 def test_postrun_parent_releases_when_never_spawned(monkeypatch):
     released = []
 
@@ -220,7 +283,7 @@ def test_postrun_parent_releases_when_never_spawned(monkeypatch):
     def fake_child_release(schedule_id, token):
         raise AssertionError("child release must not fire for the parent")
 
-    monkeypatch.setattr(scheduler_service, "_release_dispatch_lock", fake_release)
+    monkeypatch.setattr(scheduler_service, "release_dispatch_lock", fake_release)
     monkeypatch.setattr(scheduler_service, "_child_finished_dispatch_lock", fake_child_release)
 
     sender = SimpleNamespace(spawned_targets=False)
@@ -241,7 +304,7 @@ def test_postrun_parent_keeps_lock_when_children_spawned(monkeypatch):
     def fake_child_release(schedule_id, token):
         raise AssertionError("child release must not fire for the parent")
 
-    monkeypatch.setattr(scheduler_service, "_release_dispatch_lock", fake_release)
+    monkeypatch.setattr(scheduler_service, "release_dispatch_lock", fake_release)
     monkeypatch.setattr(scheduler_service, "_child_finished_dispatch_lock", fake_child_release)
 
     sender = SimpleNamespace(spawned_targets=True)
@@ -259,7 +322,7 @@ def test_postrun_child_releases_via_counter(monkeypatch):
     def fake_child_release(schedule_id, token):
         calls.append((schedule_id, token))
 
-    monkeypatch.setattr(scheduler_service, "_release_dispatch_lock", fake_release)
+    monkeypatch.setattr(scheduler_service, "release_dispatch_lock", fake_release)
     monkeypatch.setattr(scheduler_service, "_child_finished_dispatch_lock", fake_child_release)
 
     kwargs = {"schedule_id": 7, "dispatch_token": "token-1", "target_id": "Plex"}
@@ -279,7 +342,7 @@ def test_postrun_noops_without_token(monkeypatch):
     def fake_child_release(schedule_id, token):
         raise AssertionError("must not release")
 
-    monkeypatch.setattr(scheduler_service, "_release_dispatch_lock", fake_release)
+    monkeypatch.setattr(scheduler_service, "release_dispatch_lock", fake_release)
     monkeypatch.setattr(scheduler_service, "_child_finished_dispatch_lock", fake_child_release)
 
     worker_tasks._release_dispatch_lock_on_postrun(sender=None, kwargs={}, state="FAILURE")

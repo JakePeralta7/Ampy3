@@ -320,7 +320,7 @@ def _release_dispatch_lock_on_postrun(sender=None, kwargs=None, state=None, **_)
     """
     from src.app.services.scheduler import (
         _child_finished_dispatch_lock,
-        _release_dispatch_lock,
+        release_dispatch_lock,
     )
 
     task_kwargs = kwargs or {}
@@ -333,7 +333,7 @@ def _release_dispatch_lock_on_postrun(sender=None, kwargs=None, state=None, **_)
     if "target_id" in task_kwargs:
         _child_finished_dispatch_lock(int(schedule_id), str(token))
     elif not getattr(sender, "spawned_targets", False):
-        _release_dispatch_lock(int(schedule_id), str(token))
+        release_dispatch_lock(int(schedule_id), str(token))
 
 
 @celery_app.task(bind=True, max_retries=3)

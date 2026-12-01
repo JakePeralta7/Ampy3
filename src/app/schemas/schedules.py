@@ -9,22 +9,31 @@ from src.app.settings import settings
 class CreateScheduledSyncInput(BaseModel):
     """Input schema for creating a scheduled sync."""
 
-    source: str = Field(..., description="Source platform (e.g. youtube_music)")
+    source: str = Field(..., max_length=50, description="Source platform (e.g. youtube_music)")
     target_ids: list[str] = Field(
         default=[DEFAULT_TARGET],
+        min_length=1,
         description="Target platforms (e.g. ['Plex', 'Jellyfin'])",
     )
-    source_url: str = Field(..., description="URL of the source playlist")
-    target_playlist_name: str = Field(..., description="Name for the playlist")
-    schedule_interval: str = Field(..., description="Sync interval (e.g. daily, weekly, every_6h)")
+    source_url: str = Field(..., max_length=2048, description="URL of the source playlist")
+    target_playlist_name: str = Field(
+        ..., min_length=1, max_length=255, description="Name for the playlist"
+    )
+    schedule_interval: str = Field(
+        ..., max_length=20, description="Sync interval (e.g. daily, weekly, every_6h)"
+    )
 
 
 class UpdateScheduledSyncInput(BaseModel):
-    """Input schema for updating a scheduled sync."""
+    """Input schema for updating a scheduled sync.
 
-    target_ids: list[str] | None = None
-    target_playlist_name: str | None = None
-    schedule_interval: str | None = None
+    ``target_ids`` must not be empty: an empty list would delete every target
+    row and silently fall back to the default target at sync time.
+    """
+
+    target_ids: list[str] | None = Field(default=None, min_length=1)
+    target_playlist_name: str | None = Field(default=None, min_length=1, max_length=255)
+    schedule_interval: str | None = Field(default=None, max_length=20)
     is_active: bool | None = None
 
 

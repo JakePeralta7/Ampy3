@@ -32,7 +32,7 @@ logger = logging.getLogger(__name__)
 
 # How long an interval dispatch lock lives. Serves as a safety net for runs
 # that never start or crash before releasing the lock (see
-# ``_release_dispatch_lock``); well above the worker soft time limit (~58 min)
+# ``release_dispatch_lock``); well above the worker soft time limit (~58 min)
 # yet below the shortest interval (6h) so a stale lock never blocks a tick.
 _DISPATCH_LOCK_TTL_SECONDS = 14_400
 
@@ -82,7 +82,7 @@ return 0
 """
 
 
-def _try_acquire_dispatch_lock(schedule_id: int, child_count: int = 1) -> str | None:
+def acquire_dispatch_lock(schedule_id: int, child_count: int = 1) -> str | None:
     """Return an owner token when this schedule may dispatch a new run.
 
     Valkey ``SET NX EX`` keyed per schedule prevents overlapping interval
@@ -120,7 +120,7 @@ def _try_acquire_dispatch_lock(schedule_id: int, child_count: int = 1) -> str | 
         return None
 
 
-def _release_dispatch_lock(schedule_id: int, token: str | None) -> None:
+def release_dispatch_lock(schedule_id: int, token: str | None) -> None:
     """Release the dispatch lock for *schedule_id* if *token* still owns it.
 
     Runs a compare-and-delete Lua script so an expired-then-reacquired lock is
@@ -189,6 +189,37 @@ async def _create_failed_run(
             session.add(run)
 
 
+def dispatch_sync_task(
+    *,
+    playlist_url: str,
+    source: str,
+    target_ids: list[str],
+    target_playlist_name: str | None,
+    user_id: str | None,
+    schedule_id: int | None = None,
+    sync_id: int | None = None,
+    execution_id: str | None = None,
+    dispatch_token: str | None = None,
+) -> Any:
+    """Enqueue ``sync_playlists_task`` — the single dispatch path.
+
+    Every caller (APScheduler, "sync now" and ``POST /api/v1/syncs``) builds
+    the same kwargs here, so a new task argument cannot be added to one path
+    and forgotten in the others.
+    """
+    return sync_playlists_task.delay(
+        playlist_url=playlist_url,
+        source=source,
+        target_ids=target_ids,
+        schedule_id=schedule_id,
+        target_playlist_name=target_playlist_name,
+        dispatch_token=dispatch_token,
+        execution_id=execution_id,
+        user_id=user_id,
+        sync_id=sync_id,
+    )
+
+
 def _dispatch_targets(
     sync_id: int,
     source_url: str,
@@ -204,7 +235,7 @@ def _dispatch_targets(
     ``user_id`` is the owner of the schedule. It is forwarded to the worker so
     audit events raised during the run are attributed to that user.
     """
-    token = _try_acquire_dispatch_lock(sync_id, len(target_ids))
+    token = acquire_dispatch_lock(sync_id, len(target_ids))
     if token is None:
         logger.warning(
             "Scheduled dispatch for schedule %d failed: could not acquire lock",
@@ -223,7 +254,7 @@ def _dispatch_targets(
         )
         return
 
-    task = sync_playlists_task.delay(
+    task = dispatch_sync_task(
         playlist_url=source_url,
         source=source,
         target_ids=target_ids,
@@ -499,14 +530,14 @@ class SchedulerService(ServiceBase):
         real task id (usable with the status endpoint). Returns ``None`` if a
         run is already in flight for this schedule (overlap guard).
         """
-        token = _try_acquire_dispatch_lock(sync.id, len(sync.target_ids))
+        token = acquire_dispatch_lock(sync.id, len(sync.target_ids))
         if token is None:
             logger.info(
                 "Skipping manual sync for schedule %d: a run is already in progress",
                 sync.id,
             )
             return None
-        task = sync_playlists_task.delay(
+        task = dispatch_sync_task(
             playlist_url=sync.source_url,
             source=sync.source,
             target_ids=sync.target_ids,

@@ -141,11 +141,11 @@ def test_dispatch_lock_blocks_overlap_and_fails_closed(monkeypatch):
 
     # Lock unavailable => dispatch is skipped (already in progress).
     FakeService.client = FakeValkey(False)
-    assert not scheduler_service._try_acquire_dispatch_lock(7)
+    assert not scheduler_service.acquire_dispatch_lock(7)
 
     # Lock available => dispatch proceeds.
     FakeService.client = FakeValkey(True)
-    assert scheduler_service._try_acquire_dispatch_lock(7)
+    assert scheduler_service.acquire_dispatch_lock(7)
 
     # Valkey outage => fail closed, so no unguarded duplicate dispatch.
     FakeService.client = FakeValkey(False)
@@ -154,7 +154,7 @@ def test_dispatch_lock_blocks_overlap_and_fails_closed(monkeypatch):
         raise RuntimeError("valkey down")
 
     FakeService.get_sync_instance = staticmethod(boom)
-    assert scheduler_service._try_acquire_dispatch_lock(7) is None
+    assert scheduler_service.acquire_dispatch_lock(7) is None
 
 
 def test_audit_actor_contextvar():

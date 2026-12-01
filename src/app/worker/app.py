@@ -39,6 +39,12 @@ def _on_worker_init(**kwargs: Any) -> None:
     # Reconfigure logging now that celery_log_level may have changed
     setup_logging(level=settings.celery_log_level, log_format=settings.log_format)
 
+    # Close runs whose worker died mid-execution; without this they stay
+    # "running" forever because timed-out tasks are acked, not redelivered.
+    from src.app.worker.recovery import reap_orphaned_runs_safely
+
+    reap_orphaned_runs_safely()
+
 
 # Initialize Celery app (no module-level side effects)
 celery_app = Celery(

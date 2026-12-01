@@ -46,7 +46,7 @@ from src.app.services.sync_tasks import (
     register_sync_task_async,
 )
 from src.app.services.websocket_manager import broadcast_sync_event
-from src.app.worker.tasks import get_sync_status_task, match_track_task, sync_playlists_task
+from src.app.worker.tasks import get_sync_status_task, match_track_task
 
 
 def is_execution_id_conflict(exc: IntegrityError) -> bool:
@@ -686,6 +686,24 @@ class SyncService:
                 ScheduledPlaylistSync.schedule_interval == AD_HOC_INTERVAL,
             )
 
+        # Manual dispatch must take the same per-schedule lock as the
+        # scheduler, otherwise "Sync now" racing an interval tick enqueues two
+        # runs for the same schedule and duplicates every track row. Acquire it
+        # before any row is written so a conflict leaves no phantom sync behind.
+        from src.app.services.scheduler import (
+            acquire_dispatch_lock,
+            dispatch_sync_task,
+            release_dispatch_lock,
+        )
+
+        dispatch_token = None
+        if body.schedule_id is not None:
+            dispatch_token = acquire_dispatch_lock(body.schedule_id, 1)
+            if dispatch_token is None:
+                raise SyncConflictError(
+                    f"A sync for schedule {body.schedule_id} is already in progress"
+                )
+
         async with AsyncSessionLocal() as session:
             existing = await session.execute(existing_stmt)
             existing_sync = existing.scalar_one_or_none()
@@ -812,7 +830,7 @@ class SyncService:
 
         # Now enqueue the task with the sync_id
         try:
-            task = sync_playlists_task.delay(
+            task = dispatch_sync_task(
                 playlist_url=body.playlist_url,
                 source=body.source,
                 target_ids=[body.target_id],
@@ -821,8 +839,10 @@ class SyncService:
                 execution_id=execution_id,
                 user_id=user_id,
                 sync_id=sync_id,
+                dispatch_token=dispatch_token,
             )
         except Exception as exc:
+            release_dispatch_lock(body.schedule_id, dispatch_token)
             # The broker refused the task: undo the record created above so no
             # phantom sync is left behind.
             logger.error("Failed to enqueue sync task for sync %s: %s", sync_id, exc)

@@ -506,6 +506,7 @@ class FakeSession:
 def trigger_env(monkeypatch):
     """Patch out everything trigger_sync touches except the database."""
     from src.app.api import syncs as syncs_api
+    from src.app.services import scheduler as scheduler_module
 
     enqueued: list[dict] = []
 
@@ -521,7 +522,10 @@ def trigger_env(monkeypatch):
         "list_sync_targets",
         AsyncMock(return_value=[{"id": "plex", "name": "Plex"}]),
     )
-    monkeypatch.setattr(sync_service_module.sync_playlists_task, "delay", fake_delay)
+    monkeypatch.setattr(scheduler_module.sync_playlists_task, "delay", fake_delay)
+    # Dispatch goes through the scheduler, which takes the per-schedule lock.
+    monkeypatch.setattr(scheduler_module, "acquire_dispatch_lock", lambda *a, **k: "token-1")
+    monkeypatch.setattr(scheduler_module, "release_dispatch_lock", lambda *a, **k: None)
     monkeypatch.setattr(sync_service_module, "log_event", AsyncMock())
     # The reverse task→sync mapping lives in Valkey; keep the test hermetic.
     monkeypatch.setattr(sync_service_module, "register_sync_task_async", AsyncMock())
@@ -665,11 +669,12 @@ async def test_trigger_sync_discards_the_record_when_the_broker_refuses(monkeypa
     from fastapi import HTTPException
 
     from src.app.api import syncs as syncs_api
+    from src.app.services import scheduler as scheduler_module
 
     def boom(**kwargs):
         raise RuntimeError("broker down")
 
-    monkeypatch.setattr(sync_service_module.sync_playlists_task, "delay", boom)
+    monkeypatch.setattr(scheduler_module.sync_playlists_task, "delay", boom)
 
     fake = FakeSession()
     monkeypatch.setattr(sync_service_module, "AsyncSessionLocal", lambda: fake)
@@ -691,11 +696,12 @@ async def test_trigger_sync_restores_the_schedule_key_when_the_broker_refuses(
     from fastapi import HTTPException
 
     from src.app.api import syncs as syncs_api
+    from src.app.services import scheduler as scheduler_module
 
     def boom(**kwargs):
         raise RuntimeError("broker down")
 
-    monkeypatch.setattr(sync_service_module.sync_playlists_task, "delay", boom)
+    monkeypatch.setattr(scheduler_module.sync_playlists_task, "delay", boom)
 
     schedule = SimpleNamespace(id=7, execution_id="old-key")
     fake = FakeSession(

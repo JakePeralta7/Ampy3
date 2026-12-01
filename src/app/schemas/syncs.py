@@ -11,11 +11,11 @@ from src.app.schemas.playlists import TrackTarget
 class SyncTriggerRequest(BaseModel):
     """Request body for triggering a sync."""
 
-    playlist_url: str = Field(..., description="URL of the source playlist")
-    source: str = Field(default=DEFAULT_SOURCE, description="Source platform")
-    target_id: str = Field(default=DEFAULT_TARGET, description="Target platform")
+    playlist_url: str = Field(..., max_length=2048, description="URL of the source playlist")
+    source: str = Field(default=DEFAULT_SOURCE, max_length=50, description="Source platform")
+    target_id: str = Field(default=DEFAULT_TARGET, max_length=50, description="Target platform")
     target_playlist_name: str | None = Field(
-        default=None, description="Name for the target playlist"
+        default=None, max_length=255, description="Name for the target playlist"
     )
     schedule_id: int | None = Field(
         default=None,
