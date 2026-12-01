@@ -6,6 +6,7 @@ from sqlalchemy import (
     JSON,
     Boolean,
     DateTime,
+    Float,
     ForeignKey,
     Index,
     Integer,
@@ -336,6 +337,9 @@ class PlaylistTrackTarget(Base):
     album_name: Mapped[str | None] = mapped_column(String(255), nullable=True)
     duration: Mapped[int | None] = mapped_column(Integer, nullable=True)
     rule_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    # Confidence of the winning strategy (0..1); None for MBID-exact matches
+    # recorded before scoring was persisted.
+    match_score: Mapped[float | None] = mapped_column(Float, nullable=True)
 
     playlist_track: Mapped[PlaylistTrack] = relationship(back_populates="targets")
 

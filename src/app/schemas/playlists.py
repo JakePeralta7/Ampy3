@@ -32,6 +32,8 @@ class TrackTarget(BaseModel):
     artist_name: str | None = None
     album_name: str | None = None
     duration: int | None = None
+    # Confidence of the winning match strategy (0..1); None when unknown.
+    score: float | None = None
 
 
 class TrackDetail(BaseModel):

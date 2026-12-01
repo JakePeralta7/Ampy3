@@ -138,6 +138,7 @@ class _FakeEngine:
                 "title": "Song 1",
                 "artist_name": "Artist",
                 "_rule_id": 3,
+                "score": 0.93,
             }
         ]
 
@@ -327,6 +328,10 @@ class TestMatchPhase:
         assert result.success
         assert result.data == {"matched": 1, "failed": 0}
         assert any(type(call).__name__ == "Insert" for call in fake_db.calls)
+        # The confidence travels with the match into the stored row.
+        insert_sql = _compiled_insert(fake_db)
+        assert "match_score" in insert_sql
+        assert "0.93" in insert_sql
 
     def test_engine_connection_error_is_not_reported_as_unmatched(self, monkeypatch):
         fake_db = _FakeDB()

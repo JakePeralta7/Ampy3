@@ -10,6 +10,17 @@ from typing import Any
 
 logger = logging.getLogger(__name__)
 
+# A title-only match (artist unknown on either side) is weaker evidence than a
+# title+artist match, so it is discounted. An exact title still clears the
+# default 0.75 threshold (1.0 * 0.85); a loose title match no longer does.
+ARTIST_UNKNOWN_TITLE_FACTOR = 0.85
+
+# Durations that disagree by more than 10% (and at least 10s) identify a
+# different recording — a live version, outro or intro with a reused title.
+DURATION_TOLERANCE_RATIO = 0.10
+DURATION_TOLERANCE_MS = 10_000
+DURATION_MISMATCH_FACTOR = 0.5
+
 
 # ─── Unified Text Normalizer ─────────────────────────────────────
 
@@ -90,7 +101,10 @@ def _match_titles(search: str, candidate: str) -> float:
     if s == c:
         return 1.0
     if s in c or c in s:
-        return 0.9
+        # Containment is weaker than equality: "Intro" is contained in
+        # "Intro (Live)", and vice versa. Combined with the title-only factor
+        # this lands below the default threshold, so it needs artist support.
+        return 0.85
 
     # Strip punctuation from tokens so '(stronger)' == 'stronger'
     s_tokens = {_strip_token_punctuation(t) for t in s.split() if _strip_token_punctuation(t)}
@@ -113,17 +127,19 @@ def _artist_similarity(search_artist: str, candidate_artist: str) -> float:
     2. Token-level Jaccard similarity
     3. Substring containment (handles channel names like
        'thekillersmusic' -> 'The Killers')
+
+    A missing artist on either side scores 0.0: an absent artist is not
+    evidence of a match, and the old neutral 0.5 was enough to push an exact
+    title over the threshold for any candidate.
     """
     if not search_artist or not candidate_artist:
-        return 0.5
+        return 0.0
 
     a = _extract_primary_artist(search_artist).lower().strip()
     b = _extract_primary_artist(candidate_artist).lower().strip()
 
-    if not a and not b:
-        return 1.0
     if not a or not b:
-        return 0.5
+        return 0.0
 
     if a == b:
         return 1.0
@@ -145,6 +161,14 @@ def _artist_similarity(search_artist: str, candidate_artist: str) -> float:
     return 0.0
 
 
+def _durations_conflict(search_duration_ms: int | None, candidate_duration_ms: int | None) -> bool:
+    """Whether two known durations identify different recordings."""
+    if not search_duration_ms or not candidate_duration_ms:
+        return False
+    tolerance = max(DURATION_TOLERANCE_MS, int(search_duration_ms * DURATION_TOLERANCE_RATIO))
+    return abs(search_duration_ms - candidate_duration_ms) > tolerance
+
+
 def _best_match(
     search_title: str,
     candidates: list[dict[str, Any]],
@@ -152,11 +176,14 @@ def _best_match(
     search_artist: str | None = None,
     title_weight: float = 0.6,
     artist_weight: float = 0.4,
+    search_duration_ms: int | None = None,
 ) -> dict[str, Any] | None:
     """Find the best matching track from a list of candidates.
 
     When search_artist is provided, uses a combined title + artist
     similarity score to avoid matching the right song by the wrong artist.
+    Title-only matches (artist unknown on either side) are discounted, and a
+    conflicting duration halves the score.
 
     Args:
         search_title: Title to search for
@@ -165,9 +192,11 @@ def _best_match(
         search_artist: Optional source artist name for artist-aware matching
         title_weight: Weight for title score when combining (default 0.6)
         artist_weight: Weight for artist score when combining (default 0.4)
+        search_duration_ms: Optional source duration used as a sanity gate
 
     Returns:
-        Best matching track dict if score >= threshold, None otherwise
+        Best matching track dict (with the computed ``score``) if it clears the
+        threshold, None otherwise.
     """
     if not search_title or not candidates:
         return None
@@ -180,12 +209,16 @@ def _best_match(
         if not candidate_title:
             continue
         title_score = _match_titles(search_title, candidate_title)
-        if search_artist:
-            candidate_artist = candidate.get("artist_name", "")
+        candidate_artist = candidate.get("artist_name", "")
+        if search_artist and candidate_artist:
             artist_score = _artist_similarity(search_artist, candidate_artist)
             score = title_weight * title_score + artist_weight * artist_score
         else:
-            score = title_score
+            score = title_score * ARTIST_UNKNOWN_TITLE_FACTOR
+
+        if _durations_conflict(search_duration_ms, candidate.get("duration_ms")):
+            score *= DURATION_MISMATCH_FACTOR
+
         if score > best_score:
             best_score = score
             best_match = candidate
@@ -197,6 +230,6 @@ def _best_match(
             best_match.get("title"),
             best_score,
         )
-        return best_match
+        return {**best_match, "score": round(best_score, 4)}
 
     return None

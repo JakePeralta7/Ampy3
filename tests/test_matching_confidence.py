@@ -1,0 +1,106 @@
+"""Confidence scoring: unknown artist, substring titles and duration gates.
+
+The default threshold is 0.75. These cases used to clear it:
+  * exact title + unknown artist (neutral 0.5 artist credit -> 0.80)
+  * substring title (0.9) with a matching artist
+They no longer do unless there is artist or duration support.
+"""
+
+import pytest
+
+from src.app.core.matching.legacy import (
+    _artist_similarity,
+    _best_match,
+    _match_titles,
+)
+
+
+def _candidate(**overrides):  # noqa: ANN001
+    base = {
+        "item_id": "1",
+        "title": "Intro",
+        "artist_name": "The Band",
+        "duration_ms": 200_000,
+    }
+    return {**base, **overrides}
+
+
+def test_unknown_artist_is_not_positive_evidence():
+    assert _artist_similarity("", "The Band") == 0.0
+    assert _artist_similarity("The Band", "") == 0.0
+
+
+def test_exact_title_without_artist_still_matches_but_is_discounted():
+    match = _best_match("Intro", [_candidate(artist_name="")], search_artist="Intro Artist")
+
+    assert match is not None
+    assert match["score"] == pytest.approx(0.85)
+
+
+def test_substring_title_without_artist_no_longer_clears_the_threshold():
+    # "Intro" is contained in the candidate title; 0.85 * 0.85 = 0.7225 < 0.75.
+    match = _best_match("Intro", [_candidate(title="Intro (Live)", artist_name="")])
+
+    assert match is None
+
+
+def test_substring_title_with_a_matching_artist_still_matches():
+    match = _best_match(
+        "Intro",
+        [_candidate(title="Intro (Live)", artist_name="The Band")],
+        search_artist="The Band",
+    )
+
+    assert match is not None
+    assert match["score"] >= 0.75
+
+
+def test_a_conflicting_duration_halves_the_score():
+    # Perfect title+artist, but 60s apart: almost certainly a different version.
+    match = _best_match(
+        "Intro",
+        [_candidate(duration_ms=260_000, artist_name="The Band")],
+        search_artist="The Band",
+        search_duration_ms=200_000,
+    )
+
+    assert match is None
+
+
+def test_a_close_duration_is_not_penalised():
+    match = _best_match(
+        "Intro",
+        [_candidate(duration_ms=203_000, artist_name="The Band")],
+        search_artist="The Band",
+        search_duration_ms=200_000,
+    )
+
+    assert match is not None
+    assert match["score"] == pytest.approx(1.0)
+
+
+def test_missing_durations_do_not_penalise():
+    match = _best_match(
+        "Intro",
+        [_candidate(duration_ms=None, artist_name="The Band")],
+        search_artist="The Band",
+        search_duration_ms=200_000,
+    )
+
+    assert match is not None
+
+
+def test_title_containment_score_is_below_equality():
+    assert _match_titles("Intro", "Intro (Live)") == pytest.approx(0.85)
+    assert _match_titles("Intro", "Intro") == 1.0
+
+
+def test_the_returned_candidate_carries_its_confidence():
+    match = _best_match(
+        "Intro",
+        [_candidate(artist_name="The Band")],
+        search_artist="The Band",
+    )
+
+    assert match is not None
+    assert match["score"] == pytest.approx(1.0)

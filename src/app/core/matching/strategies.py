@@ -88,6 +88,7 @@ class FuzzyTitleArtistMatch(MatchStrategy):
             search_artist=track.artist_name or None,
             title_weight=self.title_weight,
             artist_weight=self.artist_weight,
+            search_duration_ms=track.duration_ms,
         )
         if match:
             return TrackCandidate.from_dict(match)

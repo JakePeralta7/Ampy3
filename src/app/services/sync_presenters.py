@@ -67,6 +67,7 @@ def track_targets(track: _TrackLike) -> list[TrackTarget]:
             artist_name=t.artist_name,
             album_name=t.album_name,
             duration=t.duration,
+            score=getattr(t, "match_score", None),
         )
         for t in track.targets
     ]

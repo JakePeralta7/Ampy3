@@ -22,6 +22,7 @@ class TrackCandidate:
     mbid: str | None = None
     artist_mbid: str | None = None
     album_mbid: str | None = None
+    score: float | None = None
     raw_data: dict[str, Any] = field(default_factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -48,6 +49,7 @@ class TrackCandidate:
             "mbid",
             "artist_mbid",
             "album_mbid",
+            "score",
         }
         raw = {k: v for k, v in data.items() if k not in known_fields}
         return cls(
@@ -59,5 +61,6 @@ class TrackCandidate:
             mbid=data.get("mbid"),
             artist_mbid=data.get("artist_mbid"),
             album_mbid=data.get("album_mbid"),
+            score=data.get("score"),
             raw_data=raw,
         )

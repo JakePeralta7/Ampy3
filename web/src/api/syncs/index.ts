@@ -30,6 +30,8 @@ export interface TrackTargetInfo {
   artist_name: string | null;
   album_name: string | null;
   duration: number | null;
+  /** Match confidence (0..1); null when the strategy did not report one. */
+  score?: number | null;
 }
 
 export interface TrackDetail {

@@ -349,6 +349,7 @@ class MatchPhase(SyncPhase):
                 album_name=match.get("album_name"),
                 duration=duration,
                 rule_id=match.get("_rule_id"),
+                match_score=match.get("score"),
             )
             .on_conflict_do_update(
                 constraint="uq_playlist_track_target",
@@ -359,6 +360,7 @@ class MatchPhase(SyncPhase):
                     "album_name": match.get("album_name"),
                     "duration": duration,
                     "rule_id": match.get("_rule_id"),
+                    "match_score": match.get("score"),
                 },
             )
         )
