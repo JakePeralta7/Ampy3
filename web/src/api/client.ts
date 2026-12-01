@@ -90,8 +90,7 @@ export async function apiRequest<T = unknown>(
   const { timeout = 30000, ...fetchOptions } = options;
   // Double-submit CSRF: echo the token cookie on state-changing requests.
   const method = (fetchOptions.method ?? "GET").toUpperCase();
-  const csrfToken =
-    method === "GET" || method === "HEAD" ? null : readCookie(CSRF_COOKIE);
+  const csrfToken = method === "GET" || method === "HEAD" ? null : readCookie(CSRF_COOKIE);
   const externalSignal = fetchOptions.signal;
   const url = `${API_BASE_URL}${endpoint}`;
   const controller = new AbortController();

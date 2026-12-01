@@ -97,3 +97,11 @@ class MusicSourceClient(ABC):
             await asyncio.to_thread(client.setex, key, ttl, json.dumps(value))
         except Exception as exc:  # noqa: BLE001 - the cache must never break a fetch
             logger.debug("Cache write failed for %s (non-fatal): %s", key, exc)
+
+    async def _cache_delete(self, key: str) -> None:
+        """Drop a cached entry after a write so the next read is fresh."""
+        try:
+            client = _get_valkey_client()
+            await asyncio.to_thread(client.delete, key)
+        except Exception as exc:  # noqa: BLE001 - the cache must never break a write
+            logger.debug("Cache delete failed for %s (non-fatal): %s", key, exc)

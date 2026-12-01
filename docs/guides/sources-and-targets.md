@@ -81,6 +81,7 @@ The factory is what reads `plex_host` / `plex_token` from the `config` table and
 |----|--------|-------|
 | `Plex` | [`app.core.targets.plex`][app.core.targets.plex] | Uses `plexapi`. SSO-driven setup via `app.auth.router`. Registered with `TargetRegistry.register(TARGET_PLEX, PlexTarget, factory=_create_plex_target)`. |
 | `Jellyfin` | [`app.core.targets.jellyfin`][app.core.targets.jellyfin] | Uses Jellyfin's REST API. Registered the same way with `TARGET_JELLYFIN`. |
+| `YouTube Music` | [`app.core.targets.youtube_music`][app.core.targets.youtube_music] | Writes matched tracks to a playlist in the authenticated account. Reuses the `ytmusic_auth` payload configured for the YouTube Music *source* (Settings → Sources), so there is nothing extra to connect. Matching searches the YouTube Music catalogue rather than a local library. Writing needs an authenticated, write-capable browser-headers payload. |
 
 !!! note "Case-sensitive target IDs"
     Both target IDs are **PascalCase** — `Plex` and `Jellyfin`, defined in `src/app/constants.py` as `TARGET_PLEX` and `TARGET_JELLYFIN`. The matching constants are case-sensitive.

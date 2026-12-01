@@ -126,12 +126,15 @@ class YouTubeMusicClient(MusicSourceClient):
 
     # ── cached interface ────────────────────────────────────────────
 
-    async def get_playlist(self, playlist_id: str, limit: int | None = None) -> dict[str, Any]:
+    async def get_playlist(
+        self, playlist_id: str, limit: int | None = None, *, force: bool = False
+    ) -> dict[str, Any]:
         return await self._cached(
             "get_playlist",
             (playlist_id,),
             lambda: self._run("get_playlist", playlist_id, limit=limit),
             self.playlist_cache_ttl,
+            force=force,
         )
 
     async def get_home(self, force: bool = False) -> dict[str, Any]:
@@ -180,3 +183,95 @@ class YouTubeMusicClient(MusicSourceClient):
             self.explore_cache_ttl,
             force=force,
         )
+
+    # ── target support (matching + writes) ──────────────────────────
+
+    async def search_songs(
+        self, query: str, limit: int = 20, *, force: bool = False
+    ) -> list[dict[str, Any]]:
+        """Search the YouTube Music catalogue for songs.
+
+        Search results are cacheable per query for the playlist TTL: a sync
+        matches many tracks against the same catalogue and the result for a
+        given ``(title, artist)`` query does not change within a run.
+        """
+        return await self._cached(
+            "search_songs",
+            (query, str(limit)),
+            lambda: self._run("search", query, filter="songs", limit=limit),
+            self.playlist_cache_ttl,
+            force=force,
+        )
+
+    async def get_library_playlists(self, *, force: bool = False) -> list[dict[str, Any]]:
+        """Return every playlist in the authenticated user's library."""
+        return await self._cached(
+            "get_library_playlists",
+            (),
+            lambda: self._run("get_library_playlists", limit=None),
+            self.playlist_cache_ttl,
+            force=force,
+        )
+
+    async def get_account_info(self) -> dict[str, Any]:
+        """Return the signed-in account. Raises when unauthenticated."""
+        return await self._run("get_account_info")
+
+    async def create_playlist(
+        self,
+        title: str,
+        description: str,
+        video_ids: list[str] | None,
+        privacy_status: str = "PRIVATE",
+    ) -> str | None:
+        """Create a playlist; returns its id or ``None`` when YouTube refused."""
+        result = await self._run(
+            "create_playlist",
+            title,
+            description,
+            privacy_status=privacy_status,
+            video_ids=video_ids or None,
+        )
+        if isinstance(result, str) and result:
+            await self._invalidate_library()
+            return result
+        logger.warning("ytmusic create_playlist returned an error payload: %s", result)
+        return None
+
+    async def add_playlist_items(self, playlist_id: str, video_ids: list[str]) -> bool:
+        """Append videos to a playlist. Returns ``True`` on success."""
+        result = await self._run("add_playlist_items", playlist_id, videoIds=video_ids)
+        await self._invalidate_playlist(playlist_id)
+        return _is_write_success(result)
+
+    async def remove_playlist_items(self, playlist_id: str, videos: list[dict[str, Any]]) -> bool:
+        """Remove playlist entries (each needs ``videoId`` and ``setVideoId``)."""
+        result = await self._run("remove_playlist_items", playlist_id, videos)
+        await self._invalidate_playlist(playlist_id)
+        return _is_write_success(result)
+
+    async def delete_playlist(self, playlist_id: str) -> bool:
+        """Delete a playlist owned by the signed-in user."""
+        result = await self._run("delete_playlist", playlist_id)
+        await self._invalidate_playlist(playlist_id)
+        await self._invalidate_library()
+        return _is_write_success(result)
+
+    async def _invalidate_playlist(self, playlist_id: str) -> None:
+        await self._cache_delete(self._cache_key("get_playlist", playlist_id))
+
+    async def _invalidate_library(self) -> None:
+        await self._cache_delete(self._cache_key("get_library_playlists"))
+
+
+def _is_write_success(result: Any) -> bool:
+    """Interpret a ytmusicapi write response.
+
+    Mutations return either a status string (``STATUS_SUCCEEDED``) or a dict
+    carrying one; anything else is an error payload.
+    """
+    if isinstance(result, str):
+        return "SUCCEED" in result.upper()
+    if isinstance(result, dict):
+        return "SUCCEED" in str(result.get("status", "")).upper()
+    return False

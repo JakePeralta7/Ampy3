@@ -17,7 +17,7 @@ import {
 import { useCallback, useState } from "react";
 import { matchRulesAPI, type TestResponse, type TrackTestInput } from "../../api/rules";
 import { syncsAPI, type UnmatchedTrack } from "../../api/syncs";
-import { TARGET_JELLYFIN, TARGET_PLEX } from "../../lib/constants";
+import { TARGET_JELLYFIN, TARGET_PLEX, TARGET_YOUTUBE_MUSIC } from "../../lib/constants";
 import { getErrorMessage } from "../../lib/utils";
 
 interface TestPanelProps {
@@ -198,6 +198,7 @@ export function TestPanel({ ruleId }: TestPanelProps) {
             >
               <option value={TARGET_PLEX}>Plex</option>
               <option value={TARGET_JELLYFIN}>Jellyfin</option>
+              <option value={TARGET_YOUTUBE_MUSIC}>YouTube Music</option>
             </Select>
           </Field>
           <Button

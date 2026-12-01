@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { settingsAPI } from "../api/settings";
+import { TARGET_JELLYFIN, TARGET_PLEX } from "../lib/constants";
 import { getErrorMessage } from "../lib/utils";
 import { usePolledResource } from "./usePolledResource";
 
@@ -11,10 +12,13 @@ export interface UseTargetsReturn {
   saving: boolean;
   plexConfigured: boolean;
   jellyfinConfigured: boolean;
+  ytmusicConfigured: boolean;
   plexTesting: boolean;
   plexTestResult: "pass" | "fail" | null;
   jellyfinTesting: boolean;
   jellyfinTestResult: "pass" | "fail" | null;
+  ytmusicTesting: boolean;
+  ytmusicTestResult: "pass" | "fail" | null;
   setField: (key: string, val: string) => void;
   testConnection: (targetId: string) => Promise<void>;
   save: (targetId: string) => Promise<void>;
@@ -27,10 +31,13 @@ export function useTargets(): UseTargetsReturn {
   const [saving, setSaving] = useState(false);
   const [plexConfigured, setPlexConfigured] = useState(false);
   const [jellyfinConfigured, setJellyfinConfigured] = useState(false);
+  const [ytmusicConfigured, setYtmusicConfigured] = useState(false);
   const [plexTesting, setPlexTesting] = useState(false);
   const [plexTestResult, setPlexTestResult] = useState<"pass" | "fail" | null>(null);
   const [jellyfinTesting, setJellyfinTesting] = useState(false);
   const [jellyfinTestResult, setJellyfinTestResult] = useState<"pass" | "fail" | null>(null);
+  const [ytmusicTesting, setYtmusicTesting] = useState(false);
+  const [ytmusicTestResult, setYtmusicTestResult] = useState<"pass" | "fail" | null>(null);
 
   const valuesRef = useRef(values);
   const originalRef = useRef(original);
@@ -50,6 +57,7 @@ export function useTargets(): UseTargetsReturn {
     originalRef.current = flat;
     setPlexConfigured(data.plex_token_set);
     setJellyfinConfigured(data.jellyfin_api_key_set);
+    setYtmusicConfigured(data.ytmusic_auth_set);
 
     if (
       !current.plex_token &&
@@ -79,21 +87,27 @@ export function useTargets(): UseTargetsReturn {
   }, []);
 
   const testConnection = useCallback(async (targetId: string) => {
-    const setTesting = targetId === "Plex" ? setPlexTesting : setJellyfinTesting;
-    const setResult = targetId === "Plex" ? setPlexTestResult : setJellyfinTestResult;
+    const [setTesting, setResult] =
+      targetId === TARGET_PLEX
+        ? [setPlexTesting, setPlexTestResult]
+        : targetId === TARGET_JELLYFIN
+          ? [setJellyfinTesting, setJellyfinTestResult]
+          : [setYtmusicTesting, setYtmusicTestResult];
     setTesting(true);
     setResult(null);
     try {
       const config: Record<string, string> = {};
       const current = valuesRef.current;
-      if (targetId === "Plex") {
+      if (targetId === TARGET_PLEX) {
         config.plex_host = current.plex_host ?? "";
         config.plex_token = current.plex_token ?? "";
-      } else {
+      } else if (targetId === TARGET_JELLYFIN) {
         config.jellyfin_server_url = current.jellyfin_server_url ?? "";
         config.jellyfin_api_key = current.jellyfin_api_key ?? "";
         config.jellyfin_user_id = current.jellyfin_user_id ?? "";
       }
+      // YouTube Music has no fields here: the backend falls back to the
+      // ytmusic_auth payload configured under Sources.
       const result = await settingsAPI.testTarget(targetId, config);
       setResult(result.ok ? "pass" : "fail");
       if (!result.ok) toast.error(result.error ?? "Connection failed");
@@ -169,10 +183,13 @@ export function useTargets(): UseTargetsReturn {
     saving,
     plexConfigured,
     jellyfinConfigured,
+    ytmusicConfigured,
     plexTesting,
     plexTestResult,
     jellyfinTesting,
     jellyfinTestResult,
+    ytmusicTesting,
+    ytmusicTestResult,
     setField,
     testConnection,
     save,

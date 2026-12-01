@@ -38,5 +38,5 @@ def test_importing_services_registers_all_targets():
     assert result.returncode == 0, result.stderr
     targets, factories = result.stdout.strip().splitlines()
 
-    assert targets == "Jellyfin,Plex"
-    assert factories == "Jellyfin,Plex"
+    assert targets == "Jellyfin,Plex,YouTube Music"
+    assert factories == "Jellyfin,Plex,YouTube Music"
