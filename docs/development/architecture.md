@@ -29,7 +29,7 @@ tests/                     # Pytest
 | Engine | Driver | Used by | Session factory |
 |--------|--------|---------|-----------------|
 | `async_engine` | `asyncpg` | FastAPI routes, lifespan, scheduler | `AsyncSessionLocal()` |
-| `sync_engine` | `psycopg2-binary` | Celery tasks | `SessionLocal()` |
+| `sync_engine` | `psycopg` (v3) | Celery tasks | `SessionLocal()` |
 
 Mixing the two is the most common bug — an async session inside a Celery task will deadlock; a sync session inside an async route will block the event loop. If you're not sure, ask: *am I in a request handler or a Celery task?*
 
@@ -81,10 +81,11 @@ This means you can deploy Ampy3 behind a single reverse proxy — no separate st
 
 ## CORS
 
-`main.py` configures `CORSMiddleware`:
+CORS is handled by a dynamic middleware (`src/app/core/cors.py`) that is registered at import time but reads the current `require_auth` and `app_url` settings from the settings object on every request. This avoids the "Cannot add middleware after an application has started" error while still honouring runtime changes to the DB-backed settings.
 
-- When `REQUIRE_AUTH=true`: only `APP_URL` is allowed
-- When `REQUIRE_AUTH=false`: `*`
+- When `REQUIRE_AUTH=true`: only `APP_URL` is allowed (with credentials)
+- When `REQUIRE_AUTH=false`: `*` is allowed (without credentials)
+- Invalid config (`require_auth=true` without `APP_URL`): deny-all, requests fail closed
 
 The React frontend proxies `/api` to the backend during development (`pnpm run dev` → Vite on `:5173` → `:8000`), so CORS doesn't bite there. In production both run from the same origin.
 

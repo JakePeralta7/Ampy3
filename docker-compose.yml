@@ -1,21 +1,27 @@
 services:
   postgres:
-    image: postgres:18-alpine
+    # Pinned to a multi-arch manifest digest so an upstream tag move cannot
+    # silently change the database image under an existing deployment.
+    image: postgres:18-alpine@sha256:0115267ab5a509022df9319c77be365cef335adb71556c75f60f5360ee247e71
     restart: unless-stopped
     environment:
-      - POSTGRES_USER=${DATABASE_USERNAME}
-      - POSTGRES_PASSWORD=${DATABASE_PASSWORD}
+      - POSTGRES_USER=${DATABASE_USERNAME:?Set DATABASE_USERNAME before starting Ampy3}
+      - POSTGRES_PASSWORD=${DATABASE_PASSWORD:?Set DATABASE_PASSWORD before starting Ampy3}
       - POSTGRES_DB=ampy3
+      # Applied only when postgres_data is empty. Recreate the volume to change
+      # these connection settings on an existing deployment.
       - POSTGRES_INITDB_ARGS=-c max_connections=200 -c password_encryption=scram-sha-256
     volumes:
       - postgres_data:/var/lib/postgresql
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U ${DATABASE_USERNAME}"]
       interval: 10s
+      timeout: 5s
       retries: 5
+      start_period: 10s
 
   web:
-    image: ghcr.io/jakeperalta7/ampy3-web:latest
+    image: ghcr.io/jakeperalta7/ampy3-web:${AMPY3_IMAGE_TAG:-latest}
     build:
       context: .
       target: web
@@ -25,6 +31,7 @@ services:
     healthcheck:
       test: ["CMD", "curl", "-f", "http://localhost:8000/health/ready"]
       interval: 30s
+      timeout: 5s
       retries: 3
       start_period: 15s
     depends_on:
@@ -33,12 +40,14 @@ services:
       postgres:
         condition: service_healthy
     environment:
-      - DATABASE_USERNAME=${DATABASE_USERNAME}
-      - DATABASE_PASSWORD=${DATABASE_PASSWORD}
-      - SECRET_KEY=${SECRET_KEY}
+      - DATABASE_USERNAME=${DATABASE_USERNAME:?Set DATABASE_USERNAME before starting Ampy3}
+      - DATABASE_PASSWORD=${DATABASE_PASSWORD:?Set DATABASE_PASSWORD before starting Ampy3}
+      # Public origin for OAuth redirects and CORS. Override when changing
+      # APP_PORT or exposing the app through a reverse proxy.
+      - APP_URL=${APP_URL:-http://localhost:8000}
 
   worker:
-    image: ghcr.io/jakeperalta7/ampy3-worker:latest
+    image: ghcr.io/jakeperalta7/ampy3-worker:${AMPY3_IMAGE_TAG:-latest}
     build:
       context: .
       target: worker
@@ -50,20 +59,21 @@ services:
       postgres:
         condition: service_healthy
     environment:
-      - DATABASE_USERNAME=${DATABASE_USERNAME}
-      - DATABASE_PASSWORD=${DATABASE_PASSWORD}
-      - SECRET_KEY=${SECRET_KEY}
+      - DATABASE_USERNAME=${DATABASE_USERNAME:?Set DATABASE_USERNAME before starting Ampy3}
+      - DATABASE_PASSWORD=${DATABASE_PASSWORD:?Set DATABASE_PASSWORD before starting Ampy3}
       - VALKEY_HOST=valkey
       - VALKEY_PORT=6379
 
   valkey:
-    image: valkey/valkey:latest
+    image: valkey/valkey:latest@sha256:169567d6288e5f08aa141847c0c3e0864a32e727682ca6f052a20567c7103ef8
     restart: unless-stopped
     command: valkey-server --save 60 1 --appendonly yes --appendfsync everysec --loglevel warning
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
       interval: 10s
+      timeout: 5s
       retries: 5
+      start_period: 5s
     volumes:
       - valkey_data:/data
 

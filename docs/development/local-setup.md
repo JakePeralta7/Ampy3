@@ -4,10 +4,10 @@ This page walks through running Ampy3 end-to-end on your laptop, without Docker,
 
 ## Prerequisites
 
-- **Python** 3.12+ (project targets 3.14 per `pyproject.toml`)
-- **Node.js** 26 and **pnpm** 11 (see `web/package.json` for the exact pinned version)
-- **Postgres** 16 reachable from your laptop (or run it in Docker: `docker run -d --name ampy3-pg -p 5432:5432 -e POSTGRES_USER=ampy3 -e POSTGRES_PASSWORD=ampy3 -e POSTGRES_DB=ampy3 postgres:16-alpine`)
-- **Valkey** (or Redis) reachable from your laptop: `docker run -d --name ampy3-valkey -p 6379:6379 valkey/valkey:7.2-alpine`
+- **Python** 3.14 (the version pinned in `pyproject.toml`, CI and the Docker image)
+- **Node.js** 26 and **pnpm** 12.4.2 (the version pinned in `web/package.json`)
+- **Postgres** 18 reachable from your laptop (or run it in Docker: `docker run -d --name ampy3-pg -p 5432:5432 -e POSTGRES_USER=ampy3 -e POSTGRES_PASSWORD=ampy3 -e POSTGRES_DB=ampy3 postgres:18-alpine`)
+- **Valkey** (or Redis) reachable from your laptop: `docker run -d --name ampy3-valkey -p 6379:6379 valkey/valkey:latest`
 
 ## Backend setup
 
@@ -25,7 +25,9 @@ pip install -e ".[dev,docs]"
 # Set PYTHONPATH — the package lives under src/, not at the repo root
 export PYTHONPATH=$PWD/src         # Windows PowerShell: $env:PYTHONPATH = "$PWD\src"
 
-# Point at your local Valkey
+# Point at your local database and Valkey
+export DATABASE_USERNAME=ampy3
+export DATABASE_PASSWORD=ampy3
 export CELERY_BROKER_URL=redis://localhost:6379/0
 export CELERY_RESULT_BACKEND=redis://localhost:6379/1
 

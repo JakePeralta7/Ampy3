@@ -94,7 +94,12 @@ mkdocs serve
 
 ## Release process
 
-There is no formal release process yet. Tags are cut manually from `main`; Docker images are built from those tags.
+Releases are tag-driven:
+
+1. Bump the version with `python bump_version.py patch` (or `minor`/`major`) and commit it.
+2. Verify all three version locations with `python bump_version.py check`.
+3. Tag the commit `vX.Y.Z`, then push the commit and tag.
+4. CI must pass before the release workflow publishes images. The workflow verifies that the tag matches `pyproject.toml`, then pushes `ghcr.io/jakeperalta7/ampy3-web` and `-worker` and creates a GitHub Release.
 
 ## Where to look next
 

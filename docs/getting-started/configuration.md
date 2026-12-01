@@ -22,9 +22,9 @@ On first boot, the setup wizard walks you through initial security configuration
 
 | Variable | Default | Description |
 |----------|---------|-------------|
-| `CELERY_BROKER_URL` | `redis://valkey:6379/0` | Celery broker (Valkey/Redis). |
-| `CELERY_RESULT_BACKEND` | `redis://valkey:6379/1` | Celery result backend. |
-| `CELERY_WORKER_CONCURRENCY` | `1` | Worker prefork count. ≥1. |
+| `CELERY_BROKER_URL` | `redis://valkey:6379/0` | Celery broker (Valkey/Redis). Env-only; restart required. |
+| `CELERY_RESULT_BACKEND` | `redis://valkey:6379/1` | Celery result backend. Env-only; restart required. |
+| `CELERY_WORKER_CONCURRENCY` | `1` | Worker prefork count. ≥1. Env-only; restart required. |
 | `CELERY_LOG_LEVEL` | `info` | Worker log level (`debug`/`info`/`warning`/`error`/`critical`). |
 | `LOG_FORMAT` | `json` | Log output format, `json` (python-json-logger) or `console`. |
 | `SOURCE_PLAYLIST_CACHE_TTL_SECONDS` | `300` | TTL for cached source playlist fetches (syncs). ≥1. |
@@ -36,7 +36,7 @@ On first boot, the setup wizard walks you through initial security configuration
 In Docker, the PostgreSQL DSN is built automatically from `POSTGRES_PASSWORD` — no extra configuration needed. Two SQLAlchemy engines are created from it:
 
 - **Async** (`asyncpg`) — used by FastAPI request handlers
-- **Sync** (`psycopg2-binary`) — used by Celery workers
+- **Sync** (`psycopg` v3) — used by Celery workers
 
 When running locally (no Docker), the default DSN `postgresql://ampy3:ampy3@localhost:5432/ampy3` applies; see [Local setup](../development/local-setup.md).
 
@@ -55,6 +55,9 @@ CELERY_LOG_LEVEL=info                # debug for verbose task logs
 SOURCE_PLAYLIST_CACHE_TTL_SECONDS=900
 EXPLORE_CACHE_TTL_SECONDS=1800
 ```
+
+!!! note "Broker and concurrency require a restart"
+    `CELERY_BROKER_URL`, `CELERY_RESULT_BACKEND`, and `CELERY_WORKER_CONCURRENCY` are read when the Celery app is constructed. They are not editable in the UI; set them as container environment variables and recreate the containers to apply changes.
 
 ## Section: YouTube Music
 

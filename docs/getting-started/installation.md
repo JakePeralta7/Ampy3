@@ -1,6 +1,6 @@
 # Installation
 
-Ampy3 ships as a Docker Compose stack with five services: `web`, `worker`, `postgres`, and `valkey`. Everything you need — API, Celery worker, database, and broker — comes up with one command.
+Ampy3 ships as a Docker Compose stack with four services: `web`, `worker`, `postgres`, and `valkey`. Everything you need — API, Celery worker, database, and broker — comes up with one command.
 
 ## Prerequisites
 
@@ -13,6 +13,9 @@ Ampy3 ships as a Docker Compose stack with five services: `web`, `worker`, `post
 ```bash
 git clone --recurse-submodules https://github.com/JakePeralta7/Ampy3
 cd Ampy3
+export DATABASE_USERNAME=ampy3
+export DATABASE_PASSWORD='choose-a-strong-password'
+export APP_URL=http://localhost:8000
 docker compose up --build -d
 ```
 

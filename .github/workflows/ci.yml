@@ -1,6 +1,7 @@
 name: CI
 
 on:
+  workflow_call:
   push:
     branches: [main]
   pull_request:
@@ -36,8 +37,38 @@ jobs:
       - name: Ruff format check
         run: ruff format --check src/
 
+      - name: Verify version files agree
+        run: python bump_version.py check
+
+      - name: Verify pinned toolchain versions
+        run: |
+          python - <<'PY'
+          import json
+          import tomllib
+          from pathlib import Path
+
+          pyproject_text = Path("pyproject.toml").read_text()
+          pyproject = tomllib.loads(pyproject_text)
+          python_version = pyproject["project"]["requires-python"].removeprefix(">=")
+          pnpm = json.loads(Path("web/package.json").read_text())["packageManager"].split("@")[1]
+          docker = Path("Dockerfile").read_text()
+          dev_compose = Path("docker-compose.dev.yml").read_text()
+          rtd = Path(".readthedocs.yaml").read_text()
+          ci = Path(".github/workflows/ci.yml").read_text()
+
+          assert f"FROM python:{python_version}-slim" in docker, "Dockerfile Python version drift"
+          assert f'python: "{python_version}"' in rtd, "Read the Docs Python version drift"
+          assert f'PYTHON_VERSION: "{python_version}"' in ci, "CI Python version drift"
+          assert f'target-version = "py{python_version.replace(".", "")}"' in pyproject_text, (
+              "Ruff target version drift"
+          )
+          assert f"pnpm@{pnpm}" in docker, "Dockerfile pnpm version drift"
+          assert f"pnpm@{pnpm}" in dev_compose, "Dev overlay pnpm version drift"
+          assert f'version: "{pnpm}"' in ci, "CI pnpm version drift"
+          PY
+
   frontend-lint:
-    name: Frontend lint
+    name: Frontend checks
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -72,15 +103,25 @@ jobs:
       - name: Type check
         run: npx tsc --noEmit
 
+      - name: App tests
+        run: pnpm run test
+
+      - name: Shared UI tests
+        working-directory: web/ui-components
+        run: |
+          pnpm install --no-frozen-lockfile
+          pnpm run test
+
   test:
     name: Tests
     runs-on: ubuntu-latest
     services:
       postgres:
-        image: postgres:18-alpine
+        image: postgres:18-alpine@sha256:0115267ab5a509022df9319c77be365cef335adb71556c75f60f5360ee247e71
         env:
-          POSTGRES_USER: ampy3
-          POSTGRES_PASSWORD: ampy3
+          POSTGRES_USER: ci_test
+          # Ephemeral CI-only credential; never use this value in a deployment.
+          POSTGRES_PASSWORD: ci-test-only-password
           POSTGRES_DB: ampy3
         options: >-
           --health-cmd pg_isready
@@ -105,8 +146,8 @@ jobs:
         run: python -m pytest --tb=short -q
         env:
           PYTHONPATH: src
-          DATABASE_USERNAME: ampy3
-          DATABASE_PASSWORD: ampy3
+          DATABASE_USERNAME: ci_test
+          DATABASE_PASSWORD: ci-test-only-password
           DATABASE_HOST: localhost
           DATABASE_PORT: 5432
           DATABASE_NAME: ampy3
@@ -140,16 +181,52 @@ jobs:
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
-      - name: Smoke test — verify images build and web container reports ready
+      - name: Smoke test — built stack reports ready and worker starts
         run: |
-          docker compose up -d postgres valkey
-          docker compose up -d web
-          sleep 20
+          docker compose up --build --wait -d postgres valkey web worker
+          for attempt in $(seq 1 60); do
+            if curl -fsS http://localhost:8000/health/ready >/dev/null; then
+              break
+            fi
+            sleep 2
+          done
           # Readiness requires a reachable database, so a 200 /health/ready
           # proves the full API + migrations + DB stack works end to end.
           curl -fsS http://localhost:8000/health/ready
-          docker compose ps --status running | grep web
-          docker compose down
+          docker compose ps --status running --format json | grep -q '"Service":"web"'
+          docker compose ps --status running --format json | grep -q '"Service":"worker"'
+
+          # Complete first boot so the worker has an already-configured DB to
+          # detect. This key is CI-only; the database is destroyed in cleanup.
+          curl -fsS -X POST http://localhost:8000/api/v1/settings/setup \
+            -H 'Content-Type: application/json' \
+            -d '{"secret_key":"ci-only-secret-key-0123456789abcdef","require_auth":false}'
+
+          # P0-3 regression: a restarted worker must not wait for a signal that
+          # was published before it subscribed.
+          docker compose restart worker
+          for attempt in $(seq 1 60); do
+            if docker compose exec -T worker python -c \
+              "cmd=open('/proc/1/cmdline','rb').read().decode(errors='ignore'); assert 'celery' in cmd, cmd"; then
+              break
+            fi
+            sleep 2
+          done
+          docker compose exec -T worker python -c \
+            "cmd=open('/proc/1/cmdline','rb').read().decode(errors='ignore'); assert 'celery' in cmd, cmd"
+
+          # P0-1 regression: the worker image must load the psycopg v3 driver.
+          docker compose exec -T worker python -c \
+            "from src.app.db import sync_engine; assert sync_engine.url.get_driver_name() == 'psycopg'"
         env:
-          DATABASE_USERNAME: ampy3
-          DATABASE_PASSWORD: ci-smoke-test-password-123
+          DATABASE_USERNAME: ci_test
+          # Ephemeral CI-only credential; never use this value in a deployment.
+          DATABASE_PASSWORD: ci-test-only-password
+          APP_URL: http://localhost:8000
+
+      - name: Smoke test cleanup
+        if: always()
+        run: docker compose down -v || true
+        env:
+          DATABASE_USERNAME: ci_test
+          DATABASE_PASSWORD: ci-test-only-password

@@ -1,6 +1,6 @@
 # Worker
 
-Everything that runs **inside a Celery worker process** lives under [`app.worker`][app.worker]. The worker uses the **sync** SQLAlchemy session and `psycopg2`.
+Everything that runs **inside a Celery worker process** lives under [`app.worker`][app.worker]. The worker uses the **sync** SQLAlchemy session and `psycopg` (v3).
 
 ## Top-level
 

@@ -7,12 +7,15 @@ name: ampy3-dev
 # server on http://localhost:5173, proxying /api to the web service.
 services:
   postgres:
-    image: postgres:18-alpine
+    image: postgres:18-alpine@sha256:0115267ab5a509022df9319c77be365cef335adb71556c75f60f5360ee247e71
   web:
     build:
       context: .
       target: base
     image: ampy3-web-dev
+    # Compose merges ports by default; reset so the Vite service owns :5173
+    # and the API stays internal in dev.
+    ports: !reset []
     environment:
       - APP_ENV=development
     # Dev overlay runs as root so hot-reload can write bytecode caches into the
@@ -23,8 +26,6 @@ services:
       - ./src:/app/src
       - ./alembic:/app/alembic
       - ./migrate.py:/app/migrate.py
-    # Drop the compiled SPA port mapping; the UI is served by the frontend
-    # service below. The API remains reachable on 8000 for /api calls.
     depends_on:
       valkey:
         condition: service_healthy
@@ -41,7 +42,7 @@ services:
     environment:
       - VITE_PROXY_TARGET=http://web:8000
       - CI=true
-    command: sh -c "npm i -g pnpm@11.16.0 && pnpm install --frozen-lockfile && pnpm run dev --host 0.0.0.0"
+    command: sh -c "npm i -g pnpm@12.4.2 && pnpm install --frozen-lockfile && pnpm run dev --host 0.0.0.0"
     volumes:
       - ./web:/app/web
     ports:

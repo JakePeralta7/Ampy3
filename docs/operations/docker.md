@@ -9,7 +9,7 @@ flowchart LR
     Browser --> web
     web -->|asyncpg| postgres
     web -->|celery enqueue| valkey
-    worker -->|psycopg2| postgres
+    worker -->|psycopg v3| postgres
     worker -->|celery consume| valkey
     worker -->|HTTPS| Plex[(Plex / Jellyfin)]
     web -->|HTTPS| Plex
@@ -17,18 +17,18 @@ flowchart LR
 
 | Service | Image | Role |
 |---------|-------|------|
-| `web` | Built from local Dockerfile (`web` target) | FastAPI + Uvicorn + Celery beat (for scheduler) |
-| `worker` | Built from local Dockerfile (`worker` target) | Celery worker that runs sync tasks |
-| `postgres` | `postgres:16-alpine` | Async + sync DB engine |
-| `valkey` | `valkey/valkey:7.2-alpine` | Celery broker + result backend |
+| `web` | `ghcr.io/jakeperalta7/ampy3-web:TAG` | FastAPI + Uvicorn + APScheduler |
+| `worker` | `ghcr.io/jakeperalta7/ampy3-worker:TAG` | Celery worker that runs sync tasks |
+| `postgres` | `postgres:18-alpine` (digest-pinned in Compose) | Async + sync DB engine |
+| `valkey` | `valkey/valkey` (digest-pinned in Compose) | Celery broker + result backend |
 
 ## Healthchecks
 
-Every service has a healthcheck:
+Each service except the worker has a Docker-level healthcheck:
 
 - **`postgres`**: `pg_isready -U ampy3` every 10s
 - **`valkey`**: `redis-cli ping` every 10s
-- **`web`**: `curl -f http://localhost:8000/health` every 30s with a 15s start period
+- **`web`**: `curl -f http://localhost:8000/health/ready` every 30s with a 15s start period
 - **`worker`** does not have a Docker-level healthcheck — monitor via Celery logs or the `celery inspect` commands shown in [Monitoring](monitoring.md).
 
 `web` and `worker` both wait for `postgres` and `valkey` to be `service_healthy` before starting.
@@ -57,7 +57,7 @@ docker compose up -d --no-deps web
 
 # Run a one-off command inside a service
 docker compose exec web python migrate.py status
-docker compose exec postgres psql -U ampy3 ampy3
+docker compose exec postgres psql -U "${DATABASE_USERNAME}" ampy3
 
 # Open a Celery shell to inspect queue depth
 docker compose exec worker celery -A app.worker.app inspect ping
@@ -75,8 +75,11 @@ APP_PORT=9000 \
 APP_URL=https://ampy3.example.com \
 DATABASE_USERNAME=ampy3 \
 DATABASE_PASSWORD=secure_password \
+AMPY3_IMAGE_TAG=0.1.35 \
     docker compose up --build -d
 ```
+
+`DATABASE_USERNAME` and `DATABASE_PASSWORD` are required; Compose fails fast when either is unset. Third-party images are pinned by manifest digest — update the digest in `docker-compose.yml` deliberately when upgrading Postgres or Valkey. `POSTGRES_INITDB_ARGS` applies only when `postgres_data` is empty; recreate the volume if you change connection settings on an existing deployment.
 
 Security configuration is handled by the setup wizard on first boot and stored in the database.
 
