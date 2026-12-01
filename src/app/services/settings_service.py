@@ -7,10 +7,13 @@ config persistence, and config fingerprint management.
 import json
 import logging
 import secrets
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from datetime import UTC, datetime
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.app.constants import SENSITIVE_CONFIG_KEYS
 from src.app.core.errors import BadRequestError
@@ -27,6 +30,25 @@ from src.app.services.crypto import (
 from src.app.settings import settings
 
 logger = logging.getLogger(__name__)
+
+
+@asynccontextmanager
+async def _session_scope(session: AsyncSession | None) -> AsyncIterator[AsyncSession]:
+    """Use the caller's session when injected, otherwise open one.
+
+    Routes pass the request session; background and test callers may omit it.
+    An injected session is never closed here — its owner (the FastAPI
+    dependency) is responsible for that — so it stays usable after the call.
+
+    ``isinstance`` (not ``is not None``) matters: tests call route functions
+    directly, which passes the ``Depends(...)`` marker rather than a session.
+    """
+    if isinstance(session, AsyncSession):
+        yield session
+    else:
+        async with AsyncSessionLocal() as owned:
+            yield owned
+
 
 # All user-editable config keys (stored in DB config table)
 USER_CONFIG_KEYS = [
@@ -144,7 +166,9 @@ class SettingsService:
 
     # ── Public API ────────────────────────────────────────────────
 
-    async def setup_initial_config(self, secret_key: str, require_auth: bool) -> tuple[bool, str]:
+    async def setup_initial_config(
+        self, secret_key: str, require_auth: bool, *, session: AsyncSession | None = None
+    ) -> tuple[bool, str]:
         """Configure initial system settings (first boot only).
 
         Returns (success, message).
@@ -153,7 +177,7 @@ class SettingsService:
         if len(secret_key) < 32:
             return False, "Secret key must be at least 32 characters"
 
-        async with AsyncSessionLocal() as session:
+        async with _session_scope(session) as session:
             # Check if already configured
             stmt = select(Config).where(Config.key == "secret_key")
             result = await session.execute(stmt)
@@ -196,16 +220,18 @@ class SettingsService:
 
         return True, "Setup completed. Please log in."
 
-    async def get_settings(self) -> SettingsOut:
+    async def get_settings(self, *, session: AsyncSession | None = None) -> SettingsOut:
         """Return current settings (env defaults merged with DB overrides)."""
-        async with AsyncSessionLocal() as session:
+        async with _session_scope(session) as session:
             stmt = select(Config).where(Config.key.in_(USER_CONFIG_KEYS))
             result = await session.execute(stmt)
             rows = result.scalars().all()
             overrides = {row.key: row.value for row in rows}
         return self._build_settings_out(overrides)
 
-    async def update_settings(self, updates: dict[str, Any]) -> SettingsOut:
+    async def update_settings(
+        self, updates: dict[str, Any], *, session: AsyncSession | None = None
+    ) -> SettingsOut:
         """Update settings and persist to database.
 
         Returns the new settings state.
@@ -240,7 +266,7 @@ class SettingsService:
             raise BadRequestError("No settings provided")
 
         # Encrypt sensitive tokens before storage
-        async with AsyncSessionLocal() as session:
+        async with _session_scope(session) as session:
             for key, value in incoming.items():
                 if key not in USER_CONFIG_KEYS:
                     raise BadRequestError(f"Unknown setting: {key}")
@@ -287,7 +313,7 @@ class SettingsService:
         return self._build_settings_out(overrides)
 
     async def rotate_secret_key(
-        self, new_secret_key: str | None = None
+        self, new_secret_key: str | None = None, *, session: AsyncSession | None = None
     ) -> tuple[bool, str, str | None]:
         """Rotate the secret key and re-encrypt all sensitive config values.
 
@@ -307,7 +333,7 @@ class SettingsService:
             new_secret_key = secrets.token_hex(32)
             auto_generated = True
 
-        async with AsyncSessionLocal() as session:
+        async with _session_scope(session) as session:
             # Get all sensitive config keys that need re-encryption
             stmt = select(Config).where(Config.key.in_(SENSITIVE_CONFIG_KEYS))
             result = await session.execute(stmt)
@@ -373,9 +399,9 @@ class SettingsService:
             (new_secret_key if auto_generated else None),
         )
 
-    async def get_overrides(self) -> dict[str, str]:
+    async def get_overrides(self, *, session: AsyncSession | None = None) -> dict[str, str]:
         """Get all config overrides from the database."""
-        async with AsyncSessionLocal() as session:
+        async with _session_scope(session) as session:
             stmt = select(Config).where(Config.key.in_(USER_CONFIG_KEYS))
             result = await session.execute(stmt)
             rows = result.scalars().all()

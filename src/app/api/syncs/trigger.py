@@ -4,8 +4,10 @@ import logging
 from typing import Any
 
 from fastapi import APIRouter, Depends
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.app.auth.dependencies import get_current_user
+from src.app.db import get_async_session
 from src.app.schemas.syncs import SyncTriggerRequest, SyncTriggerResponse
 from src.app.services import get_sync_service
 
@@ -17,6 +19,7 @@ router = APIRouter()
 @router.post("/", response_model=SyncTriggerResponse)
 async def trigger_sync(
     body: SyncTriggerRequest,
+    db: AsyncSession = Depends(get_async_session),  # noqa: B008
     _user: dict[str, Any] = Depends(get_current_user),  # noqa: B008
 ):
     """Initiate a background sync job for a playlist.
@@ -31,4 +34,4 @@ async def trigger_sync(
     it created. The same key can therefore be reused for a second schedule.
     """
     service = get_sync_service()
-    return await service.trigger_sync(body, _user["plex_user_id"])
+    return await service.trigger_sync(body, _user["plex_user_id"], session=db)

@@ -5,9 +5,11 @@ from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.app.auth.dependencies import get_current_user
 from src.app.core.errors import BadRequestError
+from src.app.db import get_async_session
 from src.app.schemas.settings import SettingsOut, SettingsUpdate
 from src.app.services import get_settings_service
 from src.app.services.audit import log_event
@@ -37,7 +39,10 @@ class SetupResponse(BaseModel):
 
 
 @router.post("/setup", response_model=SetupResponse)
-async def setup_initial_config(body: SetupRequest):
+async def setup_initial_config(
+    body: SetupRequest,
+    db: AsyncSession = Depends(get_async_session),  # noqa: B008
+):
     """Configure initial system settings (first boot only).
 
     This endpoint is public (no auth required) and only works if secret_key
@@ -52,7 +57,9 @@ async def setup_initial_config(body: SetupRequest):
             detail="Secret key must be at least 32 characters",
         )
 
-    success, message = await service.setup_initial_config(body.secret_key, body.require_auth)
+    success, message = await service.setup_initial_config(
+        body.secret_key, body.require_auth, session=db
+    )
 
     if not success:
         raise HTTPException(status_code=409, detail=message)
@@ -80,6 +87,7 @@ class SecretKeyRotateResponse(BaseModel):
 @router.post("/rotate-secret-key", response_model=SecretKeyRotateResponse)
 async def rotate_secret_key(
     body: SecretKeyRotateRequest,
+    db: AsyncSession = Depends(get_async_session),  # noqa: B008
     _user: dict[str, Any] = Depends(get_current_user),  # noqa: B008
 ):
     """Rotate the secret key and re-encrypt all sensitive config values.
@@ -93,7 +101,7 @@ async def rotate_secret_key(
     """
     service = get_settings_service()
 
-    success, message, new_key = await service.rotate_secret_key(body.new_secret_key)
+    success, message, new_key = await service.rotate_secret_key(body.new_secret_key, session=db)
 
     if not success:
         raise HTTPException(status_code=409, detail=message)
@@ -114,16 +122,18 @@ async def rotate_secret_key(
 
 @router.get("/", response_model=SettingsOut)
 async def get_settings(
+    db: AsyncSession = Depends(get_async_session),  # noqa: B008
     _user: dict[str, Any] = Depends(get_current_user),  # noqa: B008
 ):
     """Return current settings (env defaults merged with DB overrides)."""
     service = get_settings_service()
-    return await service.get_settings()
+    return await service.get_settings(session=db)
 
 
 @router.put("/", response_model=SettingsOut)
 async def put_settings(
     body: SettingsUpdate,
+    db: AsyncSession = Depends(get_async_session),  # noqa: B008
     _user: dict[str, Any] = Depends(get_current_user),  # noqa: B008
 ):
     """Update settings and persist to database."""
@@ -133,7 +143,7 @@ async def put_settings(
     if not incoming:
         raise BadRequestError("No settings provided")
 
-    settings_out = await service.update_settings(incoming)
+    settings_out = await service.update_settings(incoming, session=db)
 
     await log_event(
         event_type="settings.updated",

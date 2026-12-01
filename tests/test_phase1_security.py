@@ -16,6 +16,7 @@ from src.app.auth import router as auth_router
 from src.app.core.cors import cors_policy, validate_cors_settings
 from src.app.core.trusted_proxies import forwarded_proto
 from src.app.services import sync_service as sync_service_module
+from src.app.services import sync_task_status as sync_task_status_module
 from src.app.services.sync_service import SyncNotFoundError
 
 
@@ -258,10 +259,10 @@ async def test_owner_registration_rolls_back_when_another_user_wins(monkeypatch)
 
 async def test_sync_status_ignores_ownership_fields_in_celery_result(monkeypatch):
     monkeypatch.setattr(
-        sync_service_module, "get_sync_id_for_task_async", AsyncMock(return_value=None)
+        sync_task_status_module, "get_sync_id_for_task_async", AsyncMock(return_value=None)
     )
     monkeypatch.setattr(
-        sync_service_module,
+        sync_task_status_module,
         "get_sync_status_task",
         lambda task_id: {
             "ready": True,

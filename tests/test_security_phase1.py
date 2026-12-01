@@ -18,6 +18,7 @@ from src.app.api import syncs as syncs_api
 from src.app.api import websocket as ws_api
 from src.app.auth import router as auth_router
 from src.app.services import sync_service as sync_service_module
+from src.app.services import sync_task_status as sync_task_status_module
 from src.app.services.sync_service import SyncNotFoundError
 from src.app.services.websocket_manager import WebSocketConnectionManager
 
@@ -312,10 +313,10 @@ async def test_unmatched_tracks_are_scoped_to_the_user(monkeypatch):
 async def test_sync_status_unknown_task_is_not_found(monkeypatch):
     """A task the backend knows about but that cannot be mapped yields 404."""
     monkeypatch.setattr(
-        sync_service_module, "get_sync_id_for_task_async", AsyncMock(return_value=None)
+        sync_task_status_module, "get_sync_id_for_task_async", AsyncMock(return_value=None)
     )
     monkeypatch.setattr(
-        sync_service_module,
+        sync_task_status_module,
         "get_sync_status_task",
         lambda task_id: {"task_id": task_id, "status": "SUCCESS"},
     )
@@ -333,10 +334,10 @@ async def test_sync_status_returns_pending_while_the_task_is_unmapped(monkeypatc
     starts polling immediately must be told "pending" instead of "not found".
     """
     monkeypatch.setattr(
-        sync_service_module, "get_sync_id_for_task_async", AsyncMock(return_value=None)
+        sync_task_status_module, "get_sync_id_for_task_async", AsyncMock(return_value=None)
     )
     monkeypatch.setattr(
-        sync_service_module,
+        sync_task_status_module,
         "get_sync_status_task",
         lambda task_id: {"task_id": task_id, "status": "PENDING"},
     )
@@ -351,10 +352,10 @@ async def test_sync_status_returns_pending_while_the_task_is_unmapped(monkeypatc
 async def test_sync_status_rejects_non_owner(monkeypatch):
     """A task belonging to another user must not be readable."""
     monkeypatch.setattr(
-        sync_service_module, "get_sync_id_for_task_async", AsyncMock(return_value=42)
+        sync_task_status_module, "get_sync_id_for_task_async", AsyncMock(return_value=42)
     )
     monkeypatch.setattr(
-        sync_service_module,
+        sync_task_status_module,
         "AsyncSessionLocal",
         lambda: FakeSession(results=[FakeResult(row=SimpleNamespace(id=42, user_id="user-2"))]),
     )
@@ -368,15 +369,15 @@ async def test_sync_status_rejects_non_owner(monkeypatch):
 async def test_sync_status_returns_task_status_for_owner(monkeypatch):
     """The owner of a sync gets the task status."""
     monkeypatch.setattr(
-        sync_service_module, "get_sync_id_for_task_async", AsyncMock(return_value=42)
+        sync_task_status_module, "get_sync_id_for_task_async", AsyncMock(return_value=42)
     )
     monkeypatch.setattr(
-        sync_service_module,
+        sync_task_status_module,
         "AsyncSessionLocal",
         lambda: FakeSession(results=[FakeResult(row=SimpleNamespace(id=42, user_id="user-1"))]),
     )
     monkeypatch.setattr(
-        sync_service_module,
+        sync_task_status_module,
         "get_sync_status_task",
         lambda task_id: {"task_id": task_id, "status": "SUCCESS"},
     )

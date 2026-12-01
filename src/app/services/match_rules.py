@@ -3,9 +3,12 @@
 from __future__ import annotations
 
 import logging
-from typing import Any
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+from typing import TYPE_CHECKING, Any
 
 from sqlalchemy import func, select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.app.constants import DEFAULT_TARGET
 from src.app.core.errors import (
@@ -23,6 +26,24 @@ from src.app.services import get_sync_target, list_sync_targets
 from src.app.services.audit import log_event
 
 logger = logging.getLogger(__name__)
+
+
+@asynccontextmanager
+async def _session_scope(session: AsyncSession | None) -> AsyncIterator[AsyncSession]:
+    """Use the caller's session when injected, otherwise open one.
+
+    Routes pass the request session; background and test callers may omit it.
+    An injected session is never closed here — its owner (the FastAPI
+    dependency) is responsible for that — so it stays usable after the call.
+
+    ``isinstance`` (not ``is not None``) matters: tests call route functions
+    directly, which passes the ``Depends(...)`` marker rather than a session.
+    """
+    if isinstance(session, AsyncSession):
+        yield session
+    else:
+        async with AsyncSessionLocal() as owned:
+            yield owned
 
 
 # Canonical starter graph. It is serialised (never hand-written in the UI) and
@@ -162,17 +183,19 @@ class MatchRuleService:
 
     # ── Public API ────────────────────────────────────────────────
 
-    async def list_rules(self) -> list[dict[str, Any]]:
+    async def list_rules(self, *, session: AsyncSession | None = None) -> list[dict[str, Any]]:
         """List all match rules ordered by priority."""
-        async with AsyncSessionLocal() as session:
+        async with _session_scope(session) as session:
             stmt = select(MatchRule).order_by(MatchRule.priority)
             result = await session.execute(stmt)
             rules = result.scalars().all()
             return [self._model_to_out(r) for r in rules]
 
-    async def get_rule(self, rule_id: int) -> dict[str, Any] | None:
+    async def get_rule(
+        self, rule_id: int, *, session: AsyncSession | None = None
+    ) -> dict[str, Any] | None:
         """Get a specific match rule by ID."""
-        async with AsyncSessionLocal() as session:
+        async with _session_scope(session) as session:
             stmt = select(MatchRule).where(MatchRule.id == rule_id)
             result = await session.execute(stmt)
             rule = result.scalars().first()
@@ -180,7 +203,9 @@ class MatchRuleService:
                 return None
             return self._model_to_out(rule)
 
-    async def create_rule(self, name: str, yaml_content: str) -> dict[str, Any]:
+    async def create_rule(
+        self, name: str, yaml_content: str, *, session: AsyncSession | None = None
+    ) -> dict[str, Any]:
         """Create a new user-defined match rule from a YAML definition."""
         # Validate YAML before touching the DB
         try:
@@ -188,7 +213,7 @@ class MatchRuleService:
         except ValidationError as exc:
             raise ValidationFailedError("Rule YAML is invalid", details=exc.errors) from exc
 
-        async with AsyncSessionLocal() as session:
+        async with _session_scope(session) as session:
             # Check name uniqueness
             existing = await session.execute(select(MatchRule).where(MatchRule.name == name))
             if existing.scalars().first() is not None:
@@ -216,9 +241,11 @@ class MatchRuleService:
 
             return self._model_to_out(rule)
 
-    async def clone_rule(self, rule_id: int, name: str | None = None) -> dict[str, Any]:
+    async def clone_rule(
+        self, rule_id: int, name: str | None = None, *, session: AsyncSession | None = None
+    ) -> dict[str, Any]:
         """Clone a rule (especially useful for immutable default rules)."""
-        async with AsyncSessionLocal() as session:
+        async with _session_scope(session) as session:
             stmt = select(MatchRule).where(MatchRule.id == rule_id)
             result = await session.execute(stmt)
             source = result.scalars().first()
@@ -265,14 +292,16 @@ class MatchRuleService:
 
             return self._model_to_out(clone)
 
-    async def reorder_rules(self, rule_ids: list[int]) -> list[dict[str, Any]]:
+    async def reorder_rules(
+        self, rule_ids: list[int], *, session: AsyncSession | None = None
+    ) -> list[dict[str, Any]]:
         """Reorder match rules by updating their priorities.
 
         Default rules keep their original priorities. Non-default rules are assigned
         sequential priorities starting after the highest default priority, in the
         order they appear in the request.
         """
-        async with AsyncSessionLocal() as session:
+        async with _session_scope(session) as session:
             all_rules_result = await session.execute(select(MatchRule))
             all_rules = {r.id: r for r in all_rules_result.scalars().all()}
 
@@ -309,6 +338,7 @@ class MatchRuleService:
         track_data: dict[str, Any],
         rule_ids: list[int] | None = None,
         target_id: str | None = None,
+        session: AsyncSession | None = None,
     ) -> dict[str, Any]:
         """Test match rules against a track to preview matching behavior."""
         track = TrackMetadata(
@@ -323,7 +353,7 @@ class MatchRuleService:
         )
 
         if rule_ids:
-            async with AsyncSessionLocal() as session:
+            async with _session_scope(session) as session:
                 result = await session.execute(
                     select(MatchRule.id).where(MatchRule.id.in_(rule_ids))
                 )
@@ -378,13 +408,14 @@ class MatchRuleService:
         name: str | None = None,
         is_active: bool | None = None,
         yaml_content: str | None = None,
+        session: AsyncSession | None = None,
     ) -> dict[str, Any]:
         """Update a match rule's name, active state, or YAML definition.
 
         Default rules are immutable — only ``is_active`` can be toggled.
         Clone them to create an editable copy.
         """
-        async with AsyncSessionLocal() as session:
+        async with _session_scope(session) as session:
             stmt = select(MatchRule).where(MatchRule.id == rule_id)
             result = await session.execute(stmt)
             rule = result.scalars().first()
@@ -461,9 +492,9 @@ class MatchRuleService:
 
             return self._model_to_out(rule)
 
-    async def delete_rule(self, rule_id: int) -> bool:
+    async def delete_rule(self, rule_id: int, *, session: AsyncSession | None = None) -> bool:
         """Delete a match rule (default rules cannot be deleted)."""
-        async with AsyncSessionLocal() as session:
+        async with _session_scope(session) as session:
             stmt = select(MatchRule).where(MatchRule.id == rule_id)
             result = await session.execute(stmt)
             rule = result.scalars().first()

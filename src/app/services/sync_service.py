@@ -5,11 +5,14 @@ from __future__ import annotations
 import asyncio
 import logging
 import uuid
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 from typing import Any
 
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
+from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from src.app.constants import (
@@ -45,7 +48,8 @@ from src.app.schemas.syncs import (
     TargetOpenUrlResponse,
     UnmatchedTrackOut,
 )
-from src.app.services import get_sync_target, list_sync_targets
+from src.app.services import get_sync_target, list_sync_targets, sync_task_status
+from src.app.services import sync_presenters as presenters
 from src.app.services.audit import log_event
 from src.app.services.sync_tasks import (
     get_fetch_phase_async,
@@ -75,29 +79,30 @@ _SOURCE_DISPLAY_NAMES = {
 _STALE_FETCH_PHASE_SECONDS = 1800
 
 
-class SyncNotFoundError(NotFoundError):
-    """Raised when a sync record is missing or not owned by the user."""
+@asynccontextmanager
+async def _session_scope(session: AsyncSession | None) -> AsyncIterator[AsyncSession]:
+    """Use the caller's session when injected, otherwise open one.
 
-    default_message = "Sync not found"
-
-
-class SyncValidationError(ValidationFailedError):
-    """Raised when a trigger request fails validation."""
-
-
-class SyncConflictError(ConflictError):
-    """Raised when an execution_id conflicts and no row can be resolved."""
-
-
-class SyncEnqueueError(AppError):
-    """Raised when the broker refuses the sync task."""
-
-    status_code = 500
-    default_message = "Failed to start sync job"
+    An injected session is not closed here: its owner (the FastAPI dependency)
+    is responsible for that. ``isinstance`` guards against direct route calls in
+    tests, where the argument is a ``Depends(...)`` marker.
+    """
+    if isinstance(session, AsyncSession):
+        yield session
+    else:
+        async with AsyncSessionLocal() as owned:
+            yield owned
 
 
-class SyncTargetUnavailableError(UpstreamUnavailableError):
-    """Raised when the sync target cannot produce an answer (e.g. playlist URL)."""
+# Error classes live in services.sync_errors; re-exported for callers that
+# historically imported them from here.
+from src.app.services.sync_errors import (  # noqa: E402
+    SyncConflictError,
+    SyncEnqueueError,
+    SyncNotFoundError,
+    SyncTargetUnavailableError,
+    SyncValidationError,
+)
 
 
 class SyncService:
@@ -118,199 +123,34 @@ class SyncService:
             raise SyncNotFoundError(f"Sync {sync_id} not found")
         return sync_record
 
-    # ── Formatting helpers ────────────────────────────────────────
+    # ── Presenters (see services.sync_presenters) ─────────────────
+
+    get_source_display_name = staticmethod(presenters.get_source_display_name)
+    build_track_response = staticmethod(presenters.build_track_response)
+    select_execution = staticmethod(presenters.select_execution)
+    is_stale_fetch_phase = staticmethod(presenters.is_stale_fetch_phase)
 
     @staticmethod
-    def get_source_display_name(source: str) -> str:
-        return _SOURCE_DISPLAY_NAMES.get(source, source)
+    def _track_targets(track) -> list[TrackTarget]:  # noqa: ANN001
+        return presenters.track_targets(track)
 
     @staticmethod
-    def _track_targets(track) -> list[TrackTarget]:
-        return [
-            TrackTarget(
-                target_id=t.target_id,
-                item_id=t.item_id,
-                title=t.title,
-                artist_name=t.artist_name,
-                album_name=t.album_name,
-                duration=t.duration,
-            )
-            for t in track.targets
-        ]
+    def _sync_diff_item(track) -> SyncDiffItem:  # noqa: ANN001
+        return presenters.sync_diff_item(track)
 
-    @classmethod
-    def _sync_diff_item(cls, track) -> SyncDiffItem:
-        return SyncDiffItem(
-            source_title=track.source_title,
-            source_artist=track.source_artist,
-            source_album=track.source_album,
-            targets=cls._track_targets(track),
-        )
+    # ── Status (see services.sync_task_status) ────────────────────
 
-    @classmethod
-    def build_track_response(
-        cls, sync_record: ScheduledPlaylistSync, playlist_id: str
-    ) -> SyncTracksResponse:
-        all_rows: list[PlaylistTrack] = list(sync_record.tracks)
-        matched_rows = [r for r in all_rows if r.targets]
-        unmatched_rows = [r for r in all_rows if not r.targets]
-        matched_count = len(matched_rows)
-        failed_count = len(unmatched_rows)
-
-        track_details: list[TrackDetail] = []
-        formatted_all: list[dict[str, Any]] = []
-        for r in all_rows:
-            targets = [
-                TrackTarget(
-                    target_id=t.target_id,
-                    item_id=t.item_id,
-                    title=t.title,
-                    artist_name=t.artist_name,
-                    album_name=t.album_name,
-                    duration=t.duration,
-                )
-                for t in r.targets
-            ]
-            is_matched = len(targets) > 0
-            if is_matched:
-                first_target = targets[0]
-                formatted_all.append(
-                    {
-                        "item_id": first_target.item_id,
-                        "title": first_target.title or r.source_title or "Unknown",
-                        "artist_name": first_target.artist_name or r.source_artist or "Unknown",
-                        "album_name": first_target.album_name or r.source_album or "Unknown",
-                        "duration": (
-                            first_target.duration
-                            if first_target.duration is not None
-                            else (r.source_duration_ms // 1000 if r.source_duration_ms else 0)
-                        ),
-                        "status": "matched",
-                        "match_rate": "\u2713 Matched",
-                    }
-                )
-            else:
-                formatted_all.append(
-                    {
-                        "title": r.source_title or "Unknown",
-                        "artist_name": r.source_artist or "Unknown",
-                        "album_name": r.source_album or "Unknown",
-                        "duration": (r.source_duration_ms // 1000) if r.source_duration_ms else 0,
-                        "status": "unmatched",
-                        "match_rate": "\u2717 Unmatched",
-                    }
-                )
-            track_details.append(
-                TrackDetail(
-                    source=TrackSource(
-                        source_id=_SOURCE_DISPLAY_NAMES.get(sync_record.source, sync_record.source),
-                        item_id=r.item_id,
-                        title=r.source_title,
-                        artist_name=r.source_artist,
-                        album_name=r.source_album,
-                        duration_ms=r.source_duration_ms,
-                    ),
-                    targets=targets,
-                )
-            )
-
-        formatted_matched = [t for t in formatted_all if t["status"] == "matched"]
-        formatted_unmatched = [t for t in formatted_all if t["status"] == "unmatched"]
-
-        total_tracks = matched_count + failed_count
-        match_rate = f"{matched_count}/{total_tracks}" if total_tracks > 0 else "0/0"
-        match_percentage = int(matched_count / total_tracks * 100) if total_tracks > 0 else 0
-
-        return SyncTracksResponse(
-            playlist_id=playlist_id,
-            source=sync_record.source,
-            tracks=formatted_all,
-            matched_tracks=formatted_matched,
-            unmatched_tracks=formatted_unmatched,
-            track_details=track_details,
-            total_count=total_tracks,
-            matched_count=matched_count,
-            failed_count=failed_count,
-            total_source_tracks=total_tracks,
-            match_rate=match_rate,
-            match_percentage=match_percentage,
-        )
-
-    @staticmethod
-    def _newest_run_per_target(runs: list) -> list:
-        newest: dict[str, Any] = {}
-        for run in runs:
-            current = newest.get(run.target_id)
-            if current is None or run.id > current.id:
-                newest[run.target_id] = run
-        return [r for r in runs if newest.get(r.target_id) is r]
-
-    @classmethod
-    def select_execution(cls, runs: list, run_id: int) -> list:
-        for run in runs:
-            if run.id == run_id:
-                if not run.execution_id:
-                    return [run]
-                matched = [r for r in runs if r.execution_id == run.execution_id]
-                return cls._newest_run_per_target(matched)
-        return []
-
-    @staticmethod
-    def _parse_fetch_started(started_iso: str | None) -> datetime | None:
-        if not started_iso:
-            return None
-        try:
-            ts = datetime.fromisoformat(started_iso)
-        except ValueError:
-            return None
-        return ts if ts.tzinfo else ts.replace(tzinfo=UTC)
-
-    @classmethod
-    def is_stale_fetch_phase(cls, fetch_phase: dict | None) -> bool:
-        if not fetch_phase:
-            return False
-        phase_running = fetch_phase.get("status") == "running"
-        phase_started = (
-            cls._parse_fetch_started(fetch_phase.get("started_at")) if fetch_phase else None
-        )
-        return bool(
-            phase_running
-            and phase_started is not None
-            and (datetime.now(UTC) - phase_started).total_seconds() > _STALE_FETCH_PHASE_SECONDS
-        )
-
-    # ── Status ────────────────────────────────────────────────────
-
-    @staticmethod
-    async def _celery_task_is_pending(task_id: str) -> bool:
-        try:
-            status = await asyncio.to_thread(get_sync_status_task, task_id)
-        except Exception as e:
-            logger.warning("Failed to read Celery status for task %s: %s", task_id, e)
-            return False
-        return status.get("status") == "PENDING"
-
-    async def get_sync_status(self, task_id: str, user_id: str) -> dict[str, Any]:
-        sync_id = await get_sync_id_for_task_async(task_id)
-        if not sync_id:
-            if await self._celery_task_is_pending(task_id):
-                return {"task_id": task_id, "status": "PENDING", "ready": False, "result": None}
-            raise SyncNotFoundError("Task not found")
-
-        async with AsyncSessionLocal() as session:
-            sync = await session.execute(
-                select(ScheduledPlaylistSync).where(ScheduledPlaylistSync.id == sync_id)
-            )
-            sync_record = sync.scalar_one_or_none()
-            if not sync_record or sync_record.user_id != user_id:
-                raise SyncNotFoundError("Task not found")
-
-        return await asyncio.to_thread(get_sync_status_task, task_id)
+    async def get_sync_status(
+        self, task_id: str, user_id: str, *, session: AsyncSession | None = None
+    ) -> dict[str, Any]:
+        return await sync_task_status.get_task_status(task_id, user_id, session=session)
 
     # ── Tracks / open URL / unmatched ─────────────────────────────
 
-    async def get_sync_tracks(self, sync_id: int, user_id: str) -> SyncTracksResponse:
-        async with AsyncSessionLocal() as session:
+    async def get_sync_tracks(
+        self, sync_id: int, user_id: str, *, session: AsyncSession | None = None
+    ) -> SyncTracksResponse:
+        async with _session_scope(session) as session:
             stmt = (
                 select(ScheduledPlaylistSync)
                 .where(ScheduledPlaylistSync.id == sync_id)
@@ -331,9 +171,14 @@ class SyncService:
             )
 
     async def get_sync_open_url(
-        self, sync_id: int, user_id: str, target_id: str
+        self,
+        sync_id: int,
+        user_id: str,
+        target_id: str,
+        *,
+        session: AsyncSession | None = None,
     ) -> TargetOpenUrlResponse:
-        async with AsyncSessionLocal() as session:
+        async with _session_scope(session) as session:
             stmt = (
                 select(ScheduledPlaylistSync)
                 .where(ScheduledPlaylistSync.id == sync_id)
@@ -372,8 +217,10 @@ class SyncService:
 
             return TargetOpenUrlResponse(url=url)
 
-    async def get_unmatched_tracks(self, user_id: str, limit: int = 50) -> list[UnmatchedTrackOut]:
-        async with AsyncSessionLocal() as session:
+    async def get_unmatched_tracks(
+        self, user_id: str, limit: int = 50, *, session: AsyncSession | None = None
+    ) -> list[UnmatchedTrackOut]:
+        async with _session_scope(session) as session:
             stmt = (
                 select(PlaylistTrack, ScheduledPlaylistSync.target_playlist_name)
                 .join(
@@ -407,8 +254,10 @@ class SyncService:
 
     # ── History / pipeline / diff ─────────────────────────────────
 
-    async def get_sync_history(self, sync_id: int, user_id: str) -> list[SyncRunOut]:
-        async with AsyncSessionLocal() as session:
+    async def get_sync_history(
+        self, sync_id: int, user_id: str, *, session: AsyncSession | None = None
+    ) -> list[SyncRunOut]:
+        async with _session_scope(session) as session:
             await self._get_user_sync(session, sync_id, user_id)
 
             stmt = (
@@ -435,9 +284,14 @@ class SyncService:
             ]
 
     async def get_sync_pipeline(
-        self, sync_id: int, user_id: str, run_id: int | None = None
+        self,
+        sync_id: int,
+        user_id: str,
+        run_id: int | None = None,
+        *,
+        session: AsyncSession | None = None,
     ) -> PipelineStatusResponse:
-        async with AsyncSessionLocal() as session:
+        async with _session_scope(session) as session:
             sync_record = await self._get_user_sync(session, sync_id, user_id)
 
             runs_stmt = (
@@ -515,9 +369,15 @@ class SyncService:
             )
 
     async def get_sync_diff(
-        self, sync_id: int, user_id: str, from_run: int, to_run: int
+        self,
+        sync_id: int,
+        user_id: str,
+        from_run: int,
+        to_run: int,
+        *,
+        session: AsyncSession | None = None,
     ) -> SyncDiffResponse:
-        async with AsyncSessionLocal() as session:
+        async with _session_scope(session) as session:
             await self._get_user_sync(session, sync_id, user_id)
 
             stmt = (
@@ -579,9 +439,16 @@ class SyncService:
     # ── Match dispatch ────────────────────────────────────────────
 
     async def match_track(
-        self, sync_id: int, user_id: str, target_id: str, item_id: str | None, title: str
+        self,
+        sync_id: int,
+        user_id: str,
+        target_id: str,
+        item_id: str | None,
+        title: str,
+        *,
+        session: AsyncSession | None = None,
     ) -> MatchTrackResponse:
-        async with AsyncSessionLocal() as session:
+        async with _session_scope(session) as session:
             stmt = select(ScheduledPlaylistSync).where(ScheduledPlaylistSync.id == sync_id)
             result = await session.execute(stmt)
             sync_record = result.scalar_one_or_none()
@@ -615,6 +482,8 @@ class SyncService:
         sync_id: int | None,
         schedule_id: int | None,
         previous_execution_id: str | None,
+        *,
+        session: AsyncSession | None = None,
     ) -> None:
         """Undo the sync record created for a task that could not be enqueued.
 
@@ -626,7 +495,7 @@ class SyncService:
         if sync_id is None:
             return
         try:
-            async with AsyncSessionLocal() as session:
+            async with _session_scope(session) as session:
                 if schedule_id is None:
                     # Ad-hoc sync: delete the record we created
                     record = await session.get(ScheduledPlaylistSync, sync_id)
@@ -641,7 +510,9 @@ class SyncService:
         except Exception as e:
             logger.warning("Failed to clean up sync %s after enqueue failure: %s", sync_id, e)
 
-    async def trigger_sync(self, body: SyncTriggerRequest, user_id: str) -> SyncTriggerResponse:
+    async def trigger_sync(
+        self, body: SyncTriggerRequest, user_id: str, *, session: AsyncSession | None = None
+    ) -> SyncTriggerResponse:
         """Initiate a background sync job for a playlist.
 
         Supports idempotency via execution_id parameter:
@@ -716,7 +587,7 @@ class SyncService:
                     f"A sync for schedule {body.schedule_id} is already in progress"
                 )
 
-        async with AsyncSessionLocal() as session:
+        async with _session_scope(session) as session:
             existing = await session.execute(existing_stmt)
             existing_sync = existing.scalar_one_or_none()
 
@@ -862,6 +733,7 @@ class SyncService:
                 sync_id=sync_id,
                 schedule_id=body.schedule_id,
                 previous_execution_id=previous_execution_id,
+                session=session,
             )
             raise SyncEnqueueError("Failed to start sync job") from exc
 

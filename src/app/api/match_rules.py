@@ -9,9 +9,11 @@ import logging
 from typing import Any
 
 from fastapi import APIRouter, Depends
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.app.auth.dependencies import get_current_user
 from src.app.core.errors import NotFoundError
+from src.app.db import get_async_session
 from src.app.schemas.match_rules import (
     MatchRuleClone,
     MatchRuleCreate,
@@ -34,11 +36,12 @@ router = APIRouter(prefix="/api/v1/match-rules", tags=["match-rules"])
 
 @router.get("", response_model=list[MatchRuleOut])
 async def list_rules(
+    db: AsyncSession = Depends(get_async_session),  # noqa: B008
     _user: dict[str, Any] = Depends(get_current_user),  # noqa: B008
 ):
     """List all match rules ordered by priority."""
     service = get_match_rule_service()
-    return await service.list_rules()
+    return await service.list_rules(session=db)
 
 
 @router.get("/nodes", response_model=MatchRuleNodesResponse)
@@ -64,11 +67,12 @@ async def get_rule_template(
 @router.get("/{rule_id}", response_model=MatchRuleOut)
 async def get_rule(
     rule_id: int,
+    db: AsyncSession = Depends(get_async_session),  # noqa: B008
     _user: dict[str, Any] = Depends(get_current_user),  # noqa: B008
 ):
     """Get a specific match rule by ID."""
     service = get_match_rule_service()
-    rule = await service.get_rule(rule_id)
+    rule = await service.get_rule(rule_id, session=db)
     if not rule:
         raise NotFoundError(f"Match rule {rule_id} not found")
     return rule
@@ -77,17 +81,19 @@ async def get_rule(
 @router.post("", response_model=MatchRuleOut, status_code=201)
 async def create_rule(
     body: MatchRuleCreate,
+    db: AsyncSession = Depends(get_async_session),  # noqa: B008
     _user: dict[str, Any] = Depends(get_current_user),  # noqa: B008
 ):
     """Create a new user-defined match rule from a YAML definition."""
     service = get_match_rule_service()
-    return await service.create_rule(body.name, body.yaml_content)
+    return await service.create_rule(body.name, body.yaml_content, session=db)
 
 
 @router.post("/{rule_id}/clone", response_model=MatchRuleOut, status_code=201)
 async def clone_rule(
     rule_id: int,
     body: MatchRuleClone,
+    db: AsyncSession = Depends(get_async_session),  # noqa: B008
     _user: dict[str, Any] = Depends(get_current_user),  # noqa: B008
 ):
     """Clone any rule (especially useful for immutable default rules).
@@ -95,12 +101,13 @@ async def clone_rule(
     The clone is a new user-owned rule with the same YAML definition.
     """
     service = get_match_rule_service()
-    return await service.clone_rule(rule_id, body.name)
+    return await service.clone_rule(rule_id, body.name, session=db)
 
 
 @router.put("/reorder", response_model=list[MatchRuleOut])
 async def reorder_rules(
     body: list[ReorderInput],
+    db: AsyncSession = Depends(get_async_session),  # noqa: B008
     _user: dict[str, Any] = Depends(get_current_user),  # noqa: B008
 ):
     """Reorder match rules by updating their priorities.
@@ -111,12 +118,13 @@ async def reorder_rules(
     """
     service = get_match_rule_service()
     rule_ids = [item.id for item in body]
-    return await service.reorder_rules(rule_ids)
+    return await service.reorder_rules(rule_ids, session=db)
 
 
 @router.post("/test", response_model=MatchRuleTestResponse)
 async def test_rules(
     body: TestRequest,
+    db: AsyncSession = Depends(get_async_session),  # noqa: B008
     _user: dict[str, Any] = Depends(get_current_user),  # noqa: B008
 ):
     """Test match rules against a track to preview matching behavior."""
@@ -125,6 +133,7 @@ async def test_rules(
         track_data=body.track.model_dump(),
         rule_ids=body.rule_ids,
         target_id=body.target_id,
+        session=db,
     )
 
 
@@ -132,6 +141,7 @@ async def test_rules(
 async def update_rule(
     rule_id: int,
     body: MatchRuleUpdate,
+    db: AsyncSession = Depends(get_async_session),  # noqa: B008
     _user: dict[str, Any] = Depends(get_current_user),  # noqa: B008
 ):
     """Update a match rule's name, active state, or YAML definition.
@@ -145,15 +155,17 @@ async def update_rule(
         name=body.name,
         is_active=body.is_active,
         yaml_content=body.yaml_content,
+        session=db,
     )
 
 
 @router.delete("/{rule_id}", response_model=MatchRuleDeleteResponse)
 async def delete_rule(
     rule_id: int,
+    db: AsyncSession = Depends(get_async_session),  # noqa: B008
     _user: dict[str, Any] = Depends(get_current_user),  # noqa: B008
 ):
     """Delete a match rule (default rules cannot be deleted)."""
     service = get_match_rule_service()
-    await service.delete_rule(rule_id)
+    await service.delete_rule(rule_id, session=db)
     return MatchRuleDeleteResponse(success=True)
