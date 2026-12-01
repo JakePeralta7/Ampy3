@@ -197,6 +197,24 @@ def schedule_to_out(model: ScheduledPlaylistSync) -> ScheduledSyncOut:
     )
 
 
+async def user_owns_schedule(sync_id: int, user_id: str) -> bool:
+    """Return whether *sync_id* exists and belongs to *user_id*.
+
+    Used by callers that only need the ownership answer (e.g. the WebSocket
+    handshake) and must not load the full schedule graph.
+    """
+    from src.app.db import AsyncSessionLocal
+
+    async with AsyncSessionLocal() as session:
+        result = await session.execute(
+            select(ScheduledPlaylistSync.id).where(
+                ScheduledPlaylistSync.id == sync_id,
+                ScheduledPlaylistSync.user_id == user_id,
+            )
+        )
+        return result.scalar_one_or_none() is not None
+
+
 __all__ = [
     "calculate_next_sync",
     "fetch_schedule",
@@ -204,6 +222,7 @@ __all__ = [
     "list_schedules",
     "replace_schedule_targets",
     "schedule_to_out",
+    "user_owns_schedule",
     "validate_interval",
     "validate_source",
     "validate_target_ids",

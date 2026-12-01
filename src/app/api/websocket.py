@@ -5,14 +5,12 @@ from typing import Any
 
 from fastapi import APIRouter
 from fastapi.websockets import WebSocket
-from sqlalchemy import select
 
 from src.app.auth.dependencies import SESSION_COOKIE
 from src.app.auth.tokens import verify_session
-from src.app.db import AsyncSessionLocal
-from src.app.models import ScheduledPlaylistSync
 from src.app.services.audit import set_audit_actor
 from src.app.services.crypto import get_session_signing_key
+from src.app.services.schedule_service import user_owns_schedule
 from src.app.services.websocket_manager import get_websocket_manager
 from src.app.settings import settings
 
@@ -150,15 +148,9 @@ async def websocket_pipeline(websocket: WebSocket, sync_id: str):
         await _reject(websocket, WS_CLOSE_INVALID_SYNC_ID, "Invalid sync ID")
         return
 
-    async with AsyncSessionLocal() as session:
-        sync = await session.execute(
-            select(ScheduledPlaylistSync).where(ScheduledPlaylistSync.id == sync_id_int)
-        )
-        sync = sync.scalar_one_or_none()
-
-        if not sync or sync.user_id != user["plex_user_id"]:
-            await _reject(websocket, WS_CLOSE_FORBIDDEN, "Forbidden")
-            return
+    if not await user_owns_schedule(sync_id_int, user["plex_user_id"]):
+        await _reject(websocket, WS_CLOSE_FORBIDDEN, "Forbidden")
+        return
 
     manager = get_websocket_manager()
     subscription_type = f"pipeline_{sync_id}"

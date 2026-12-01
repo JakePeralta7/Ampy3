@@ -218,17 +218,14 @@ async def test_ws_pipeline_rejects_non_owner(monkeypatch):
     monkeypatch.setattr(
         ws_api, "verify_session", AsyncMock(return_value={"plex_user_id": "user-2"})
     )
-    monkeypatch.setattr(
-        ws_api,
-        "AsyncSessionLocal",
-        lambda: FakeSession(results=[FakeResult(row=SimpleNamespace(id=5, user_id="user-1"))]),
-    )
+    monkeypatch.setattr(ws_api, "user_owns_schedule", AsyncMock(return_value=False))
 
     ws = FakeWebSocket()
     await ws_api.websocket_pipeline(ws, "5")
 
     assert ws.accepted is True
     assert ws.closed_code == ws_api.WS_CLOSE_FORBIDDEN
+    ws_api.user_owns_schedule.assert_awaited_once_with(5, "user-2")
 
 
 async def test_ws_pipeline_rejects_invalid_sync_id(monkeypatch):
@@ -253,11 +250,7 @@ async def test_ws_pipeline_allows_owner(monkeypatch):
     monkeypatch.setattr(
         ws_api, "verify_session", AsyncMock(return_value={"plex_user_id": "user-1"})
     )
-    monkeypatch.setattr(
-        ws_api,
-        "AsyncSessionLocal",
-        lambda: FakeSession(results=[FakeResult(row=SimpleNamespace(id=5, user_id="user-1"))]),
-    )
+    monkeypatch.setattr(ws_api, "user_owns_schedule", AsyncMock(return_value=True))
     manager = WebSocketConnectionManager()
     monkeypatch.setattr(ws_api, "get_websocket_manager", lambda: manager)
 
@@ -290,11 +283,7 @@ async def test_ws_pipeline_sets_audit_actor_for_authenticated_owner(monkeypatch)
     monkeypatch.setattr(
         ws_api, "verify_session", AsyncMock(return_value={"plex_user_id": "user-1"})
     )
-    monkeypatch.setattr(
-        ws_api,
-        "AsyncSessionLocal",
-        lambda: FakeSession(results=[FakeResult(row=SimpleNamespace(id=5, user_id="user-1"))]),
-    )
+    monkeypatch.setattr(ws_api, "user_owns_schedule", AsyncMock(return_value=True))
     manager = WebSocketConnectionManager()
     monkeypatch.setattr(ws_api, "get_websocket_manager", lambda: manager)
 
@@ -417,9 +406,11 @@ def _audit_row(actor: str | None, row_id: int = 1):
 
 async def test_audit_logs_are_scoped_to_the_user(monkeypatch):
     """Only the caller's own entries (plus unattributed legacy rows) are returned."""
+    from src.app.services import audit as audit_service
+
     own = _audit_row("user-1", 1)
     fake = FakeSession(results=[FakeResult(scalar=1), FakeResult(rows=[own])])
-    monkeypatch.setattr(audit_api, "AsyncSessionLocal", lambda: fake)
+    monkeypatch.setattr(audit_service, "AsyncSessionLocal", lambda: fake)
 
     response = await audit_api.list_audit_logs(
         limit=50,
@@ -438,8 +429,10 @@ async def test_audit_logs_are_scoped_to_the_user(monkeypatch):
 
 async def test_audit_count_uses_the_same_filter(monkeypatch):
     """The total count is filtered exactly like the page of entries."""
+    from src.app.services import audit as audit_service
+
     fake = FakeSession(results=[FakeResult(scalar=0), FakeResult(rows=[])])
-    monkeypatch.setattr(audit_api, "AsyncSessionLocal", lambda: fake)
+    monkeypatch.setattr(audit_service, "AsyncSessionLocal", lambda: fake)
 
     response = await audit_api.list_audit_logs(
         limit=10,
