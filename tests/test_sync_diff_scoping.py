@@ -1,11 +1,11 @@
 """Regression for A-04: sync diff must scope run lookups to the requested sync."""
 
 import pytest
-from fastapi import HTTPException
 from sqlalchemy.dialects import postgresql
 
 from src.app.api import syncs as syncs_api
 from src.app.services import sync_service as sync_service_module
+from src.app.services.sync_service import SyncNotFoundError
 
 
 class FakeSyncResult:
@@ -47,13 +47,13 @@ async def test_diff_requires_runs_of_the_same_sync(monkeypatch):
     fake = FakeSession()
     monkeypatch.setattr(sync_service_module, "AsyncSessionLocal", lambda: fake)
 
-    with pytest.raises(HTTPException) as exc_info:
+    with pytest.raises(SyncNotFoundError) as exc_info:
         await syncs_api.get_sync_diff(
             sync_id=5, from_run=100, to_run=101, user={"plex_user_id": "u"}
         )
 
     assert exc_info.value.status_code == 404
-    assert "not found for this sync" in str(exc_info.value.detail)
+    assert "not found for this sync" in str(exc_info.value.message)
 
     runs_stmt = fake.executed[1]
     sql = str(runs_stmt.compile(dialect=postgresql.dialect()))

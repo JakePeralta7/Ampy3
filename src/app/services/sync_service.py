@@ -20,6 +20,13 @@ from src.app.constants import (
     SOURCE_YOUTUBE_MUSIC,
     SOURCE_YOUTUBE_MUSIC_DISPLAY,
 )
+from src.app.core.errors import (
+    AppError,
+    ConflictError,
+    NotFoundError,
+    UpstreamUnavailableError,
+    ValidationFailedError,
+)
 from src.app.core.sources.ytmusic import YouTubeMusicSource
 from src.app.db import AsyncSessionLocal
 from src.app.models import PlaylistTrack, ScheduledPlaylistSync, SyncRun, SyncRunTrack
@@ -68,23 +75,28 @@ _SOURCE_DISPLAY_NAMES = {
 _STALE_FETCH_PHASE_SECONDS = 1800
 
 
-class SyncNotFoundError(ValueError):
+class SyncNotFoundError(NotFoundError):
     """Raised when a sync record is missing or not owned by the user."""
 
+    default_message = "Sync not found"
 
-class SyncValidationError(ValueError):
+
+class SyncValidationError(ValidationFailedError):
     """Raised when a trigger request fails validation."""
 
 
-class SyncConflictError(ValueError):
+class SyncConflictError(ConflictError):
     """Raised when an execution_id conflicts and no row can be resolved."""
 
 
-class SyncEnqueueError(RuntimeError):
+class SyncEnqueueError(AppError):
     """Raised when the broker refuses the sync task."""
 
+    status_code = 500
+    default_message = "Failed to start sync job"
 
-class SyncTargetUnavailableError(RuntimeError):
+
+class SyncTargetUnavailableError(UpstreamUnavailableError):
     """Raised when the sync target cannot produce an answer (e.g. playlist URL)."""
 
 

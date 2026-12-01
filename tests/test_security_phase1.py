@@ -10,7 +10,6 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
-from fastapi import HTTPException
 from sqlalchemy.dialects import postgresql
 from starlette.requests import Request
 
@@ -19,6 +18,7 @@ from src.app.api import syncs as syncs_api
 from src.app.api import websocket as ws_api
 from src.app.auth import router as auth_router
 from src.app.services import sync_service as sync_service_module
+from src.app.services.sync_service import SyncNotFoundError
 from src.app.services.websocket_manager import WebSocketConnectionManager
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -320,7 +320,7 @@ async def test_sync_status_unknown_task_is_not_found(monkeypatch):
         lambda task_id: {"task_id": task_id, "status": "SUCCESS"},
     )
 
-    with pytest.raises(HTTPException) as exc_info:
+    with pytest.raises(SyncNotFoundError) as exc_info:
         await syncs_api.get_sync_status(task_id="task-x", _user={"plex_user_id": "user-1"})
 
     assert exc_info.value.status_code == 404
@@ -359,7 +359,7 @@ async def test_sync_status_rejects_non_owner(monkeypatch):
         lambda: FakeSession(results=[FakeResult(row=SimpleNamespace(id=42, user_id="user-2"))]),
     )
 
-    with pytest.raises(HTTPException) as exc_info:
+    with pytest.raises(SyncNotFoundError) as exc_info:
         await syncs_api.get_sync_status(task_id="task-x", _user={"plex_user_id": "user-1"})
 
     assert exc_info.value.status_code == 404

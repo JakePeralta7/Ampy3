@@ -22,10 +22,7 @@ async def get_sync_history(
 ):
     """Get sync run history for a scheduled sync."""
     service = get_sync_service()
-    try:
-        return await service.get_sync_history(sync_id, user["plex_user_id"])
-    except SyncNotFoundError as e:
-        raise HTTPException(status_code=404, detail=str(e)) from e
+    return await service.get_sync_history(sync_id, user["plex_user_id"])
 
 
 @router.get("/{sync_id}/pipeline", response_model=PipelineStatusResponse)
@@ -38,10 +35,7 @@ async def get_sync_pipeline(
 ):
     """Return the pipeline for a sync execution."""
     service = get_sync_service()
-    try:
-        return await service.get_sync_pipeline(sync_id, user["plex_user_id"], run_id=run_id)
-    except SyncNotFoundError as e:
-        raise HTTPException(status_code=404, detail=str(e)) from e
+    return await service.get_sync_pipeline(sync_id, user["plex_user_id"], run_id=run_id)
 
 
 @router.get("/{sync_id}/diff", response_model=SyncDiffResponse)
@@ -53,7 +47,4 @@ async def get_sync_diff(
 ):
     """Compute the diff between two sync runs."""
     service = get_sync_service()
-    try:
-        return await service.get_sync_diff(sync_id, user["plex_user_id"], from_run, to_run)
-    except SyncNotFoundError as e:
-        raise HTTPException(status_code=404, detail=str(e)) from e
+    return await service.get_sync_diff(sync_id, user["plex_user_id"], from_run, to_run)

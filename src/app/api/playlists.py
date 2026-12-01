@@ -3,7 +3,7 @@
 import logging
 from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, Query
 
 from src.app.auth.dependencies import get_current_user
 from src.app.constants import DEFAULT_TARGET
@@ -29,15 +29,15 @@ async def list_user_playlists(
     target_id: str = Query(default=DEFAULT_TARGET, description="Target platform ID"),
     _user: dict[str, Any] = Depends(get_current_user),  # noqa: B008
 ):
-    """List all playlists the user owns in the selected target."""
-    try:
-        target = await get_sync_target(target_id)
-        playlists = await target.search_playlists("")
-        logger.info(f"Listed {len(playlists)} playlists")
-        return playlists
-    except Exception as e:
-        logger.error(f"Error listing playlists: {e}")
-        raise HTTPException(status_code=500, detail="Failed to list playlists") from e
+    """List all playlists the user owns in the selected target.
+
+    An unknown target is a client error (422, raised by ``get_sync_target``);
+    a target failure propagates as a 5xx instead of being flattened.
+    """
+    target = await get_sync_target(target_id)
+    playlists = await target.search_playlists("")
+    logger.info("Listed %d playlists for target %s", len(playlists), target_id)
+    return playlists
 
 
 @router.get("/search", response_model=PlaylistSearchResponse)
@@ -46,15 +46,11 @@ async def search_playlists(
     target_id: str = Query(default=DEFAULT_TARGET, description="Target platform ID"),
     _user: dict[str, Any] = Depends(get_current_user),  # noqa: B008
 ):
-    """Search target playlists by title or keywords."""
-    try:
-        target = await get_sync_target(target_id)
-        results = await target.search_playlists(query)
-        if not results:
-            raise HTTPException(status_code=404, detail=f"No playlists found matching '{query}'")
-        return PlaylistSearchResponse(message="Search successful", playlists=results)
-    except HTTPException:
-        raise
-    except Exception as e:
-        logger.error(f"Error searching playlists: {e}")
-        raise HTTPException(status_code=500, detail="Failed to search playlists") from e
+    """Search target playlists by title or keywords.
+
+    "No matches" is a successful empty result, not a 404: the query ran fine,
+    there is simply nothing to show.
+    """
+    target = await get_sync_target(target_id)
+    results = await target.search_playlists(query)
+    return PlaylistSearchResponse(message="Search successful", playlists=results)

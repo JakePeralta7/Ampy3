@@ -1,0 +1,74 @@
+"""Domain errors that carry the HTTP status the API must answer with.
+
+Services raise these instead of ``HTTPException`` so the domain layer stays
+independent of FastAPI, and the mapping to status codes lives in exactly one
+place (:mod:`src.app.api.error_handlers`).
+"""
+
+from __future__ import annotations
+
+from typing import Any
+
+
+class AppError(Exception):
+    """Base class for errors that have a well-defined HTTP representation."""
+
+    status_code: int = 500
+    default_message: str = "Internal error"
+
+    def __init__(
+        self,
+        message: str | None = None,
+        *,
+        details: list[Any] | dict[str, Any] | None = None,
+    ) -> None:
+        self.message = message or self.default_message
+        self.details = details
+        super().__init__(self.message)
+
+
+class NotFoundError(AppError):
+    """The requested resource does not exist (or is not visible to the caller)."""
+
+    status_code = 404
+    default_message = "Not found"
+
+
+class ValidationFailedError(AppError):
+    """The request is well-formed but its content is not acceptable."""
+
+    status_code = 422
+    default_message = "Validation failed"
+
+
+class BadRequestError(AppError):
+    """The request cannot be processed as sent (malformed values, unknown keys)."""
+
+    status_code = 400
+    default_message = "Bad request"
+
+
+class UnknownTargetError(ValidationFailedError):
+    """A target id was supplied that is not a registered sync target."""
+
+    default_message = "Unknown target"
+
+
+class ConflictError(AppError):
+    """The request conflicts with the current state."""
+
+    status_code = 409
+    default_message = "Conflict"
+
+
+class TargetNotConfiguredError(ConflictError):
+    """The target exists but its required configuration is missing."""
+
+    default_message = "Target not configured"
+
+
+class UpstreamUnavailableError(AppError):
+    """A dependency (Plex, Jellyfin, MusicBrainz, ...) could not answer."""
+
+    status_code = 502
+    default_message = "Upstream service unavailable"

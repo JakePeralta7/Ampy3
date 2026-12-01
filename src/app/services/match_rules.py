@@ -8,6 +8,12 @@ from typing import Any
 from sqlalchemy import func, select
 
 from src.app.constants import DEFAULT_TARGET
+from src.app.core.errors import (
+    ConflictError,
+    NotFoundError,
+    UnknownTargetError,
+    ValidationFailedError,
+)
 from src.app.core.models import TrackMetadata
 from src.app.core.services.matcher import MatchEngine
 from src.app.db import AsyncSessionLocal
@@ -17,10 +23,6 @@ from src.app.services import get_sync_target, list_sync_targets
 from src.app.services.audit import log_event
 
 logger = logging.getLogger(__name__)
-
-
-class UnknownTargetError(ValueError):
-    """Raised when a test/probe names a target that is not registered."""
 
 
 # Canonical starter graph. It is serialised (never hand-written in the UI) and
@@ -184,13 +186,13 @@ class MatchRuleService:
         try:
             validate_rule_yaml(yaml_content)
         except ValidationError as exc:
-            raise ValueError({"yaml_errors": exc.errors}) from exc
+            raise ValidationFailedError("Rule YAML is invalid", details=exc.errors) from exc
 
         async with AsyncSessionLocal() as session:
             # Check name uniqueness
             existing = await session.execute(select(MatchRule).where(MatchRule.name == name))
             if existing.scalars().first() is not None:
-                raise ValueError(f"A rule named '{name}' already exists.")
+                raise ConflictError(f"A rule named '{name}' already exists.")
 
             priority = await self._get_next_priority(session)
 
@@ -221,7 +223,7 @@ class MatchRuleService:
             result = await session.execute(stmt)
             source = result.scalars().first()
             if not source:
-                raise ValueError("Rule not found")
+                raise NotFoundError("Rule not found")
 
             # Determine clone name
             if name:
@@ -230,7 +232,7 @@ class MatchRuleService:
                     select(MatchRule.name).where(MatchRule.name == new_name)
                 )
                 if existing.scalars().first() is not None:
-                    raise ValueError(f"A rule named '{new_name}' already exists.")
+                    raise ConflictError(f"A rule named '{new_name}' already exists.")
             else:
                 new_name = f"{source.name} (copy)"
                 suffix = 2
@@ -328,7 +330,7 @@ class MatchRuleService:
                 found = set(result.scalars().all())
             missing = [rid for rid in rule_ids if rid not in found]
             if missing:
-                raise ValueError(f"Rule(s) not found: {missing}")
+                raise NotFoundError(f"Rule(s) not found: {missing}")
 
         available = {t["id"] for t in await list_sync_targets()}
         resolved_target_id = target_id or DEFAULT_TARGET
@@ -387,7 +389,7 @@ class MatchRuleService:
             result = await session.execute(stmt)
             rule = result.scalars().first()
             if not rule:
-                raise ValueError("Rule not found")
+                raise NotFoundError("Rule not found")
 
             if rule.is_default:
                 blocked = []
@@ -396,7 +398,7 @@ class MatchRuleService:
                 if yaml_content is not None:
                     blocked.append("yaml_content")
                 if blocked:
-                    raise ValueError(
+                    raise ConflictError(
                         f"Default rules are immutable — cannot modify: {', '.join(blocked)}. "
                         "Clone this rule to create an editable copy."
                     )
@@ -406,7 +408,7 @@ class MatchRuleService:
                 try:
                     validate_rule_yaml(yaml_content)
                 except ValidationError as exc:
-                    raise ValueError({"yaml_errors": exc.errors}) from exc
+                    raise ValidationFailedError("Rule YAML is invalid", details=exc.errors) from exc
 
             old_name = rule.name
             old_active = rule.is_active
@@ -416,7 +418,7 @@ class MatchRuleService:
                     select(MatchRule.id).where(MatchRule.name == name)
                 )
                 if conflicting.scalars().first() is not None:
-                    raise ValueError(f"A rule named '{name}' already exists.")
+                    raise ConflictError(f"A rule named '{name}' already exists.")
                 rule.name = name
             if is_active is not None:
                 rule.is_active = is_active
@@ -466,10 +468,12 @@ class MatchRuleService:
             result = await session.execute(stmt)
             rule = result.scalars().first()
             if not rule:
-                raise ValueError("Rule not found")
+                raise NotFoundError("Rule not found")
 
             if rule.is_default:
-                raise ValueError("Default rules cannot be deleted. Disable or clone them instead.")
+                raise ConflictError(
+                    "Default rules cannot be deleted. Disable or clone them instead."
+                )
 
             rule_name = rule.name
             rule_id_str = str(rule.id)

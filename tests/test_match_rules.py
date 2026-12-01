@@ -173,6 +173,8 @@ class _FakeSession:
 
 async def test_create_rule_rejects_invalid_yaml_before_touching_db(monkeypatch):
     """Invalid YAML must be rejected before opening a database session."""
+    from src.app.core.errors import ValidationFailedError
+
     service = MatchRuleService()
 
     def fail_if_db_used():
@@ -180,15 +182,18 @@ async def test_create_rule_rejects_invalid_yaml_before_touching_db(monkeypatch):
 
     monkeypatch.setattr("src.app.services.match_rules.AsyncSessionLocal", fail_if_db_used)
 
-    with pytest.raises(ValueError) as exc:
+    with pytest.raises(ValidationFailedError) as exc:
         await service.create_rule("Broken", "nodes: {}")
 
-    assert isinstance(exc.value.args[0], dict)
-    assert "yaml_errors" in exc.value.args[0]
+    assert exc.value.status_code == 422
+    assert exc.value.details
+    assert any("nodes" in error for error in exc.value.details)
 
 
 async def test_update_default_rule_rejects_yaml_change(monkeypatch):
     """Default rules are immutable — only is_active can be toggled."""
+    from src.app.core.errors import ConflictError
+
     service = MatchRuleService()
     rule = SimpleNamespace(id=1, name="Default", is_default=True, is_active=True)
 
@@ -197,7 +202,7 @@ async def test_update_default_rule_rejects_yaml_change(monkeypatch):
 
     monkeypatch.setattr("src.app.services.match_rules.AsyncSessionLocal", fake_session)
 
-    with pytest.raises(ValueError) as exc:
+    with pytest.raises(ConflictError) as exc:
         await service.update_rule(1, yaml_content=VALID_YAML)
 
     assert "immutable" in str(exc.value)

@@ -13,6 +13,7 @@ from typing import Any
 from sqlalchemy import select
 
 from src.app.constants import SENSITIVE_CONFIG_KEYS
+from src.app.core.errors import BadRequestError
 from src.app.db import AsyncSessionLocal
 from src.app.models import Config
 from src.app.schemas.settings import SettingsOut
@@ -211,7 +212,7 @@ class SettingsService:
         """
         incoming = {k: v for k, v in updates.items() if v is not None}
         if not incoming:
-            raise ValueError("No settings provided")
+            raise BadRequestError("No settings provided")
 
         # Check for restart-required keys BEFORE any DB transaction
         restart_keys = [k for k in incoming if k in RESTART_REQUIRED_KEYS]
@@ -223,12 +224,12 @@ class SettingsService:
                 "Please update them via environment variables or the config file "
                 "and restart the service."
             )
-            raise ValueError(msg)
+            raise BadRequestError(msg)
 
         # The secret key must not be changed in place: every other sensitive value
         # is encrypted with it, so a plain write would make them undecryptable.
         if "secret_key" in incoming:
-            raise ValueError("Use rotate_secret_key() to change the secret key")
+            raise BadRequestError("Use rotate_secret_key() to change the secret key")
 
         # Skip sensitive keys when empty — preserves existing value.
         for key in _SENSITIVE_KEYS:
@@ -236,13 +237,13 @@ class SettingsService:
                 del incoming[key]
 
         if not incoming:
-            raise ValueError("No settings provided")
+            raise BadRequestError("No settings provided")
 
         # Encrypt sensitive tokens before storage
         async with AsyncSessionLocal() as session:
             for key, value in incoming.items():
                 if key not in USER_CONFIG_KEYS:
-                    raise ValueError(f"Unknown setting: {key}")
+                    raise BadRequestError(f"Unknown setting: {key}")
 
                 stmt = select(Config).where(Config.key == key)
                 result = await session.execute(stmt)

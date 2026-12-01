@@ -63,8 +63,19 @@ async def get_sync_target(target_id: str = "Plex") -> Any:
     Returns a :class:`BaseTarget` implementation (e.g. ``PlexTarget``).
     Uses the target registry's registered factory to construct the target.
     Defaults to ``"Plex"`` for backward compatibility.
+
+    Raises :class:`UnknownTargetError` (HTTP 422) for an unregistered id,
+    instead of leaking the registry's ``KeyError`` as a 500.
     """
-    return await TargetService.get_target_async(target_id)
+    from src.app.core.errors import UnknownTargetError
+
+    try:
+        return await TargetService.get_target_async(target_id)
+    except KeyError as e:
+        available = ", ".join(sorted(t["id"] for t in await list_sync_targets()))
+        raise UnknownTargetError(
+            f"Unknown target '{target_id}'. Available targets: {available or '(none)'}"
+        ) from e
 
 
 async def list_sync_targets() -> list[dict[str, str]]:

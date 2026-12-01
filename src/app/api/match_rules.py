@@ -1,11 +1,17 @@
-"""Match rules endpoints."""
+"""Match rules endpoints.
+
+Services raise domain errors (NotFound/Conflict/ValidationFailed) and
+``register_exception_handlers`` maps them to statuses, so these routes only
+translate HTTP concerns.
+"""
 
 import logging
 from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends
 
 from src.app.auth.dependencies import get_current_user
+from src.app.core.errors import NotFoundError
 from src.app.schemas.match_rules import (
     MatchRuleClone,
     MatchRuleCreate,
@@ -14,18 +20,12 @@ from src.app.schemas.match_rules import (
     MatchRuleOut,
     MatchRuleTemplateResponse,
     MatchRuleTestResponse,
-    MatchRuleTestResult,
     MatchRuleUpdate,
     ReorderInput,
     TestRequest,
 )
 from src.app.services import get_match_rule_service
-from src.app.services.audit import log_event
-from src.app.services.match_rules import (
-    UnknownTargetError,
-    build_starter_rule_yaml,
-    list_node_types,
-)
+from src.app.services.match_rules import build_starter_rule_yaml, list_node_types
 
 logger = logging.getLogger(__name__)
 
@@ -70,7 +70,7 @@ async def get_rule(
     service = get_match_rule_service()
     rule = await service.get_rule(rule_id)
     if not rule:
-        raise HTTPException(status_code=404, detail="Rule not found")
+        raise NotFoundError(f"Match rule {rule_id} not found")
     return rule
 
 
@@ -81,12 +81,7 @@ async def create_rule(
 ):
     """Create a new user-defined match rule from a YAML definition."""
     service = get_match_rule_service()
-    try:
-        return await service.create_rule(body.name, body.yaml_content)
-    except ValueError as e:
-        if isinstance(e.args[0], dict) and "yaml_errors" in e.args[0]:
-            raise HTTPException(status_code=422, detail=e.args[0]) from e
-        raise HTTPException(status_code=409, detail=str(e)) from e
+    return await service.create_rule(body.name, body.yaml_content)
 
 
 @router.post("/{rule_id}/clone", response_model=MatchRuleOut, status_code=201)
@@ -100,12 +95,7 @@ async def clone_rule(
     The clone is a new user-owned rule with the same YAML definition.
     """
     service = get_match_rule_service()
-    try:
-        return await service.clone_rule(rule_id, body.name)
-    except ValueError as e:
-        if "not found" in str(e).lower():
-            raise HTTPException(status_code=404, detail=str(e)) from e
-        raise HTTPException(status_code=409, detail=str(e)) from e
+    return await service.clone_rule(rule_id, body.name)
 
 
 @router.put("/reorder", response_model=list[MatchRuleOut])
@@ -131,17 +121,11 @@ async def test_rules(
 ):
     """Test match rules against a track to preview matching behavior."""
     service = get_match_rule_service()
-    track_data = body.track.model_dump()
-    try:
-        return await service.test_rules(
-            track_data=track_data,
-            rule_ids=body.rule_ids,
-            target_id=body.target_id,
-        )
-    except ValueError as e:
-        if isinstance(e, UnknownTargetError):
-            raise HTTPException(status_code=422, detail=str(e)) from e
-        raise HTTPException(status_code=404, detail=str(e)) from e
+    return await service.test_rules(
+        track_data=body.track.model_dump(),
+        rule_ids=body.rule_ids,
+        target_id=body.target_id,
+    )
 
 
 @router.put("/{rule_id}", response_model=MatchRuleOut)
@@ -156,21 +140,12 @@ async def update_rule(
     Clone them to create an editable copy.
     """
     service = get_match_rule_service()
-    try:
-        return await service.update_rule(
-            rule_id=rule_id,
-            name=body.name,
-            is_active=body.is_active,
-            yaml_content=body.yaml_content,
-        )
-    except ValueError as e:
-        if isinstance(e.args[0], dict) and "yaml_errors" in e.args[0]:
-            raise HTTPException(status_code=422, detail=e.args[0]) from e
-        if "not found" in str(e).lower():
-            raise HTTPException(status_code=404, detail=str(e)) from e
-        if "immutable" in str(e).lower():
-            raise HTTPException(status_code=409, detail=str(e)) from e
-        raise HTTPException(status_code=409, detail=str(e)) from e
+    return await service.update_rule(
+        rule_id=rule_id,
+        name=body.name,
+        is_active=body.is_active,
+        yaml_content=body.yaml_content,
+    )
 
 
 @router.delete("/{rule_id}", response_model=MatchRuleDeleteResponse)
@@ -180,10 +155,5 @@ async def delete_rule(
 ):
     """Delete a match rule (default rules cannot be deleted)."""
     service = get_match_rule_service()
-    try:
-        await service.delete_rule(rule_id)
-        return MatchRuleDeleteResponse(success=True)
-    except ValueError as e:
-        if "not found" in str(e).lower():
-            raise HTTPException(status_code=404, detail=str(e)) from e
-        raise HTTPException(status_code=409, detail=str(e)) from e
+    await service.delete_rule(rule_id)
+    return MatchRuleDeleteResponse(success=True)

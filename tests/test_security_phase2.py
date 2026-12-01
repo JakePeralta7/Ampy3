@@ -666,10 +666,9 @@ async def test_trigger_sync_registers_the_task_mapping_before_answering(monkeypa
 
 async def test_trigger_sync_discards_the_record_when_the_broker_refuses(monkeypatch, trigger_env):
     """A task that cannot be published must not leave a phantom sync behind."""
-    from fastapi import HTTPException
-
     from src.app.api import syncs as syncs_api
     from src.app.services import scheduler as scheduler_module
+    from src.app.services.sync_service import SyncEnqueueError
 
     def boom(**kwargs):
         raise RuntimeError("broker down")
@@ -679,7 +678,7 @@ async def test_trigger_sync_discards_the_record_when_the_broker_refuses(monkeypa
     fake = FakeSession()
     monkeypatch.setattr(sync_service_module, "AsyncSessionLocal", lambda: fake)
 
-    with pytest.raises(HTTPException) as exc_info:
+    with pytest.raises(SyncEnqueueError) as exc_info:
         await syncs_api.trigger_sync(
             body=_request(execution_id="exec-1"),
             _user={"plex_user_id": "user-1"},
@@ -693,10 +692,9 @@ async def test_trigger_sync_restores_the_schedule_key_when_the_broker_refuses(
     monkeypatch, trigger_env
 ):
     """A failed enqueue must not leave the schedule holding a stale idempotency key."""
-    from fastapi import HTTPException
-
     from src.app.api import syncs as syncs_api
     from src.app.services import scheduler as scheduler_module
+    from src.app.services.sync_service import SyncEnqueueError
 
     def boom(**kwargs):
         raise RuntimeError("broker down")
@@ -709,7 +707,7 @@ async def test_trigger_sync_restores_the_schedule_key_when_the_broker_refuses(
     )
     monkeypatch.setattr(sync_service_module, "AsyncSessionLocal", lambda: fake)
 
-    with pytest.raises(HTTPException) as exc_info:
+    with pytest.raises(SyncEnqueueError) as exc_info:
         await syncs_api.trigger_sync(
             body=_request(execution_id="exec-2", schedule_id=7),
             _user={"plex_user_id": "user-1"},

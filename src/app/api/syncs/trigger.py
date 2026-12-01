@@ -3,17 +3,11 @@
 import logging
 from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends
 
 from src.app.auth.dependencies import get_current_user
 from src.app.schemas.syncs import SyncTriggerRequest, SyncTriggerResponse
 from src.app.services import get_sync_service
-from src.app.services.sync_service import (
-    SyncConflictError,
-    SyncEnqueueError,
-    SyncNotFoundError,
-    SyncValidationError,
-)
 
 logger = logging.getLogger(__name__)
 
@@ -37,18 +31,4 @@ async def trigger_sync(
     it created. The same key can therefore be reused for a second schedule.
     """
     service = get_sync_service()
-    try:
-        return await service.trigger_sync(body, _user["plex_user_id"])
-    except SyncValidationError as e:
-        raise HTTPException(status_code=422, detail=str(e)) from e
-    except SyncNotFoundError as e:
-        raise HTTPException(status_code=404, detail=str(e)) from e
-    except SyncConflictError as e:
-        raise HTTPException(status_code=409, detail=str(e)) from e
-    except SyncEnqueueError as e:
-        raise HTTPException(status_code=500, detail="Failed to start sync job") from e
-    except HTTPException:
-        raise
-    except Exception as e:
-        logger.error(f"Error triggering sync: {e}")
-        raise HTTPException(status_code=500, detail="Failed to start sync job") from e
+    return await service.trigger_sync(body, _user["plex_user_id"])

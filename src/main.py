@@ -10,6 +10,7 @@ from fastapi.staticfiles import StaticFiles
 
 from src.app import __version__
 from src.app.api import register_routers
+from src.app.api.error_handlers import register_exception_handlers
 from src.app.auth.tokens import purge_expired_sessions, verify_session
 from src.app.core.cors import DynamicCORSMiddleware, validate_cors_settings
 from src.app.core.startup import enforce_startup_gate as _enforce_startup_gate
@@ -232,6 +233,9 @@ app.add_middleware(DynamicCORSMiddleware)
 # ── Routers ─────────────────────────────────────────────────────────────
 
 register_routers(app)
+
+# Domain errors (services) map to HTTP statuses in one place.
+register_exception_handlers(app)
 
 
 @app.get("/health")

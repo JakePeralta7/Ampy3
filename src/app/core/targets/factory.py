@@ -10,6 +10,7 @@ if TYPE_CHECKING:
     from src.app.core.targets.base import BaseTarget
     from src.app.models import Config
 
+from src.app.core.errors import TargetNotConfiguredError
 from src.app.core.targets.registry import TargetRegistry
 from src.app.db import AsyncSessionLocal
 from src.app.services.crypto import decrypt_token
@@ -87,7 +88,7 @@ class TargetFactory(ABC):
         """
         missing = [k for k in cls.REQUIRED_KEYS if not config.get(k, "").strip()]
         if missing:
-            raise RuntimeError(
+            raise TargetNotConfiguredError(
                 f"{cls.display_name} target not configured. "
                 f"Missing: {', '.join(missing)}. Set up in Settings."
             )

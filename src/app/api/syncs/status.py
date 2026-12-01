@@ -21,7 +21,4 @@ async def get_sync_status(
 ):
     """Poll the Celery backend for sync job status and result."""
     service = get_sync_service()
-    try:
-        return await service.get_sync_status(task_id, _user["plex_user_id"])
-    except SyncNotFoundError as e:
-        raise HTTPException(status_code=404, detail=str(e)) from e
+    return await service.get_sync_status(task_id, _user["plex_user_id"])

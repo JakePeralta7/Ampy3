@@ -7,6 +7,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 
 from src.app.auth.dependencies import get_current_user
+from src.app.core.errors import BadRequestError
 from src.app.schemas.settings import SettingsOut, SettingsUpdate
 from src.app.services import get_settings_service
 from src.app.services.audit import log_event
@@ -130,12 +131,9 @@ async def put_settings(
 
     incoming = body.model_dump(exclude_none=True, exclude_unset=True)
     if not incoming:
-        raise HTTPException(status_code=400, detail="No settings provided")
+        raise BadRequestError("No settings provided")
 
-    try:
-        settings_out = await service.update_settings(incoming)
-    except ValueError as e:
-        raise HTTPException(status_code=400, detail=str(e)) from e
+    settings_out = await service.update_settings(incoming)
 
     await log_event(
         event_type="settings.updated",

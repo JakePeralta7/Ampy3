@@ -4,7 +4,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.testclient import TestClient
 from sqlalchemy.exc import IntegrityError
@@ -16,6 +16,7 @@ from src.app.auth import router as auth_router
 from src.app.core.cors import cors_policy, validate_cors_settings
 from src.app.core.trusted_proxies import forwarded_proto
 from src.app.services import sync_service as sync_service_module
+from src.app.services.sync_service import SyncNotFoundError
 
 
 def test_cors_policy_requires_auth_true():
@@ -268,7 +269,7 @@ async def test_sync_status_ignores_ownership_fields_in_celery_result(monkeypatch
         },
     )
 
-    with pytest.raises(HTTPException) as exc_info:
+    with pytest.raises(SyncNotFoundError) as exc_info:
         await syncs_api.get_sync_status(task_id="task-x", _user={"plex_user_id": "user-1"})
 
     assert exc_info.value.status_code == 404
