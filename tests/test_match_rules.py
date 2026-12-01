@@ -2,6 +2,7 @@
 
 from types import SimpleNamespace
 
+import httpx
 import pytest
 from fastapi import HTTPException
 
@@ -98,6 +99,39 @@ async def test_node_graph_executor_emits_track_source_metadata():
     assert len(results) == 1
     assert results[0]["title"] == "Song"
     assert results[0]["artist_name"] == "Artist"
+
+
+async def test_match_engine_reraises_infrastructure_errors():
+    from src.app.core.services import matcher
+
+    class _Executor:
+        async def execute(self, canvas, track):
+            raise httpx.ConnectError("target down")
+
+    rule = SimpleNamespace(id=1, name="R", priority=0, yaml_content=VALID_YAML)
+    engine = matcher.MatchEngine(SimpleNamespace())
+    engine._executor = _Executor()
+
+    with pytest.raises(httpx.ConnectError):
+        await engine.run(TrackMetadata(title="Song"), rules=[rule])
+
+
+async def test_match_engine_skips_broken_rules_but_runs_the_rest():
+    from src.app.core.services import matcher
+
+    class _Executor:
+        async def execute(self, canvas, track):
+            return [{"item_id": "x"}]
+
+    broken = SimpleNamespace(id=1, name="Broken", priority=0, yaml_content="nodes: {}")
+    good = SimpleNamespace(id=2, name="Good", priority=1, yaml_content=VALID_YAML)
+    engine = matcher.MatchEngine(SimpleNamespace())
+    engine._executor = _Executor()
+
+    matches = await engine.run(TrackMetadata(title="Song"), rules=[broken, good])
+
+    assert [m["item_id"] for m in matches] == ["x"]
+    assert matches[0]["_rule_id"] == 2
 
 
 class _FakeResult:

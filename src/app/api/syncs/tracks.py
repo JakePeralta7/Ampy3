@@ -9,7 +9,11 @@ from src.app.auth.dependencies import get_current_user
 from src.app.constants import DEFAULT_TARGET
 from src.app.schemas.syncs import SyncTracksResponse, TargetOpenUrlResponse, UnmatchedTrackOut
 from src.app.services import get_sync_service
-from src.app.services.sync_service import SyncNotFoundError
+from src.app.services.sync_service import (
+    SyncNotFoundError,
+    SyncTargetUnavailableError,
+    SyncValidationError,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -44,6 +48,10 @@ async def get_sync_open_url(
         return await service.get_sync_open_url(sync_id, user["plex_user_id"], target_id)
     except SyncNotFoundError as e:
         raise HTTPException(status_code=404, detail=str(e)) from e
+    except SyncValidationError as e:
+        raise HTTPException(status_code=422, detail=str(e)) from e
+    except SyncTargetUnavailableError as e:
+        raise HTTPException(status_code=502, detail=str(e)) from e
 
 
 @router.get("/unmatched-tracks", response_model=list[UnmatchedTrackOut])

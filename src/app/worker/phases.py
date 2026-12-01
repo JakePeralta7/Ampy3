@@ -30,7 +30,7 @@ from src.app.models import (
     SyncRunTrackTarget,
 )
 from src.app.worker.context import MatchResult, SyncContext
-from src.app.worker.errors import SyncScheduleMissingError
+from src.app.worker.errors import FinalizeError, SyncScheduleMissingError
 from src.app.worker.session import run_async, session_scope
 
 logger = logging.getLogger(__name__)
@@ -368,20 +368,18 @@ class MatchPhase(SyncPhase):
         engine: MatchEngine | None,
         rules: list[MatchRule] | None,
     ) -> dict[str, Any] | None:
-        """Try MatchEngine with active rules."""
+        """Try MatchEngine with active rules.
+
+        Returns ``None`` only when the engine genuinely produced no match.
+        Infrastructure failures (target unreachable, database error) are
+        propagated: counting them as "unmatched" hides a broken sync behind a
+        plausible-looking match rate.
+        """
         if engine is None:
             return None
-        try:
-            matches = run_async(engine.run(track, rules=rules))
-            if matches:
-                return matches[0]
-        except Exception as e:
-            logger.warning(
-                "MatchEngine failed for track '%s': %s",
-                track.title,
-                e,
-                exc_info=True,
-            )
+        matches = run_async(engine.run(track, rules=rules))
+        if matches:
+            return matches[0]
         return None
 
 
@@ -399,36 +397,51 @@ class FinalizePhase(SyncPhase):
         matched_count: int = input_data["matched"]
         failed_count: int = input_data["failed"]
 
+        # Counts and history are recorded before the target write so a write
+        # failure still leaves an auditable run; the run is only marked
+        # ``completed`` after the target has confirmed the playlist.
         with ctx.session() as db:
-            self._finalize_counts(db, ctx, matched_count, failed_count)
+            self._set_counts(db, ctx, matched_count, failed_count)
             self._snapshot_history(db, ctx)
-            self._update_stats(db, ctx)
             matched_item_ids = self._collect_matched_ids(db, ctx)
 
-        self._sync_target_playlist(ctx, matched_item_ids)
+        written_playlist_id = self._sync_target_playlist(ctx, matched_item_ids)
 
-        existing_playlist_id = self._get_playlist_id(ctx)
+        with ctx.session() as db:
+            self._mark_completed(db, ctx)
+            self._update_stats(db, ctx)
+
+        target_playlist_id = written_playlist_id or self._get_playlist_id(ctx)
 
         return PhaseResult(
             data={
                 "matched": matched_count,
                 "failed": failed_count,
-                "target_playlist_id": existing_playlist_id,
+                "target_playlist_id": target_playlist_id,
             }
         )
 
-    def _finalize_counts(self, db, ctx: SyncContext, matched: int, failed: int) -> None:  # noqa: ANN001
-        """Update SyncRun with match counts and mark it completed."""
+    def _latest_run(self, db, ctx: SyncContext):  # noqa: ANN001, ANN202
+        """Return the newest SyncRun for this sync/target, if any."""
         stmt = (
             select(SyncRun)
             .where(SyncRun.sync_id == ctx.sync_id, SyncRun.target_id == ctx.target_id)
             .order_by(SyncRun.created_at.desc())
             .limit(1)
         )
-        run = db.execute(stmt).scalars().first()
+        return db.execute(stmt).scalars().first()
+
+    def _set_counts(self, db, ctx: SyncContext, matched: int, failed: int) -> None:  # noqa: ANN001
+        """Record match counts without deciding the run's terminal state."""
+        run = self._latest_run(db, ctx)
         if run:
             run.matched_count = matched
             run.failed_count = failed
+
+    def _mark_completed(self, db, ctx: SyncContext) -> None:  # noqa: ANN001
+        """Mark the run completed — only after the target write succeeded."""
+        run = self._latest_run(db, ctx)
+        if run:
             run.status = "completed"
 
     def _snapshot_history(self, db, ctx: SyncContext) -> None:  # noqa: ANN001
@@ -508,10 +521,17 @@ class FinalizePhase(SyncPhase):
             if prev is None or (run.created_at, run.id) > (prev.created_at, prev.id):
                 latest_by_target[run.target_id] = run
 
-        sync_record.matched_count = sum(r.matched_count or 0 for r in latest_by_target.values())
-        sync_record.failed_count = sum(r.failed_count or 0 for r in latest_by_target.values())
+        # Only terminal runs describe a finished attempt. Counting a sibling
+        # target that is still running would report a partial total as final.
+        terminal = {
+            target: run for target, run in latest_by_target.items() if run.status != "running"
+        }
+        sync_record.matched_count = sum(r.matched_count or 0 for r in terminal.values())
+        sync_record.failed_count = sum(r.failed_count or 0 for r in terminal.values())
         sync_record.last_synced_at = datetime.now(UTC)
-        sync_record.error_message = None
+        # Keep the previous error visible while any target still failed.
+        if all(run.status == "completed" for run in latest_by_target.values()):
+            sync_record.error_message = None
 
         if sync_record.schedule_interval:
             delta = INTERVAL_DELTAS.get(sync_record.schedule_interval)
@@ -537,18 +557,30 @@ class FinalizePhase(SyncPhase):
                     break
         return matched_ids
 
-    def _sync_target_playlist(self, ctx: SyncContext, matched_item_ids: list[str]) -> None:
-        """Sync the playlist on the target platform."""
+    def _sync_target_playlist(self, ctx: SyncContext, matched_item_ids: list[str]) -> str | None:
+        """Write the matched tracks to the target playlist.
+
+        Returns the playlist id, or ``None`` when there was nothing to write.
+        A target that does not confirm a playlist is a failure: reporting the
+        run as completed while the playlist was never created is worse than
+        failing the run, because the user only sees the success state.
+        """
         if not matched_item_ids:
             logger.info("No matched items for %s, skipping playlist sync", ctx.target_id)
-            return
+            return None
 
         from src.app.worker.playlist_sync import PlaylistSync
 
         playlist_sync = PlaylistSync(ctx)
-        run_async(
+        playlist_id = run_async(
             playlist_sync.sync(ctx.sync_id, ctx.playlist_title, matched_item_ids, ctx.source_url)
         )
+        if not playlist_id:
+            raise FinalizeError(
+                f"Target {ctx.target_id} did not confirm a playlist for sync {ctx.sync_id} "
+                f"({len(matched_item_ids)} matched track(s))"
+            )
+        return playlist_id
 
     def _get_playlist_id(self, ctx: SyncContext) -> str | None:
         """Get the existing playlist_id from the junction table."""

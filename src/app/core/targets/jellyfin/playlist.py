@@ -103,6 +103,21 @@ class JellyfinPlaylistManager:
                         exc,
                     )
 
+            # Read back what the server actually stored. A create call that
+            # answers with an Id but drops tracks would otherwise be reported
+            # as a successful sync.
+            if ids:
+                stored = await self.get_items_in_playlist(playlist_id)
+                if len(stored) < len(ids):
+                    logger.error(
+                        "Jellyfin playlist %s: server stored %d/%d tracks — discarding it",
+                        playlist_id,
+                        len(stored),
+                        len(ids),
+                    )
+                    await self.delete_playlist(playlist_id)
+                    return None
+
             return playlist_id
         except Exception as exc:
             logger.error("Failed to create Jellyfin playlist '%s': %s", title, exc)

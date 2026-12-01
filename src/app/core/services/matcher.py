@@ -10,7 +10,9 @@ import logging
 from collections import deque
 from typing import TYPE_CHECKING, Any
 
+import httpx
 from sqlalchemy import select
+from sqlalchemy.exc import SQLAlchemyError
 
 # Import nodes package to trigger handler registration.
 import src.app.core.nodes  # noqa: F401
@@ -227,6 +229,11 @@ class MatchEngine:
                 all_matches.extend(matches)
             except Exception as e:
                 logger.exception("Rule '%s' (id=%d) failed: %s", rule.name, rule.id, e)
+                # A broken rule should not stop the other rules, but an
+                # unreachable target or database must not be reported as
+                # "this track has no match" — that silently loses tracks.
+                if isinstance(e, (httpx.HTTPError, SQLAlchemyError, TimeoutError)):
+                    raise
         return all_matches
 
     async def trace(

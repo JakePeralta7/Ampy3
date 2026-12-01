@@ -71,6 +71,31 @@ class PlaylistSync:
 
         existing_playlist_id = self.get_existing_playlist_id(sync_id)
         target = self.ctx.target
+        source_id = source_id_from_url(source_url)
+
+        # A previous run may have created the playlist and then failed before
+        # persisting its id (crash, timeout, rolled-back commit). Recover the
+        # id from the target's own metadata instead of creating a duplicate.
+        if not existing_playlist_id and source_id:
+            try:
+                found = await target.get_playlist_by_source_id(source_id)
+            except Exception as e:
+                logger.warning(
+                    "Could not look up an existing playlist by source id %s: %s",
+                    source_id,
+                    e,
+                    exc_info=True,
+                )
+                found = None
+            recovered_id = (found or {}).get("playlist_id")
+            if recovered_id:
+                existing_playlist_id = str(recovered_id)
+                logger.info(
+                    "Recovered playlist %s for source %s from target metadata",
+                    existing_playlist_id,
+                    source_id,
+                )
+                self.save_playlist_id(sync_id, existing_playlist_id)
 
         logger.info(
             "sync_playlist: target=%s, existing_id=%s, matched_items=%d",
@@ -123,7 +148,6 @@ class PlaylistSync:
 
         items = [{"item_id": iid} for iid in matched_item_ids]
         metadata: dict[str, Any] = {"source_url": source_url, "sync_id": sync_id}
-        source_id = source_id_from_url(source_url)
         if source_id:
             metadata["source_id"] = source_id
         playlist_id = await target.create_playlist(

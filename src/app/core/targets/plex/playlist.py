@@ -96,6 +96,7 @@ class PlexPlaylistManager:
             if custom_metadata:
                 params.append(("summary", json.dumps(custom_metadata)))
 
+            key = None
             if items:
                 key = self._client._rating_key(items[0].get("item_id", ""))
                 if key:
@@ -121,9 +122,23 @@ class PlexPlaylistManager:
                 return None
             logger.info("Created playlist '%s' with ID: %s", title, playlist_id)
 
+            expected = len([item for item in items if item.get("item_id")])
             remaining = [item["item_id"] for item in items[1:] if item.get("item_id")]
+            accepted = 1 if key else 0
             if remaining:
-                await self.add_items_to_playlist(playlist_id, remaining)
+                accepted += await self.add_items_to_playlist(playlist_id, remaining)
+
+            if accepted < expected:
+                # Leaving a half-written playlist behind would look like a
+                # successful sync on the next run; remove it instead.
+                logger.error(
+                    "Playlist %s: Plex accepted %d/%d tracks — discarding the playlist",
+                    playlist_id,
+                    accepted,
+                    expected,
+                )
+                await self.delete_playlist(playlist_id)
+                return None
 
             return playlist_id
         except httpx.HTTPStatusError as e:

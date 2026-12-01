@@ -8,6 +8,9 @@ import asyncio
 from contextlib import nullcontext
 from unittest.mock import MagicMock
 
+import httpx
+import pytest
+
 from src.app.core.models import PlaylistMetadata, TrackMetadata
 from src.app.models import (
     PlaylistTrack,
@@ -18,6 +21,7 @@ from src.app.models import (
     SyncRunTrackTarget,
 )
 from src.app.worker import phases
+from src.app.worker.errors import FinalizeError
 from src.app.worker.phases import FetchPhase, FinalizePhase, MatchPhase
 
 
@@ -53,7 +57,7 @@ class _FakeDB:
         self.deleted: list = []
         self.by_entity: dict = {}
 
-    def execute(self, stmt):
+    def execute(self, stmt, _params=None, **_kwargs):
         self.calls.append(stmt)
         entity = None
         try:
@@ -315,20 +319,49 @@ class TestMatchPhase:
         assert result.data == {"matched": 1, "failed": 0}
         assert any(type(call).__name__ == "Insert" for call in fake_db.calls)
 
+    def test_engine_connection_error_is_not_reported_as_unmatched(self, monkeypatch):
+        fake_db = _FakeDB()
+        fake_db.by_entity[PlaylistTrack] = [_make_track(0, "Song 1", "src1")]
+        ctx = _FakeCtx(sync_id=1, target_id="jellyfin", db=fake_db)
+
+        class _UnreachableEngine:
+            async def run(self, *args, **kwargs):  # noqa: ANN002, ANN003
+                raise httpx.ConnectError("target unreachable")
+
+        monkeypatch.setattr(phases, "get_active_rules_sync", lambda: [object()])
+        monkeypatch.setattr(phases, "MatchEngine", lambda target: _UnreachableEngine())
+        monkeypatch.setattr(phases, "run_async", lambda coro: asyncio.run(coro))
+
+        # An unreachable target must fail the phase, not silently turn every
+        # track into "no match".
+        with pytest.raises(httpx.ConnectError):
+            MatchPhase().execute(ctx, {"track_items": ["src1"]})
+
 
 class TestFinalizePhase:
     """Tests for FinalizePhase."""
 
-    def test_finalize_counts_updates_run(self):
+    def test_set_counts_records_without_completing(self):
         fake_db = _FakeDB()
         run = SyncRun(sync_id=1, target_id="jellyfin", status="running", execution_id="e1")
         run.id = 5
         fake_db.by_entity[SyncRun] = [run]
 
-        FinalizePhase()._finalize_counts(fake_db, _FakeCtx(1, "jellyfin", fake_db), 3, 1)
+        FinalizePhase()._set_counts(fake_db, _FakeCtx(1, "jellyfin", fake_db), 3, 1)
 
         assert run.matched_count == 3
         assert run.failed_count == 1
+        # A run is only completed once the target write is confirmed.
+        assert run.status == "running"
+
+    def test_mark_completed_sets_status(self):
+        fake_db = _FakeDB()
+        run = SyncRun(sync_id=1, target_id="jellyfin", status="running", execution_id="e1")
+        run.id = 5
+        fake_db.by_entity[SyncRun] = [run]
+
+        FinalizePhase()._mark_completed(fake_db, _FakeCtx(1, "jellyfin", fake_db))
+
         assert run.status == "completed"
 
     def test_snapshot_history_builds_target_rows(self):
@@ -360,11 +393,11 @@ class TestFinalizePhase:
         ctx = _FakeCtx(sync_id=1, target_id="jellyfin", db=fake_db)
 
         phase = FinalizePhase()
-        for name in ("_finalize_counts", "_snapshot_history", "_update_stats"):
+        for name in ("_set_counts", "_snapshot_history", "_mark_completed", "_update_stats"):
             monkeypatch.setattr(phase, name, MagicMock())
         monkeypatch.setattr(phase, "_collect_matched_ids", MagicMock(return_value=[]))
         monkeypatch.setattr(phase, "_get_playlist_id", MagicMock(return_value="plex-list-1"))
-        monkeypatch.setattr(phase, "_sync_target_playlist", MagicMock())
+        monkeypatch.setattr(phase, "_sync_target_playlist", MagicMock(return_value=None))
 
         result = phase.execute(ctx, {"matched": 2, "failed": 1})
 
@@ -372,4 +405,103 @@ class TestFinalizePhase:
         assert result.data["matched"] == 2
         assert result.data["failed"] == 1
         assert result.data["target_playlist_id"] == "plex-list-1"
-        phase._finalize_counts.assert_called_once_with(fake_db, ctx, 2, 1)
+        phase._set_counts.assert_called_once_with(fake_db, ctx, 2, 1)
+        phase._mark_completed.assert_called_once()
+
+    def test_execute_does_not_complete_when_target_write_fails(self, monkeypatch):
+        fake_db = _FakeDB()
+        ctx = _FakeCtx(sync_id=1, target_id="jellyfin", db=fake_db)
+
+        phase = FinalizePhase()
+        for name in ("_set_counts", "_snapshot_history", "_mark_completed", "_update_stats"):
+            monkeypatch.setattr(phase, name, MagicMock())
+        monkeypatch.setattr(phase, "_collect_matched_ids", MagicMock(return_value=["src1"]))
+
+        def _fail(*args, **kwargs):
+            raise FinalizeError("target did not confirm the playlist")
+
+        monkeypatch.setattr(phase, "_sync_target_playlist", _fail)
+
+        with pytest.raises(FinalizeError):
+            phase.execute(ctx, {"matched": 1, "failed": 0})
+
+        # Counts are recorded, but the run must not be reported as completed.
+        phase._set_counts.assert_called_once()
+        phase._mark_completed.assert_not_called()
+        phase._update_stats.assert_not_called()
+
+    def test_sync_target_playlist_returns_confirmed_id(self, monkeypatch):
+        ctx = _FakeCtx(sync_id=1, target_id="jellyfin", db=_FakeDB())
+
+        class _FakePlaylistSync:
+            def __init__(self, ctx):  # noqa: ANN001
+                pass
+
+            async def sync(self, *args):  # noqa: ANN002
+                return "pl-1"
+
+        monkeypatch.setattr("src.app.worker.playlist_sync.PlaylistSync", _FakePlaylistSync)
+        monkeypatch.setattr(phases, "run_async", lambda coro: asyncio.run(coro))
+
+        assert FinalizePhase()._sync_target_playlist(ctx, ["src1"]) == "pl-1"
+
+    def test_sync_target_playlist_raises_when_target_confirms_nothing(self, monkeypatch):
+        ctx = _FakeCtx(sync_id=1, target_id="jellyfin", db=_FakeDB())
+
+        class _FakePlaylistSync:
+            def __init__(self, ctx):  # noqa: ANN001
+                pass
+
+            async def sync(self, *args):  # noqa: ANN002
+                return None
+
+        monkeypatch.setattr("src.app.worker.playlist_sync.PlaylistSync", _FakePlaylistSync)
+        monkeypatch.setattr(phases, "run_async", lambda coro: asyncio.run(coro))
+
+        with pytest.raises(FinalizeError):
+            FinalizePhase()._sync_target_playlist(ctx, ["src1"])
+
+    def test_sync_target_playlist_skips_without_matches(self):
+        ctx = _FakeCtx(sync_id=1, target_id="jellyfin", db=_FakeDB())
+
+        # Nothing to write is not a failure — the run may still complete.
+        assert FinalizePhase()._sync_target_playlist(ctx, []) is None
+
+    def test_update_stats_ignores_running_sibling_and_keeps_error(self):
+        fake_db = _FakeDB()
+        record = MagicMock()
+        record.schedule_interval = None
+        record.error_message = "earlier failure"
+        completed = SyncRun(sync_id=1, target_id="plex", status="completed", execution_id="e1")
+        completed.matched_count = 5
+        completed.failed_count = 0
+        running = SyncRun(sync_id=1, target_id="jellyfin", status="running", execution_id="e2")
+        running.matched_count = 99
+        running.failed_count = 99
+        fake_db.by_entity[ScheduledPlaylistSync] = [record]
+        fake_db.by_entity[SyncRun] = [completed, running]
+
+        FinalizePhase()._update_stats(fake_db, _FakeCtx(1, "plex", fake_db))
+
+        assert record.matched_count == 5
+        assert record.failed_count == 0
+        assert record.error_message == "earlier failure"
+
+    def test_update_stats_clears_error_when_all_targets_completed(self):
+        fake_db = _FakeDB()
+        record = MagicMock()
+        record.schedule_interval = None
+        record.error_message = "earlier failure"
+        plex = SyncRun(sync_id=1, target_id="plex", status="completed", execution_id="e1")
+        plex.matched_count = 3
+        plex.failed_count = 0
+        jellyfin = SyncRun(sync_id=1, target_id="jellyfin", status="completed", execution_id="e2")
+        jellyfin.matched_count = 2
+        jellyfin.failed_count = 0
+        fake_db.by_entity[ScheduledPlaylistSync] = [record]
+        fake_db.by_entity[SyncRun] = [plex, jellyfin]
+
+        FinalizePhase()._update_stats(fake_db, _FakeCtx(1, "plex", fake_db))
+
+        assert record.matched_count == 5
+        assert record.error_message is None

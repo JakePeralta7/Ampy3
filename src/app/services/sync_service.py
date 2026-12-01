@@ -84,6 +84,10 @@ class SyncEnqueueError(RuntimeError):
     """Raised when the broker refuses the sync task."""
 
 
+class SyncTargetUnavailableError(RuntimeError):
+    """Raised when the sync target cannot produce an answer (e.g. playlist URL)."""
+
+
 class SyncService:
     """Async service for sync read/dispatch operations used by the API."""
 
@@ -317,40 +321,44 @@ class SyncService:
     async def get_sync_open_url(
         self, sync_id: int, user_id: str, target_id: str
     ) -> TargetOpenUrlResponse:
-        try:
-            async with AsyncSessionLocal() as session:
-                stmt = (
-                    select(ScheduledPlaylistSync)
-                    .where(ScheduledPlaylistSync.id == sync_id)
-                    .options(selectinload(ScheduledPlaylistSync.schedule_targets))
-                )
-                result = await session.execute(stmt)
-                sync_record = result.scalars().first()
-
-                if not sync_record or sync_record.user_id != user_id:
-                    raise SyncNotFoundError(f"Sync {sync_id} not found")
-
-                playlist_id = next(
-                    (
-                        t.playlist_id
-                        for t in sync_record.schedule_targets
-                        if t.target_id == target_id and t.playlist_id
-                    ),
-                    None,
-                )
-                if not playlist_id:
-                    return TargetOpenUrlResponse(url=None)
-
-                target = await get_sync_target(target_id)
-                url = await target.client_url(playlist_id)
-                return TargetOpenUrlResponse(url=url)
-        except SyncNotFoundError:
-            raise
-        except Exception as e:
-            logger.warning(
-                "Failed to build open url for sync %s target %s: %s", sync_id, target_id, e
+        async with AsyncSessionLocal() as session:
+            stmt = (
+                select(ScheduledPlaylistSync)
+                .where(ScheduledPlaylistSync.id == sync_id)
+                .options(selectinload(ScheduledPlaylistSync.schedule_targets))
             )
-            return TargetOpenUrlResponse(url=None)
+            result = await session.execute(stmt)
+            sync_record = result.scalars().first()
+
+            if not sync_record or sync_record.user_id != user_id:
+                raise SyncNotFoundError(f"Sync {sync_id} not found")
+
+            playlist_id = next(
+                (
+                    t.playlist_id
+                    for t in sync_record.schedule_targets
+                    if t.target_id == target_id and t.playlist_id
+                ),
+                None,
+            )
+            if not playlist_id:
+                raise SyncNotFoundError(
+                    f"No playlist has been synced for sync {sync_id} to target {target_id}"
+                )
+
+            try:
+                target = await get_sync_target(target_id)
+            except KeyError as e:
+                raise SyncValidationError(str(e)) from e
+
+            try:
+                url = await target.client_url(playlist_id)
+            except Exception as e:
+                raise SyncTargetUnavailableError(
+                    f"Could not build a playlist URL for target {target_id}: {e}"
+                ) from e
+
+            return TargetOpenUrlResponse(url=url)
 
     async def get_unmatched_tracks(self, user_id: str, limit: int = 50) -> list[UnmatchedTrackOut]:
         async with AsyncSessionLocal() as session:
