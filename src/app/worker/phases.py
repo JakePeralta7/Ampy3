@@ -188,48 +188,63 @@ class FetchPhase(SyncPhase):
             db.add(sync_record)
             db.flush()
 
-        existing_tracks: dict[int, PlaylistTrack] = {}
         if track_rows:
-            existing_stmt = select(PlaylistTrack).where(PlaylistTrack.sync_id == sync_record.id)
-            for row in db.execute(existing_stmt).scalars().all():
-                existing_tracks[row.position] = row
+            # Upsert on (sync_id, position): two concurrent fetches for the same
+            # schedule can no longer insert competing rows for one position.
+            # Values are de-duplicated by position because PostgreSQL rejects an
+            # ON CONFLICT statement whose input touches the same row twice.
+            by_position: dict[int, dict[str, Any]] = {}
+            for row_data in track_rows:
+                by_position[row_data.get("position", 0)] = row_data
 
-        inserted_track_ids: dict[int, int] = {}
-        for row_data in track_rows:
-            position = row_data.get("position", 0)
-            if position in existing_tracks:
-                track = existing_tracks[position]
-                track.source_title = row_data.get("source_title")
-                track.source_artist = row_data.get("source_artist")
-                track.source_album = row_data.get("source_album")
-                track.source_duration_ms = row_data.get("source_duration_ms")
-                track.item_id = row_data.get("item_id")
-                track.source_mbid = row_data.get("source_mbid")
-                track.source_artist_mbid = row_data.get("source_artist_mbid")
-                track.source_album_mbid = row_data.get("source_album_mbid")
-                inserted_track_ids[position] = track.id
-            else:
-                new_track = PlaylistTrack(
-                    sync_id=sync_record.id,
-                    position=position,
-                    source_title=row_data.get("source_title"),
-                    source_artist=row_data.get("source_artist"),
-                    source_album=row_data.get("source_album"),
-                    source_duration_ms=row_data.get("source_duration_ms"),
-                    item_id=row_data.get("item_id"),
-                    source_mbid=row_data.get("source_mbid"),
-                    source_artist_mbid=row_data.get("source_artist_mbid"),
-                    source_album_mbid=row_data.get("source_album_mbid"),
-                )
-                db.add(new_track)
-                db.flush()
-                inserted_track_ids[position] = new_track.id
+            values = [
+                {
+                    "sync_id": sync_record.id,
+                    "position": position,
+                    "source_title": row_data.get("source_title"),
+                    "source_artist": row_data.get("source_artist"),
+                    "source_album": row_data.get("source_album"),
+                    "source_duration_ms": row_data.get("source_duration_ms"),
+                    "item_id": row_data.get("item_id"),
+                    "source_mbid": row_data.get("source_mbid"),
+                    "source_artist_mbid": row_data.get("source_artist_mbid"),
+                    "source_album_mbid": row_data.get("source_album_mbid"),
+                }
+                for position, row_data in by_position.items()
+            ]
 
-        if track_rows:
-            max_new_position = max(row_data.get("position", 0) for row_data in track_rows)
-            for pos, track in existing_tracks.items():
-                if pos > max_new_position:
-                    db.delete(track)
+            from sqlalchemy.dialects.postgresql import insert as pg_insert
+
+            upsert = pg_insert(PlaylistTrack).values(values)
+            upsert = upsert.on_conflict_do_update(
+                index_elements=["sync_id", "position"],
+                set_={
+                    "source_title": upsert.excluded.source_title,
+                    "source_artist": upsert.excluded.source_artist,
+                    "source_album": upsert.excluded.source_album,
+                    "source_duration_ms": upsert.excluded.source_duration_ms,
+                    "item_id": upsert.excluded.item_id,
+                    "source_mbid": upsert.excluded.source_mbid,
+                    "source_artist_mbid": upsert.excluded.source_artist_mbid,
+                    "source_album_mbid": upsert.excluded.source_album_mbid,
+                },
+            )
+            db.execute(upsert)
+            db.flush()
+
+            stored_rows = (
+                db.execute(select(PlaylistTrack).where(PlaylistTrack.sync_id == sync_record.id))
+                .scalars()
+                .all()
+            )
+            inserted_track_ids = {row.position: row.id for row in stored_rows}
+
+            max_new_position = max(by_position)
+            for row in stored_rows:
+                if row.position > max_new_position:
+                    db.delete(row)
+        else:
+            inserted_track_ids = {}
 
         if inserted_track_ids:
             track_id_list = list(inserted_track_ids.values())

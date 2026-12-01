@@ -10,7 +10,7 @@ from __future__ import annotations
 import logging
 from typing import Any
 
-from sqlalchemy import insert, select
+from sqlalchemy import insert, select, text
 
 from src.app.models import ScheduledPlaylistSync, SyncRun, SyncRunTrack
 from src.app.worker.context import SyncContext
@@ -138,44 +138,62 @@ class SyncPipeline:
             if db.get(ScheduledPlaylistSync, self.ctx.sync_id) is None:
                 raise SyncScheduleMissingError(self.ctx.sync_id)
 
-            # Check for existing non-terminal run with same execution_id (idempotency)
-            existing = db.execute(
-                select(SyncRun).where(
-                    SyncRun.sync_id == self.ctx.sync_id,
-                    SyncRun.target_id == self.ctx.target_id,
-                    SyncRun.execution_id == self.ctx.execution_id,
-                    SyncRun.status.in_(("running", "pending")),
-                )
-            ).scalar_one_or_none()
+            # Idempotency: at most one *active* run may exist per
+            # (sync, target, execution). The partial unique index makes the
+            # insert safe against a concurrent attempt; a terminal run does not
+            # block a retry, because it is outside the index predicate.
+            from sqlalchemy.dialects.postgresql import insert as pg_insert
 
-            if existing:
-                run = existing
-                run_created = False
-                logger.info(
-                    "Reusing existing SyncRun id=%d for sync %d target %s (execution_id=%s)",
-                    run.id,
-                    self.ctx.sync_id,
-                    self.ctx.target_id,
-                    self.ctx.execution_id,
+            def _active_run():  # noqa: ANN202
+                return (
+                    db.execute(
+                        select(SyncRun).where(
+                            SyncRun.sync_id == self.ctx.sync_id,
+                            SyncRun.target_id == self.ctx.target_id,
+                            SyncRun.execution_id == self.ctx.execution_id,
+                            SyncRun.status.in_(("running", "pending")),
+                        )
+                    )
+                    .scalars()
+                    .first()
                 )
-            else:
-                run = SyncRun(
-                    sync_id=self.ctx.sync_id,
-                    target_id=self.ctx.target_id,
-                    status="running",
-                    matched_count=0,
-                    failed_count=0,
-                    execution_id=self.ctx.execution_id,
+
+            run_created = False
+            if _active_run() is None:
+                result = db.execute(
+                    pg_insert(SyncRun)
+                    .values(
+                        sync_id=self.ctx.sync_id,
+                        target_id=self.ctx.target_id,
+                        status="running",
+                        matched_count=0,
+                        failed_count=0,
+                        execution_id=self.ctx.execution_id,
+                    )
+                    .on_conflict_do_nothing(
+                        index_elements=["sync_id", "target_id", "execution_id"],
+                        index_where=text(
+                            "status IN ('running', 'pending') AND execution_id IS NOT NULL"
+                        ),
+                    )
                 )
-                db.add(run)
-                db.flush()
-                run_created = True
-                logger.info(
-                    "Created SyncRun id=%d for sync %d target %s",
-                    run.id,
-                    self.ctx.sync_id,
-                    self.ctx.target_id,
+                run_created = (result.rowcount or 0) > 0
+
+            run = _active_run()
+            if run is None:  # pragma: no cover - defensive
+                raise FinalizeError(
+                    f"Could not resolve a SyncRun for sync {self.ctx.sync_id} "
+                    f"target {self.ctx.target_id}"
                 )
+
+            logger.info(
+                "%s SyncRun id=%d for sync %d target %s (execution_id=%s)",
+                "Created" if run_created else "Reusing existing",
+                run.id,
+                self.ctx.sync_id,
+                self.ctx.target_id,
+                self.ctx.execution_id,
+            )
 
             from src.app.models import PlaylistTrack
 

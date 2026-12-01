@@ -192,6 +192,15 @@ class PlaylistTrack(TrackColumns, CreatedAtMixin, Base):
         back_populates="playlist_track", cascade="all, delete-orphan"
     )
 
+    __table_args__ = (
+        # A playlist has exactly one track per position. Without this, two
+        # concurrent fetches for the same schedule insert competing rows and
+        # the source listing silently doubles.
+        UniqueConstraint("sync_id", "position", name="uq_playlist_track_position"),
+        # The match loop looks tracks up by (sync_id, item_id) per track.
+        Index("ix_playlist_tracks_sync_item", "sync_id", "item_id"),
+    )
+
     def __repr__(self) -> str:
         return (
             f"<PlaylistTrack(id={self.id}, sync_id={self.sync_id}, source='{self.source_title}')>"
@@ -269,6 +278,21 @@ class SyncRun(CreatedAtMixin, Base):
 
     tracks: Mapped[list[SyncRunTrack]] = relationship(
         back_populates="run", cascade="all, delete-orphan", order_by="SyncRunTrack.position"
+    )
+
+    __table_args__ = (
+        # At most one active run per (sync, target, execution). This is a
+        # partial index on purpose: a retry after a failed run must be able to
+        # create a new attempt with the same execution id, so terminal rows are
+        # deliberately excluded.
+        Index(
+            "uq_sync_run_active_execution",
+            "sync_id",
+            "target_id",
+            "execution_id",
+            unique=True,
+            postgresql_where=text("status IN ('running', 'pending') AND execution_id IS NOT NULL"),
+        ),
     )
 
     def __repr__(self) -> str:

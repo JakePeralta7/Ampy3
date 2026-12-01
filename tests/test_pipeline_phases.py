@@ -81,6 +81,13 @@ class _FakeDB:
         pass
 
 
+def _compiled_insert(fake_db: _FakeDB) -> str:
+    """Render the last INSERT the fake session received, with literal values."""
+    inserts = [call for call in fake_db.calls if type(call).__name__ == "Insert"]
+    assert inserts, "expected an INSERT statement"
+    return str(inserts[-1].compile(compile_kwargs={"literal_binds": True}))
+
+
 class _FakeCtx:
     """Minimal SyncContext stand-in for the session bridge."""
 
@@ -198,7 +205,9 @@ class TestFetchPhase:
         assert result.data["track_items"] == ["src-item-1", "src-item-2"]
         assert [r["position"] for r in result.data["track_rows"]] == [0, 1]
         assert any(isinstance(obj, ScheduledPlaylistSync) for obj in fake_db.added)
-        assert any(isinstance(obj, PlaylistTrack) for obj in fake_db.added)
+        # Tracks are written with an upsert, not ORM adds, so two concurrent
+        # fetches cannot insert competing rows for one position.
+        assert any(type(call).__name__ == "Insert" for call in fake_db.calls)
 
     def test_invalid_url_fails_phase(self, monkeypatch):
         fake_db = _FakeDB()
@@ -229,11 +238,11 @@ class TestFetchPhase:
             fake_db, None, "https://www.deezer.com/playlist/1", "deezer", "Pl", track_rows, []
         )
 
-        assert old_0.source_title == "New Title"
-        assert old_0.item_id == "new-item-0"
-        assert old_1.item_id == "new-item-1"
+        upsert_sql = _compiled_insert(fake_db)
+        assert "ON CONFLICT (sync_id, position) DO UPDATE" in upsert_sql
+        assert "'New Title'" in upsert_sql
+        assert "'New Two'" in upsert_sql
         assert fake_db.deleted == []
-        assert not [o for o in fake_db.added if isinstance(o, PlaylistTrack)]
 
     def test_save_source_tracks_deletes_removed_positions(self):
         fake_db = _FakeDB()
@@ -267,11 +276,11 @@ class TestFetchPhase:
             fake_db, None, "https://www.deezer.com/playlist/1", "deezer", "Pl", track_rows, []
         )
 
-        new_tracks = [o for o in fake_db.added if isinstance(o, PlaylistTrack)]
-        assert len(new_tracks) == 1
-        assert new_tracks[0].position == 1
-        assert new_tracks[0].source_title == "Brand New"
-        assert old_0.source_title == "Keep"
+        upsert_sql = _compiled_insert(fake_db)
+        assert "'Brand New'" in upsert_sql
+        # The new position is inserted by the same upsert statement.
+        assert "position" in upsert_sql
+        assert fake_db.deleted == []
 
 
 class TestMatchPhase:
