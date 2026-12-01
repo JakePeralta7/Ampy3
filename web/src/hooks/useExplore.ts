@@ -20,7 +20,9 @@ interface ExploreState {
   charts: ChartsBundleOut | null;
   searchResults: ExploreItemOut[] | null;
   searchQuery: string;
+  searching: boolean;
   loading: boolean;
+  refreshing: boolean;
   error: string | null;
   lastUpdated: Date | null;
 }
@@ -39,7 +41,9 @@ const initialState: ExploreState = {
   charts: null,
   searchResults: null,
   searchQuery: "",
+  searching: false,
   loading: true,
+  refreshing: false,
   error: null,
   lastUpdated: null,
 };
@@ -65,6 +69,17 @@ export function useExplore(options: UseExploreOptions = {}) {
       ...initialState,
       activeProvider: provider,
       providers: s.providers,
+      // Keep the current content on screen while refreshing or polling.
+      moods: s.moods,
+      home: s.home,
+      charts: s.charts,
+      // A refresh must not discard an active search or mood filter.
+      searchQuery: s.searchQuery,
+      searchResults: s.searchResults,
+      searching: s.searching,
+      selectedMoodId: s.selectedMoodId,
+      moodPlaylists: s.moodPlaylists,
+      refreshing: refresh,
       loading: true,
       lastUpdated: s.lastUpdated,
     }));
@@ -93,9 +108,8 @@ export function useExplore(options: UseExploreOptions = {}) {
         moods,
         home,
         charts,
-        moodPlaylists: null,
-        selectedMoodId: null,
         loading: false,
+        refreshing: false,
         error: errors.length ? errors[0] : null,
         lastUpdated: new Date(),
       };
@@ -106,7 +120,7 @@ export function useExplore(options: UseExploreOptions = {}) {
     const currentProvider = activeProviderRef.current;
     const generation = ++moodGenerationRef.current;
     if (!moodId) {
-      setState((s) => ({ ...s, selectedMoodId: null, moodPlaylists: null }));
+      setState((s) => ({ ...s, selectedMoodId: null, moodPlaylists: null, loading: false }));
       return;
     }
     setState((s) => ({ ...s, selectedMoodId: moodId, moodPlaylists: null, loading: true }));
@@ -143,10 +157,17 @@ export function useExplore(options: UseExploreOptions = {}) {
     const generation = ++searchGenerationRef.current;
     const trimmed = query.trim();
     if (!trimmed) {
-      setState((s) => ({ ...s, searchResults: null, searchQuery: "" }));
+      setState((s) => ({ ...s, searchResults: null, searchQuery: "", searching: false }));
       return;
     }
-    setState((s) => ({ ...s, loading: true, searchQuery: trimmed }));
+    setState((s) => ({
+      ...s,
+      loading: true,
+      searching: true,
+      searchQuery: trimmed,
+      searchResults: null,
+      error: null,
+    }));
     try {
       const results = await exploreAPI.searchPlaylists(trimmed, currentProvider);
       if (
@@ -155,7 +176,13 @@ export function useExplore(options: UseExploreOptions = {}) {
         !isMountedRef.current
       )
         return;
-      setState((s) => ({ ...s, searchResults: results, loading: false, error: null }));
+      setState((s) => ({
+        ...s,
+        searchResults: results,
+        loading: false,
+        searching: false,
+        error: null,
+      }));
     } catch (e) {
       if (
         generation !== searchGenerationRef.current ||
@@ -167,6 +194,7 @@ export function useExplore(options: UseExploreOptions = {}) {
         ...s,
         searchResults: [],
         loading: false,
+        searching: false,
         error: getErrorMessage(e, "Failed to search playlists"),
       }));
     }
@@ -235,12 +263,24 @@ export function useExplore(options: UseExploreOptions = {}) {
     [fetchProviderContent, state.activeProvider],
   );
 
+  const clearSearch = useCallback(() => {
+    // Invalidate a search that is still in flight so its result cannot land.
+    searchGenerationRef.current += 1;
+    setState((s) => ({
+      ...s,
+      searchResults: null,
+      searchQuery: "",
+      searching: false,
+      loading: s.searching ? false : s.loading,
+    }));
+  }, []);
+
   return {
     ...state,
     selectMood,
     setProvider,
     runSearch,
-    clearSearch: () => setState((s) => ({ ...s, searchResults: null, searchQuery: "" })),
+    clearSearch,
     refresh: () => fetchProviderContent(state.activeProvider, true),
   };
 }

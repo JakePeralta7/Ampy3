@@ -1,12 +1,14 @@
 import { Alert, Button, Modal } from "@ui";
-import { ExternalLink } from "lucide-react";
+import { ExternalLink, Music2 } from "lucide-react";
 import { useState } from "react";
+import { toast } from "sonner";
 import type { ExploreItemOut } from "../../api/explore";
 import { type CreateScheduledSyncInput, scheduledSyncsAPI } from "../../api/schedules";
 import { getSourceLabel, SOURCE_YOUTUBE_MUSIC } from "../../lib/constants";
 import { isSafeHttpUrl, safeImageUrl } from "../../lib/urls";
 import { getErrorMessage } from "../../lib/utils";
 import { ScheduleFormModal } from "../playlists/ScheduleFormModal";
+import { canCreateSync, cleanSubtitle, itemTypeLabel } from "./itemMeta";
 
 interface SourcePlaylistModalProps {
   item: ExploreItemOut | null;
@@ -33,6 +35,7 @@ export function SourcePlaylistModal({
       setShowScheduleForm(false);
       onClose();
       onSyncCreated();
+      toast.success(`Sync created for “${input.target_playlist_name}”`);
       return true;
     } catch (e) {
       setError(getErrorMessage(e, "Failed to create sync"));
@@ -43,66 +46,87 @@ export function SourcePlaylistModal({
   };
 
   if (!item) return null;
+
   const thumbnail = safeImageUrl(item.thumbnail_url);
   const sourceUrl = isSafeHttpUrl(item.url) ? item.url : null;
+  const sourceLabel = getSourceLabel(item.source_id);
+  const subtitle = cleanSubtitle(item);
+  const canSync = canCreateSync(item);
 
   return (
     <>
-      <Modal isOpen={isOpen && !showScheduleForm} onClose={onClose} title={item.title} size="md">
+      <Modal
+        isOpen={isOpen && !showScheduleForm}
+        onClose={onClose}
+        title={item.title}
+        subtitle={subtitle || undefined}
+        size="md"
+      >
         <div className="flex flex-col gap-5">
           <div className="flex gap-4">
-            <div className="relative w-32 h-32 shrink-0 overflow-hidden rounded-lg bg-bg-muted">
+            <div className="relative h-32 w-32 shrink-0 overflow-hidden rounded-lg bg-bg-muted">
               {thumbnail ? (
-                <img src={thumbnail} alt={item.title} className="h-full w-full object-cover" />
+                <img src={thumbnail} alt="" className="h-full w-full object-cover" />
               ) : (
-                <div className="flex h-full w-full items-center justify-center text-fg-subtle text-3xl">
-                  🎵
+                <div className="flex h-full w-full items-center justify-center text-fg-subtle">
+                  <Music2 size={40} />
                 </div>
               )}
             </div>
 
-            <div className="flex flex-col justify-center gap-1 min-w-0">
-              <h3 className="text-lg font-semibold text-fg truncate">{item.title}</h3>
-              <p className="text-sm text-fg-muted truncate">{item.subtitle}</p>
-              <span className="text-xs text-fg-subtle uppercase tracking-wider">
-                {getSourceLabel(item.source_id)}
+            <div className="flex min-w-0 flex-col justify-center gap-1">
+              <span className="text-caption uppercase tracking-wider text-fg-faint">
+                {itemTypeLabel(item.item_type)} · {sourceLabel}
               </span>
             </div>
           </div>
 
-          {error && <Alert>{error}</Alert>}
+          {error ? <Alert>{error}</Alert> : null}
 
-          <div className="flex gap-2">
-            <Button onClick={() => setShowScheduleForm(true)} variant="primary">
-              Create Sync
-            </Button>
-            {sourceUrl && (
-              <a
-                href={sourceUrl}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="inline-flex items-center gap-1.5 rounded-lg border border-border bg-bg-surface px-4 py-2 text-sm font-medium text-fg-muted hover:bg-bg-muted hover:text-fg transition-colors duration-fast"
+          <div className="flex flex-wrap gap-2">
+            {canSync ? (
+              <Button
+                onClick={() => {
+                  setError(null);
+                  setShowScheduleForm(true);
+                }}
               >
-                <ExternalLink size={14} />
-                Open in {getSourceLabel(item.source_id)}
-              </a>
-            )}
+                Create sync
+              </Button>
+            ) : null}
+            {sourceUrl ? (
+              <Button asChild variant={canSync ? "secondary" : "primary"}>
+                <a href={sourceUrl} target="_blank" rel="noopener noreferrer">
+                  <ExternalLink size={14} />
+                  Open in {sourceLabel}
+                </a>
+              </Button>
+            ) : null}
           </div>
+
+          {!canSync ? (
+            <p className="text-xs text-fg-muted">
+              Syncs are created from playlists. Open this{" "}
+              {itemTypeLabel(item.item_type).toLowerCase()} on {sourceLabel} to explore it.
+            </p>
+          ) : null}
         </div>
       </Modal>
 
-      <ScheduleFormModal
-        isOpen={showScheduleForm}
-        onClose={() => setShowScheduleForm(false)}
-        onSubmit={handleCreateSync}
-        prefill={{
-          sourceUrl: sourceUrl ?? "",
-          playlistName: item.title,
-          source: item.source_id || SOURCE_YOUTUBE_MUSIC,
-        }}
-        isLoading={saving}
-        error={error}
-      />
+      {canSync ? (
+        <ScheduleFormModal
+          isOpen={showScheduleForm}
+          onClose={() => setShowScheduleForm(false)}
+          onSubmit={handleCreateSync}
+          prefill={{
+            sourceUrl: sourceUrl ?? "",
+            playlistName: item.title,
+            source: item.source_id || SOURCE_YOUTUBE_MUSIC,
+          }}
+          isLoading={saving}
+          error={error}
+        />
+      ) : null}
     </>
   );
 }

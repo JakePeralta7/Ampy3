@@ -25,7 +25,7 @@ describe("ExploreSection", () => {
     );
 
     expect(screen.getByText("Featured Mix")).toBeInTheDocument();
-    expect(screen.queryByRole("link", { name: /see all/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: /view all/i })).not.toBeInTheDocument();
   });
 
   it("renders allowed see-all links and reports card selection", () => {
@@ -39,10 +39,11 @@ describe("ExploreSection", () => {
       />,
     );
 
-    expect(screen.getByRole("link", { name: /see all/i })).toHaveAttribute(
+    expect(screen.getByRole("link", { name: /view all/i })).toHaveAttribute(
       "href",
       "https://music.example.com/all",
     );
+    expect(screen.getByRole("region", { name: "Featured" })).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: /Featured Mix/i }));
     expect(onSelect).toHaveBeenCalledWith(item);
   });

@@ -1,7 +1,7 @@
 import { ArrowUpRight } from "lucide-react";
 import type { ExploreItemOut } from "../../api/explore";
 import { safeImageUrl } from "../../lib/urls";
-import { itemTypeLabel } from "./ExploreCard";
+import { cleanSubtitle, itemTypeLabel } from "./itemMeta";
 
 interface ExploreHeroProps {
   item: ExploreItemOut;
@@ -10,18 +10,19 @@ interface ExploreHeroProps {
 
 export function ExploreHero({ item, onSelect }: ExploreHeroProps) {
   const thumbnail = safeImageUrl(item.thumbnail_url);
+  const subtitle = cleanSubtitle(item);
 
   return (
     <button
       type="button"
       onClick={() => onSelect(item)}
-      className="group relative block w-full overflow-hidden rounded-xl text-left shadow-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-border-focus focus-visible:ring-offset-2 focus-visible:ring-offset-bg-app"
+      className="group relative block w-full overflow-hidden rounded-xl text-left shadow-md focus-ring"
     >
-      <div className="relative aspect-[21/9] w-full sm:aspect-[24/9]">
+      <div className="relative aspect-video w-full overflow-hidden sm:aspect-auto sm:h-80 lg:h-96">
         {thumbnail ? (
           <img
             src={thumbnail}
-            alt={item.title}
+            alt=""
             className="h-full w-full object-cover transition-transform duration-base group-hover:scale-105"
           />
         ) : (
@@ -29,20 +30,20 @@ export function ExploreHero({ item, onSelect }: ExploreHeroProps) {
         )}
       </div>
 
-      <div className="absolute inset-0 bg-gradient-to-t from-overlay-scrim/80 via-overlay-scrim/30 to-transparent" />
+      <div className="absolute inset-0 bg-gradient-to-t from-overlay-scrim/85 via-overlay-scrim/35 to-transparent" />
 
-      <div className="absolute inset-x-0 bottom-0 flex items-end justify-between gap-4 p-6">
+      <div className="absolute inset-x-0 bottom-0 flex items-end justify-between gap-3 p-4 sm:gap-4 sm:p-6">
         <div className="min-w-0">
           <span className="mb-2 inline-block rounded-md bg-overlay-fg/20 px-2 py-0.5 text-caption font-medium uppercase tracking-wider text-overlay-fg backdrop-blur-sm">
             {itemTypeLabel(item.item_type)}
           </span>
-          <h2 className="truncate text-page-title text-overlay-fg">{item.title}</h2>
-          {item.subtitle && (
-            <p className="mt-1 truncate text-sm text-overlay-fg/80">{item.subtitle}</p>
-          )}
+          <h2 className="line-clamp-2 text-page-title text-overlay-fg">{item.title}</h2>
+          {subtitle ? (
+            <p className="line-clamp-1 text-small text-overlay-fg/80">{subtitle}</p>
+          ) : null}
         </div>
-        <span className="hidden shrink-0 items-center gap-2 rounded-lg bg-overlay-fg/20 px-4 py-2 text-sm font-semibold text-overlay-fg backdrop-blur-sm transition-colors duration-fast group-hover:bg-overlay-fg/30 sm:inline-flex">
-          Explore
+        <span className="inline-flex shrink-0 items-center gap-2 rounded-lg bg-overlay-fg/20 px-3 py-1.5 text-xs font-semibold text-overlay-fg backdrop-blur-sm transition-colors duration-fast group-hover:bg-overlay-fg/30 sm:px-4 sm:py-2 sm:text-sm">
+          View details
           <ArrowUpRight size={16} />
         </span>
       </div>
