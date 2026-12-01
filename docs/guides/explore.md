@@ -35,7 +35,7 @@ class YTMusicExploreProvider(ExploreProvider):
 
 | ID | Module | Auth |
 |----|--------|------|
-| `youtube_music` | [`app.core.explore.providers.ytmusic`][app.core.explore.providers.ytmusic] | Anonymous (auth unlocks the personalised home feed) |
+| `youtube_music` | [`app.core.explore.providers.ytmusic`][app.core.explore.providers.ytmusic] | Anonymous — mood-based playlist rails; auth unlocks the personalised home feed |
 | `deezer` | [`app.core.explore.providers.deezer`][app.core.explore.providers.deezer] | Anonymous |
 
 ### `anonymous` providers

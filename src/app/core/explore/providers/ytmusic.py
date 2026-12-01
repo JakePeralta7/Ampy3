@@ -2,9 +2,9 @@
 
 Fetches raw content through the shared :class:`YouTubeMusicClient` (which
 caches responses in Valkey, shared with the sync source) and maps it to
-Explore models. Works fully anonymously; endpoints that require an
-authenticated account (such as the personalised home feed) degrade
-gracefully instead of erroring out.
+Explore models. Works fully anonymously: the personalised home feed needs an
+account, so anonymous visitors get playlist rails built from the mood/genre
+catalogue instead of an empty page.
 """
 
 from __future__ import annotations
@@ -26,6 +26,12 @@ from src.app.core.explore.registry import register_explore_provider
 logger = logging.getLogger(__name__)
 
 _AUTH_REQUIRED_HINT = "provide authentication"
+
+SECTION_SIZE = 12
+"""Maximum cards per home rail."""
+
+MOOD_RAIL_COUNT = 3
+"""How many anonymous mood rails to build when the home feed is unavailable."""
 
 
 def _thumbnail_url(thumbnails: list[dict] | None) -> str | None:
@@ -93,15 +99,28 @@ class YTMusicExploreProvider(ExploreProvider):
     auth_required = True
 
     async def get_home(self, force: bool = False) -> ExploreHome:
+        """Return the authenticated feed, or anonymous mood rails without one."""
+        sections = await self._personalised_sections(force)
+        return ExploreHome(sections=sections or await self._mood_rails(force))
+
+    async def _personalised_sections(self, force: bool) -> list[ExploreSection]:
+        """Map the personalised home feed, falling back quietly when it fails."""
+        client = get_ytmusic_client()
+        if not await client.has_auth():
+            # The feed is personalised and only served to an account; asking
+            # anyway costs several seconds before it reports auth-required.
+            logger.debug("No YouTube Music account configured; using mood rails.")
+            return []
         try:
-            raw = await get_ytmusic_client().get_home(force=force)
-        except Exception as exc:  # noqa: BLE001 - degrade on auth-required errors only
-            if _AUTH_REQUIRED_HINT not in str(exc).lower():
-                raise
-            logger.warning("get_home requires an authenticated YouTube Music account; skipping.")
-            raw = {}
+            raw = await client.get_home(force=force)
+        except Exception as exc:  # noqa: BLE001 - the mood rails take over below
+            if _AUTH_REQUIRED_HINT in str(exc).lower():
+                logger.debug("get_home needs an authenticated account; using mood rails.")
+            else:
+                logger.warning("YouTube Music home feed failed; using mood rails instead: %s", exc)
+            return []
         if not isinstance(raw, dict):
-            return ExploreHome(sections=[])
+            return []
         sections: list[ExploreSection] = []
         for title, items in raw.items():
             if not isinstance(items, list):
@@ -110,7 +129,36 @@ class YTMusicExploreProvider(ExploreProvider):
             cards = [i for i in cards if i is not None]
             if cards:
                 sections.append(ExploreSection(title=title, items=cards))
-        return ExploreHome(sections=sections)
+        return sections
+
+    async def _mood_rails(self, force: bool) -> list[ExploreSection]:
+        """Build playlist rails from the first few mood categories.
+
+        Mirrors the Deezer home page for visitors without an account: the
+        first :data:`MOOD_RAIL_COUNT` categories in catalogue order become
+        ``"<Mood> playlists"`` rails, with duplicates removed across rails so
+        the same playlist never shows up twice.
+        """
+        sections: list[ExploreSection] = []
+        seen: set[str] = set()
+        moods = (await self.get_moods(force=force))[:MOOD_RAIL_COUNT]
+        for mood in moods:
+            try:
+                playlists = await self.get_mood_playlists(mood.id, force=force)
+            except Exception as exc:  # noqa: BLE001 - one bad rail must not blank the page
+                logger.warning("YouTube Music mood rail %s failed: %s", mood.name, exc)
+                continue
+            items: list[ExploreItem] = []
+            for item in playlists:
+                if not item.id or item.id in seen:
+                    continue
+                seen.add(item.id)
+                items.append(item)
+                if len(items) == SECTION_SIZE:
+                    break
+            if items:
+                sections.append(ExploreSection(title=f"{mood.name} playlists", items=items))
+        return sections
 
     def _home_item(self, raw) -> ExploreItem | None:
         """Map a home feed entry, keeping only playlists.

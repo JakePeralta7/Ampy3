@@ -332,7 +332,7 @@ export function ExploreView({
             {isBrowseEmpty ? (
               <EmptyState
                 title="Nothing to browse yet"
-                description={`${title} did not return any charts, moods or featured playlists.`}
+                description={`${title} did not return any moods or playlists.`}
                 action={
                   <Button type="button" variant="secondary" size="sm" onClick={refresh}>
                     Try again

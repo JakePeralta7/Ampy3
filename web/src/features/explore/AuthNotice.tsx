@@ -13,15 +13,15 @@ export function AuthNotice({ onDismiss }: AuthNoticeProps) {
       <div className="min-w-0 flex-1">
         <p className="font-medium">Connect your YouTube Music account</p>
         <p className="text-warning-800">
-          Your personalized home feed is hidden until you paste your account credentials. Set it up
-          in{" "}
+          Your personalized home feed is hidden until you paste your account credentials — mood and
+          genre playlists are shown instead. Set it up in{" "}
           <Link
             to="/settings/sources"
             className="font-medium underline underline-offset-2 hover:text-warning-900"
           >
             Settings → Sources
           </Link>
-          . Charts, moods, and search still work without it.
+          .
         </p>
       </div>
       {onDismiss ? (

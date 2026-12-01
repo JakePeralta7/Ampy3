@@ -145,6 +145,14 @@ class YouTubeMusicClient(MusicSourceClient):
             force=force,
         )
 
+    async def has_auth(self) -> bool:
+        """Whether a YouTube Music account is configured.
+
+        Lets callers skip endpoints that can only fail without credentials —
+        ``get_home`` spends seconds failing before it reports auth-required.
+        """
+        return bool(await get_ytmusic_auth())
+
     async def get_charts(self, force: bool = False) -> dict[str, Any]:
         return await self._cached(
             "get_charts",
