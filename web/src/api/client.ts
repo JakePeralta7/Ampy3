@@ -42,6 +42,33 @@ function formatApiError(detail: unknown, status: number, statusText: string): st
 }
 
 /**
+ * Error raised for a non-2xx response, carrying the HTTP status so callers can
+ * branch on 404/409/422 instead of matching message strings.
+ */
+export class ApiError extends Error {
+  readonly status: number;
+
+  constructor(message: string, status: number) {
+    super(message);
+    this.name = "ApiError";
+    this.status = status;
+  }
+}
+
+/**
+ * True for the DOMException browsers throw when an AbortController fires.
+ *
+ * A DOMException is not an ``instanceof Error`` in every browser, which used to
+ * turn every timeout into "Unknown API error occurred".
+ */
+function isAbortError(error: unknown): boolean {
+  if (typeof DOMException !== "undefined" && error instanceof DOMException) {
+    return error.name === "AbortError" || error.name === "TimeoutError";
+  }
+  return error instanceof Error && error.name === "AbortError";
+}
+
+/**
  * Creates a fetch request with standard configuration and error handling.
  *
  * @param endpoint - API endpoint path (relative to API base URL)
@@ -64,7 +91,11 @@ export async function apiRequest<T = unknown>(
   } else {
     externalSignal?.addEventListener("abort", abortFromCaller, { once: true });
   }
-  const timeoutId = setTimeout(() => controller.abort(), timeout);
+  let timedOut = false;
+  const timeoutId = setTimeout(() => {
+    timedOut = true;
+    controller.abort();
+  }, timeout);
 
   try {
     const response = await fetch(url, {
@@ -83,11 +114,19 @@ export async function apiRequest<T = unknown>(
         throw new Error("unauthenticated");
       }
       const errorData = await response.json().catch(() => ({}));
-      throw new Error(formatApiError(errorData.detail, response.status, response.statusText));
+      throw new ApiError(
+        formatApiError(errorData.detail, response.status, response.statusText),
+        response.status,
+      );
     }
 
     return await response.json();
   } catch (error) {
+    if (isAbortError(error)) {
+      throw new Error(
+        timedOut ? `Request timed out after ${Math.round(timeout / 1000)}s` : "Request cancelled",
+      );
+    }
     if (error instanceof Error) {
       throw error;
     }

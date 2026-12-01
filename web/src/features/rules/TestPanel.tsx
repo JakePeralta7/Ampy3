@@ -261,7 +261,10 @@ export function TestPanel({ ruleId }: TestPanelProps) {
                 filteredPickerTracks.map((track) => (
                   <button
                     type="button"
-                    key={track.sync_id}
+                    // sync_id alone is not unique: several unmatched tracks can
+                    // come from the same sync, and duplicate keys make React
+                    // drop rows and select the wrong one.
+                    key={`${track.sync_id}-${track.source_title}-${track.source_artist}`}
                     onClick={() => selectFromPicker(track)}
                     className="w-full px-3 py-2 text-left hover:bg-bg-muted transition-colors duration-fast border-b border-border last:border-0"
                   >

@@ -74,6 +74,39 @@ describe("apiRequest", () => {
     }
   });
 
+  it("reports a timeout instead of an unknown error", async () => {
+    vi.useFakeTimers();
+    try {
+      fetchMock.mockImplementation((_url: string, init: RequestInit) => {
+        return new Promise((_resolve, reject) => {
+          init.signal?.addEventListener(
+            "abort",
+            () => reject(new DOMException("The operation was aborted.", "AbortError")),
+            { once: true },
+          );
+        });
+      });
+
+      const request = apiGet("/slow", { timeout: 1000 });
+      const assertion = expect(request).rejects.toThrow("Request timed out after 1s");
+      await vi.advanceTimersByTimeAsync(1000);
+      await assertion;
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("exposes the HTTP status on failures", async () => {
+    fetchMock.mockResolvedValue(jsonResponse({ detail: "nope" }, 409, "Conflict"));
+
+    const error = await apiGet("/thing").catch((e: unknown) => e);
+
+    expect(error).toBeInstanceOf(Error);
+    expect((error as { name: string }).name).toBe("ApiError");
+    expect((error as { status: number }).status).toBe(409);
+    expect((error as Error).message).toBe("nope");
+  });
+
   it("formats FastAPI validation issues into a readable message", async () => {
     fetchMock.mockResolvedValue(
       jsonResponse(

@@ -10,10 +10,14 @@ import {
   Textarea,
 } from "@ui";
 import { AlertCircle, Save } from "lucide-react";
+import { useState } from "react";
 import { useNetworkSettings } from "../hooks/useNetworkSettings";
 
 export function NetworkSettingsPage() {
   const { values, loading, saving, hasChanges, setField, save } = useNetworkSettings();
+  // Keep the raw textarea text so pressing Enter keeps an empty line. Deriving
+  // the value from the filtered array dropped every newline as it was typed.
+  const [trustedProxiesDraft, setTrustedProxiesDraft] = useState<string | null>(null);
 
   if (loading) {
     return (
@@ -28,7 +32,7 @@ export function NetworkSettingsPage() {
     );
   }
 
-  const trustedProxiesText = values.trusted_proxies.join("\n");
+  const trustedProxiesText = trustedProxiesDraft ?? values.trusted_proxies.join("\n");
 
   return (
     <PageLayout title="Network" subtitle="Reverse proxy configuration">
@@ -73,15 +77,19 @@ export function NetworkSettingsPage() {
                   <Textarea
                     id="trusted-proxies"
                     value={trustedProxiesText}
-                    onChange={(e) =>
+                    onChange={(e) => {
+                      const next = e.target.value;
+                      // Keep the draft (including blank lines); store only the
+                      // non-empty ranges the backend parses.
+                      setTrustedProxiesDraft(next);
                       setField(
                         "trusted_proxies",
-                        e.target.value
+                        next
                           .split("\n")
                           .map((line) => line.trim())
                           .filter((line) => line.length > 0),
-                      )
-                    }
+                      );
+                    }}
                     placeholder={"10.0.0.0/8\n192.168.0.0/16\n172.17.0.1/32"}
                     rows={6}
                     className="font-mono"
