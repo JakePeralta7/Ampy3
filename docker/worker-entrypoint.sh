@@ -25,6 +25,19 @@ check_db_state() {
     fi
 }
 
+# Start Celery. The image CMD carries the full command, so a plain
+# `docker run <image>` must not append it to a second copy: that yields
+# `celery -A app.worker.app worker celery -A app.worker.app worker`, which
+# Celery rejects ("No such option: -A"). A compose entrypoint override clears
+# CMD, and callers may pass worker options instead, so anything that is not
+# already the celery command is appended to the default one.
+start_worker() {
+    if [ "${1:-}" = "celery" ]; then
+        exec "$@"
+    fi
+    exec celery -A app.worker.app worker "$@"
+}
+
 # A configured instance must never wait for a signal published by an API that
 # may have started before the worker subscribed. Retry while the DB is down,
 # but log each attempt instead of silently hanging forever.
@@ -33,7 +46,7 @@ while :; do
     case "$db_state" in
         configured)
             echo "Instance already configured in database. Starting Celery immediately..."
-            exec celery -A app.worker.app worker "$@"
+            start_worker "$@"
             ;;
         unconfigured)
             break
@@ -113,4 +126,4 @@ EOF
 
 # If Python script returns, start Celery
 echo "Received app:configured signal. Starting Celery worker..."
-exec celery -A app.worker.app worker "$@"
+start_worker "$@"

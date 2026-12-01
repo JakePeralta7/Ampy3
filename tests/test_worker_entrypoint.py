@@ -32,6 +32,26 @@ def test_worker_entrypoint_distinguishes_unavailable_from_unconfigured():
     assert 'client.exists("app:configured")' in script
 
 
+def test_worker_entrypoint_does_not_duplicate_the_image_command():
+    """`docker run <image>` passes CMD to the entrypoint as arguments.
+
+    The entrypoint used to append them to its own celery invocation, producing
+    ``celery -A app.worker.app worker celery -A app.worker.app worker``. Celery
+    rejects the trailing ``-A`` ("No such option: -A") and the container exits
+    2. A compose ``entrypoint:`` override clears CMD, which hid the bug.
+    """
+    dockerfile = (ROOT / "Dockerfile").read_text(encoding="utf-8")
+    script = (ROOT / "docker" / "worker-entrypoint.sh").read_text(encoding="utf-8")
+
+    assert 'CMD ["celery", "-A", "app.worker.app", "worker"]' in dockerfile
+    # Exactly one celery invocation: the fallback inside start_worker. Every
+    # exit path must pass the arguments it received to that helper instead of
+    # appending them to its own command.
+    assert script.count('exec celery -A app.worker.app worker "$@"') == 1
+    assert script.count('start_worker "$@"') == 2
+    assert 'if [ "${1:-}" = "celery" ]; then' in script
+
+
 def test_api_persists_configured_flag_before_publishing():
     main_source = (ROOT / "src" / "main.py").read_text(encoding="utf-8")
     service_source = (ROOT / "src" / "app" / "services" / "settings_service.py").read_text(
