@@ -30,8 +30,22 @@ export interface MatchRule {
   is_default: boolean;
   yaml_content: string;
   canvas: MatchRuleCanvas; // Auto-generated from yaml_content on load
+  errors?: string[]; // Set when the stored YAML cannot be rendered
   created_at: string;
   updated_at: string;
+}
+
+export interface NodeTypeDescriptor {
+  type: string;
+  name: string;
+}
+
+export interface NodeTypesResponse {
+  nodes: NodeTypeDescriptor[];
+}
+
+export interface RuleTemplateResponse {
+  yaml_content: string;
 }
 
 export interface TestStep {
@@ -75,6 +89,13 @@ export interface TrackTestInput {
 
 export const matchRulesAPI = {
   list: () => apiGet<MatchRule[]>("/v1/match-rules"),
+
+  // Node types are owned by the backend registry, so the canvas cannot offer
+  // a type the validator rejects.
+  getNodeTypes: () => apiGet<NodeTypesResponse>("/v1/match-rules/nodes"),
+
+  // A valid starter rule, generated from the backend schema.
+  getTemplate: () => apiGet<RuleTemplateResponse>("/v1/match-rules/template"),
 
   get: (id: number) => apiGet<MatchRule>(`/v1/match-rules/${id}`),
 

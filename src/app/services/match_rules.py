@@ -7,15 +7,84 @@ from typing import Any
 
 from sqlalchemy import func, select
 
+from src.app.constants import DEFAULT_TARGET
 from src.app.core.models import TrackMetadata
 from src.app.core.services.matcher import MatchEngine
 from src.app.db import AsyncSessionLocal
 from src.app.match_rules import ValidationError, validate_rule_yaml
 from src.app.models import MatchRule
-from src.app.services import get_sync_target
+from src.app.services import get_sync_target, list_sync_targets
 from src.app.services.audit import log_event
 
 logger = logging.getLogger(__name__)
+
+
+class UnknownTargetError(ValueError):
+    """Raised when a test/probe names a target that is not registered."""
+
+
+# Canonical starter graph. It is serialised (never hand-written in the UI) and
+# asserted to validate in tests, so a new rule can always be created.
+STARTER_RULE_GRAPH: dict[str, Any] = {
+    "name": "New Rule",
+    "description": "Search the target library, then match with MBID and fuzzy strategies.",
+    "nodes": {
+        "source": {"type": "track_source"},
+        "search": {
+            "type": "search",
+            "config": {
+                "fields": ["search_title", "search_artist", "search_album"],
+                "max_results": 50,
+            },
+        },
+        "match": {
+            "type": "match_composite",
+            "config": {
+                "strategies": [
+                    {"type": "mbid", "field": "mbid"},
+                    {
+                        "type": "fuzzy",
+                        "title_threshold": 0.75,
+                        "title_weight": 0.6,
+                        "artist_weight": 0.4,
+                    },
+                ],
+                "require_all": False,
+            },
+        },
+        "output": {"type": "match_output"},
+    },
+    "edges": [
+        {"from": "source", "to": "search"},
+        {
+            "from": "search",
+            "to": "match",
+            "source_handle": "out",
+            "target_handle": "candidates",
+        },
+        {"from": "match", "to": "output"},
+    ],
+}
+
+
+def build_starter_rule_yaml(name: str = "New Rule") -> str:
+    """Return a valid starter rule as YAML.
+
+    Generated from :data:`STARTER_RULE_GRAPH` rather than pasted into the
+    frontend, so the template cannot drift from the schema the API validates.
+    """
+    import yaml
+
+    graph = {**STARTER_RULE_GRAPH, "name": name}
+    return yaml.safe_dump(graph, sort_keys=False, allow_unicode=True)
+
+
+def list_node_types() -> list[dict[str, str]]:
+    """Return the node types the backend registry can execute."""
+    import src.app.core.nodes  # noqa: F401  (populates the registry)
+    from src.app.core.nodes.registry import NodeRegistry
+
+    return NodeRegistry.list_nodes()
 
 
 class MatchRuleService:
@@ -48,16 +117,25 @@ class MatchRuleService:
             except AttributeError, ValueError:
                 updated_at_str = str(rule.updated_at)
 
-        # Compute canvas from YAML; fall back to empty canvas on error
+        # Compute canvas from YAML; keep the row visible and report why it could
+        # not be rendered instead of silently showing an empty canvas.
         canvas: dict[str, Any] = {"nodes": [], "edges": []}
         description: str | None = None
+        errors: list[str] = []
         if rule.yaml_content:
             try:
                 rule_def = validate_rule_yaml(rule.yaml_content)
                 canvas = yaml_to_canvas(rule_def)
                 description = rule_def.description
-            except Exception:
-                pass  # Malformed rule — canvas stays empty
+            except Exception as e:
+                errors.append(str(e))
+                logger.warning(
+                    "Stored match rule id=%s (%s) has unparseable YAML: %s",
+                    rule.id,
+                    rule.name,
+                    e,
+                    exc_info=True,
+                )
 
         return {
             "id": rule.id,
@@ -68,6 +146,7 @@ class MatchRuleService:
             "is_default": rule.is_default,
             "yaml_content": rule.yaml_content or "",
             "canvas": canvas,
+            "errors": errors,
             "created_at": created_at_str,
             "updated_at": updated_at_str,
         }
@@ -251,7 +330,14 @@ class MatchRuleService:
             if missing:
                 raise ValueError(f"Rule(s) not found: {missing}")
 
-        target = await get_sync_target(target_id or "Plex")
+        available = {t["id"] for t in await list_sync_targets()}
+        resolved_target_id = target_id or DEFAULT_TARGET
+        if resolved_target_id not in available:
+            raise UnknownTargetError(
+                f"Unknown target: {resolved_target_id}. "
+                f"Available targets: {', '.join(sorted(available))}"
+            )
+        target = await get_sync_target(resolved_target_id)
         engine = MatchEngine(target)
 
         traces = await engine.trace(track, rule_ids=rule_ids)

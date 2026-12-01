@@ -2,53 +2,44 @@ import { Button, ConfirmDialog, PageLayout } from "@ui";
 import { Beaker, Plus, SlidersHorizontal } from "lucide-react";
 import { useCallback, useState } from "react";
 import { useNavigate } from "react-router-dom";
-import type { MatchRule } from "../api/rules";
+import { type MatchRule, matchRulesAPI } from "../api/rules";
 import { RuleList } from "../features/rules/RuleList";
 import { TestPanel } from "../features/rules/TestPanel";
 import { useMatchRules } from "../hooks/useMatchRules";
 
-/** Minimal starter YAML for a brand-new rule. */
-const STARTER_YAML = `name: "New Rule"
-description: "Basic search and compare matching"
+/**
+ * Last-resort starter rule if the template endpoint is unreachable.
+ *
+ * The canonical template comes from the backend so it always validates; this
+ * copy only exists so rule creation still works while the API is degraded.
+ */
+const FALLBACK_STARTER_YAML = `name: "New Rule"
 nodes:
   source:
     type: track_source
-
   search:
     type: search
     config:
-      fields_to_search:
+      fields:
         - search_title
         - search_artist
-        - search_album
-      max_results: 50
-
-  compare:
-    type: compare
+  match:
+    type: match_composite
     config:
-      fields_to_match:
-        - title
-        - artist_name
-        - album_name
-      threshold: 0.75
-      weights:
-        title: 50
-        artist_name: 25
-        album_name: 25
-
+      strategies:
+        - type: fuzzy
+          title_threshold: 0.75
+      require_all: false
   output:
     type: match_output
-
 edges:
   - from: source
     to: search
-
   - from: search
-    to: compare
+    to: match
     source_handle: out
     target_handle: candidates
-
-  - from: compare
+  - from: match
     to: output
 `;
 
@@ -68,7 +59,15 @@ export function MatchRulesPage() {
 
   const handleAddRule = useCallback(async () => {
     const name = `Rule ${rules.length + 1}`;
-    const rule = await createRule(name, STARTER_YAML);
+    let yaml = FALLBACK_STARTER_YAML;
+    try {
+      const template = await matchRulesAPI.getTemplate();
+      if (template.yaml_content)
+        yaml = template.yaml_content.replace(/^name:.*$/m, `name: "${name}"`);
+    } catch {
+      // Degraded API: fall back to the bundled template.
+    }
+    const rule = await createRule(name, yaml);
     if (rule) {
       navigate(`/settings/matching/${rule.id}`);
     }

@@ -1,0 +1,61 @@
+"""The backend registry is the single source of truth for node types.
+
+The frontend keeps its own UI metadata, so without a contract test the two
+drift apart: the canvas offered a ``compare`` node that the validator rejects,
+which made every "Add rule" fail with a 422.
+"""
+
+import json
+from pathlib import Path
+
+import pytest
+
+import src.app.core.nodes  # noqa: F401  (populates the registry)
+from src.app.core.nodes.registry import get_registered_types
+from src.app.match_rules import validate_rule_yaml
+from src.app.services.match_rules import build_starter_rule_yaml, list_node_types
+
+ROOT = Path(__file__).resolve().parents[1]
+SNAPSHOT = ROOT / "web" / "src" / "features" / "rules" / "nodeTypes.snapshot.json"
+DEFAULTS = ROOT / "src" / "app" / "match_rules" / "defaults"
+
+
+def test_frontend_snapshot_matches_the_backend_registry():
+    snapshot = json.loads(SNAPSHOT.read_text(encoding="utf-8"))
+
+    assert sorted(snapshot["types"]) == sorted(get_registered_types()), (
+        "The node registry changed. Regenerate "
+        "web/src/features/rules/nodeTypes.snapshot.json from get_registered_types() "
+        "and add UI metadata for any new type."
+    )
+
+
+@pytest.mark.parametrize("path", sorted(DEFAULTS.glob("*.yaml")), ids=lambda p: p.name)
+def test_shipped_default_rules_use_registered_node_types(path):
+    rule = validate_rule_yaml(path.read_text(encoding="utf-8"))
+    registered = set(get_registered_types())
+
+    unknown = {node.type for node in rule.nodes.values()} - registered
+
+    assert not unknown, f"{path.name} references unregistered node types: {sorted(unknown)}"
+
+
+def test_generated_starter_rule_validates():
+    # The template endpoint is what "Add rule" now uses; it must always parse.
+    rule = validate_rule_yaml(build_starter_rule_yaml())
+
+    assert rule.nodes["match"].type == "match_composite"
+    assert rule.name == "New Rule"
+
+
+def test_template_name_can_be_overridden():
+    rule = validate_rule_yaml(build_starter_rule_yaml("My Rule"))
+
+    assert rule.name == "My Rule"
+
+
+def test_list_node_types_returns_the_registry():
+    types = {entry["type"] for entry in list_node_types()}
+
+    assert types == set(get_registered_types())
+    assert all(entry["name"] for entry in list_node_types())

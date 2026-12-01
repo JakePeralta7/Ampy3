@@ -134,6 +134,18 @@ async def test_match_engine_skips_broken_rules_but_runs_the_rest():
     assert matches[0]["_rule_id"] == 2
 
 
+def test_static_rule_routes_are_registered_before_the_id_route():
+    """FastAPI matches in declaration order: /nodes must not hit /{rule_id}."""
+    from src.app.api import match_rules as api
+
+    paths = [route.path for route in api.router.routes]
+
+    assert paths.index("/api/v1/match-rules/nodes") < paths.index("/api/v1/match-rules/{rule_id}")
+    assert paths.index("/api/v1/match-rules/template") < paths.index(
+        "/api/v1/match-rules/{rule_id}"
+    )
+
+
 class _FakeResult:
     def __init__(self, rows: list) -> None:
         self._rows = rows

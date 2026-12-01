@@ -213,12 +213,12 @@ export const NODE_TYPE_DEFS: Record<string, NodeTypeDef> = {
     inputs: [{ id: "in", label: "Track", type: "track" }],
     outputs: [{ id: "out", label: "Results", type: "list" }],
     defaultConfig: {
-      fields_to_search: ["search_title", "search_artist", "search_album"],
+      fields: ["search_title", "search_artist", "search_album"],
       max_results: 50,
     },
     configFields: [
       {
-        key: "fields_to_search",
+        key: "fields",
         label: "Fields to search",
         type: "checkbox_list",
         default: ["search_title", "search_artist", "search_album"],
@@ -231,50 +231,33 @@ export const NODE_TYPE_DEFS: Record<string, NodeTypeDef> = {
       { key: "max_results", label: "Max results", type: "number", default: 50, min: 1, max: 100 },
     ],
   },
-
-  // ── Compare (find best match & threshold) ──
-  compare: {
-    type: "compare",
-    label: "Compare",
-    colorToken: "--graph-node-compare",
-    icon: "📊",
-    category: "compare",
-    inputs: [
-      { id: "candidates", label: "Candidates", type: "list" },
-      { id: "reference", label: "Reference Track", type: "track" },
-    ],
-    outputs: [{ id: "out", label: "Best Match", type: "dict" }],
-    defaultConfig: {
-      fields_to_match: ["title", "artist_name", "album_name"],
-      threshold: 0.75,
-    },
-    configFields: [
-      {
-        key: "fields_to_match",
-        label: "Fields to compare",
-        type: "checkbox_list",
-        default: ["title", "artist_name", "album_name"],
-        options: [
-          { label: "Title", value: "title" },
-          { label: "Artist", value: "artist_name" },
-          { label: "Album", value: "album_name" },
-        ],
-      },
-      {
-        key: "threshold",
-        label: "Confidence threshold",
-        type: "slider",
-        default: 0.75,
-        min: 0,
-        max: 1,
-        step: 0.05,
-      },
-    ],
-  },
 };
 
-export function getNodeDef(type: string): NodeTypeDef | undefined {
-  return NODE_TYPE_DEFS[type];
+/**
+ * Generic definition for a backend node type without hand-written UI metadata.
+ *
+ * The backend registry decides which types exist; this keeps an un-styled type
+ * renderable and inspectable instead of surfacing it as an unknown node.
+ */
+export function genericNodeDef(type: string): NodeTypeDef {
+  const label = type
+    .split("_")
+    .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
+    .join(" ");
+  return {
+    type,
+    label,
+    colorToken: "--graph-node-string",
+    icon: "⚙️",
+    category: "logic",
+    inputs: [{ id: "in", label: "Input", type: "any" }],
+    outputs: [{ id: "out", label: "Output", type: "any" }],
+    defaultConfig: {},
+  };
+}
+
+export function getNodeDef(type: string): NodeTypeDef {
+  return NODE_TYPE_DEFS[type] ?? genericNodeDef(type);
 }
 
 export function getVisibleConfigFields(

@@ -10,7 +10,9 @@ from src.app.schemas.match_rules import (
     MatchRuleClone,
     MatchRuleCreate,
     MatchRuleDeleteResponse,
+    MatchRuleNodesResponse,
     MatchRuleOut,
+    MatchRuleTemplateResponse,
     MatchRuleTestResponse,
     MatchRuleTestResult,
     MatchRuleUpdate,
@@ -19,6 +21,11 @@ from src.app.schemas.match_rules import (
 )
 from src.app.services import get_match_rule_service
 from src.app.services.audit import log_event
+from src.app.services.match_rules import (
+    UnknownTargetError,
+    build_starter_rule_yaml,
+    list_node_types,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -32,6 +39,26 @@ async def list_rules(
     """List all match rules ordered by priority."""
     service = get_match_rule_service()
     return await service.list_rules()
+
+
+@router.get("/nodes", response_model=MatchRuleNodesResponse)
+async def list_nodes(
+    _user: dict[str, Any] = Depends(get_current_user),  # noqa: B008
+):
+    """List the node types the backend can execute.
+
+    The canvas must not offer a type the validator rejects: an unregistered
+    type makes rule creation fail with a 422.
+    """
+    return MatchRuleNodesResponse(nodes=list_node_types())
+
+
+@router.get("/template", response_model=MatchRuleTemplateResponse)
+async def get_rule_template(
+    _user: dict[str, Any] = Depends(get_current_user),  # noqa: B008
+):
+    """Return a valid starter rule for a new rule."""
+    return MatchRuleTemplateResponse(yaml_content=build_starter_rule_yaml())
 
 
 @router.get("/{rule_id}", response_model=MatchRuleOut)
@@ -112,6 +139,8 @@ async def test_rules(
             target_id=body.target_id,
         )
     except ValueError as e:
+        if isinstance(e, UnknownTargetError):
+            raise HTTPException(status_code=422, detail=str(e)) from e
         raise HTTPException(status_code=404, detail=str(e)) from e
 
 
