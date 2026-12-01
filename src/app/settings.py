@@ -3,6 +3,7 @@ from typing import Annotated, Any, Literal, Self
 
 from pydantic import Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, NoDecode
+from sqlalchemy.engine import URL
 
 logger = logging.getLogger(__name__)
 
@@ -23,8 +24,20 @@ class Settings(BaseSettings):
 
     @property
     def database_url(self) -> str:
-        """Construct database URL from hardcoded host/port + env-sourced credentials."""
-        return f"postgresql://{self.database_username}:{self.database_password}@{self.database_host}:{self.database_port}/{self.database_name}"
+        """Construct the database URL from hardcoded host/port + env credentials.
+
+        Built with ``URL.create`` rather than string interpolation: a password
+        containing ``@``, ``:``, ``/`` or ``#`` would otherwise be parsed as
+        part of the host or path and silently break the connection.
+        """
+        return URL.create(
+            drivername="postgresql",
+            username=self.database_username,
+            password=self.database_password,
+            host=self.database_host,
+            port=self.database_port,
+            database=self.database_name,
+        ).render_as_string(hide_password=False)
 
     @property
     def sync_database_url(self) -> str:
@@ -34,7 +47,16 @@ class Settings(BaseSettings):
         is not installed in the container. The image ships psycopg v3, so
         every synchronous connection must select that dialect explicitly.
         """
-        return self.database_url.replace("postgresql://", "postgresql+psycopg://", 1)
+        return (
+            URL.create(
+                drivername="postgresql+psycopg",
+                username=self.database_username,
+                password=self.database_password,
+                host=self.database_host,
+                port=self.database_port,
+                database=self.database_name,
+            ).render_as_string(hide_password=False)
+        )
 
     # Celery / Valkey
     celery_broker_url: str = Field(default="redis://valkey:6379/0")

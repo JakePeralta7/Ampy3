@@ -1,9 +1,14 @@
 """Server URL validation for sync targets.
 
 Target configuration accepts user-supplied base URLs that are used for
-authenticated HTTP clients. To avoid credential-forwarding/SSRF primitives,
-URLs are constrained to http(s) with an explicit hostname before they are
-ever used to construct a client.
+authenticated HTTP clients. Validation constrains them to http(s) with an
+explicit hostname, and rejects embedded credentials plus query/fragment
+components, so a configured URL cannot smuggle a different origin or leak the
+token into an unexpected place.
+
+Note: this is *not* an SSRF control. The address space is deliberately not
+restricted (an admin may target a LAN Plex/Jellyfin host), so private,
+loopback and link-local addresses are accepted by design.
 """
 
 from urllib.parse import parse_qs, urlparse, urlsplit
