@@ -125,7 +125,6 @@ class JellyfinClient:
 
     def _track_out(self, item: dict[str, Any]) -> dict[str, Any]:
         item_id = str(item.get("Id", ""))
-        provider_ids = item.get("ProviderIds") or {}
         return {
             "item_id": item_id,
             "title": item.get("Name", "") or "",
@@ -134,9 +133,6 @@ class JellyfinClient:
             "duration": self._to_duration_seconds(item.get("RunTimeTicks")),
             "duration_ms": int((item.get("RunTimeTicks") or 0) / 10_000),
             "playlist_item_id": item.get("PlaylistItemId"),
-            "mbid": provider_ids.get("MusicBrainzRecording"),
-            "artist_mbid": provider_ids.get("MusicBrainzArtist"),
-            "album_mbid": provider_ids.get("MusicBrainzAlbum"),
         }
 
     def _playlist_out(self, item: dict[str, Any]) -> dict[str, Any]:

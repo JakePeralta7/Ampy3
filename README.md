@@ -2,7 +2,7 @@
 
 [![CI](https://github.com/JakePeralta7/Ampy3/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/JakePeralta7/Ampy3/actions/workflows/ci.yml)
 
-Syncs YouTube Music playlists to Plex or Jellyfin using MusicBrainz IDs for metadata matching.
+Syncs YouTube Music playlists to Plex or Jellyfin by matching each track against your own library with configurable rule graphs.
 
 ## Quick Start
 

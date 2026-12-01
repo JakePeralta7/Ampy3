@@ -61,9 +61,6 @@ class UnifiedSearchStrategy(SearchStrategy):
                 artist_name=r.get("artist_name", ""),
                 album_name=r.get("album_name", ""),
                 duration_ms=r.get("duration_ms"),
-                mbid=r.get("mbid"),
-                artist_mbid=r.get("artist_mbid"),
-                album_mbid=r.get("album_mbid"),
                 raw_data=r,
             )
             for r in results
@@ -95,9 +92,6 @@ class TitleArtistAlbumSearch(SearchStrategy):
                         artist_name=r.get("artist_name", ""),
                         album_name=r.get("album_name", ""),
                         duration_ms=r.get("duration_ms"),
-                        mbid=r.get("mbid"),
-                        artist_mbid=r.get("artist_mbid"),
-                        album_mbid=r.get("album_mbid"),
                         raw_data=r,
                     )
                     for r in results
@@ -113,9 +107,6 @@ class TitleArtistAlbumSearch(SearchStrategy):
                         artist_name=r.get("artist_name", ""),
                         album_name=r.get("album_name", ""),
                         duration_ms=r.get("duration_ms"),
-                        mbid=r.get("mbid"),
-                        artist_mbid=r.get("artist_mbid"),
-                        album_mbid=r.get("album_mbid"),
                         raw_data=r,
                     )
                     for r in results
@@ -131,9 +122,6 @@ class TitleArtistAlbumSearch(SearchStrategy):
                         artist_name=r.get("artist_name", ""),
                         album_name=r.get("album_name", ""),
                         duration_ms=r.get("duration_ms"),
-                        mbid=r.get("mbid"),
-                        artist_mbid=r.get("artist_mbid"),
-                        album_mbid=r.get("album_mbid"),
                         raw_data=r,
                     )
                     for r in results
@@ -149,9 +137,6 @@ class TitleArtistAlbumSearch(SearchStrategy):
                         artist_name=r.get("artist_name", ""),
                         album_name=r.get("album_name", ""),
                         duration_ms=r.get("duration_ms"),
-                        mbid=r.get("mbid"),
-                        artist_mbid=r.get("artist_mbid"),
-                        album_mbid=r.get("album_mbid"),
                         raw_data=r,
                     )
                     for r in results
@@ -181,9 +166,6 @@ class ArtistTracksSearch(SearchStrategy):
                 artist_name=r.get("artist_name", ""),
                 album_name=r.get("album_name", ""),
                 duration_ms=r.get("duration_ms"),
-                mbid=r.get("mbid"),
-                artist_mbid=r.get("artist_mbid"),
-                album_mbid=r.get("album_mbid"),
                 raw_data=r,
             )
             for r in results
@@ -207,9 +189,6 @@ class TitleOnlySearch(SearchStrategy):
                 artist_name=r.get("artist_name", ""),
                 album_name=r.get("album_name", ""),
                 duration_ms=r.get("duration_ms"),
-                mbid=r.get("mbid"),
-                artist_mbid=r.get("artist_mbid"),
-                album_mbid=r.get("album_mbid"),
                 raw_data=r,
             )
             for r in results

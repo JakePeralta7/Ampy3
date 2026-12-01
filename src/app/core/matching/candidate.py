@@ -19,9 +19,6 @@ class TrackCandidate:
     artist_name: str
     album_name: str = ""
     duration_ms: int | None = None
-    mbid: str | None = None
-    artist_mbid: str | None = None
-    album_mbid: str | None = None
     score: float | None = None
     raw_data: dict[str, Any] = field(default_factory=dict)
 
@@ -46,9 +43,6 @@ class TrackCandidate:
             "artist_name",
             "album_name",
             "duration_ms",
-            "mbid",
-            "artist_mbid",
-            "album_mbid",
             "score",
         }
         raw = {k: v for k, v in data.items() if k not in known_fields}
@@ -58,9 +52,6 @@ class TrackCandidate:
             artist_name=data.get("artist_name", ""),
             album_name=data.get("album_name", ""),
             duration_ms=data.get("duration_ms"),
-            mbid=data.get("mbid"),
-            artist_mbid=data.get("artist_mbid"),
-            album_mbid=data.get("album_mbid"),
             score=data.get("score"),
             raw_data=raw,
         )

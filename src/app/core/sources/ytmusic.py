@@ -115,7 +115,6 @@ class YouTubeMusicSource(IPlatformSource):
 
             tracks.append(
                 TrackMetadata(
-                    mbid=entry.get("musicbrainz_id"),
                     title=title_value,
                     artist_name=artist or None,
                     album_name=album or None,

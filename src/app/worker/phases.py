@@ -105,9 +105,6 @@ class FetchPhase(SyncPhase):
                 "source_album": t.album_name,
                 "source_duration_ms": t.duration_ms,
                 "item_id": t.source_id,
-                "source_mbid": t.mbid,
-                "source_artist_mbid": t.artist_mbid,
-                "source_album_mbid": t.album_mbid,
             }
             for pos, t in enumerate(playlist.tracks)
         ]
@@ -206,9 +203,6 @@ class FetchPhase(SyncPhase):
                     "source_album": row_data.get("source_album"),
                     "source_duration_ms": row_data.get("source_duration_ms"),
                     "item_id": row_data.get("item_id"),
-                    "source_mbid": row_data.get("source_mbid"),
-                    "source_artist_mbid": row_data.get("source_artist_mbid"),
-                    "source_album_mbid": row_data.get("source_album_mbid"),
                 }
                 for position, row_data in by_position.items()
             ]
@@ -224,9 +218,6 @@ class FetchPhase(SyncPhase):
                     "source_album": upsert.excluded.source_album,
                     "source_duration_ms": upsert.excluded.source_duration_ms,
                     "item_id": upsert.excluded.item_id,
-                    "source_mbid": upsert.excluded.source_mbid,
-                    "source_artist_mbid": upsert.excluded.source_artist_mbid,
-                    "source_album_mbid": upsert.excluded.source_album_mbid,
                 },
             )
             db.execute(upsert)
@@ -321,9 +312,6 @@ class MatchPhase(SyncPhase):
             album_name=db_row.source_album,
             duration_ms=db_row.source_duration_ms,
             source_id=db_row.item_id,
-            mbid=db_row.source_mbid,
-            artist_mbid=db_row.source_artist_mbid,
-            album_mbid=db_row.source_album_mbid,
         )
 
         match = self._match_with_rules(ctx, track, engine, rules)

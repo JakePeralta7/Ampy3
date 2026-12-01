@@ -40,14 +40,11 @@ class IPlatformSource(ABC):
 
 @dataclass(frozen=True)
 class TrackMetadata:
-    """Canonical music metadata model bridging all platforms via MusicBrainz."""
+    """Canonical music metadata model shared by every platform adapter."""
 
-    mbid: str | None = None
     title: str | None = None
     artist_name: str | None = None
     album_name: str | None = None
-    album_mbid: str | None = None
-    artist_mbid: str | None = None
     duration_ms: int | None = None
     track_number: int | None = None
     disc_number: int | None = None

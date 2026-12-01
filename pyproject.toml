@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "ampy3"
 version = "0.1.35"
-description = "Sync playlists from YouTube Music (and other sources) to Plex using MusicBrainz metadata IDs"
+description = "Sync playlists from YouTube Music (and other sources) to Plex using configurable match rules"
 requires-python = ">=3.14"
 dependencies = [
     "fastapi>=0.162.0",

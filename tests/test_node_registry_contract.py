@@ -40,6 +40,31 @@ def test_shipped_default_rules_use_registered_node_types(path):
     assert not unknown, f"{path.name} references unregistered node types: {sorted(unknown)}"
 
 
+REMOVED_NODE_TYPES = {"match_mbid", "search_musicbrainz"}
+REMOVED_STRATEGY_TYPES = {"mbid"}
+
+
+def _assert_no_removed_types(rule) -> None:  # noqa: ANN001
+    assert not ({node.type for node in rule.nodes.values()} & REMOVED_NODE_TYPES)
+    used_strategies = {
+        strategy.get("type")
+        for node in rule.nodes.values()
+        for strategy in node.config.get("strategies", [])
+    }
+    assert not (used_strategies & REMOVED_STRATEGY_TYPES)
+
+
+@pytest.mark.parametrize("path", sorted(DEFAULTS.glob("*.yaml")), ids=lambda p: p.name)
+def test_shipped_default_rules_do_not_reference_musicbrainz(path):
+    # Matching is string-only: a shipped rule that still asks for MBID
+    # matching would log "unknown strategy" on every track.
+    _assert_no_removed_types(validate_rule_yaml(path.read_text(encoding="utf-8")))
+
+
+def test_starter_rule_does_not_reference_musicbrainz():
+    _assert_no_removed_types(validate_rule_yaml(build_starter_rule_yaml()))
+
+
 def test_generated_starter_rule_validates():
     # The template endpoint is what "Add rule" now uses; it must always parse.
     rule = validate_rule_yaml(build_starter_rule_yaml())

@@ -11,7 +11,7 @@ hide:
 [![CI](https://github.com/JakePeralta7/Ampy3/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/JakePeralta7/Ampy3/actions/workflows/ci.yml)
 [![Read the Docs](https://img.shields.io/readthedocs/ampy3)](https://ampy3.readthedocs.io/)
 
-Ampy3 turns YouTube Music playlists into first-class playlists in your self-hosted media server. For every source track, it searches your Plex or Jellyfin library using a configurable rule graph — scoring candidates by title, artist, and album similarity and keeping the best match above a threshold. A MusicBrainz lookup node is also available when you need canonical MB IDs.
+Ampy3 turns YouTube Music playlists into first-class playlists in your self-hosted media server. For every source track, it searches your Plex or Jellyfin library using a configurable rule graph - scoring candidates by title, artist, and album similarity and keeping the best match above a threshold.
 
 <div class="grid cards" markdown>
 
@@ -52,7 +52,7 @@ Ampy3 turns YouTube Music playlists into first-class playlists in your self-host
 ## Why Ampy3?
 
 !!! info "Metadata-first, not URL-first"
-    Most sync tools copy YouTube URLs verbatim and end up with messy libraries. Ampy3 looks every track up on MusicBrainz and adds the canonical release to Plex/Jellyfin — so you get accurate tags, artwork, and gapless playback.
+    Most sync tools copy YouTube URLs verbatim and end up with messy libraries. Ampy3 matches every track against your own library and adds the real release to Plex/Jellyfin — so you get accurate tags, artwork, and gapless playback.
 
 - **Plug-and-play Docker stack** — `postgres`, `valkey`, API, Celery worker, and the web UI in one `docker compose up`.
 - **Tunable match rules** — adjust confidence thresholds and the search/compare logic from the UI; rules are YAML DAGs you can edit.
@@ -80,7 +80,7 @@ On first launch Ampy3 walks you through selecting your Plex or Jellyfin server. 
 | Backend  | Python / FastAPI + Celery workers                            |
 | Frontend | React / TypeScript / Tailwind (Vite)                          |
 | Infra    | Docker Compose, PostgreSQL 16, Valkey (Redis-compatible)     |
-| Matching | Target library search (Plex/Jellyfin) + MusicBrainz as an optional node |
+| Matching | Target library search (Plex/Jellyfin) with configurable rule graphs |
 
 ## Next steps
 

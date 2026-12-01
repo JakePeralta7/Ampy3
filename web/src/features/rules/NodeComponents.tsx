@@ -240,5 +240,4 @@ export const NODE_COMPONENTS = {
   filter: GenericNodeComponent,
   pick_best: GenericNodeComponent,
   sort_by_score: GenericNodeComponent,
-  search_musicbrainz: GenericNodeComponent,
 } as const;

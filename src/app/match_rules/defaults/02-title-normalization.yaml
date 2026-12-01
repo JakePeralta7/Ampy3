@@ -5,7 +5,7 @@ description: >
   from the title prefix, strips feature credits and common suffixes
   (Official Video/Audio, M/V, [label], etc.), then searches and matches on
   the cleaned title and extracted artist using a composite match strategy
-  with MBID fast-path and fuzzy fallback at 0.70 threshold. The match node
+  with fuzzy scoring at a 0.70 threshold. The match node
   scores these cleaned fields, not the raw video title.
 
 nodes:
@@ -122,8 +122,6 @@ nodes:
     type: match_composite
     config:
       strategies:
-        - type: mbid
-          field: mbid
         - type: fuzzy
           title_threshold: 0.70
           title_weight: 0.6

@@ -101,7 +101,7 @@ The `web` and `worker` containers reach each other over the default Compose netw
 
 ## Resource limits
 
-None are set by default — if you run into OOMs, add `deploy.resources.limits.memory` to each service in `docker-compose.yml`. The worker is the most likely candidate (MusicBrainz matching can spike on large playlists).
+None are set by default - if you run into OOMs, add `deploy.resources.limits.memory` to each service in `docker-compose.yml`. The worker is the most likely candidate (matching large playlists expands every artist's catalogue).
 
 ## Where to look next
 

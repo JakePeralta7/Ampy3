@@ -153,7 +153,7 @@ app = FastAPI(
     title="Ampy3 Sync API",
     description=(
         "Sync playlists from YouTube Music (and other sources) to Plex/Jellyfin "
-        "using MusicBrainz metadata IDs and AI-powered match rules."
+        "using configurable match rules."
     ),
     version=__version__,
     redirect_slashes=False,

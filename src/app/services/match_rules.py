@@ -50,7 +50,7 @@ async def _session_scope(session: AsyncSession | None) -> AsyncIterator[AsyncSes
 # asserted to validate in tests, so a new rule can always be created.
 STARTER_RULE_GRAPH: dict[str, Any] = {
     "name": "New Rule",
-    "description": "Search the target library, then match with MBID and fuzzy strategies.",
+    "description": "Search the target library, then match with fuzzy and album strategies.",
     "nodes": {
         "source": {"type": "track_source"},
         "search": {
@@ -64,7 +64,6 @@ STARTER_RULE_GRAPH: dict[str, Any] = {
             "type": "match_composite",
             "config": {
                 "strategies": [
-                    {"type": "mbid", "field": "mbid"},
                     {
                         "type": "fuzzy",
                         "title_threshold": 0.75,
@@ -347,9 +346,6 @@ class MatchRuleService:
             album_name=track_data.get("album_name", "") or "",
             duration_ms=track_data.get("duration_ms"),
             source_id=track_data.get("source_id"),
-            mbid=track_data.get("mbid"),
-            artist_mbid=track_data.get("artist_mbid"),
-            album_mbid=track_data.get("album_mbid"),
         )
 
         if rule_ids:

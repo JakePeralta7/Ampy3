@@ -143,7 +143,7 @@ class NodeGraphExecutor:
                 inputs[tgt_handle] = src_outputs.get(src_handle)
 
             # Auto-provide reference data for match nodes
-            match_node_types = ("match_composite", "match_fuzzy", "match_album", "match_mbid")
+            match_node_types = ("match_composite", "match_fuzzy", "match_album")
             if node["type"] in match_node_types and "reference" not in inputs:
                 for src_nid in reversed(sorted_ids[: sorted_ids.index(nid)]):
                     src_output = outputs.get(src_nid, {})
@@ -175,7 +175,6 @@ class NodeGraphExecutor:
                 "match_composite",
                 "match_fuzzy",
                 "match_album",
-                "match_mbid",
                 "match_output",
             )
             if node["type"] in emit_node_types:

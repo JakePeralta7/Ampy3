@@ -260,7 +260,6 @@ def test_ytmusic_parser_keeps_source_metadata_mapping():
                     "artists": [{"name": "Artist"}],
                     "album": {"name": "Album"},
                     "duration_seconds": 123,
-                    "musicbrainz_id": "mbid-1",
                 }
             ],
         },
@@ -270,7 +269,6 @@ def test_ytmusic_parser_keeps_source_metadata_mapping():
     assert playlist.description == "Description"
     assert playlist.tracks == [
         TrackMetadata(
-            mbid="mbid-1",
             title="Song",
             artist_name="Artist",
             album_name="Album",

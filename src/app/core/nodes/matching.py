@@ -11,7 +11,6 @@ from src.app.core.matching.strategies import (
     AlbumMatch,
     CompositeMatch,
     FuzzyTitleArtistMatch,
-    MBIDMatch,
 )
 from src.app.core.models import TrackMetadata
 from src.app.core.nodes.base import NodeHandlerBase, NodeInputs, NodeOutputs
@@ -49,28 +48,6 @@ def _with_reference(track: TrackMetadata, inputs: NodeInputs) -> TrackMetadata:
 
 
 logger = logging.getLogger(__name__)
-
-
-@register_node("match_mbid")
-class MBIDMatchNode(NodeHandlerBase):
-    """Exact MusicBrainz ID matching node using MBIDMatch strategy.
-
-    Config:
-    - field: which MBID field to compare (mbid, artist_mbid, album_mbid). Default: mbid
-    """
-
-    async def execute(self, track: TrackMetadata, inputs: NodeInputs) -> NodeOutputs:
-        candidates_raw = inputs.get("candidates") or []
-        if not isinstance(candidates_raw, list) or not candidates_raw:
-            return {"out": None}
-
-        field = self._config.get("field", "mbid")
-        strategy = MBIDMatch(field=field)
-
-        candidates = _parse_candidates(candidates_raw)
-        match = await strategy.match(_with_reference(track, inputs), candidates)
-
-        return {"out": match.to_dict() if match else None}
 
 
 @register_node("match_fuzzy")
@@ -133,8 +110,7 @@ class CompositeMatchNode(NodeHandlerBase):
 
     Config:
     - strategies: list of strategy configs, each with:
-      - type: "mbid" | "fuzzy" | "album"
-      - field (for mbid): MBID field to compare. Default: mbid
+      - type: "fuzzy" | "album"
       - title_threshold, title_weight, artist_weight (for fuzzy)
       - strategy (for album): "exact" | "contains" | "fuzzy". Default: exact
       - threshold (for album): minimum score. Default: 0.70
@@ -150,9 +126,7 @@ class CompositeMatchNode(NodeHandlerBase):
         strategies = []
         for s in self._config.get("strategies", []):
             stype = s.get("type")
-            if stype == "mbid":
-                strategies.append(MBIDMatch(field=s.get("field", "mbid")))
-            elif stype == "fuzzy":
+            if stype == "fuzzy":
                 strategies.append(
                     FuzzyTitleArtistMatch(
                         title_threshold=s.get("title_threshold", 0.75),

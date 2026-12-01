@@ -15,9 +15,9 @@ if TYPE_CHECKING:
 class MatchStrategy(ABC):
     """Abstract base class for track matching strategies.
 
-    Each strategy encapsulates a specific matching approach (MBID exact,
-    fuzzy title+artist, album comparison, etc.) and can be composed
-    into composite strategies for complex matching logic.
+    Each strategy encapsulates a specific matching approach (fuzzy
+    title+artist, album comparison, etc.) and can be composed into composite
+    strategies for complex matching logic.
     """
 
     @abstractmethod
@@ -34,31 +34,6 @@ class MatchStrategy(ABC):
             The best matching candidate, or None if no match found.
         """
         ...
-
-
-@dataclass(frozen=True, slots=True)
-class MBIDMatch(MatchStrategy):
-    """Exact MusicBrainz ID matching strategy.
-
-    Matches source track MBID against candidate MBID fields.
-    Supports recording, artist, and album MBIDs.
-    """
-
-    field: str = "mbid"
-
-    async def match(
-        self, track: TrackMetadata, candidates: list[TrackCandidate]
-    ) -> TrackCandidate | None:
-        source_mbid = getattr(track, self.field, None)
-        if not source_mbid:
-            return None
-
-        for candidate in candidates:
-            target_mbid = getattr(candidate, self.field, None)
-            if target_mbid and source_mbid == target_mbid:
-                return candidate
-
-        return None
 
 
 @dataclass(frozen=True, slots=True)

@@ -145,8 +145,8 @@ jobs:
           pip install --no-deps -e .
 
       - name: Pytest
-        # Coverage floor: raise it as the untested modules (musicbrainz,
-        # plex/playlist, plex/search, transform, worker/tasks) gain tests.
+        # Coverage floor: raise it as the untested modules (plex/playlist,
+        # plex/search, transform, worker/tasks) gain tests.
         run: python -m pytest --tb=short -q --cov=src/app --cov-fail-under=55
         env:
           PYTHONPATH: src

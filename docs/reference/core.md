@@ -22,12 +22,6 @@ Pure scoring helpers — no I/O. Used by both the legacy matcher and the rule-gr
     options:
       show_source: true
 
-## MusicBrainz client
-
-::: app.core.musicbrainz
-    options:
-      show_source: true
-
 ## Sources
 
 ::: app.core.sources
@@ -99,10 +93,6 @@ The match-rule graph executor pulls handlers from here.
       show_source: true
 
 ::: app.core.nodes.matching
-    options:
-      show_source: true
-
-::: app.core.nodes.musicbrainz
     options:
       show_source: true
 

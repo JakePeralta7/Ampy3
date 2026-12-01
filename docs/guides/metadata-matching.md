@@ -1,6 +1,6 @@
 # Metadata matching
 
-Ampy3's default matching strategy is **target-first**: every source track is searched against your Plex or Jellyfin library, scored against the source metadata, and either accepted or rejected. MusicBrainz is an **optional adjunct** node (`search_musicbrainz`) that can be wired into the rule graph when you need MusicBrainz IDs or when the target library is missing the canonical release.
+Ampy3's default matching strategy is **target-first**: every source track is searched against your Plex or Jellyfin library, scored against the source metadata, and either accepted or rejected. Matching is pure string comparison — no external metadata service is consulted.
 
 ## How a track gets matched
 
@@ -12,7 +12,7 @@ flowchart LR
     D --> E[MatchEngine.run]
     E --> F[Active rules in priority order]
     F --> G[NodeGraphExecutor per rule]
-    G --> H[search / search_musicbrainz]
+    G --> H[search]
     H --> I[Candidate list]
     I --> J[compare / pick_best]
     J --> K{Candidate meets threshold?}
@@ -36,7 +36,6 @@ Run `python -c "from app.core.nodes.registry import get_registered_types; print(
 | `track_source` | [`app.core.nodes.io`][app.core.nodes.io] | Emits the current `TrackMetadata` into the graph as a dict. |
 | `search` | [`app.core.nodes.search`][app.core.nodes.search] | Searches the **target** (Plex/Jellyfin) library for candidates. |
 | `plex_search` | [`app.core.nodes.search`][app.core.nodes.search] | Legacy Plex-specific search with `search_type` config (`title_only`, `artist_tracks`, …). |
-| `search_musicbrainz` | [`app.core.nodes.musicbrainz`][app.core.nodes.musicbrainz] | Searches MusicBrainz for the recording; returns the top recording or `None`. |
 | `compare` | [`app.core.nodes.matching`][app.core.nodes.matching] | Self-contained match selector: scores candidates against a reference track by weighted field similarity and returns the best candidate above `threshold` (or `None`). |
 | `pick_best` | [`app.core.nodes.matching`][app.core.nodes.matching] | Selects the highest-scoring candidate above a `title_threshold`. |
 | `sort_by_score` | [`app.core.nodes.matching`][app.core.nodes.matching] | Sorts a candidate list by title similarity. |
@@ -127,7 +126,7 @@ What `MatchPhase` writes to the database — fields are on [`MatchResult`][app.w
 | `rule_id` | both | Which rule produced the match. `None` for the `_fallback_search` path. |
 | `_rule_id` / `_rule_name` / `_rule_priority` | `MatchEngine.run` return | Per-rule diagnostic metadata; persisted by `MatchPhase` into `PlaylistTrackTarget.rule_id`. |
 
-A match is considered "unmatched" when **no rule** produces a candidate above its `threshold` **and** the direct `target.search_library(...)` fallback also returns nothing. The most common cause is that the target library doesn't contain a sufficiently close release — not "MusicBrainz is broken".
+A match is considered "unmatched" when **no rule** produces a candidate above its `threshold` **and** the direct `target.search_library(...)` fallback also returns nothing. The most common cause is that the target library simply doesn't contain a sufficiently close release.
 
 ## Tuning matching
 
@@ -141,7 +140,6 @@ The default "Quick Start" rule is a good starting point. Common adjustments:
 
 - **Add a `filter` node** to drop remixes / live versions / karaoke takes before `compare`.
 - **Increase `max_results`** in `search` if your library has many regional releases.
-- **Insert `search_musicbrainz`** between `search` and `compare` if you need MB-recorded lookups; the recording's `id` flows downstream.
 
 After every change, run an affected sync and re-check the **Audit log**.
 

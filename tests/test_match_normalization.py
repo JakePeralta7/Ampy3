@@ -123,8 +123,6 @@ def test_with_reference_overrides_normalized_fields_only():
         artist_name="DisturbedVEVO",
         album_name="Album",
         duration_ms=218_000,
-        mbid="recording-mbid",
-        artist_mbid="artist-mbid",
         source_id="abc",
     )
 
@@ -137,8 +135,6 @@ def test_with_reference_overrides_normalized_fields_only():
     assert normalized.artist_name == "Disturbed"
     assert normalized.album_name == "Album"
     assert normalized.duration_ms == 218_000
-    assert normalized.mbid == "recording-mbid"
-    assert normalized.artist_mbid == "artist-mbid"
     assert normalized.source_id == "abc"
 
 

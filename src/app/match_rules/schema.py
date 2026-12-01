@@ -3,7 +3,7 @@
 A rule YAML looks like:
 
     name: "Quick Start"
-    description: "Search-then-match pipeline with MusicBrainz ID fast-path."
+    description: "Search-then-match pipeline."
     nodes:
       source:
         type: track_source
@@ -19,8 +19,6 @@ A rule YAML looks like:
         type: match_composite
         config:
           strategies:
-            - type: mbid
-              field: mbid
             - type: fuzzy
               title_threshold: 0.75
               title_weight: 0.6

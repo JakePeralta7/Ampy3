@@ -68,7 +68,7 @@ class TargetNotConfiguredError(ConflictError):
 
 
 class UpstreamUnavailableError(AppError):
-    """A dependency (Plex, Jellyfin, MusicBrainz, ...) could not answer."""
+    """A dependency (Plex, Jellyfin, a music source, ...) could not answer."""
 
     status_code = 502
     default_message = "Upstream service unavailable"

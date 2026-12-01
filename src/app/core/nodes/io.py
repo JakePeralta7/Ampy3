@@ -19,9 +19,6 @@ class TrackSourceNode(NodeHandlerBase):
                 "source_id": track.source_id,
                 "track_number": track.track_number,
                 "disc_number": track.disc_number,
-                "mbid": track.mbid,
-                "artist_mbid": track.artist_mbid,
-                "album_mbid": track.album_mbid,
             }
         }
 

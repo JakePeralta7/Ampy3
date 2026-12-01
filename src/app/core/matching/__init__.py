@@ -18,13 +18,11 @@ from src.app.core.matching.strategies import (
     CompositeMatch,
     FuzzyTitleArtistMatch,
     MatchStrategy,
-    MBIDMatch,
 )
 
 __all__ = [
     "TrackCandidate",
     "MatchStrategy",
-    "MBIDMatch",
     "FuzzyTitleArtistMatch",
     "AlbumMatch",
     "CompositeMatch",

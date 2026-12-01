@@ -45,9 +45,6 @@ class TrackMatcher:
                 album_name=db_row.source_album,
                 duration_ms=db_row.source_duration_ms,
                 source_id=db_row.item_id,
-                mbid=db_row.source_mbid,
-                artist_mbid=db_row.source_artist_mbid,
-                album_mbid=db_row.source_album_mbid,
             )
 
             match = self._match_with_rules(track)

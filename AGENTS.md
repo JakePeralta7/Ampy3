@@ -2,7 +2,7 @@
 
 ## What this is
 
-Ampy3 syncs YouTube Music playlists to Plex/Jellyfin using MusicBrainz IDs for metadata matching. Python/FastAPI backend + React/TypeScript frontend, orchestrated via Docker Compose with Celery workers and Valkey (Redis-compatible).
+Ampy3 syncs YouTube Music playlists to Plex/Jellyfin by matching each source track against your own library with configurable rule graphs. Python/FastAPI backend + React/TypeScript frontend, orchestrated via Docker Compose with Celery workers and Valkey (Redis-compatible).
 
 ## Project layout
 
@@ -93,7 +93,7 @@ python bump_version.py patch     # Increment major | minor | patch
 python bump_version.py check     # Verify all locations agree; edit nothing
 ```
 
-The app version is defined in exactly three places (`pyproject.toml`, `src/app/__init__.py`, `web/package.json`) and must stay in sync. `pyproject.toml` is the source of truth; always use this script instead of editing them by hand. The MusicBrainz user-agent derives from `src.app.__version__` — do not hardcode it anywhere.
+The app version is defined in exactly three places (`pyproject.toml`, `src/app/__init__.py`, `web/package.json`) and must stay in sync. `pyproject.toml` is the source of truth; always use this script instead of editing them by hand.
 
 Releasing = commit the bump, tag `vX.Y.Z`, push both: pushing a `v*` tag triggers `.github/workflows/release.yml`, which builds and pushes the `ghcr.io/jakeperalta7/ampy3-web`/`-worker` images (also refreshed to `latest` on main pushes) and creates a GitHub Release.
 

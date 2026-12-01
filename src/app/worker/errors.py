@@ -43,8 +43,7 @@ class SyncSourceError(RuntimeError):
 class MatchError(RuntimeError):
     """Raised when track matching fails in the MatchPhase.
 
-    Could be due to missing MusicBrainz data, matching algorithm issues, or
-    source data quality. May be transient if dependent on external APIs.
+    Could be due to matching algorithm issues or source data quality.
     """
 
 

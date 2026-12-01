@@ -2,7 +2,7 @@
 
 Each ``ExploreProvider`` subclass is a plugin that sources discoverable
 music content — new releases, charts, moods, trending, etc. — from a
-particular platform (YouTube Music, MusicBrainz, Last.fm, Spotify, …).
+particular platform (YouTube Music, Deezer, ...).
 """
 
 from __future__ import annotations

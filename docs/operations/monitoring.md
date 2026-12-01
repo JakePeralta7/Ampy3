@@ -36,7 +36,7 @@ Useful log lines to grep for:
 |---------|---------|
 | `Registered source` / `Registered target` / `Registered node` | Startup side-effects — if you don't see them for something you expected, an import is missing. |
 | `SyncPipeline` / `PhaseResult` | Per-track sync progress |
-| `MatchEngine` / `MatchPhase` | MusicBrainz matching activity |
+| `MatchEngine` / `MatchPhase` | Match-rule execution activity |
 | `Failed to write audit log` | DB-side problem during an event — check disk + Postgres health. |
 | `Owner registered` / `Login rejected` / `Plex target configured` | Auth flow milestones |
 

@@ -1,8 +1,8 @@
 name: "Quick Start"
 description: >
-  Search-then-match pipeline with MusicBrainz ID fast-path.
-  First tries exact MBID matching (if both source and target have MBIDs),
-  then falls back to fuzzy title+artist matching with 0.75 threshold.
+  Search-then-match pipeline.
+  Scores candidates with fuzzy title+artist matching at a 0.75 threshold,
+  with an exact album comparison as an additional strategy.
 
 nodes:
   source:
@@ -21,8 +21,6 @@ nodes:
     type: match_composite
     config:
       strategies:
-        - type: mbid
-          field: mbid
         - type: fuzzy
           title_threshold: 0.75
           title_weight: 0.6
