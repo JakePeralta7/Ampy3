@@ -51,6 +51,10 @@ export function useExplore(options: UseExploreOptions = {}) {
   });
 
   const activeProviderRef = useRef(state.activeProvider);
+  // Monotonic counters so a slow response can never overwrite a newer one:
+  // search and mood selection can both be retriggered while in flight.
+  const searchGenerationRef = useRef(0);
+  const moodGenerationRef = useRef(0);
   const pollIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const isMountedRef = useRef(true);
 
@@ -100,6 +104,7 @@ export function useExplore(options: UseExploreOptions = {}) {
 
   const selectMood = useCallback(async (moodId: string | null) => {
     const currentProvider = activeProviderRef.current;
+    const generation = ++moodGenerationRef.current;
     if (!moodId) {
       setState((s) => ({ ...s, selectedMoodId: null, moodPlaylists: null }));
       return;
@@ -107,14 +112,24 @@ export function useExplore(options: UseExploreOptions = {}) {
     setState((s) => ({ ...s, selectedMoodId: moodId, moodPlaylists: null, loading: true }));
     try {
       const playlists = await exploreAPI.getMoodPlaylists(moodId, currentProvider);
-      if (activeProviderRef.current !== currentProvider || !isMountedRef.current) return;
+      if (
+        generation !== moodGenerationRef.current ||
+        activeProviderRef.current !== currentProvider ||
+        !isMountedRef.current
+      )
+        return;
       setState((s) => ({
         ...s,
         moodPlaylists: playlists,
         loading: false,
       }));
     } catch (e) {
-      if (activeProviderRef.current !== currentProvider || !isMountedRef.current) return;
+      if (
+        generation !== moodGenerationRef.current ||
+        activeProviderRef.current !== currentProvider ||
+        !isMountedRef.current
+      )
+        return;
       setState((s) => ({
         ...s,
         loading: false,
@@ -125,6 +140,7 @@ export function useExplore(options: UseExploreOptions = {}) {
 
   const runSearch = useCallback(async (query: string) => {
     const currentProvider = activeProviderRef.current;
+    const generation = ++searchGenerationRef.current;
     const trimmed = query.trim();
     if (!trimmed) {
       setState((s) => ({ ...s, searchResults: null, searchQuery: "" }));
@@ -133,10 +149,20 @@ export function useExplore(options: UseExploreOptions = {}) {
     setState((s) => ({ ...s, loading: true, searchQuery: trimmed }));
     try {
       const results = await exploreAPI.searchPlaylists(trimmed, currentProvider);
-      if (activeProviderRef.current !== currentProvider || !isMountedRef.current) return;
+      if (
+        generation !== searchGenerationRef.current ||
+        activeProviderRef.current !== currentProvider ||
+        !isMountedRef.current
+      )
+        return;
       setState((s) => ({ ...s, searchResults: results, loading: false, error: null }));
     } catch (e) {
-      if (activeProviderRef.current !== currentProvider || !isMountedRef.current) return;
+      if (
+        generation !== searchGenerationRef.current ||
+        activeProviderRef.current !== currentProvider ||
+        !isMountedRef.current
+      )
+        return;
       setState((s) => ({
         ...s,
         searchResults: [],

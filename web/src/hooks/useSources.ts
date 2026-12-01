@@ -1,9 +1,9 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useRef, useState } from "react";
 import { toast } from "sonner";
 import { settingsAPI } from "../api/settings";
 import { SOURCE_YOUTUBE_MUSIC } from "../lib/constants";
-import { POLLING_CONFIG } from "../lib/pollingConfig";
 import { getErrorMessage } from "../lib/utils";
+import { usePolledResource } from "./usePolledResource";
 
 export interface UseSourcesReturn {
   values: Record<string, string>;
@@ -24,60 +24,36 @@ export function useSources(): UseSourcesReturn {
   const [values, setValues] = useState<Record<string, string>>({});
   const [original, setOriginal] = useState<Record<string, string>>({});
   const [authSet, setAuthSet] = useState(false);
-  const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [testing, setTesting] = useState(false);
   const [testResult, setTestResult] = useState<"pass" | "fail" | null>(null);
-  const [lastUpdated, setLastUpdated] = useState<Date | null>(null);
 
-  const isMountedRef = useRef(true);
   const valuesRef = useRef(values);
   const originalRef = useRef(original);
 
-  const fetchSettings = useCallback(async () => {
-    if (!isMountedRef.current) return;
-    try {
-      const data = await settingsAPI.getSettings();
-      if (!isMountedRef.current) return;
-      const flat: Record<string, string> = {
-        ytmusic_auth: "",
-        yt_dlp_timeout: String(data.yt_dlp_timeout),
-      };
-      const current = valuesRef.current;
-      const previous = originalRef.current;
-      setOriginal(flat);
-      originalRef.current = flat;
-      setAuthSet(data.ytmusic_auth_set);
-      setLastUpdated(new Date());
-      if (
-        !current.ytmusic_auth &&
-        (current.yt_dlp_timeout ?? "") === (previous.yt_dlp_timeout ?? "")
-      ) {
-        setValues(flat);
-        valuesRef.current = flat;
-      }
-    } catch (err) {
-      toast.error(getErrorMessage(err, "Failed to load source settings"));
-    } finally {
-      if (isMountedRef.current) {
-        setLoading(false);
-      }
+  const applySettings = useCallback((data: Awaited<ReturnType<typeof settingsAPI.getSettings>>) => {
+    const flat: Record<string, string> = {
+      ytmusic_auth: "",
+      yt_dlp_timeout: String(data.yt_dlp_timeout),
+    };
+    const current = valuesRef.current;
+    const previous = originalRef.current;
+    setOriginal(flat);
+    originalRef.current = flat;
+    setAuthSet(data.ytmusic_auth_set);
+    if (
+      !current.ytmusic_auth &&
+      (current.yt_dlp_timeout ?? "") === (previous.yt_dlp_timeout ?? "")
+    ) {
+      setValues(flat);
+      valuesRef.current = flat;
     }
   }, []);
 
-  useEffect(() => {
-    isMountedRef.current = true;
-    void fetchSettings();
-
-    const timer = setInterval(() => {
-      void fetchSettings();
-    }, POLLING_CONFIG.DEFAULT_INTERVAL);
-
-    return () => {
-      isMountedRef.current = false;
-      clearInterval(timer);
-    };
-  }, [fetchSettings]);
+  const { loading, lastUpdated } = usePolledResource(() => settingsAPI.getSettings(), {
+    errorMessage: "Failed to load source settings",
+    onLoad: applySettings,
+  });
 
   const hasChanges =
     (values.yt_dlp_timeout ?? "") !== (original.yt_dlp_timeout ?? "") ||
@@ -131,7 +107,6 @@ export function useSources(): UseSourcesReturn {
       originalRef.current = flat;
       setAuthSet(result.ytmusic_auth_set);
       setTestResult(null);
-      setLastUpdated(new Date());
       toast.success("YouTube Music settings saved");
     } catch (err) {
       toast.error(getErrorMessage(err, "Failed to save source settings"));

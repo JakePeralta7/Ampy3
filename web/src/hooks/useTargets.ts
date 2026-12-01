@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
-import { type PlexResource, settingsAPI } from "../api/settings";
-import { POLLING_CONFIG } from "../lib/pollingConfig";
+import { settingsAPI } from "../api/settings";
 import { getErrorMessage } from "../lib/utils";
+import { usePolledResource } from "./usePolledResource";
 
 export interface UseTargetsReturn {
   values: Record<string, string>;
@@ -24,7 +24,6 @@ export interface UseTargetsReturn {
 export function useTargets(): UseTargetsReturn {
   const [values, setValues] = useState<Record<string, string>>({});
   const [original, setOriginal] = useState<Record<string, string>>({});
-  const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [plexConfigured, setPlexConfigured] = useState(false);
   const [jellyfinConfigured, setJellyfinConfigured] = useState(false);
@@ -32,65 +31,42 @@ export function useTargets(): UseTargetsReturn {
   const [plexTestResult, setPlexTestResult] = useState<"pass" | "fail" | null>(null);
   const [jellyfinTesting, setJellyfinTesting] = useState(false);
   const [jellyfinTestResult, setJellyfinTestResult] = useState<"pass" | "fail" | null>(null);
-  const [lastUpdated, setLastUpdated] = useState<Date | null>(null);
 
-  const isMountedRef = useRef(true);
   const valuesRef = useRef(values);
   const originalRef = useRef(original);
 
-  const fetchSettings = useCallback(async () => {
-    if (!isMountedRef.current) return;
-    try {
-      const data = await settingsAPI.getSettings();
-      if (!isMountedRef.current) return;
-      const flat: Record<string, string> = {
-        plex_host: data.plex_host,
-        plex_token: "",
-        jellyfin_server_url: data.jellyfin_server_url,
-        jellyfin_api_key: "",
-        jellyfin_user_id: data.jellyfin_user_id,
-      };
-      // Only replace the form when it has no unsaved edits.
-      const current = valuesRef.current;
-      const previous = originalRef.current;
-      setOriginal(flat);
-      originalRef.current = flat;
-      setPlexConfigured(data.plex_token_set);
-      setJellyfinConfigured(data.jellyfin_api_key_set);
-      setLastUpdated(new Date());
+  const applySettings = useCallback((data: Awaited<ReturnType<typeof settingsAPI.getSettings>>) => {
+    const flat: Record<string, string> = {
+      plex_host: data.plex_host,
+      plex_token: "",
+      jellyfin_server_url: data.jellyfin_server_url,
+      jellyfin_api_key: "",
+      jellyfin_user_id: data.jellyfin_user_id,
+    };
+    // Only replace the form when it has no unsaved edits.
+    const current = valuesRef.current;
+    const previous = originalRef.current;
+    setOriginal(flat);
+    originalRef.current = flat;
+    setPlexConfigured(data.plex_token_set);
+    setJellyfinConfigured(data.jellyfin_api_key_set);
 
-      if (
-        !current.plex_token &&
-        !current.jellyfin_api_key &&
-        current.plex_host === previous.plex_host &&
-        current.jellyfin_server_url === previous.jellyfin_server_url &&
-        current.jellyfin_user_id === previous.jellyfin_user_id
-      ) {
-        setValues(flat);
-        valuesRef.current = flat;
-      }
-    } catch (err) {
-      toast.error(getErrorMessage(err, "Failed to load settings"));
-    } finally {
-      if (isMountedRef.current) {
-        setLoading(false);
-      }
+    if (
+      !current.plex_token &&
+      !current.jellyfin_api_key &&
+      current.plex_host === previous.plex_host &&
+      current.jellyfin_server_url === previous.jellyfin_server_url &&
+      current.jellyfin_user_id === previous.jellyfin_user_id
+    ) {
+      setValues(flat);
+      valuesRef.current = flat;
     }
   }, []);
 
-  useEffect(() => {
-    isMountedRef.current = true;
-    void fetchSettings();
-
-    const timer = setInterval(() => {
-      void fetchSettings();
-    }, POLLING_CONFIG.DEFAULT_INTERVAL);
-
-    return () => {
-      isMountedRef.current = false;
-      clearInterval(timer);
-    };
-  }, [fetchSettings]);
+  const { loading, lastUpdated } = usePolledResource(() => settingsAPI.getSettings(), {
+    errorMessage: "Failed to load settings",
+    onLoad: applySettings,
+  });
 
   const setField = useCallback((key: string, val: string) => {
     setValues((prev) => {
@@ -178,7 +154,6 @@ export function useTargets(): UseTargetsReturn {
       });
       if (targetId === "Plex") setPlexTestResult(null);
       else setJellyfinTestResult(null);
-      setLastUpdated(new Date());
       toast.success(`${targetId} settings saved`);
     } catch (err) {
       toast.error(getErrorMessage(err, "Failed to save settings"));
@@ -218,65 +193,4 @@ export function useConfiguredTargets() {
   }, []);
 
   return { targets, loading };
-}
-
-export function usePlexSetup() {
-  const [resources, setResources] = useState<PlexResource[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
-  const [configured, setConfigured] = useState<boolean | null>(null);
-  const [lastUpdated, setLastUpdated] = useState<Date | null>(null);
-
-  const pollIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
-  const isMountedRef = useRef(true);
-
-  const fetchResources = useCallback(async () => {
-    if (!isMountedRef.current) return;
-    try {
-      const [targets, data] = await Promise.all([
-        settingsAPI.getConfiguredTargets(),
-        settingsAPI.getPlexResources(),
-      ]);
-      if (!isMountedRef.current) return;
-      if (targets.includes("Plex")) {
-        setConfigured(true);
-        return;
-      }
-      setConfigured(false);
-      setResources(data.servers);
-      if (data.servers.length === 0) setError("No Plex Media Servers found on your account.");
-      else setError(null);
-      setLastUpdated(new Date());
-    } catch (err) {
-      if (!isMountedRef.current) return;
-      setError(getErrorMessage(err, "Failed to discover Plex servers"));
-    } finally {
-      if (isMountedRef.current) setLoading(false);
-    }
-  }, []);
-
-  useEffect(() => {
-    isMountedRef.current = true;
-
-    fetchResources();
-
-    // Set up polling
-    pollIntervalRef.current = setInterval(() => {
-      fetchResources();
-    }, POLLING_CONFIG.DEFAULT_INTERVAL);
-
-    return () => {
-      isMountedRef.current = false;
-      if (pollIntervalRef.current) {
-        clearInterval(pollIntervalRef.current);
-      }
-    };
-  }, [fetchResources]);
-
-  const setupPlex = useCallback(async (serverUrl: string, token: string) => {
-    await settingsAPI.setupPlexTarget(serverUrl, token);
-    toast.success("Plex server configured");
-  }, []);
-
-  return { resources, loading, error, configured, setupPlex, lastUpdated };
 }
