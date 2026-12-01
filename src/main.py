@@ -11,6 +11,13 @@ from fastapi.staticfiles import StaticFiles
 from src.app import __version__
 from src.app.api import register_routers
 from src.app.api.error_handlers import register_exception_handlers
+from src.app.auth.csrf import (
+    CSRF_COOKIE,
+    csrf_token_matches,
+    requires_csrf,
+    set_csrf_cookie,
+)
+from src.app.auth.router import _cookie_secure
 from src.app.auth.tokens import purge_expired_sessions, verify_session
 from src.app.core.cors import DynamicCORSMiddleware, validate_cors_settings
 from src.app.core.startup import enforce_startup_gate as _enforce_startup_gate
@@ -185,8 +192,19 @@ async def session_middleware(request: Request, call_next):
     When ``REQUIRE_AUTH=false`` this is a no-op.  When enabled, every
     ``/api/*`` request (except public paths) must carry a valid signed
     cookie.  The decoded user dict is stored on ``request.state.user``.
+
+    Mutating API requests must also echo the CSRF cookie in
+    ``X-CSRF-Token`` (double-submit); the check runs before any handler so a
+    forged request never reaches business logic.
     """
     request.state.user = None
+    path = request.url.path
+
+    if requires_csrf(request) and not csrf_token_matches(request):
+        return JSONResponse(
+            status_code=403,
+            content={"detail": "CSRF token missing or invalid"},
+        )
 
     if not settings.require_auth:
         # Mirror the stub user returned by ``get_current_user`` so audit
@@ -194,21 +212,20 @@ async def session_middleware(request: Request, call_next):
         # the API acts as.
         set_audit_actor({"plex_user_id": "local"})
         try:
-            return await call_next(request)
+            response = await call_next(request)
         finally:
             set_audit_actor(None)
-
-    path = request.url.path
+        return _ensure_csrf_cookie(response, request)
 
     # Only enforce on API routes
     if not path.startswith("/api/"):
         set_audit_actor(None)
-        return await call_next(request)
+        return _ensure_csrf_cookie(await call_next(request), request)
 
     # Allow public auth endpoints
     if path in PUBLIC_PATHS:
         set_audit_actor(None)
-        return await call_next(request)
+        return _ensure_csrf_cookie(await call_next(request), request)
 
     token = request.cookies.get(SESSION_COOKIE)
     if not token:
@@ -221,9 +238,17 @@ async def session_middleware(request: Request, call_next):
     request.state.user = user
     set_audit_actor(user)
     try:
-        return await call_next(request)
+        response = await call_next(request)
     finally:
         set_audit_actor(None)
+    return _ensure_csrf_cookie(response, request)
+
+
+def _ensure_csrf_cookie(response, request: Request):  # noqa: ANN001, ANN202
+    """Give the client a CSRF token cookie if it does not have one yet."""
+    if CSRF_COOKIE not in request.cookies:
+        set_csrf_cookie(response, request, secure=_cookie_secure(request))
+    return response
 
 
 # CORS must be outermost so unauthenticated OPTIONS preflights get CORS headers

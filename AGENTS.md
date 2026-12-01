@@ -137,6 +137,8 @@ Alembic migrations run automatically at API startup via `src/app/db.py:init_db()
 
 ## Gotchas
 
+- **CSRF (double-submit)**: every mutating `/api` request must echo the `ampy3_csrf` cookie in the `X-CSRF-Token` header; the middleware issues the cookie on the first response. The SPA does this in `web/src/api/client.ts`. Non-browser clients must copy the cookie into the header themselves. Login/callback/PIN/setup endpoints are exempt because they run before a token can exist.
+
 - **Fail-closed startup**: the app refuses to start when `APP_ENV=production` without a `SECRET_KEY` of ≥32 chars, or when `REQUIRE_AUTH=true` without one. `SECRET_KEY` keys both session signing and at-rest token encryption. In development (`APP_ENV=development`), the app starts without `SECRET_KEY` and redirects to the setup wizard on first request.
 - **No .env file**: All configuration is database-backed. Only two deployment env vars are required: `DATABASE_USERNAME` and `DATABASE_PASSWORD` (read at startup to construct the database URL). All other config (secret_key, plex_host, require_auth, etc.) is set via the setup wizard and stored encrypted in the `config` table.
 - **Audit attribution**: `AuditLog.actor_user_id` is set from the session middleware (the `local` stub when `REQUIRE_AUTH=false`) and explicitly by the worker (`actor_user_id=user_id`, the sync owner). The audit list shows the caller's own entries plus rows without an actor (legacy rows written before attribution existed).

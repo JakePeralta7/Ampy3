@@ -122,8 +122,11 @@ def test_dynamic_cors_middleware_blocks_disallowed_origin(monkeypatch):
 async def test_setup_endpoint_is_public(monkeypatch):
     monkeypatch.setattr(main.settings, "require_auth", True)
     request = SimpleNamespace(
+        method="POST",
         url=SimpleNamespace(path="/api/v1/settings/setup"),
         cookies={},
+        headers={},
+        client=None,
         state=SimpleNamespace(),
     )
     called = []
@@ -141,8 +144,11 @@ async def test_setup_endpoint_is_public(monkeypatch):
 async def test_settings_endpoint_still_requires_auth(monkeypatch):
     monkeypatch.setattr(main.settings, "require_auth", True)
     request = SimpleNamespace(
+        method="GET",
         url=SimpleNamespace(path="/api/v1/settings/"),
         cookies={},
+        headers={},
+        client=None,
         state=SimpleNamespace(),
     )
 

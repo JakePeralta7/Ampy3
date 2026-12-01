@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { resetUnauthorized, UNAUTHORIZED_EVENT, type UnauthorizedDetail } from "../lib/authEvents";
-import { apiGet } from "./client";
+import { apiGet, apiPost } from "./client";
 
 const fetchMock = vi.fn();
 
@@ -117,6 +117,21 @@ describe("apiRequest", () => {
     );
 
     await expect(apiGet("/thing")).rejects.toThrow("count: Input should be at least 1");
+  });
+
+  it("echoes the CSRF cookie on mutating requests only", async () => {
+    document.cookie = "ampy3_csrf=token-123";
+    fetchMock.mockResolvedValue(jsonResponse({ ok: true }));
+
+    await apiGet("/read");
+    const readInit = fetchMock.mock.calls[0][1] as RequestInit;
+    expect(new Headers(readInit.headers).get("X-CSRF-Token")).toBeNull();
+
+    await apiPost("/write", { value: 1 });
+    const writeInit = fetchMock.mock.calls[1][1] as RequestInit;
+    expect(new Headers(writeInit.headers).get("X-CSRF-Token")).toBe("token-123");
+
+    document.cookie = "ampy3_csrf=; expires=Thu, 01 Jan 1970 00:00:00 GMT";
   });
 
   it("signals unauthorized responses only once", async () => {

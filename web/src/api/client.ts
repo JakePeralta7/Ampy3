@@ -41,6 +41,13 @@ function formatApiError(detail: unknown, status: number, statusText: string): st
   return `HTTP ${status}: ${statusText}`;
 }
 
+const CSRF_COOKIE = "ampy3_csrf";
+
+function readCookie(name: string): string | null {
+  const match = document.cookie.match(new RegExp(`(?:^|; )${name}=([^;]*)`));
+  return match ? decodeURIComponent(match[1]) : null;
+}
+
 /**
  * Error raised for a non-2xx response, carrying the HTTP status so callers can
  * branch on 404/409/422 instead of matching message strings.
@@ -81,6 +88,10 @@ export async function apiRequest<T = unknown>(
   options: FetchOptions = {},
 ): Promise<T> {
   const { timeout = 30000, ...fetchOptions } = options;
+  // Double-submit CSRF: echo the token cookie on state-changing requests.
+  const method = (fetchOptions.method ?? "GET").toUpperCase();
+  const csrfToken =
+    method === "GET" || method === "HEAD" ? null : readCookie(CSRF_COOKIE);
   const externalSignal = fetchOptions.signal;
   const url = `${API_BASE_URL}${endpoint}`;
   const controller = new AbortController();
@@ -104,6 +115,7 @@ export async function apiRequest<T = unknown>(
       credentials: "include",
       headers: {
         "Content-Type": "application/json",
+        ...(csrfToken ? { "X-CSRF-Token": csrfToken } : {}),
         ...fetchOptions.headers,
       },
     });
