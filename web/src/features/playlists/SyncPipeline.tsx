@@ -1,10 +1,5 @@
 import type { PipelineStatusResponse } from "../../api/syncs";
-import {
-  getSourceLabel,
-  TARGET_JELLYFIN,
-  TARGET_PLEX,
-  TARGET_YOUTUBE_MUSIC,
-} from "../../lib/constants";
+import { getSourceLabel, TARGET_JELLYFIN, TARGET_PLEX } from "../../lib/constants";
 import { ICONS } from "../../lib/icons";
 import { PipelineNode, type PipelineStatus } from "./PipelineNode";
 
@@ -16,7 +11,6 @@ const SOURCE_ICONS: Record<string, string> = {
 const TARGET_ICONS: Record<string, string> = {
   [TARGET_PLEX]: ICONS.plex,
   [TARGET_JELLYFIN]: ICONS.jellyfin,
-  [TARGET_YOUTUBE_MUSIC]: ICONS.ytmusic,
 };
 
 function toPipelineStatus(status: string): PipelineStatus {

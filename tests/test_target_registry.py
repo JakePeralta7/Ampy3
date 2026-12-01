@@ -2,9 +2,8 @@
 
 Targets self-register when ``src.app.core.targets`` is imported. That package
 auto-imports its children, so a target implemented as a *subpackage* (``plex/``,
-``jellyfin/``, ``youtube_music/``) must be imported too — skipping packages
-leaves the registry empty and every lookup fails with
-``Unknown target 'X'. Available: (none)``.
+``jellyfin/``) must be imported too — skipping packages leaves the registry
+empty and every lookup fails with ``Unknown target 'X'. Available: (none)``.
 
 The registration check runs in a subprocess so the registry starts empty and
 cannot be populated by another test module's imports.
@@ -64,8 +63,8 @@ def test_importing_services_registers_all_targets():
     assert result.returncode == 0, result.stderr
     targets, factories = result.stdout.strip().splitlines()
 
-    assert targets == "Jellyfin,Plex,YouTube Music"
-    assert factories == "Jellyfin,Plex,YouTube Music"
+    assert targets == "Jellyfin,Plex"
+    assert factories == "Jellyfin,Plex"
 
 
 def test_every_target_exposes_factory_metadata():

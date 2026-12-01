@@ -6,7 +6,6 @@
 // Target platform IDs
 export const TARGET_PLEX = "Plex";
 export const TARGET_JELLYFIN = "Jellyfin";
-export const TARGET_YOUTUBE_MUSIC = "YouTube Music";
 
 // Source platform IDs
 export const SOURCE_YOUTUBE_MUSIC = "youtube_music";
@@ -18,7 +17,6 @@ export const SOURCE_DEEZER_DISPLAY = "Deezer";
 export const TARGET_LABELS: Record<string, string> = {
   [TARGET_PLEX]: "Plex",
   [TARGET_JELLYFIN]: "Jellyfin",
-  [TARGET_YOUTUBE_MUSIC]: "YouTube Music",
 };
 
 export const SOURCE_LABELS: Record<string, string> = {

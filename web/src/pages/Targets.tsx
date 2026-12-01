@@ -1,8 +1,7 @@
 import { Button, Card, FormField, PageLayout, Skeleton, StatusBadge } from "@ui";
 import { CheckCircle, Plug, Save, Server, XCircle } from "lucide-react";
-import { YouTubeMusicIcon } from "../components/ui/SourceIcon";
 import { useTargets } from "../hooks/useTargets";
-import { TARGET_JELLYFIN, TARGET_PLEX, TARGET_YOUTUBE_MUSIC } from "../lib/constants";
+import { TARGET_JELLYFIN, TARGET_PLEX } from "../lib/constants";
 import { ICONS } from "../lib/icons";
 
 function PlexIcon({ size = 20 }: { size?: number }) {
@@ -112,13 +111,10 @@ export function TargetsPage() {
     saving,
     plexConfigured,
     jellyfinConfigured,
-    ytmusicConfigured,
     plexTesting,
     plexTestResult,
     jellyfinTesting,
     jellyfinTestResult,
-    ytmusicTesting,
-    ytmusicTestResult,
     setField,
     testConnection,
     save,
@@ -204,47 +200,6 @@ export function TargetsPage() {
             )
           }
         />
-
-        <Card className="p-6 space-y-4">
-          <div className="flex items-center justify-between">
-            <div className="flex items-center gap-2 text-lg font-semibold text-fg">
-              <YouTubeMusicIcon size={20} />
-              YouTube Music
-            </div>
-            <StatusBadge
-              status={ytmusicConfigured ? "connected" : "unknown"}
-              label={ytmusicConfigured ? "Configured" : "Not configured"}
-            />
-          </div>
-
-          <p className="text-sm text-fg-muted">
-            Matched tracks are written to a playlist in the authenticated YouTube Music account. The
-            sign-in is shared with the source and is configured under{" "}
-            <span className="text-fg">Sources → YouTube Music</span>.
-          </p>
-
-          <div className="flex items-center gap-3 pt-2">
-            <Button
-              variant="secondary"
-              onClick={() => testConnection(TARGET_YOUTUBE_MUSIC)}
-              disabled={ytmusicTesting || !ytmusicConfigured}
-              icon={<Plug size={14} />}
-            >
-              {ytmusicTesting ? "Testing..." : "Test"}
-            </Button>
-
-            {ytmusicTestResult === "pass" && (
-              <span className="text-sm text-success-500 flex items-center gap-1">
-                <CheckCircle size={14} /> Account reachable
-              </span>
-            )}
-            {ytmusicTestResult === "fail" && (
-              <span className="text-sm text-danger-500 flex items-center gap-1">
-                <XCircle size={14} /> Connection failed
-              </span>
-            )}
-          </div>
-        </Card>
       </div>
     </PageLayout>
   );

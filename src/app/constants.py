@@ -5,7 +5,6 @@ from datetime import timedelta
 # Target platform IDs (case-sensitive — must match @register_target values)
 TARGET_PLEX = "Plex"
 TARGET_JELLYFIN = "Jellyfin"
-TARGET_YOUTUBE_MUSIC = "YouTube Music"
 
 # Source platform IDs
 SOURCE_YOUTUBE_MUSIC = "youtube_music"
