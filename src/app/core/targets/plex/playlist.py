@@ -306,6 +306,7 @@ class PlexPlaylistManager:
                     items.append(
                         {
                             "item_id": track.get("key"),
+                            "playlist_item_id": track.get("playlistItemID"),
                             "title": track.get("title"),
                             "artist_name": artist_name,
                             "album_name": track.get("parentTitle"),
@@ -359,19 +360,37 @@ class PlexPlaylistManager:
         return added_count
 
     async def remove_items_from_playlist(self, playlist_id: str, item_ids: list[str]) -> int:
-        """Removes tracks from a playlist one at a time to avoid URL length issues."""
+        """Removes tracks from a playlist one at a time.
+
+        Plex addresses playlist entries by their ``playlistItemID``, not by the
+        track's metadata key. ``DELETE /playlists/{id}/items?uri=...`` is not a
+        filter: it empties the whole playlist, which silently dropped every
+        track whenever a sync had to remove one.
+        """
         if not item_ids:
             return 0
 
-        mi = await self._client._ensure_machine_id()
+        entries = await self.get_items_in_playlist(playlist_id)
+        playlist_item_ids = {
+            entry["item_id"]: entry.get("playlist_item_id")
+            for entry in entries
+            if entry.get("item_id")
+        }
+
         removed_count = 0
 
         for i, raw_id in enumerate(item_ids):
-            uri = f"server://{mi}/com.plexapp.plugins.library/library/metadata/{self._client._rating_key(raw_id)}"
-            params = {"uri": uri}
+            playlist_item_id = playlist_item_ids.get(raw_id)
+            if not playlist_item_id:
+                logger.warning(
+                    "Playlist %s: no playlist entry for item %s, skipping removal",
+                    playlist_id,
+                    raw_id,
+                )
+                continue
             try:
                 response = await self._client.client.delete(
-                    f"/playlists/{playlist_id}/items", params=params
+                    f"/playlists/{playlist_id}/items/{playlist_item_id}"
                 )
                 response.raise_for_status()
                 removed_count += 1

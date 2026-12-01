@@ -55,6 +55,19 @@ nodes:
       pattern: "\\s*[\\(\\[]?\\s*official\\s+(?:(?:hd|4k|8k|music|lyric|animated|visualizer|performance|dance)\\s+)*(?:video|audio|visualizer)\\s*[\\)\\]]?"
       replacement: ""
 
+  # YouTube caps playlist titles at ~64 characters and cuts mid-word:
+  # "I'd Do Anything For Love (But I Won't Do That) (Official Musi..."
+  # Strip an unterminated credit fragment (no closing bracket) so the real
+  # title can still match exactly.
+  strip_truncated_credit:
+    type: transform
+    config:
+      field: title
+      target_field: title
+      operation: regex_replace
+      pattern: "\\s*[\\(\\[]\\s*(?:official|offiziell\\w*|lyrics?|audio|video|hd|4k)\\b[^\\)\\]]*$"
+      replacement: ""
+
   # Remove trailing "– M/V" or "M/V"
   strip_mv:
     type: transform
@@ -132,6 +145,9 @@ edges:
     to: strip_official_video
 
   - from: strip_official_video
+    to: strip_truncated_credit
+
+  - from: strip_truncated_credit
     to: strip_mv
 
   - from: strip_mv

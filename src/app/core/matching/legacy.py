@@ -6,6 +6,8 @@ engine.  They have no dependency on any specific media server.
 
 import logging
 import re
+import unicodedata
+from difflib import SequenceMatcher
 from typing import Any
 
 logger = logging.getLogger(__name__)
@@ -27,6 +29,16 @@ DURATION_MISMATCH_FACTOR = 0.5
 # rejected every correct match. The gate still applies to weaker evidence.
 DURATION_BYPASS_TITLE_SCORE = 0.95
 DURATION_BYPASS_ARTIST_SCORE = 0.90
+
+# Artist identity. An exact title alone must not admit a different act: the
+# candidate score is 0.6 * title + 0.4 * artist, so any artist score of 0.25
+# clears 0.70. A shared first name ("Robin S" / "Robin Schulz", character
+# ratio 0.74) must stay below that, while real spelling variants ("Destiny's
+# Child" / "Destinys Child", 0.97) and credit variants ("Gala" / "Phil Jay,
+# Molella, Gala") must keep matching.
+ARTIST_CHAR_RATIO_FLOOR = 0.78
+ARTIST_SUBSET_SCORE = 0.9
+ARTIST_PARTIAL_FACTOR = 0.4
 
 
 # ─── Unified Text Normalizer ─────────────────────────────────────
@@ -126,43 +138,67 @@ def _match_titles(search: str, candidate: str) -> float:
     return jaccard
 
 
+def _normalize_artist_name(artist: str) -> str:
+    """Normalise an artist name for identity comparison.
+
+    Lowercases, strips accents and apostrophes, and reduces other punctuation
+    to single spaces, so "Destiny's Child" == "Destinys Child",
+    "Guns N' Roses" == "Guns N Roses" and "Sinéad O'Connor" == "Sinead OConnor".
+    """
+    if not artist:
+        return ""
+    text = normalize(artist)
+    text = unicodedata.normalize("NFKD", text)
+    text = "".join(ch for ch in text if not unicodedata.combining(ch))
+    text = re.sub(r"['\u2018\u2019`]", "", text)
+    text = re.sub(r"[^a-z0-9]+", " ", text)
+    return re.sub(r"\s+", " ", text).strip()
+
+
 def _artist_similarity(search_artist: str, candidate_artist: str) -> float:
     """Return similarity score 0.0-1.0 between two artist names.
 
-    Strategy:
-    1. Exact match after normalization -> 1.0
-    2. Token-level Jaccard similarity
-    3. Substring containment (handles channel names like
-       'thekillersmusic' -> 'The Killers')
+    Strategy, in order:
+    1. Identical after normalisation -> 1.0
+    2. One name's tokens are a subset of the other's -> 0.9 (multi-artist
+       credits like "Gala" / "Phil Jay, Molella, Gala", "The Cranberries" /
+       "Cranberries", "P. Diddy" / "Diddy")
+    3. Character similarity >= ARTIST_CHAR_RATIO_FLOOR -> that ratio (spelling
+       variants such as "Alice DJ" / "Alice Deejay")
+    4. Otherwise partial token overlap, capped by ARTIST_PARTIAL_FACTOR so a
+       shared first name cannot carry an exact title past the threshold.
 
     A missing artist on either side scores 0.0: an absent artist is not
-    evidence of a match, and the old neutral 0.5 was enough to push an exact
-    title over the threshold for any candidate.
+    evidence of a match.
     """
-    if not search_artist or not candidate_artist:
-        return 0.0
-
-    a = _extract_primary_artist(search_artist).lower().strip()
-    b = _extract_primary_artist(candidate_artist).lower().strip()
-
+    a = _normalize_artist_name(search_artist)
+    b = _normalize_artist_name(candidate_artist)
     if not a or not b:
         return 0.0
-
     if a == b:
         return 1.0
 
-    a_tokens = {_strip_token_punctuation(t) for t in a.split() if _strip_token_punctuation(t)}
-    b_tokens = {_strip_token_punctuation(t) for t in b.split() if _strip_token_punctuation(t)}
+    a_tokens = set(a.split())
+    b_tokens = set(b.split())
+    if a_tokens <= b_tokens or b_tokens <= a_tokens:
+        return ARTIST_SUBSET_SCORE
+
+    ratio = SequenceMatcher(None, a, b).ratio()
+    if ratio >= ARTIST_CHAR_RATIO_FLOOR:
+        return ratio
 
     intersection = a_tokens & b_tokens
     if intersection:
-        return len(intersection) / max(len(a_tokens), len(b_tokens))
+        overlap = len(intersection) / max(len(a_tokens), len(b_tokens))
+        return overlap * ARTIST_PARTIAL_FACTOR
 
-    for ta in a_tokens:
-        if len(ta) >= 3 and ta in b:
+    # Channel names routinely contain the artist name ("thekillersmusic") and
+    # share no tokens, so fall back to a weak containment signal.
+    for token in a_tokens:
+        if len(token) >= 3 and token in b:
             return 0.3
-    for tb in b_tokens:
-        if len(tb) >= 3 and tb in a:
+    for token in b_tokens:
+        if len(token) >= 3 and token in a:
             return 0.3
 
     return 0.0

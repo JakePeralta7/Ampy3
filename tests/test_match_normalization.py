@@ -59,6 +59,11 @@ def _canvas():
         ("The Sentinel (Official Audio)", "The Sentinel"),
         ("Bodies (Official HD Music Video)", "Bodies"),
         ("Denial [Clean]", "Denial"),
+        (
+            "I'd Do Anything For Love (But I Won't Do That) (Official Musi...",
+            "I'd Do Anything For Love (But I Won't Do That)",
+        ),
+        ("Song (Official Video", "Song"),
     ],
 )
 async def test_default_rule_cleans_without_mangling(raw_title, expected_title):
@@ -124,11 +129,11 @@ async def test_match_node_scores_the_normalized_fields():
     candidate = {"item_id": "1", "title": "Down With the Sickness", "artist_name": "Disturbed"}
     raw = TrackMetadata(
         title="Disturbed - Down With The Sickness (Official Music Video)",
-        artist_name="DisturbedVEVO",
+        artist_name="YouTube Music",
     )
 
     # The raw fields alone do not clear the rule's 0.70 threshold:
-    # containment title (0.85) * 0.6 + weak artist (0.3) * 0.4 = 0.63.
+    # containment title (0.85) * 0.6 + unrelated artist (0.0) * 0.4 = 0.51.
     assert _best_match(raw.title, [candidate], 0.70, raw.artist_name) is None
 
     target = _CapturingTarget([candidate])

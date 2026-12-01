@@ -125,6 +125,51 @@ def test_title_containment_score_is_below_equality():
     assert _match_titles("Intro", "Intro") == 1.0
 
 
+@pytest.mark.parametrize(
+    ("search_artist", "candidate_artist"),
+    [
+        ("Destiny's Child", "Destinys Child"),
+        ("Guns N' Roses", "Guns N Roses"),
+        ("Sinéad O'Connor", "Sinead OConnor"),
+        ("Snap!", "Snap"),
+    ],
+)
+def test_artist_spelling_variants_are_the_same_artist(search_artist, candidate_artist):
+    assert _artist_similarity(search_artist, candidate_artist) >= 0.9
+
+
+@pytest.mark.parametrize(
+    ("search_artist", "candidate_artist"),
+    [
+        ("P. Diddy", "Diddy"),
+        ("The Cranberries", "Cranberries"),
+        ("Gala", "Phil Jay, Molella, Gala"),
+        ("Simon & Garfunkel", "Simon and Garfunkel"),
+    ],
+)
+def test_artist_credit_variants_are_the_same_artist(search_artist, candidate_artist):
+    assert _artist_similarity(search_artist, candidate_artist) >= 0.9
+
+
+def test_artist_close_alias_still_matches():
+    assert _artist_similarity("Alice DJ", "Alice Deejay") >= 0.78
+
+
+def test_a_shared_first_name_does_not_admit_a_different_artist():
+    # "Show Me Love" by Robin S was linked to Robin Schulz's cover: an exact
+    # title (0.6) plus a half-credit artist (0.4 * 0.5 = 0.2) cleared 0.70.
+    assert _artist_similarity("Robin S", "Robin Schulz") <= 0.25
+
+    match = _best_match(
+        "Show Me Love",
+        [_candidate(title="Show Me Love", artist_name="Robin Schulz")],
+        threshold=0.70,
+        search_artist="Robin S",
+    )
+
+    assert match is None
+
+
 def test_the_returned_candidate_carries_its_confidence():
     match = _best_match(
         "Intro",
