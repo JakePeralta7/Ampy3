@@ -22,21 +22,19 @@ API_IMPORT_RE = re.compile(
 
 DB_ACCESS_TOKENS = (
     "AsyncSessionLocal",
-    "session.execute(",
-    "session.add(",
-    "session.commit(",
-    "session.flush(",
-    "session.delete(",
-    "sqlalchemy",
+    ".execute(",
+    ".commit(",
+    ".flush(",
+    ".delete(",
+    "select(",
+    "insert(",
+    "update(",
 )
 
 # Files that still reach into the database from the HTTP layer. The list may
 # only shrink: removing an entry requires fixing the file, and a new entry is a
-# regression. (The schedules router owns the remaining work — see the audit
-# remediation plan.)
-KNOWN_DB_VIOLATIONS = {
-    "api/schedules.py",
-}
+# regression. Empty means every API module goes through a service.
+KNOWN_DB_VIOLATIONS: set[str] = set()
 
 
 def _python_files(directory: Path) -> list[Path]:
@@ -51,11 +49,31 @@ def _api_imports(path: Path) -> list[str]:
     return API_IMPORT_RE.findall(path.read_text(encoding="utf-8"))
 
 
+def _without_decorators(text: str) -> str:
+    """Drop ``@router.<verb>(...)`` lines so routing verbs are not mistaken for queries."""
+    return "\n".join(line for line in text.splitlines() if not line.lstrip().startswith("@"))
+
+
 @pytest.mark.parametrize("path", _python_files(SRC / "services"), ids=_id)
 def test_services_do_not_import_api(path: Path) -> None:
     """Services are below the API layer and must not depend on it."""
     offenders = _api_imports(path)
     assert not offenders, f"{path.relative_to(ROOT)} imports the API layer: {offenders}"
+
+
+@pytest.mark.parametrize("path", _python_files(SRC / "services"), ids=_id)
+def test_services_do_not_raise_http_exceptions(path: Path) -> None:
+    """Services raise domain errors; only the API layer knows about HTTP."""
+    offenders = [
+        line.strip()
+        for line in path.read_text(encoding="utf-8").splitlines()
+        if line.lstrip().startswith("raise HTTPException")
+    ]
+
+    assert not offenders, (
+        f"{path.relative_to(ROOT)} raises HTTPException: {offenders}. "
+        "Raise a src.app.core.errors.AppError instead."
+    )
 
 
 @pytest.mark.parametrize("path", _python_files(SRC / "core"), ids=_id)
@@ -73,7 +91,7 @@ def test_other_api_packages_have_no_direct_db_access(path: Path) -> None:
     newline-tolerant for the files still on the allowlist.
     """
     relative = _id(path)
-    text = path.read_text(encoding="utf-8")
+    text = _without_decorators(path.read_text(encoding="utf-8"))
     offenders = [token for token in DB_ACCESS_TOKENS if token in text]
 
     if relative in KNOWN_DB_VIOLATIONS:

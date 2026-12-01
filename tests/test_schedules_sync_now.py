@@ -3,9 +3,9 @@
 from types import SimpleNamespace
 
 import pytest
-from fastapi import HTTPException
 
 from src.app.api import schedules as schedules_api
+from src.app.core.errors import ConflictError
 
 
 class FakeSyncs:
@@ -65,7 +65,7 @@ def _patch_log(monkeypatch, recorder=None):
 async def test_single_sync_now_returns_409_when_run_in_flight(monkeypatch):
     _patch_trigger(monkeypatch, _blocked_trigger)
 
-    with pytest.raises(HTTPException) as exc:
+    with pytest.raises(ConflictError) as exc:
         await schedules_api.trigger_sync_now(
             sync_id=1,
             db=FakeDb([SimpleNamespace(id=1, target_playlist_name="Mix 1", user_id="u")]),

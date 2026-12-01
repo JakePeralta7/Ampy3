@@ -1,13 +1,13 @@
-"""Regression tests for schedule target replacement in the schedules API."""
+"""Regression tests for schedule target replacement in the schedules service."""
 
 from datetime import UTC, datetime
 
 import pytest
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
-from src.app.api.schedules import _replace_schedule_targets
 from src.app.db import Base
 from src.app.models import ScheduledPlaylistSync, ScheduleTarget
+from src.app.services.schedule_service import replace_schedule_targets
 
 
 async def _make_session() -> AsyncSession:
@@ -42,7 +42,7 @@ async def _selected_targets(session: AsyncSession) -> list[str]:
 @pytest.mark.asyncio
 async def test_adds_new_target_and_keeps_existing():
     session = await _make_session()
-    await _replace_schedule_targets(session, 1, ["Plex", "Jellyfin"])
+    await replace_schedule_targets(session, 1, ["Plex", "Jellyfin"])
     await session.commit()
     assert await _selected_targets(session) == ["Jellyfin", "Plex"]
     await session.close()
@@ -51,7 +51,7 @@ async def test_adds_new_target_and_keeps_existing():
 @pytest.mark.asyncio
 async def test_removes_deselected_target():
     session = await _make_session()
-    await _replace_schedule_targets(session, 1, ["Jellyfin"])
+    await replace_schedule_targets(session, 1, ["Jellyfin"])
     await session.commit()
     assert await _selected_targets(session) == ["Jellyfin"]
     await session.close()
@@ -60,9 +60,9 @@ async def test_removes_deselected_target():
 @pytest.mark.asyncio
 async def test_reselecting_existing_target_is_idempotent():
     session = await _make_session()
-    await _replace_schedule_targets(session, 1, ["Plex", "Jellyfin"])
+    await replace_schedule_targets(session, 1, ["Plex", "Jellyfin"])
     await session.commit()
-    await _replace_schedule_targets(session, 1, ["Plex", "Jellyfin"])
+    await replace_schedule_targets(session, 1, ["Plex", "Jellyfin"])
     await session.commit()
     assert await _selected_targets(session) == ["Jellyfin", "Plex"]
     await session.close()
