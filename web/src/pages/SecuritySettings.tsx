@@ -1,68 +1,37 @@
 import { Alert, Button, Card, CheckboxField, FormActions, PageLayout } from "@ui";
 import { AlertCircle, CheckCircle2, Key, Loader, Lock, RotateCcw } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
-import { type AppSettings, settingsAPI } from "../api/settings";
+import { useRef, useState } from "react";
+import { settingsAPI } from "../api/settings";
+import { SettingsAlerts } from "../features/settings/SettingsAlerts";
+import { useSettingsForm } from "../hooks/useSettingsForm";
 import { getErrorMessage } from "../lib/utils";
 
 export function SecuritySettingsPage() {
-  const [settings, setSettings] = useState<AppSettings | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [saving, setSaving] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [success, setSuccess] = useState(false);
+  const {
+    values,
+    settings,
+    loading,
+    saving,
+    error,
+    success,
+    setField,
+    save,
+    setError,
+    setSuccess,
+    reload,
+  } = useSettingsForm({
+    pick: (data) => ({ require_auth: data.require_auth }),
+    saveErrorMessage: "Failed to save security settings",
+  });
+
   const [rotating, setRotating] = useState(false);
   const [rotateSuccess, setRotateSuccess] = useState<string | null>(null);
   const [copyError, setCopyError] = useState<string | null>(null);
   const secretKeyRef = useRef<HTMLElement>(null);
 
-  const [formData, setFormData] = useState<{ require_auth: boolean }>({
-    require_auth: true,
-  });
-
-  useEffect(() => {
-    const loadSettings = async () => {
-      try {
-        const data = await settingsAPI.getSettings();
-        setSettings(data);
-        setFormData({
-          require_auth: data.require_auth,
-        });
-      } catch (err) {
-        setError(getErrorMessage(err));
-      } finally {
-        setLoading(false);
-      }
-    };
-
-    loadSettings();
-  }, []);
-
-  const handleInputChange = (field: "require_auth", value: boolean) => {
-    setFormData((prev) => ({
-      ...prev,
-      [field]: value,
-    }));
-  };
-
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    setError(null);
-    setSuccess(false);
-    setSaving(true);
-
-    try {
-      const updateData = {
-        require_auth: formData.require_auth,
-      };
-
-      await settingsAPI.updateSettings(updateData);
-      setSuccess(true);
-      setTimeout(() => setSuccess(false), 3000);
-    } catch (err) {
-      setError(getErrorMessage(err));
-    } finally {
-      setSaving(false);
-    }
+    await save((form) => ({ require_auth: Boolean(form.require_auth) }));
   };
 
   const handleRotateSecretKey = async () => {
@@ -78,12 +47,10 @@ export function SecuritySettingsPage() {
         setRotateSuccess(data.new_secret_key);
       } else {
         setSuccess(true);
-        setTimeout(() => setSuccess(false), 3000);
       }
 
-      // Refresh settings to update secret_key_set status
-      const freshSettings = await settingsAPI.getSettings();
-      setSettings(freshSettings);
+      // Refresh so the secret_key_set badge reflects the new key.
+      await reload();
     } catch (err) {
       setError(getErrorMessage(err, "Failed to rotate secret key"));
     } finally {
@@ -99,7 +66,6 @@ export function SecuritySettingsPage() {
       setRotateSuccess(null);
       setCopyError(null);
       setSuccess(true);
-      setTimeout(() => setSuccess(false), 3000);
     } catch {
       setCopyError("Clipboard unavailable — select the key and copy it manually.");
     }
@@ -110,13 +76,15 @@ export function SecuritySettingsPage() {
     window.getSelection()?.selectAllChildren(secretKeyRef.current);
   };
 
-  if (loading) {
+  if (loading || !values) {
     return (
       <div className="flex items-center justify-center h-full">
         <Loader className="h-6 w-6 animate-spin text-fg-muted" />
       </div>
     );
   }
+
+  const requireAuth = Boolean(values.require_auth);
 
   return (
     <PageLayout
@@ -125,19 +93,7 @@ export function SecuritySettingsPage() {
       icon={<Lock className="h-6 w-6 text-accent-600" />}
       maxWidth="md"
     >
-      {error && (
-        <Alert variant="error" className="mb-6 flex gap-3">
-          <AlertCircle className="mt-0.5 h-5 w-5 shrink-0" />
-          <p className="text-sm">{error}</p>
-        </Alert>
-      )}
-
-      {success && (
-        <Alert variant="success" className="mb-6 flex gap-3">
-          <CheckCircle2 className="mt-0.5 h-5 w-5 shrink-0" />
-          <p className="text-sm">Settings saved successfully</p>
-        </Alert>
-      )}
+      <SettingsAlerts error={error} success={success} />
 
       {rotateSuccess && (
         <Alert variant="success" className="mb-6 space-y-3">
@@ -220,24 +176,22 @@ export function SecuritySettingsPage() {
               <CheckboxField
                 id="require_auth"
                 label="Require Authentication"
-                checked={formData.require_auth}
-                onChange={(checked) => handleInputChange("require_auth", checked)}
+                checked={requireAuth}
+                onChange={(checked) => setField("require_auth", checked)}
               />
             </fieldset>
             <span
               className={
-                formData.require_auth
-                  ? "text-sm font-medium text-success-500"
-                  : "text-sm text-fg-muted"
+                requireAuth ? "text-sm font-medium text-success-500" : "text-sm text-fg-muted"
               }
             >
-              {formData.require_auth ? "Enabled" : "Disabled"}
+              {requireAuth ? "Enabled" : "Disabled"}
             </span>
           </div>
           <p className="text-xs text-fg-muted">
             When enabled, users must authenticate via Plex SSO to access the application
           </p>
-          {!formData.require_auth && (
+          {!requireAuth && (
             <p className="text-xs text-warning-700 mt-3 font-medium">
               ⚠️ Authentication is disabled. The application is publicly accessible without login.
             </p>

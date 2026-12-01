@@ -1,71 +1,25 @@
-import { Alert, Card, Field, FormActions, Input, PageLayout } from "@ui";
-import { AlertCircle, CheckCircle2, Database, Loader } from "lucide-react";
-import { useEffect, useState } from "react";
-import { type AppSettings, type SettingsUpdate, settingsAPI } from "../api/settings";
-import { getErrorMessage } from "../lib/utils";
+import { Card, Field, FormActions, Input, PageLayout } from "@ui";
+import { Database, Loader } from "lucide-react";
+import { SettingsAlerts } from "../features/settings/SettingsAlerts";
+import { useSettingsForm } from "../hooks/useSettingsForm";
 
 export function ServerSettingsPage() {
-  const [_settings, setSettings] = useState<AppSettings | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [saving, setSaving] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [success, setSuccess] = useState(false);
-
-  const [formData, setFormData] = useState({
-    app_url: "",
-    plex_client_id: "",
+  const { values, loading, saving, error, success, setField, save } = useSettingsForm({
+    pick: (data) => ({
+      app_url: data.app_url,
+      plex_client_id: data.plex_client_id,
+    }),
   });
-
-  useEffect(() => {
-    const loadSettings = async () => {
-      try {
-        const data = await settingsAPI.getSettings();
-        setSettings(data);
-        setFormData({
-          app_url: data.app_url,
-          plex_client_id: data.plex_client_id,
-        });
-      } catch (err) {
-        setError(getErrorMessage(err));
-      } finally {
-        setLoading(false);
-      }
-    };
-
-    loadSettings();
-  }, []);
-
-  const handleInputChange = (field: keyof typeof formData, value: string) => {
-    setFormData((prev) => ({
-      ...prev,
-      [field]: value,
-    }));
-  };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    setError(null);
-    setSuccess(false);
-    setSaving(true);
-
-    try {
-      const updateData: SettingsUpdate = {
-        app_url: formData.app_url,
-        plex_client_id: formData.plex_client_id,
-      };
-
-      await settingsAPI.updateSettings(updateData);
-
-      setSuccess(true);
-      setTimeout(() => setSuccess(false), 3000);
-    } catch (err) {
-      setError(getErrorMessage(err));
-    } finally {
-      setSaving(false);
-    }
+    await save((form) => ({
+      app_url: String(form.app_url ?? ""),
+      plex_client_id: String(form.plex_client_id ?? ""),
+    }));
   };
 
-  if (loading) {
+  if (loading || !values) {
     return (
       <div className="flex items-center justify-center h-full">
         <Loader className="h-6 w-6 animate-spin text-fg-muted" />
@@ -80,19 +34,7 @@ export function ServerSettingsPage() {
       icon={<Database className="h-6 w-6 text-accent-600" />}
       maxWidth="md"
     >
-      {error && (
-        <Alert variant="error" className="mb-6 flex gap-3">
-          <AlertCircle className="mt-0.5 h-5 w-5 shrink-0" />
-          <p className="text-sm">{error}</p>
-        </Alert>
-      )}
-
-      {success && (
-        <Alert variant="success" className="mb-6 flex gap-3">
-          <CheckCircle2 className="mt-0.5 h-5 w-5 shrink-0" />
-          <p className="text-sm">Settings saved successfully</p>
-        </Alert>
-      )}
+      <SettingsAlerts error={error} success={success} />
 
       <form onSubmit={handleSubmit} className="space-y-6">
         <Card>
@@ -107,8 +49,8 @@ export function ServerSettingsPage() {
               <Input
                 id="app-url"
                 type="url"
-                value={formData.app_url}
-                onChange={(e) => handleInputChange("app_url", e.target.value)}
+                value={String(values.app_url ?? "")}
+                onChange={(e) => setField("app_url", e.target.value)}
                 placeholder="https://ampy3.example.com"
                 disabled={saving}
               />
@@ -122,8 +64,8 @@ export function ServerSettingsPage() {
               <Input
                 id="plex-client-id"
                 type="text"
-                value={formData.plex_client_id}
-                onChange={(e) => handleInputChange("plex_client_id", e.target.value)}
+                value={String(values.plex_client_id ?? "")}
+                onChange={(e) => setField("plex_client_id", e.target.value)}
                 placeholder="ampy3-client"
                 disabled={saving}
               />
