@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import logging
+from dataclasses import replace
+from typing import Any
 
 from src.app.core.matching.candidate import TrackCandidate
 from src.app.core.matching.strategies import (
@@ -19,6 +21,31 @@ from src.app.core.nodes.registry import register_node
 def _parse_candidates(candidates_raw: list[dict]) -> list[TrackCandidate]:
     """Parse raw candidate dicts into TrackCandidate objects, filtering None."""
     return [c for c in [TrackCandidate.from_dict(c) for c in candidates_raw] if c is not None]
+
+
+def _with_reference(track: TrackMetadata, inputs: NodeInputs) -> TrackMetadata:
+    """Score the track the rule built, not the raw source metadata.
+
+    Transform nodes rewrite the data dict that reaches ``search``; without
+    this, cleaning a title only changed the query and the match still compared
+    the untouched source fields, so normalisation could never improve the
+    score. ``reference`` is provided by the executor from the closest upstream
+    node that emits a metadata dict.
+    """
+    reference = inputs.get("reference")
+    if not isinstance(reference, dict):
+        return track
+
+    overrides: dict[str, Any] = {}
+    for field_name in ("title", "artist_name", "album_name"):
+        value = reference.get(field_name)
+        if isinstance(value, str) and value.strip():
+            overrides[field_name] = value
+    duration = reference.get("duration_ms")
+    if isinstance(duration, int) and duration > 0:
+        overrides["duration_ms"] = duration
+
+    return replace(track, **overrides) if overrides else track
 
 
 logger = logging.getLogger(__name__)
@@ -41,7 +68,7 @@ class MBIDMatchNode(NodeHandlerBase):
         strategy = MBIDMatch(field=field)
 
         candidates = _parse_candidates(candidates_raw)
-        match = await strategy.match(track, candidates)
+        match = await strategy.match(_with_reference(track, inputs), candidates)
 
         return {"out": match.to_dict() if match else None}
 
@@ -68,7 +95,7 @@ class FuzzyMatchNode(NodeHandlerBase):
         )
 
         candidates = _parse_candidates(candidates_raw)
-        match = await strategy.match(track, candidates)
+        match = await strategy.match(_with_reference(track, inputs), candidates)
 
         return {"out": match.to_dict() if match else None}
 
@@ -93,7 +120,7 @@ class AlbumMatchNode(NodeHandlerBase):
         )
 
         candidates = _parse_candidates(candidates_raw)
-        match = await strategy.match(track, candidates)
+        match = await strategy.match(_with_reference(track, inputs), candidates)
 
         return {"out": match.to_dict() if match else None}
 
@@ -153,7 +180,7 @@ class CompositeMatchNode(NodeHandlerBase):
         )
 
         candidates = _parse_candidates(candidates_raw)
-        match = await composite.match(track, candidates)
+        match = await composite.match(_with_reference(track, inputs), candidates)
 
         return {"out": match.to_dict() if match else None}
 

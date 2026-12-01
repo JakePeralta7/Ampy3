@@ -21,6 +21,13 @@ DURATION_TOLERANCE_RATIO = 0.10
 DURATION_TOLERANCE_MS = 10_000
 DURATION_MISMATCH_FACTOR = 0.5
 
+# An exact title by an exact artist identifies the recording on its own.
+# YouTube Music reports the music-video length while libraries hold the album
+# master, so the same song routinely differs by 20-90 seconds; penalising that
+# rejected every correct match. The gate still applies to weaker evidence.
+DURATION_BYPASS_TITLE_SCORE = 0.95
+DURATION_BYPASS_ARTIST_SCORE = 0.90
+
 
 # ─── Unified Text Normalizer ─────────────────────────────────────
 
@@ -183,7 +190,8 @@ def _best_match(
     When search_artist is provided, uses a combined title + artist
     similarity score to avoid matching the right song by the wrong artist.
     Title-only matches (artist unknown on either side) are discounted, and a
-    conflicting duration halves the score.
+    conflicting duration halves the score unless the title and artist are both
+    an exact match (video length vs album length is normal).
 
     Args:
         search_title: Title to search for
@@ -210,6 +218,7 @@ def _best_match(
             continue
         title_score = _match_titles(search_title, candidate_title)
         candidate_artist = candidate.get("artist_name", "")
+        artist_score = 0.0
         if search_artist and candidate_artist:
             artist_score = _artist_similarity(search_artist, candidate_artist)
             score = title_weight * title_score + artist_weight * artist_score
@@ -217,7 +226,13 @@ def _best_match(
             score = title_score * ARTIST_UNKNOWN_TITLE_FACTOR
 
         if _durations_conflict(search_duration_ms, candidate.get("duration_ms")):
-            score *= DURATION_MISMATCH_FACTOR
+            exact_identity = (
+                bool(search_artist)
+                and title_score >= DURATION_BYPASS_TITLE_SCORE
+                and artist_score >= DURATION_BYPASS_ARTIST_SCORE
+            )
+            if not exact_identity:
+                score *= DURATION_MISMATCH_FACTOR
 
         if score > best_score:
             best_score = score

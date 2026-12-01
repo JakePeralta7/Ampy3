@@ -42,6 +42,27 @@ def _normalize_search_query(query: str) -> str:
     return normalize(query, strip_quotes=True, collapse_whitespace=True)
 
 
+def _best_candidate(title: str, artist: str, tracks: list[dict[str, Any]]) -> dict[str, Any] | None:
+    """Return the strongest candidate without deciding whether it is right.
+
+    Accepting here belongs to the active match rule: this used to gate on a
+    title-only score at the default 0.75 threshold, which dropped legitimate
+    candidates before the rule saw them (a containment title scores
+    0.85 * 0.85 = 0.72). Scoring with the artist and no threshold keeps one
+    candidate and defers the decision.
+    """
+    if not tracks or not title:
+        return None
+    return _best_match(
+        title,
+        tracks,
+        threshold=0.0,
+        search_artist=artist or None,
+        title_weight=0.6,
+        artist_weight=0.4,
+    )
+
+
 class PlexSearchManager:
     """Handles all library search operations for Plex."""
 
@@ -159,7 +180,7 @@ class PlexSearchManager:
                     ]
                     logger.debug("Found %d tracks in album '%s'", len(album_tracks), album)
                     if album_tracks:
-                        match = _best_match(title, album_tracks)
+                        match = _best_candidate(title, artist, album_tracks)
                         if match:
                             logger.debug(
                                 "Album match: '%s' -> '%s' in '%s'",
@@ -169,7 +190,7 @@ class PlexSearchManager:
                             )
                             return [match]
 
-                match = _best_match(title, result_tracks)
+                match = _best_candidate(title, artist, result_tracks)
                 if match:
                     logger.debug(
                         "Matched '%s' -> '%s' by %s",

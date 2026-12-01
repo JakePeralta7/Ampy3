@@ -4,6 +4,9 @@ The default threshold is 0.75. These cases used to clear it:
   * exact title + unknown artist (neutral 0.5 artist credit -> 0.80)
   * substring title (0.9) with a matching artist
 They no longer do unless there is artist or duration support.
+
+A conflicting duration halves the score, except when both title and artist are
+an exact match — YouTube video lengths routinely differ from album masters.
 """
 
 import pytest
@@ -55,11 +58,38 @@ def test_substring_title_with_a_matching_artist_still_matches():
     assert match["score"] >= 0.75
 
 
-def test_a_conflicting_duration_halves_the_score():
-    # Perfect title+artist, but 60s apart: almost certainly a different version.
+def test_a_conflicting_duration_halves_weak_evidence():
+    # Containment title (0.85) + exact artist: 0.6*0.85 + 0.4 = 0.91, halved
+    # to 0.455 by a 60s conflict -> rejected.
+    match = _best_match(
+        "Intro",
+        [_candidate(title="Intro (Live)", duration_ms=260_000, artist_name="The Band")],
+        search_artist="The Band",
+        search_duration_ms=200_000,
+    )
+
+    assert match is None
+
+
+def test_exact_title_and_artist_survive_a_duration_conflict():
+    # YouTube Music reports the music-video length, the library holds the
+    # album master: "Zick Zack" is 275s on YT and 244s in Plex. An exact
+    # title by an exact artist still identifies the recording.
     match = _best_match(
         "Intro",
         [_candidate(duration_ms=260_000, artist_name="The Band")],
+        search_artist="The Band",
+        search_duration_ms=200_000,
+    )
+
+    assert match is not None
+    assert match["score"] == pytest.approx(1.0)
+
+
+def test_duration_conflict_still_applies_without_a_matching_artist():
+    match = _best_match(
+        "Intro",
+        [_candidate(duration_ms=260_000, artist_name="Another Band")],
         search_artist="The Band",
         search_duration_ms=200_000,
     )
