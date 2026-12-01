@@ -140,7 +140,9 @@ jobs:
           python-version: ${{ env.PYTHON_VERSION }}
 
       - name: Install dependencies
-        run: pip install -e ".[dev]"
+        run: |
+          pip install --require-hashes -r requirements-dev.lock
+          pip install --no-deps -e .
 
       - name: Pytest
         # Coverage floor: raise it as the untested modules (musicbrainz,
@@ -153,6 +155,63 @@ jobs:
           DATABASE_HOST: localhost
           DATABASE_PORT: 5432
           DATABASE_NAME: ampy3
+
+  lockfile:
+    name: Lockfile
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: astral-sh/setup-uv@v7
+        with:
+          version: "0.11.32"
+
+      - name: Verify uv.lock is current
+        run: uv lock --check
+
+      - name: Verify exported lockfiles are current
+        # Regenerate in place and let git detect drift: the export header embeds
+        # the output filename, so a temp-file diff would always differ.
+        run: |
+          uv export --frozen --no-dev --no-emit-project --format requirements-txt \
+            --hashes --output-file requirements.lock
+          uv export --frozen --extra dev --no-emit-project --format requirements-txt \
+            --hashes --output-file requirements-dev.lock
+          git diff --exit-code -- requirements.lock requirements-dev.lock
+
+  dependency-audit:
+    name: Dependency audit
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+
+      - name: Audit locked dependencies
+        # PYSEC-2026-282 affects the only APScheduler 4.x release available
+        # (4.0.0a6) and upstream has published no fixed version. Accepted and
+        # tracked: revisit when APScheduler ships a patched 4.x build.
+        run: |
+          pip install "pip-audit>=2.9,<3"
+          pip-audit -r requirements.lock --strict --progress-spinner off \
+            --ignore-vuln PYSEC-2026-282
+
+  secret-scan:
+    name: Secret scan
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Scan history for committed secrets
+        # Digest-pinned scanner; --redact keeps any finding out of the log.
+        run: |
+          docker run --rm -v "$PWD:/repo" \
+            zricethezav/gitleaks:latest@sha256:c00b6bd0aeb3071cbcb79009cb16a60dd9e0a7c60e2be9ab65d25e6bc8abbb7f \
+            detect --source /repo --redact --verbose
 
   docker-build:
     name: Docker build

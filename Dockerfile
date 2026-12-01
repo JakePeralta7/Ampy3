@@ -1,5 +1,6 @@
 # --- Frontend builder ---
-FROM node:26-alpine AS web-builder
+# Digest-pinned so an upstream tag move cannot silently change the toolchain.
+FROM node:26-alpine@sha256:0b8e30cad39525bc7475b098af04fae90f37a981945a51bc129288087ec9129f AS web-builder
 
 RUN npm i -g pnpm@12.4.2
 
@@ -23,20 +24,21 @@ RUN rm -rf node_modules
 
 
 # --- Python dependency builder ---
-FROM python:3.14-slim AS builder
+FROM python:3.14-slim@sha256:f57c4c23b985d95deea5bc5249e2f9c8a512b4cc9d5d3fd31900cbd2f5f0a604 AS builder
 
 # Install cryptography from binary wheels to avoid requiring Rust toolchain
 # (wheels available for manylinux; only falls back to source on unsupported archs)
 WORKDIR /app
 
-# Install dependencies only (cached until pyproject.toml changes)
-# Extract dependencies from pyproject.toml and install them without the package
-COPY pyproject.toml ./
-RUN python -c "import tomllib; data=tomllib.load(open('pyproject.toml','rb')); deps=data['project']['dependencies']; print('\n'.join(deps))" > /tmp/deps.txt && pip install --no-cache-dir --prefer-binary --only-binary=cryptography --prefix=/install -r /tmp/deps.txt && rm /tmp/deps.txt
+# Install from the lockfile (uv.lock exported to requirements.lock). Hashes are
+# verified here, so the image cannot silently pick up a different wheel.
+COPY requirements.lock ./
+RUN pip install --no-cache-dir --require-hashes --prefer-binary \
+    --only-binary=cryptography --prefix=/install -r requirements.lock
 
 
 # --- Base production image (shared by web + worker) ---
-FROM python:3.14-slim AS base
+FROM python:3.14-slim@sha256:f57c4c23b985d95deea5bc5249e2f9c8a512b4cc9d5d3fd31900cbd2f5f0a604 AS base
 
 RUN apt-get update && \
     apt-get install -y --no-install-recommends ffmpeg curl postgresql-client && \
@@ -59,8 +61,8 @@ COPY pyproject.toml ./
 # Make entrypoint scripts executable
 RUN chmod +x /app/docker/entrypoint.py /app/docker/worker-entrypoint.sh
 
-# Install the package in editable mode so code changes are reflected
-RUN pip install --no-cache-dir -e .
+# Install the package itself without touching the locked dependencies
+RUN pip install --no-cache-dir --no-deps -e .
 
 ENV PYTHONUNBUFFERED=1
 ENV PYTHONPATH=/app/src

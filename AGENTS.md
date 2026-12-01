@@ -51,6 +51,14 @@ ruff format src/ tests/
 # Run all tests (PYTHONPATH=src is required)
 PYTHONPATH=src pytest
 
+# Python dependency lockfiles (uv.lock is the source of truth; the exported
+# files are hashed, committed, and used by CI and the Docker build)
+uv lock
+uv export --frozen --no-dev --no-emit-project --format requirements-txt --hashes \
+  --output-file requirements.lock
+uv export --frozen --extra dev --no-emit-project --format requirements-txt --hashes \
+  --output-file requirements-dev.lock
+
 # Start locally without Docker. All config is database-backed via setup wizard.
 # First run: app redirects to /setup to configure system + targets.
 PYTHONPATH=src uvicorn main:app --host 0.0.0.0 --port 8000
