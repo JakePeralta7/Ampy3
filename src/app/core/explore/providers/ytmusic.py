@@ -27,8 +27,6 @@ logger = logging.getLogger(__name__)
 
 _AUTH_REQUIRED_HINT = "provide authentication"
 
-DEFAULT_COUNTRY = "global"
-
 
 def _thumbnail_url(thumbnails: list[dict] | None) -> str | None:
     if not thumbnails:
@@ -115,46 +113,24 @@ class YTMusicExploreProvider(ExploreProvider):
         return ExploreHome(sections=sections)
 
     def _home_item(self, raw) -> ExploreItem | None:
+        """Map a home feed entry, keeping only playlists.
+
+        Explore feeds the sync builder, and sync targets accept playlist URLs
+        only, so songs (``videoId``) and albums (``browseId`` without a
+        ``playlistId``) are skipped instead of being shown as dead ends.
+        """
         if not isinstance(raw, dict):
             return None
         content = raw.get("content")
         if isinstance(content, dict) and "title" in content:
             raw = content
-        if not raw.get("title"):
+        if not raw.get("title") or not raw.get("playlistId"):
             return None
-        if raw.get("videoId"):
-            item_type = ExploreItemType.SONG
-        elif raw.get("playlistId"):
-            item_type = ExploreItemType.PLAYLIST
-        else:
-            item_type = ExploreItemType.PLAYLIST
-        return _make_item(raw, item_type, "youtube_music")
+        return _make_item(raw, ExploreItemType.PLAYLIST, "youtube_music")
 
     async def get_charts(self, force: bool = False) -> ChartsBundle:
-        try:
-            raw = await get_ytmusic_client().get_charts(force=force)
-        except Exception as exc:  # noqa: BLE001 - degrade on auth-required errors only
-            if _AUTH_REQUIRED_HINT not in str(exc).lower():
-                raise
-            logger.warning("get_charts requires an authenticated YouTube Music account; skipping.")
-            raw = {}
-        chart = raw.get(DEFAULT_COUNTRY) if isinstance(raw, dict) else None
-        if not isinstance(chart, dict):
-            return ChartsBundle()
-        return ChartsBundle(
-            top_songs=[
-                _make_item(s, ExploreItemType.SONG, "youtube_music")
-                for s in chart.get("top_songs", [])
-            ],
-            top_artists=[
-                _make_item(a, ExploreItemType.ARTIST, "youtube_music")
-                for a in chart.get("top_artists", [])
-            ],
-            top_videos=[
-                _make_item(v, ExploreItemType.VIDEO, "youtube_music")
-                for v in chart.get("top_videos", [])
-            ],
-        )
+        """Explore only surfaces playlists, so there are no charts to return."""
+        return ChartsBundle()
 
     async def get_moods(self, force: bool = False) -> list[MoodCategory]:
         raw = await get_ytmusic_client().get_mood_categories(force=force)

@@ -243,6 +243,58 @@ async def test_deezer_failed_fetch_is_not_cached(cache, monkeypatch):
     assert cache.store == {}
 
 
+async def test_deezer_chart_playlists_hit_the_genre_endpoint(cache, monkeypatch):
+    client = DeezerClient()
+    calls = []
+
+    async def fake_get(endpoint, params=None):
+        calls.append(endpoint)
+        return {"data": [{"id": 1, "title": "Soft Pop"}]}
+
+    monkeypatch.setattr(client, "_get", fake_get)
+
+    first = await client.get_chart_playlists("132")
+    second = await client.get_chart_playlists("132")
+
+    assert first == second == {"data": [{"id": 1, "title": "Soft Pop"}]}
+    assert calls == ["chart/132/playlists"]
+    assert "deezer:get_chart_playlists:132" in cache.store
+    assert cache.store["deezer:get_chart_playlists:132"][0] == settings.explore_cache_ttl_seconds
+
+
+async def test_deezer_editorial_playlists_read_the_charts_bundle(cache, monkeypatch):
+    client = DeezerClient()
+    calls = []
+
+    async def fake_get(endpoint, params=None):
+        calls.append(endpoint)
+        # editorial/{id}/playlists does not exist; the playlists live here.
+        return {
+            "tracks": {"data": [{"id": 1, "title": "Song"}]},
+            "playlists": {"data": [{"id": 9, "title": "Soft Pop"}]},
+        }
+
+    monkeypatch.setattr(client, "_get", fake_get)
+
+    first = await client.get_editorial_playlists("132")
+    second = await client.get_editorial_playlists("132")
+
+    assert first == second == [{"id": 9, "title": "Soft Pop"}]
+    assert calls == ["editorial/132/charts"]
+    assert "deezer:get_editorial_playlists:132" in cache.store
+
+
+async def test_deezer_editorial_playlists_without_a_bucket(cache, monkeypatch):
+    client = DeezerClient()
+
+    async def fake_get(endpoint, params=None):
+        return {"tracks": {"data": []}}
+
+    monkeypatch.setattr(client, "_get", fake_get)
+
+    assert await client.get_editorial_playlists("132") == []
+
+
 # ── source parsing still covered ────────────────────────────────────
 
 

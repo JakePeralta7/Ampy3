@@ -44,7 +44,13 @@ class ExploreProvider(ABC):
 
     @abstractmethod
     async def get_charts(self, force: bool = False) -> ChartsBundle:
-        """Return top songs, artists, and optionally videos."""
+        """Return chart content for this provider.
+
+        Explore only surfaces playlists (every card can become a sync), so the
+        bundled providers return an empty bundle. The method stays in the
+        interface for API compatibility and for providers that can offer
+        playlist charts.
+        """
         ...
 
     @abstractmethod

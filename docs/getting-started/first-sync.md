@@ -57,5 +57,5 @@ If the audit log shows too many `unmatched` rows:
 ## What's next
 
 - [Sync pipeline](../guides/sync-pipeline.md) — what actually happens between *Run now* and `matched`.
-- [Explore](../guides/explore.md) — discover charts, moods, and playlists across your sources.
+- [Explore](../guides/explore.md) — discover trending playlists, moods, and genres across your sources.
 - [Auth](../guides/auth.md) — enable Plex SSO before exposing Ampy3 beyond localhost.

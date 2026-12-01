@@ -78,38 +78,42 @@ class DeezerClient(MusicSourceClient):
             force=force,
         )
 
-    async def get_mood_playlists(self, mood_id: str, force: bool = False) -> dict[str, Any]:
+    async def get_chart_playlists(self, genre_id: str, force: bool = False) -> dict[str, Any]:
+        """Top playlists for one editorial genre (``chart/{genre}/playlists``)."""
         return await self._cached(
-            "get_mood_playlists",
-            (mood_id,),
-            lambda: self._get(f"editorial/{mood_id}/playlists"),
+            "get_chart_playlists",
+            (genre_id,),
+            lambda: self._get(f"chart/{genre_id}/playlists"),
             self.explore_cache_ttl,
             force=force,
         )
+
+    async def get_editorial_playlists(
+        self, genre_id: str, force: bool = False
+    ) -> list[dict[str, Any]]:
+        """Editorial playlists for one genre.
+
+        Deezer has no ``editorial/{id}/playlists`` endpoint (it answers with
+        ``InvalidQueryException``); the playlists live in the
+        ``editorial/{id}/charts`` bundle next to tracks, albums, artists and
+        podcasts, so only that bucket is returned here.
+        """
+        payload = await self._cached(
+            "get_editorial_playlists",
+            (genre_id,),
+            lambda: self._get(f"editorial/{genre_id}/charts"),
+            self.explore_cache_ttl,
+            force=force,
+        )
+        playlists = payload.get("playlists") if isinstance(payload, dict) else None
+        data = playlists.get("data") if isinstance(playlists, dict) else None
+        return data if isinstance(data, list) else []
 
     async def search_playlists(self, query: str, force: bool = False) -> dict[str, Any]:
         return await self._cached(
             "search_playlists",
             (query,),
             lambda: self._get("search/playlist", {"q": query}),
-            self.explore_cache_ttl,
-            force=force,
-        )
-
-    async def get_top_tracks(self, force: bool = False) -> dict[str, Any]:
-        return await self._cached(
-            "get_top_tracks",
-            (),
-            lambda: self._get("chart/0/tracks"),
-            self.explore_cache_ttl,
-            force=force,
-        )
-
-    async def get_top_artists(self, force: bool = False) -> dict[str, Any]:
-        return await self._cached(
-            "get_top_artists",
-            (),
-            lambda: self._get("chart/0/artists"),
             self.explore_cache_ttl,
             force=force,
         )

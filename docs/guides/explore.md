@@ -1,13 +1,16 @@
 # Explore
 
-The **Explore** page lets you discover music across all your configured sources from a single UI — charts, moods, new releases, mood/genre playlists, and search — and one-click-sync anything you find. It runs on its own plugin registry, separate from "sync sources" and from the match-rule node graph.
+The **Explore** page lets you discover playlists across all your configured sources from a single UI — trending rails, moods/genres, genre playlists, and search — and one-click-sync anything you find. It runs on its own plugin registry, separate from "sync sources" and from the match-rule node graph.
+
+!!! info "Explore is playlist-only"
+    Every card must be able to become a sync, and sync sources accept playlist URLs only. Providers therefore skip songs, artists, albums and videos instead of showing dead ends — Deezer builds its home rails from trending and genre playlists for the same reason.
 
 !!! info "Explore is **not** a node graph"
     Confusingly, Ampy3 has three independent registries:
 
     - **Sources** — playlist fetchers (used by syncs). See [Sources & targets](sources-and-targets.md).
     - **Targets** — media servers (used by syncs). See [Sources & targets](sources-and-targets.md).
-    - **Explore providers** — content discovery (charts, moods, search). See below.
+    - **Explore providers** — content discovery (trending, moods, search). See below.
     - **Match-rule nodes** — matching primitives (separate from Explore entirely). See [Metadata matching](metadata-matching.md#built-in-node-types).
 
     Explore does **not** compose DAGs of fetch/match/transform nodes; it's a discovery UI backed by platform-specific providers.
@@ -46,12 +49,12 @@ Every provider implements **five** async methods returning typed models from [`a
 | Method | Returns |
 |--------|---------|
 | `get_home()` | [`ExploreHome`][app.core.explore.models.ExploreHome] — sections for the home page. |
-| `get_charts()` | [`ChartsBundle`][app.core.explore.models.ChartsBundle] — top songs/artists/videos. |
+| `get_charts()` | [`ChartsBundle`][app.core.explore.models.ChartsBundle] — chart buckets; empty for the built-in playlist-only providers. |
 | `get_moods()` | `list[`[`MoodCategory`][app.core.explore.models.MoodCategory]`]` — mood/genre categories. |
 | `get_mood_playlists(mood_id)` | `list[`[`ExploreItem`][app.core.explore.models.ExploreItem]`]` — playlists for a given mood/genre. |
 | `search_playlists(query)` | `list[`[`ExploreItem`][app.core.explore.models.ExploreItem]`]` — search results. |
 
-Each section is a stream of [`ExploreItem`][app.core.explore.models.ExploreItem]s that the UI renders as a card grid. The "Sync to Plex" button on each card turns it into a regular [sync pipeline](sync-pipeline.md) run.
+Each section is a stream of [`ExploreItem`][app.core.explore.models.ExploreItem]s that the UI renders as a card rail. Every item is a playlist, so the "Sync to Plex" button on each card always has a [sync pipeline](sync-pipeline.md) to start.
 
 ## Caching
 

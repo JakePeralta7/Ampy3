@@ -108,7 +108,7 @@ async def get_charts(
     refresh: bool = Query(False, description="Bypass the shared client cache"),
     _user: dict[str, Any] = Depends(get_current_user),  # noqa: B008
 ):
-    """Return top songs, artists, and videos."""
+    """Return the provider's chart bundle (empty for playlist-only providers)."""
     prov = _provider_instance(provider)
     try:
         charts: ChartsBundle = await prov.get_charts(force=refresh)

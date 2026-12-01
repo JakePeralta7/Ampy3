@@ -50,7 +50,11 @@ class ExploreHome:
 
 @dataclass
 class ChartsBundle:
-    """Chart data: top songs, top artists, top videos (if applicable)."""
+    """Chart data: top songs, top artists, top videos (if applicable).
+
+    Explore is playlist-only, so the bundled providers return this empty: a
+    song or artist card has no sync to offer. Kept for API compatibility.
+    """
 
     top_songs: list[ExploreItem] = field(default_factory=list)
     top_artists: list[ExploreItem] = field(default_factory=list)

@@ -57,7 +57,7 @@ Ampy3 turns YouTube Music playlists into first-class playlists in your self-host
 - **Plug-and-play Docker stack** — `postgres`, `valkey`, API, Celery worker, and the web UI in one `docker compose up`.
 - **Tunable match rules** — adjust confidence thresholds and the search/compare logic from the UI; rules are YAML DAGs you can edit.
 - **Auditable runs** — every sync writes per-track outcomes to the audit log.
-- **Discover & sync** — the Explore page surfaces charts, moods, and new releases across your sources for one-click syncing.
+- **Discover & sync** — the Explore page surfaces trending playlists, moods, and genres across your sources for one-click syncing.
 
 ## Screenshots
 

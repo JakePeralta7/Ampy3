@@ -4,10 +4,15 @@ Uses the shared :class:`DeezerClient` against Deezer's public REST API
 (``api.deezer.com``), which serves public content — editorial playlists and
 playlist search — with **no authentication** required. Client responses are
 cached in Valkey, shared with the sync source.
+
+Explore is playlist-only: sync targets accept playlist URLs, so charts of
+songs and artists would be dead ends. The home page therefore builds its rails
+from trending and genre playlists instead of ``chart/0/tracks|artists``.
 """
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from typing import Any
 
@@ -28,6 +33,15 @@ from src.app.core.explore.registry import register_explore_provider
 logger = logging.getLogger(__name__)
 
 SOURCE_ID = "deezer"
+
+SECTION_SIZE = 12
+"""Maximum cards per home rail."""
+
+GENRE_RAIL_COUNT = 3
+"""How many genre rails the home page adds after trending."""
+
+ALL_GENRES_ID = "0"
+"""Deezer's pseudo category "All"; not a genre, and its bundle is huge."""
 
 
 def _first_url(raw: dict) -> str | None:
@@ -59,34 +73,6 @@ def _playlist_item(raw: dict) -> ExploreItem:
     )
 
 
-def _song_item(raw: dict) -> ExploreItem:
-    artist = raw.get("artist", {})
-    artist_name = artist.get("name", "") if isinstance(artist, dict) else ""
-    return ExploreItem(
-        id=str(raw.get("id", "")),
-        title=raw.get("title", ""),
-        subtitle=artist_name,
-        item_type=ExploreItemType.SONG,
-        thumbnail_url=_first_url(
-            raw.get("album", {}) if isinstance(raw.get("album"), dict) else raw
-        ),
-        url=f"https://www.deezer.com/track/{raw.get('id', '')}",
-        source_id=SOURCE_ID,
-    )
-
-
-def _artist_item(raw: dict) -> ExploreItem:
-    return ExploreItem(
-        id=str(raw.get("id", "")),
-        title=raw.get("name", ""),
-        subtitle="Artist",
-        item_type=ExploreItemType.ARTIST,
-        thumbnail_url=_first_url(raw),
-        url=f"https://www.deezer.com/artist/{raw.get('id', '')}",
-        source_id=SOURCE_ID,
-    )
-
-
 @register_explore_provider("deezer")
 class DeezerExploreProvider(ExploreProvider):
     provider_id = "deezer"
@@ -109,37 +95,53 @@ class DeezerExploreProvider(ExploreProvider):
 
     async def get_home(self, force: bool = False) -> ExploreHome:
         sections: list[ExploreSection] = []
+        seen: set[str] = set()
 
-        playlists = await self._list("get_trending_playlists", force=force)
-        if playlists:
-            sections.append(
-                ExploreSection(
-                    title="Trending Playlists",
-                    items=[_playlist_item(p) for p in playlists[:12]],
-                )
-            )
+        def add_section(title: str, raw_playlists: list[dict]) -> None:
+            items: list[ExploreItem] = []
+            for raw in raw_playlists:
+                item = _playlist_item(raw)
+                if not item.id or item.id in seen:
+                    continue
+                seen.add(item.id)
+                items.append(item)
+                if len(items) == SECTION_SIZE:
+                    break
+            if items:
+                sections.append(ExploreSection(title=title, items=items))
+
+        add_section("Trending Playlists", await self._list("get_trending_playlists", force=force))
+
+        genres = await self.get_moods(force=force)
+        rail_genres = genres[:GENRE_RAIL_COUNT]
+        genre_rails = await asyncio.gather(
+            *(self._list("get_chart_playlists", genre.id, force=force) for genre in rail_genres),
+            return_exceptions=True,
+        )
+        for genre, rail in zip(rail_genres, genre_rails, strict=True):
+            # One failing genre must not blank the whole page.
+            if isinstance(rail, BaseException):
+                logger.warning("Deezer genre rail %s failed: %s", genre.id, rail)
+                continue
+            add_section(f"{genre.name} playlists", rail)
 
         return ExploreHome(sections=sections)
 
     async def get_charts(self, force: bool = False) -> ChartsBundle:
-        tracks = await self._list("get_top_tracks", force=force)
-        artists = await self._list("get_top_artists", force=force)
-        return ChartsBundle(
-            top_songs=[_song_item(t) for t in tracks[:20]],
-            top_artists=[_artist_item(a) for a in artists[:20]],
-        )
+        """Explore only surfaces playlists, so there are no charts to return."""
+        return ChartsBundle()
 
     async def get_moods(self, force: bool = False) -> list[MoodCategory]:
-        try:
-            raw = await get_deezer_client().get_moods(force=force)
-        except (httpx.HTTPError, ValueError) as exc:
-            logger.warning("Deezer API request failed: %s", exc)
-            return []
         moods = []
-        for raw_mood in raw if isinstance(raw, list) else []:
+        for raw_mood in await self._list("get_moods", force=force):
+            if not isinstance(raw_mood, dict):
+                continue
+            mood_id = str(raw_mood.get("id", ""))
+            if not mood_id or mood_id == ALL_GENRES_ID:
+                continue
             moods.append(
                 MoodCategory(
-                    id=str(raw_mood.get("id", "")),
+                    id=mood_id,
                     name=raw_mood.get("name", ""),
                     icon=_first_url(raw_mood),
                     playlist_count=raw_mood.get("nb_playlists"),
@@ -148,8 +150,12 @@ class DeezerExploreProvider(ExploreProvider):
         return moods
 
     async def get_mood_playlists(self, mood_id: str, force: bool = False) -> list[ExploreItem]:
-        playlists = await self._list("get_mood_playlists", mood_id, force=force)
-        return [_playlist_item(p) for p in playlists]
+        try:
+            playlists = await get_deezer_client().get_editorial_playlists(mood_id, force=force)
+        except (httpx.HTTPError, ValueError) as exc:
+            logger.warning("Deezer editorial request failed: %s", exc)
+            return []
+        return [_playlist_item(p) for p in playlists if isinstance(p, dict)]
 
     async def search_playlists(self, query: str, force: bool = False) -> list[ExploreItem]:
         playlists = await self._list("search_playlists", query, force=force)
