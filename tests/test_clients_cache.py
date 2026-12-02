@@ -10,7 +10,7 @@ import json
 import pytest
 
 from src.app.core.clients.deezer import DeezerClient
-from src.app.core.clients.ytmusic import YouTubeMusicClient
+from src.app.core.clients.ytmusic import YouTubeMusicClient, _mood_playlists
 from src.app.core.models import TrackMetadata
 from src.app.core.sources.ytmusic import YouTubeMusicSource
 from src.app.services.valkey import ValkeyService
@@ -189,6 +189,98 @@ async def test_ytmusic_cache_read_error_falls_back(cache, yt_client, monkeypatch
 
     assert result == {"title": "Fresh", "tracks": []}
     assert calls == ["get_playlist"]
+
+
+class _StubSDK:
+    """Minimal stand-in for ``YTMusic`` that replays a browse response."""
+
+    def __init__(self, response):
+        self.response = response
+        self.requests: list[tuple[str, dict]] = []
+
+    def _send_request(self, endpoint, body):
+        self.requests.append((endpoint, body))
+        return self.response
+
+
+def _mood_page(items):
+    return {
+        "contents": {
+            "singleColumnBrowseResultsRenderer": {
+                "tabs": [
+                    {
+                        "tabRenderer": {
+                            "content": {
+                                "sectionListRenderer": {
+                                    "contents": [
+                                        {"musicCarouselShelfRenderer": {"contents": items}}
+                                    ]
+                                }
+                            }
+                        }
+                    }
+                ]
+            }
+        }
+    }
+
+
+def test_mood_page_skips_cards_that_are_not_playlists():
+    def two_row(title, browse_id=None):
+        run = {"text": title}
+        if browse_id:
+            run["navigationEndpoint"] = {"browseEndpoint": {"browseId": browse_id}}
+        return {
+            "musicTwoRowItemRenderer": {
+                "title": {"runs": [run]},
+                "subtitle": {"runs": [{"text": "Playlist"}]},
+                "thumbnailRenderer": {
+                    "musicThumbnailRenderer": {
+                        "thumbnail": {"thumbnails": [{"url": "https://x/1.jpg"}]}
+                    }
+                },
+            }
+        }
+
+    sdk = _StubSDK(
+        _mood_page(
+            [
+                two_row("Soft Pop", "VLPL123"),
+                # Songs/albums have no VL browse id; the SDK parser crashed on these.
+                two_row("Guzarish"),
+                two_row("Some Album", "MPREb_album"),
+            ]
+        )
+    )
+
+    playlists = _mood_playlists(sdk, "mood-pop")
+
+    assert [p["playlistId"] for p in playlists] == ["PL123"]
+    assert playlists[0]["title"] == "Soft Pop"
+    assert sdk.requests == [
+        ("browse", {"browseId": "FEmusic_moods_and_genres_category", "params": "mood-pop"})
+    ]
+
+
+async def test_ytmusic_mood_playlists_are_cached(cache, yt_client, monkeypatch):
+    calls = []
+
+    def fake_parse(sdk, params):
+        calls.append(params)
+        return [{"title": "Mix", "playlistId": "PL1"}]
+
+    async def fake_client():
+        return object()
+
+    monkeypatch.setattr("src.app.core.clients.ytmusic._mood_playlists", fake_parse)
+    monkeypatch.setattr(yt_client, "_get_client", fake_client)
+
+    first = await yt_client.get_mood_playlists("mood-pop")
+    second = await yt_client.get_mood_playlists("mood-pop")
+
+    assert first == second == [{"title": "Mix", "playlistId": "PL1"}]
+    assert calls == ["mood-pop"]
+    assert "youtube_music:get_mood_playlists:mood-pop" in cache.store
 
 
 # ── DeezerClient ────────────────────────────────────────────────────

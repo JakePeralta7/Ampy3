@@ -17,15 +17,64 @@ import asyncio
 import hashlib
 import json
 import logging
+from collections.abc import Callable
 from typing import Any
 
 from ytmusicapi import YTMusic
+from ytmusicapi.navigation import (
+    CAROUSEL_CONTENTS,
+    GRID_ITEMS,
+    NAVIGATION_BROWSE_ID,
+    SECTION_LIST,
+    SINGLE_COLUMN_TAB,
+    TITLE,
+    nav,
+)
+from ytmusicapi.parsers.browsing import parse_playlist
 
 from src.app.core.clients.base import MusicSourceClient
 from src.app.services.ytauth import get_ytmusic_auth
 from src.app.settings import settings
 
 logger = logging.getLogger(__name__)
+
+
+def _mood_playlists(client: YTMusic, params: str) -> list[dict[str, Any]]:
+    """Return the playlists of one "Moods & Genres" category.
+
+    Mirrors ``YTMusic.get_mood_playlists`` but tolerates mixed shelves. Genre
+    pages also contain song, album and video carousels, and the SDK parser
+    raises ``Unable to find 'navigationEndpoint'`` on those, which blanked
+    roughly half the categories. Only playlist entries (``VL…`` browse ids)
+    are parsed here; everything else is skipped.
+    """
+    response = client._send_request(  # noqa: SLF001 - the SDK has no public browse()
+        "browse", {"browseId": "FEmusic_moods_and_genres_category", "params": params}
+    )
+    playlists: list[dict[str, Any]] = []
+    for section in nav(response, SINGLE_COLUMN_TAB + SECTION_LIST):
+        if "gridRenderer" in section:
+            path = GRID_ITEMS
+        elif "musicCarouselShelfRenderer" in section:
+            path = CAROUSEL_CONTENTS
+        elif "musicImmersiveCarouselShelfRenderer" in section:
+            path = ["musicImmersiveCarouselShelfRenderer", "contents"]
+        else:
+            continue
+        for item in nav(section, path, True) or []:
+            renderer = item.get("musicTwoRowItemRenderer") or item.get(
+                "musicResponsiveListItemRenderer"
+            )
+            if not isinstance(renderer, dict):
+                continue
+            browse_id = nav(renderer, TITLE + NAVIGATION_BROWSE_ID, True)
+            if not isinstance(browse_id, str) or not browse_id.startswith("VL"):
+                continue
+            try:
+                playlists.append(parse_playlist(renderer))
+            except KeyError, IndexError, TypeError:
+                logger.debug("Skipping unparsable playlist entry in mood %s", params)
+    return playlists
 
 
 class YouTubeMusicClient(MusicSourceClient):
@@ -74,7 +123,13 @@ class YouTubeMusicClient(MusicSourceClient):
         return f"session:{digest[:16]}"
 
     async def _run(self, method_name: str, *args, **kwargs) -> Any:
-        """Run a ytmusicapi method in a thread, serialised by a lock.
+        """Run a ``YTMusic`` method in a thread, serialised by a lock."""
+        return await self._run_in_thread(
+            method_name, lambda client: getattr(client, method_name)(*args, **kwargs)
+        )
+
+    async def _run_in_thread(self, label: str, call: Callable[[YTMusic], Any]) -> Any:
+        """Run *call(client)* in a thread, serialised by a lock.
 
         Every call is bounded by ``yt_dlp_timeout``; a hung upstream request
         raises ``asyncio.TimeoutError`` rather than stalling the pipeline. The
@@ -90,7 +145,7 @@ class YouTubeMusicClient(MusicSourceClient):
             self._lock = asyncio.Lock()
             self._lock_loop = loop
         await self._lock.acquire()
-        task = asyncio.create_task(asyncio.to_thread(getattr(client, method_name), *args, **kwargs))
+        task = asyncio.create_task(asyncio.to_thread(call, client))
         try:
             done, _ = await asyncio.wait({task}, timeout=settings.yt_dlp_timeout)
             if done:
@@ -109,11 +164,11 @@ class YouTubeMusicClient(MusicSourceClient):
                 if not t.cancelled():
                     exc = t.exception()
                     if exc is not None:
-                        logger.warning("ytmusic straggler %s failed: %s", method_name, exc)
+                        logger.warning("ytmusic straggler %s failed: %s", label, exc)
 
             task.add_done_callback(_release_lock_on_done)
             raise TimeoutError(
-                f"ytmusic {method_name} timed out after {settings.yt_dlp_timeout}s"
+                f"ytmusic {label} timed out after {settings.yt_dlp_timeout}s"
             ) from None
         except asyncio.CancelledError:
             lock = self._lock
@@ -175,7 +230,9 @@ class YouTubeMusicClient(MusicSourceClient):
         return await self._cached(
             "get_mood_playlists",
             (mood_id,),
-            lambda: self._run("get_mood_playlists", mood_id),
+            lambda: self._run_in_thread(
+                "get_mood_playlists", lambda client: _mood_playlists(client, mood_id)
+            ),
             self.explore_cache_ttl,
             force=force,
         )
