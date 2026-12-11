@@ -72,3 +72,27 @@ class UpstreamUnavailableError(AppError):
 
     status_code = 502
     default_message = "Upstream service unavailable"
+
+
+class RuleConfigError(AppError):
+    """A persisted match rule is invalid and can never succeed as-is.
+
+    Recorded with the offending rule's identity so the sync failure points at
+    the rule the user must fix.  Non-retryable: re-running the same sync
+    against the same broken rule cannot succeed.
+    """
+
+    status_code = 422
+    default_message = "Match rule configuration is invalid"
+
+    def __init__(
+        self,
+        message: str | None = None,
+        *,
+        details: list[Any] | dict[str, Any] | None = None,
+        rule_id: int | None = None,
+        rule_name: str | None = None,
+    ) -> None:
+        super().__init__(message, details=details)
+        self.rule_id = rule_id
+        self.rule_name = rule_name

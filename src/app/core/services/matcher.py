@@ -16,10 +16,12 @@ from sqlalchemy.exc import SQLAlchemyError
 
 # Import nodes package to trigger handler registration.
 import src.app.core.nodes  # noqa: F401
+from src.app.core.errors import RuleConfigError, UpstreamUnavailableError
 from src.app.core.models import TrackMetadata
 from src.app.core.nodes.base import NodeConfig, NodeInputs, NodeOutputs
 from src.app.core.nodes.registry import NodeRegistry, current_target
 from src.app.db import AsyncSessionLocal, SessionLocal
+from src.app.match_rules.validator import ValidationError as RuleValidationError
 from src.app.models import MatchRule
 
 if TYPE_CHECKING:
@@ -78,6 +80,13 @@ class NodeGraphExecutor:
         collect_trace: bool = False,
     ) -> list[dict[str, Any]]:
 
+        # Duplicate node ids would silently collapse in the map below and
+        # drop a node from execution; reject them up front.
+        node_ids = [n["id"] for n in nodes]
+        if len(set(node_ids)) != len(node_ids):
+            dupes = sorted({nid for nid in node_ids if node_ids.count(nid) > 1})
+            raise RuleValidationError([f"Duplicate node id(s): {dupes}"])
+
         node_map = {n["id"]: n for n in nodes}
 
         out_edges: dict[str, list[dict[str, Any]]] = {n["id"]: [] for n in nodes}
@@ -89,6 +98,16 @@ class NodeGraphExecutor:
                 out_edges[src].append(edge)
             if tgt in in_edges:
                 in_edges[tgt].append(edge)
+
+        # Two edges feeding the same target handle would overwrite each
+        # other's input in the dict below; reject instead of guessing.
+        for nid, incoming in in_edges.items():
+            handles = [e.get("targetHandle", "in") for e in incoming]
+            if len(set(handles)) != len(handles):
+                dupes = sorted({h for h in handles if handles.count(h) > 1})
+                raise RuleValidationError(
+                    [f"Node '{nid}' has duplicate incoming target handle(s): {dupes}"]
+                )
 
         # Topological sort (Kahn's algorithm)
         in_degree: dict[str, int] = {n["id"]: 0 for n in nodes}
@@ -109,7 +128,25 @@ class NodeGraphExecutor:
                         queue.append(tgt)
 
         if len(sorted_ids) != len(nodes):
-            logger.warning("Cycle detected in rule graph; executing in arbitrary order")
+            # Kahn's leftover nodes are exactly the cyclic ones.  Executing
+            # them in arbitrary order would produce garbage matches, so a
+            # cycle is a validation error, never a warning.
+            raise RuleValidationError(["Rule graph contains a cycle; match rules must be DAGs."])
+
+        # True ancestors per node (iterative transitive closure over the
+        # reversed graph), used for explicit reference propagation below
+        # instead of guessing from topological position.
+        ancestors: dict[str, set[str]] = {}
+        for nid in sorted_ids:
+            seen_ancestors: set[str] = set()
+            stack = [e["source"] for e in in_edges.get(nid, []) if e["source"] in node_map]
+            while stack:
+                cur = stack.pop()
+                if cur in seen_ancestors:
+                    continue
+                seen_ancestors.add(cur)
+                stack.extend(e["source"] for e in in_edges.get(cur, []) if e["source"] in node_map)
+            ancestors[nid] = seen_ancestors
 
         outputs: dict[str, NodeOutputs] = {}
         trace: list[dict[str, Any]] | None = [] if collect_trace else None
@@ -142,10 +179,18 @@ class NodeGraphExecutor:
                 tgt_handle = edge.get("targetHandle", "in")
                 inputs[tgt_handle] = src_outputs.get(src_handle)
 
-            # Auto-provide reference data for match nodes
+            # Auto-provide reference data for match nodes from their true
+            # ancestors only (explicit ``reference`` edges already landed in
+            # ``inputs`` above and win).  The nearest ancestor in execution
+            # order that emitted a metadata dict supplies the reference, so
+            # transform rewrites upstream of this match node are scored —
+            # a sibling branch that merely ran earlier is not.
             match_node_types = ("match_composite", "match_fuzzy", "match_album")
             if node["type"] in match_node_types and "reference" not in inputs:
+                node_ancestors = ancestors.get(nid, set())
                 for src_nid in reversed(sorted_ids[: sorted_ids.index(nid)]):
+                    if src_nid not in node_ancestors:
+                        continue
                     src_output = outputs.get(src_nid, {})
                     for val in src_output.values():
                         if isinstance(val, dict) and "title" in val:
@@ -199,10 +244,14 @@ def _rule_canvas(rule: MatchRule) -> dict[str, Any]:
 
 
 class MatchEngine:
-    """Runs all active rules in priority order, collecting matches.
+    """Runs active rules in priority order until one produces a match.
 
-    Returns matches ordered by rule priority (then by execution order
-    within each rule).
+    Cross-rule policy (first-success short-circuit): rules execute in
+    priority order and execution stops at the first rule that yields any
+    match.  Later rules would only spend more target searches to produce
+    candidates the caller discards in favour of the earliest match anyway
+    (``matches[0]``), so running them is pure cost.  A rule that yields
+    nothing falls through to the next.
     """
 
     def __init__(self, target: BaseTarget):
@@ -221,18 +270,43 @@ class MatchEngine:
             try:
                 canvas = _rule_canvas(rule)
                 matches = await self._executor.execute(canvas, track)
-                for m in matches:
-                    m["_rule_id"] = rule.id
-                    m["_rule_name"] = rule.name
-                    m["_rule_priority"] = rule.priority
-                all_matches.extend(matches)
+            except RuleValidationError as e:
+                # Invalid persisted config (or a cyclic/handles-broken
+                # canvas) can never succeed on retry: fail the sync
+                # non-retryably, recorded with the rule's identity, rather
+                # than silently treating every track as unmatched.
+                logger.error(
+                    "Rule '%s' (id=%s) has invalid configuration: %s",
+                    rule.name,
+                    rule.id,
+                    e.errors,
+                )
+                raise RuleConfigError(
+                    f"Match rule '{rule.name}' (id={rule.id}) is invalid: {e}",
+                    details={"errors": list(e.errors)},
+                    rule_id=rule.id,
+                    rule_name=rule.name,
+                ) from e
             except Exception as e:
                 logger.exception("Rule '%s' (id=%d) failed: %s", rule.name, rule.id, e)
-                # A broken rule should not stop the other rules, but an
-                # unreachable target or database must not be reported as
+                # An unreachable target or database must not be reported as
                 # "this track has no match" — that silently loses tracks.
-                if isinstance(e, (httpx.HTTPError, SQLAlchemyError, TimeoutError)):
+                # Domain upstream errors and raw transport errors alike
+                # propagate so the caller can retry/fail visibly.
+                if isinstance(
+                    e,
+                    (httpx.HTTPError, SQLAlchemyError, TimeoutError, UpstreamUnavailableError),
+                ):
                     raise
+                continue
+            for m in matches:
+                m["_rule_id"] = rule.id
+                m["_rule_name"] = rule.name
+                m["_rule_priority"] = rule.priority
+            all_matches.extend(matches)
+            if matches:
+                # First-success short-circuit (see class docstring).
+                break
         return all_matches
 
     async def trace(

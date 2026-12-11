@@ -111,8 +111,13 @@ class BaseTarget(ABC):
         artist: str = "",
         genre: str = "",
         album: str = "",
+        duration_ms: int | None = None,
     ) -> list[dict[str, Any]]:
         """Search the media library for tracks matching the given criteria.
+
+        ``duration_ms`` is the source track's duration when known; targets
+        that pre-select among candidates should use it so same-title
+        variants are not chosen duration-blind.
 
         Returns a list of dicts with at least ``item_id``/`id``,
         ``title``, ``artist_name``, ``album_name``, ``duration_ms``.
@@ -124,6 +129,7 @@ class BaseTarget(ABC):
         artist: str = "",
         genre: str = "",
         album: str = "",
+        duration_ms: int | None = None,
     ) -> list[dict[str, Any]]:
         """Default search_library implementation using search_strategy.
 
@@ -133,7 +139,9 @@ class BaseTarget(ABC):
         from src.app.core.matching.candidate import TrackCandidate
         from src.app.core.targets.search import SearchCriteria
 
-        criteria = SearchCriteria(title=title, artist=artist, genre=genre, album=album)
+        criteria = SearchCriteria(
+            title=title, artist=artist, genre=genre, album=album, duration_ms=duration_ms
+        )
         candidates = await self.search_strategy.search(self, criteria)
         return [c.to_dict() for c in candidates]
 
@@ -167,6 +175,7 @@ class BaseTarget(ABC):
         artist: str,
         album: str = "",
         genre: str = "",
+        duration_ms: int | None = None,
     ) -> list[dict[str, Any]]:
         """Search by title, artist, and optional album (Plex-specific combined search).
 

@@ -18,11 +18,20 @@ name: Test Rule
 nodes:
   source:
     type: track_source
+  search:
+    type: search
+    config:
+      fields:
+        - search_title
+      max_results: 10
   output:
     type: match_output
 edges:
   - from: source
+    to: search
+  - from: search
     to: output
+    target_handle: in
 """
 
 
@@ -31,9 +40,13 @@ def test_validate_rule_yaml_accepts_a_minimal_graph():
 
     assert rule.name == "Test Rule"
     canvas = yaml_to_canvas(rule)
-    assert [node["type"] for node in canvas["nodes"]] == ["track_source", "match_output"]
+    assert [node["type"] for node in canvas["nodes"]] == [
+        "track_source",
+        "search",
+        "match_output",
+    ]
     assert canvas["edges"][0]["source"] == "source"
-    assert canvas["edges"][0]["target"] == "output"
+    assert canvas["edges"][-1]["target"] == "output"
 
 
 def test_canvas_to_yaml_round_trips_without_positions():
@@ -44,7 +57,7 @@ def test_canvas_to_yaml_round_trips_without_positions():
 
     assert reparsed.name == "Round Trip"
     assert reparsed.description == "No positions"
-    assert set(reparsed.nodes) == {"source", "output"}
+    assert set(reparsed.nodes) == {"source", "search", "output"}
     assert "position:" not in serialized
 
 
@@ -116,7 +129,9 @@ async def test_match_engine_reraises_infrastructure_errors():
         await engine.run(TrackMetadata(title="Song"), rules=[rule])
 
 
-async def test_match_engine_skips_broken_rules_but_runs_the_rest():
+async def test_match_engine_raises_config_error_for_broken_rule():
+    """Invalid persisted config is a non-retryable failure with rule identity."""
+    from src.app.core.errors import RuleConfigError
     from src.app.core.services import matcher
 
     class _Executor:
@@ -128,8 +143,15 @@ async def test_match_engine_skips_broken_rules_but_runs_the_rest():
     engine = matcher.MatchEngine(SimpleNamespace())
     engine._executor = _Executor()
 
-    matches = await engine.run(TrackMetadata(title="Song"), rules=[broken, good])
+    with pytest.raises(RuleConfigError) as exc:
+        await engine.run(TrackMetadata(title="Song"), rules=[broken, good])
 
+    assert exc.value.rule_id == 1
+    assert exc.value.rule_name == "Broken"
+    assert "1" in str(exc.value)
+
+    # The good rule on its own still executes normally.
+    matches = await engine.run(TrackMetadata(title="Song"), rules=[good])
     assert [m["item_id"] for m in matches] == ["x"]
     assert matches[0]["_rule_id"] == 2
 

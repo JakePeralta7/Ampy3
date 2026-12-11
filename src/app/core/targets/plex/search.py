@@ -8,6 +8,7 @@ from typing import Any
 
 import httpx
 
+from src.app.core.errors import UpstreamUnavailableError
 from src.app.core.matching import (
     _best_match,
     _extract_primary_artist,
@@ -15,6 +16,8 @@ from src.app.core.matching import (
     normalize,
 )
 from src.app.core.targets.plex.client import PlexClient
+from src.app.core.targets.plex_errors import categorize_plex_error
+from src.app.core.targets.retry import call_with_retry, is_not_found, to_upstream_error
 from src.app.core.targets.search import SearchStrategy, TitleArtistAlbumSearch
 from src.app.core.urls import source_id_from_url
 
@@ -42,7 +45,16 @@ def _normalize_search_query(query: str) -> str:
     return normalize(query, strip_quotes=True, collapse_whitespace=True)
 
 
-def _best_candidate(title: str, artist: str, tracks: list[dict[str, Any]]) -> dict[str, Any] | None:
+def _is_transient(error: Exception) -> bool:
+    return categorize_plex_error(error).is_transient
+
+
+def _best_candidate(
+    title: str,
+    artist: str,
+    tracks: list[dict[str, Any]],
+    duration_ms: int | None = None,
+) -> dict[str, Any] | None:
     """Return the strongest candidate without deciding whether it is right.
 
     Accepting here belongs to the active match rule: this used to gate on a
@@ -50,6 +62,12 @@ def _best_candidate(title: str, artist: str, tracks: list[dict[str, Any]]) -> di
     candidates before the rule saw them (a containment title scores
     0.85 * 0.85 = 0.72). Scoring with the artist and no threshold keeps one
     candidate and defers the decision.
+
+    The source ``duration_ms`` is threaded into the scoring so the
+    pre-selection is duration-aware: a same-title candidate whose duration
+    conflicts (live/outro variant) is penalised instead of winning blind on
+    title+artist alone.  Candidates still carry their own ``duration_ms``
+    for the match node to score.
     """
     if not tracks or not title:
         return None
@@ -60,6 +78,7 @@ def _best_candidate(title: str, artist: str, tracks: list[dict[str, Any]]) -> di
         search_artist=artist or None,
         title_weight=0.6,
         artist_weight=0.4,
+        search_duration_ms=duration_ms,
     )
 
 
@@ -86,9 +105,14 @@ class PlexSearchManager:
             artist_key = d.get("key", "")
             leaf_key = artist_key.replace("/children", "/allLeaves")
             async with semaphore:
+
+                async def _fetch_leaves():
+                    resp = await self._client.client.get(leaf_key)
+                    resp.raise_for_status()
+                    return resp
+
                 try:
-                    leaf_resp = await self._client.client.get(leaf_key)
-                    leaf_resp.raise_for_status()
+                    leaf_resp = await call_with_retry(_fetch_leaves, is_transient=_is_transient)
                     leaf_root = ET.fromstring(leaf_resp.text)
                     tracks = []
                     for track in leaf_root.findall(".//Track"):
@@ -107,31 +131,66 @@ class PlexSearchManager:
                             }
                         )
                     return tracks
-                except Exception as e:
-                    logger.warning("Failed to fetch tracks for artist %s: %s", artist_name, e)
-                    return []
+                except httpx.HTTPStatusError as e:
+                    if is_not_found(e):
+                        return []
+                    self._client._log_plex_error(f"expand_artist({artist_name})", e)
+                    raise to_upstream_error(f"Plex artist expansion for '{artist_name}'", e) from e
+                except (httpx.HTTPError, ET.ParseError) as e:
+                    self._client._log_plex_error(f"expand_artist({artist_name})", e)
+                    raise to_upstream_error(f"Plex artist expansion for '{artist_name}'", e) from e
 
         results = await asyncio.gather(*[fetch_artist_tracks(d) for d in dirs])
         return [track for artist_tracks in results for track in artist_tracks]
+
+    async def _get_xml(self, url: str, params: dict[str, str], operation: str) -> ET.Element:
+        """GET + parse XML with retry; transport/5xx become upstream errors.
+
+        A genuine 404 is the only error mapped to an empty container —
+        callers distinguish "server said the resource is absent" from
+        "the server could not answer", which must never look like an
+        empty result set.
+        """
+
+        async def _fetch():
+            resp = await self._client.client.get(url, params=params)
+            resp.raise_for_status()
+            return resp
+
+        try:
+            response = await call_with_retry(_fetch, is_transient=_is_transient)
+        except httpx.HTTPStatusError as e:
+            if is_not_found(e):
+                return ET.fromstring("<MediaContainer/>")
+            self._client._log_plex_error(operation, e)
+            raise to_upstream_error(operation, e) from e
+        except httpx.HTTPError as e:
+            self._client._log_plex_error(operation, e)
+            raise to_upstream_error(operation, e) from e
+        try:
+            return ET.fromstring(response.text)
+        except ET.ParseError as e:
+            logger.error("XML parse error in %s: %s", operation, e)
+            raise to_upstream_error(operation, e) from e
 
     async def search_artist_tracks(self, artist: str, genre: str = "") -> list[dict[str, Any]]:
         """Search Plex for an artist directory and expand all their tracks."""
         query = _normalize_search_query(artist)
         if not query:
             return []
-        params = {"query": query, "limit": "50"}
-        artist_resp = await self._client.client.get("/search", params=params)
-        artist_resp.raise_for_status()
-        artist_root = ET.fromstring(artist_resp.text)
+        artist_root = await self._get_xml(
+            "/search", {"query": query, "limit": "50"}, "Plex artist search"
+        )
         dirs = artist_root.findall(".//Directory")
         if not dirs:
             words = query.split()
             if len(words) > 1:
                 fallback_query = words[0]
-                params = {"query": fallback_query, "limit": "50"}
-                artist_resp = await self._client.client.get("/search", params=params)
-                artist_resp.raise_for_status()
-                artist_root = ET.fromstring(artist_resp.text)
+                artist_root = await self._get_xml(
+                    "/search",
+                    {"query": fallback_query, "limit": "50"},
+                    "Plex artist search (fallback)",
+                )
                 dirs = artist_root.findall(".//Directory")
             if not dirs:
                 return []
@@ -142,10 +201,9 @@ class PlexSearchManager:
         query = _normalize_search_query(title)
         if not query:
             return []
-        params = {"query": query, "limit": "100"}
-        response = await self._client.client.get("/hubs/search", params=params)
-        response.raise_for_status()
-        root = ET.fromstring(response.text)
+        root = await self._get_xml(
+            "/hubs/search", {"query": query, "limit": "100"}, "Plex title search"
+        )
         tracks = root.findall(".//Track")
         return self._parse_tracks(tracks) if tracks else []
 
@@ -155,6 +213,7 @@ class PlexSearchManager:
         artist: str,
         album: str = "",
         genre: str = "",
+        duration_ms: int | None = None,
     ) -> list[dict[str, Any]]:
         """Search by title, artist, and optional album (Plex-specific combined search)."""
         try:
@@ -180,7 +239,7 @@ class PlexSearchManager:
                     ]
                     logger.debug("Found %d tracks in album '%s'", len(album_tracks), album)
                     if album_tracks:
-                        match = _best_candidate(title, artist, album_tracks)
+                        match = _best_candidate(title, artist, album_tracks, duration_ms)
                         if match:
                             logger.debug(
                                 "Album match: '%s' -> '%s' in '%s'",
@@ -190,7 +249,7 @@ class PlexSearchManager:
                             )
                             return [match]
 
-                match = _best_candidate(title, artist, result_tracks)
+                match = _best_candidate(title, artist, result_tracks, duration_ms)
                 if match:
                     logger.debug(
                         "Matched '%s' -> '%s' by %s",
@@ -225,21 +284,24 @@ class PlexSearchManager:
                     )
                     return []
             return []
+        except UpstreamUnavailableError:
+            raise
         except httpx.HTTPStatusError as e:
+            if is_not_found(e):
+                return []
             self._client._log_plex_error("search_library", e)
-            return []
-        except ET.ParseError as e:
-            logger.error("XML parse error in _search_by_title_artist_album: %s", e)
-            return []
+            raise to_upstream_error("Plex search", e) from e
+        except (httpx.HTTPError, ET.ParseError) as e:
+            self._client._log_plex_error("search_library", e)
+            logger.error("Failed _search_by_title_artist_album: %s", e)
+            raise to_upstream_error("Plex search", e) from e
 
     async def _search_by_genre(self, genre: str) -> list[dict[str, Any]]:
         """Search for artists by genre."""
         try:
-            response = await self._client.client.get(
-                "/library/all", params={"type": "8", "genre": genre}
+            root = await self._get_xml(
+                "/library/all", {"type": "8", "genre": genre}, "Plex genre search"
             )
-            response.raise_for_status()
-            root = ET.fromstring(response.text)
             dirs = root.findall(".//Directory")
             results = []
             for d in dirs:
@@ -256,12 +318,17 @@ class PlexSearchManager:
                 )
                 logger.debug("Found %d artists matching genre '%s'", len(results), genre)
             return results
+        except UpstreamUnavailableError:
+            raise
         except httpx.HTTPStatusError as e:
+            if is_not_found(e):
+                return []
             self._client._log_plex_error("search_by_genre", e)
-            return []
-        except ET.ParseError as e:
-            logger.error("XML parse error in _search_by_genre: %s", e)
-            return []
+            raise to_upstream_error("Plex genre search", e) from e
+        except (httpx.HTTPError, ET.ParseError) as e:
+            self._client._log_plex_error("search_by_genre", e)
+            logger.error("Failed _search_by_genre: %s", e)
+            raise to_upstream_error("Plex genre search", e) from e
 
     async def search_library(
         self,
@@ -269,9 +336,12 @@ class PlexSearchManager:
         artist: str = "",
         genre: str = "",
         album: str = "",
+        duration_ms: int | None = None,
     ) -> list[dict[str, Any]]:
         """Search the Plex music library using the configured search strategy."""
-        return await self._search_via_strategy(title=title, artist=artist, genre=genre, album=album)
+        return await self._search_via_strategy(
+            title=title, artist=artist, genre=genre, album=album, duration_ms=duration_ms
+        )
 
     async def _search_via_strategy(
         self,
@@ -279,6 +349,7 @@ class PlexSearchManager:
         artist: str = "",
         genre: str = "",
         album: str = "",
+        duration_ms: int | None = None,
     ) -> list[dict[str, Any]]:
         """Dispatch to the configured search strategy.
 
@@ -289,7 +360,9 @@ class PlexSearchManager:
         """
         from src.app.core.targets.search import SearchCriteria
 
-        criteria = SearchCriteria(title=title, artist=artist, genre=genre, album=album)
+        criteria = SearchCriteria(
+            title=title, artist=artist, genre=genre, album=album, duration_ms=duration_ms
+        )
         candidates = await self.search_strategy.search(self, criteria)
         return [candidate.to_dict() for candidate in candidates]
 

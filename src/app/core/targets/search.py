@@ -19,6 +19,9 @@ class SearchCriteria:
     artist: str = ""
     album: str = ""
     genre: str = ""
+    # Source duration, when known: lets duration-aware targets (Plex)
+    # avoid duration-blind pre-selection among same-title candidates.
+    duration_ms: int | None = None
 
 
 class SearchStrategy(ABC):
@@ -67,6 +70,28 @@ class UnifiedSearchStrategy(SearchStrategy):
         ]
 
 
+async def _search_title_artist_album(target, criteria: SearchCriteria) -> list[dict]:  # noqa: ANN001
+    """Call ``_search_by_title_artist_album`` with duration when supported.
+
+    Targets that grew a ``duration_ms`` parameter receive it; third-party
+    targets implementing the older signature keep working unchanged.
+    """
+    import inspect
+
+    kwargs: dict = {
+        "title": criteria.title,
+        "artist": criteria.artist,
+        "album": criteria.album,
+        "genre": criteria.genre,
+    }
+    params = inspect.signature(target._search_by_title_artist_album).parameters
+    if "duration_ms" in params or any(
+        p.kind is inspect.Parameter.VAR_KEYWORD for p in params.values()
+    ):
+        kwargs["duration_ms"] = criteria.duration_ms
+    return await target._search_by_title_artist_album(**kwargs)
+
+
 class TitleArtistAlbumSearch(SearchStrategy):
     """Plex-style multi-strategy search with artist expansion.
 
@@ -78,12 +103,7 @@ class TitleArtistAlbumSearch(SearchStrategy):
         from src.app.core.matching.candidate import TrackCandidate
 
         if criteria.title and criteria.artist:
-            results = await target._search_by_title_artist_album(
-                title=criteria.title,
-                artist=criteria.artist,
-                album=criteria.album,
-                genre=criteria.genre,
-            )
+            results = await _search_title_artist_album(target, criteria)
             if results:
                 return [
                     TrackCandidate(

@@ -44,7 +44,7 @@ stored in YAML — the auto-layout algorithm generates them at render time.
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import BaseModel, Field, field_validator, model_validator
 
@@ -53,6 +53,162 @@ import src.app.core.nodes  # noqa: F401
 from src.app.core.nodes.registry import build_node_type_literal
 
 NodeType = build_node_type_literal()
+
+
+# ─── Per-node-type config schemas ─────────────────────────────────
+#
+# ``NodeDef.config`` stays a free-form dict at the schema layer (the canvas
+# round-trips configs the UI produced), but every known node type has a
+# typed config model here.  ``validator.py`` instantiates the model for a
+# node's type at save time so out-of-range thresholds, unknown strategy or
+# field enums, and unbounded ``max_results`` are rejected before a rule is
+# persisted instead of silently mis-scoring (or crashing) at match time.
+# Unknown extra keys are allowed: node handlers read ``self._config.get``
+# defensively, and forward-compatible configs must not break older rules.
+
+
+class _ConfigModel(BaseModel):
+    model_config = {"extra": "allow"}
+
+
+class SearchFieldsConfig(_ConfigModel):
+    fields: list[Literal["search_title", "search_artist", "search_album"]] | None = None
+    max_results: int | None = Field(default=None, ge=1, le=500)
+
+
+class PlexSearchConfig(_ConfigModel):
+    search_type: (
+        Literal[
+            "title_artist_album",
+            "title_artist",
+            "artist_album",
+            "title_only",
+            "artist_only",
+            "artist_tracks",
+            "album_only",
+        ]
+        | None
+    ) = None
+    max_results: int | None = Field(default=None, ge=1, le=500)
+
+
+class FuzzyMatchConfig(_ConfigModel):
+    title_threshold: float | None = Field(default=None, ge=0.0, le=1.0)
+    title_weight: float | None = Field(default=None, ge=0.0, le=1.0)
+    artist_weight: float | None = Field(default=None, ge=0.0, le=1.0)
+
+
+class AlbumMatchConfig(_ConfigModel):
+    strategy: Literal["exact", "contains", "fuzzy"] | None = None
+    threshold: float | None = Field(default=None, ge=0.0, le=1.0)
+
+
+class CompositeStrategyConfig(_ConfigModel):
+    type: Literal["fuzzy", "album"]
+    title_threshold: float | None = Field(default=None, ge=0.0, le=1.0)
+    title_weight: float | None = Field(default=None, ge=0.0, le=1.0)
+    artist_weight: float | None = Field(default=None, ge=0.0, le=1.0)
+    strategy: Literal["exact", "contains", "fuzzy"] | None = None
+    threshold: float | None = Field(default=None, ge=0.0, le=1.0)
+
+
+class CompositeMatchConfig(_ConfigModel):
+    strategies: list[CompositeStrategyConfig] = Field(min_length=1)
+    require_all: bool | None = None
+    mode: Literal["sequential", "intersection"] | None = None
+
+
+class TransformConfig(_ConfigModel):
+    field: str | None = None
+    target_field: str | None = None
+    operation: (
+        Literal[
+            "lowercase",
+            "uppercase",
+            "trim",
+            "replace",
+            "regex_replace",
+            "regex_match",
+            "regex_extract",
+            "contains",
+            "split",
+            "join",
+            "substring",
+        ]
+        | None
+    ) = None
+    pattern: str | None = None
+    replacement: str | None = None
+    find: str | None = None
+    substring: str | None = None
+    delimiter: str | None = None
+    group: int | None = Field(default=None, ge=0)
+    start: int | None = Field(default=None, ge=0)
+    end: int | None = None
+    case_sensitive: bool | None = None
+
+
+class SimilarityConfig(_ConfigModel):
+    algorithm: Literal["exact", "substring", "jaccard", "token_sort"] | None = None
+
+
+class ThresholdConfig(_ConfigModel):
+    threshold: float | None = Field(default=None, ge=0.0, le=1.0)
+
+
+class FilterConfig(_ConfigModel):
+    field: Literal["title", "artist_name", "album_name"] | None = None
+    threshold: float | None = Field(default=None, ge=0.0, le=1.0)
+    substring_score: float | None = Field(default=None, ge=0.0, le=1.0)
+
+
+class LogicOpConfig(_ConfigModel):
+    operation: Literal["and", "or", "not", "if_else"] | None = None
+
+
+#: Node type -> config model enforced by ``validator.py`` at save time.
+NODE_CONFIG_MODELS: dict[str, type[BaseModel]] = {
+    "search": SearchFieldsConfig,
+    "plex_search": PlexSearchConfig,
+    "match_fuzzy": FuzzyMatchConfig,
+    "match_album": AlbumMatchConfig,
+    "match_composite": CompositeMatchConfig,
+    "transform": TransformConfig,
+    "similarity": SimilarityConfig,
+    "threshold": ThresholdConfig,
+    "filter": FilterConfig,
+    "logic_op": LogicOpConfig,
+}
+
+#: Node types whose output can carry a candidate ``item_id``.  A
+#: ``match_output`` with none of these among its ancestors can never emit a
+#: match (``track_source -> match_output`` just echoes the source track).
+CANDIDATE_PRODUCING_TYPES = frozenset(
+    {"search", "plex_search", "match_fuzzy", "match_album", "match_composite"}
+)
+
+#: Valid incoming edge handles per node type (save-time handle validity).
+NODE_IN_HANDLES: dict[str, frozenset[str]] = {
+    "track_source": frozenset(),
+    "constant": frozenset(),
+    "transform": frozenset({"in"}),
+    "search": frozenset({"in"}),
+    "plex_search": frozenset({"in"}),
+    "match_fuzzy": frozenset({"candidates", "in", "reference"}),
+    "match_album": frozenset({"candidates", "in", "reference"}),
+    "match_composite": frozenset({"candidates", "in", "reference"}),
+    "match_output": frozenset({"in"}),
+    "similarity": frozenset({"a", "b", "in"}),
+    "threshold": frozenset({"in"}),
+    "filter": frozenset({"candidates", "in", "reference"}),
+    "logic_op": frozenset({"a", "b", "in", "condition", "true", "false"}),
+}
+
+#: Valid outgoing edge handles per node type.
+NODE_OUT_HANDLES: dict[str, frozenset[str]] = {
+    node_type: frozenset({"out", "true", "false"} if node_type == "logic_op" else {"out"})
+    for node_type in NODE_IN_HANDLES
+}
 
 
 class NodeDef(BaseModel):

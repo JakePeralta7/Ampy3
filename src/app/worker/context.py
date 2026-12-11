@@ -25,6 +25,7 @@ class MatchResult:
     album_name: str | None = None
     duration: int | None = None
     rule_id: int | None = None
+    score: float | None = None
 
 
 @dataclass

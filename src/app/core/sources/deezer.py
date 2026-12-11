@@ -9,6 +9,7 @@ import httpx
 
 from src.app.constants import SOURCE_DEEZER, SOURCE_DEEZER_DISPLAY
 from src.app.core.clients import get_deezer_client
+from src.app.core.clients.deezer import DeezerAPIError
 from src.app.core.models import IPlatformSource, PlaylistMetadata, TrackMetadata
 from src.app.core.sources.registry import register_source
 
@@ -72,6 +73,11 @@ class DeezerSource(IPlatformSource):
         playlist_id = await self._resolve_playlist_id(playlist_url)
         try:
             data = await get_deezer_client().get_playlist(playlist_id)
+        except DeezerAPIError as exc:
+            # Wrap explicitly (it is a RuntimeError subclass that previously
+            # escaped unwrapped): a failed source fetch is a fetch failure,
+            # never an empty playlist the sync would happily "update" to.
+            raise RuntimeError(f"Deezer API request failed: {exc}") from exc
         except httpx.HTTPError as exc:
             raise RuntimeError(f"Deezer API request failed: {exc}") from exc
 

@@ -118,7 +118,11 @@ class FetchPhase(SyncPhase):
             }
             for pos, t in enumerate(playlist.tracks)
         ]
-        track_items = [r["item_id"] for r in track_rows if r["item_id"]]
+        # One entry per source position ("" for a missing source id) so the
+        # match phase counts every track row — duplicates included, and
+        # missing-id tracks counted failed with a reason instead of being
+        # silently dropped from the sync.
+        track_items = [r["item_id"] or "" for r in track_rows]
 
         with session_scope() as db:
             sync_id = self._save_source_tracks(
@@ -238,23 +242,17 @@ class FetchPhase(SyncPhase):
                 .scalars()
                 .all()
             )
-            inserted_track_ids = {row.position: row.id for row in stored_rows}
-
             max_new_position = max(by_position)
             for row in stored_rows:
                 if row.position > max_new_position:
                     db.delete(row)
-        else:
-            inserted_track_ids = {}
 
-        if inserted_track_ids:
-            track_id_list = list(inserted_track_ids.values())
-            db.execute(
-                delete(PlaylistTrackTarget).where(
-                    PlaylistTrackTarget.playlist_track_id.in_(track_id_list),
-                    PlaylistTrackTarget.target_id.in_(target_ids),
-                )
-            )
+        # Previous matches are deliberately NOT deleted here: MatchPhase
+        # promotes new matches batch-by-batch (per-batch replace), so a
+        # fetch/match failure mid-sync preserves the last known-good
+        # matches instead of leaving every track unmatched.  Rows for
+        # positions that disappeared from the source are deleted above
+        # (their targets cascade with them).
 
         return sync_record.id  # type: ignore[return-value]
 
@@ -268,8 +266,11 @@ class MatchPhase(SyncPhase):
     The ``input_data`` must contain: ``track_items`` (list of source item IDs).
     """
 
+    #: Tracks promoted per durable batch commit (see ``execute``).
+    batch_size: int = 50
+
     def execute(self, ctx: SyncContext, input_data: dict[str, Any]) -> PhaseResult:
-        track_items: list[str] = input_data["track_items"]
+        track_items: list[str] = list(input_data.get("track_items") or [])
         matched = 0
         failed = 0
 
@@ -282,12 +283,40 @@ class MatchPhase(SyncPhase):
             logger.warning("No active match rules loaded; all tracks will be marked failed")
 
         with ctx.session() as db:
-            for item_id in track_items:
-                result = self._match_track(db, ctx, item_id, engine, rules)
-                if result.matched:
-                    matched += 1
-                else:
-                    failed += 1
+            # Preload every track row ONCE (ordered by position) and work
+            # from plain snapshots — the old per-track SELECT by item_id
+            # was N+1 and, for duplicate source ids, always resolved to
+            # the first row, so later duplicate positions never matched.
+            snapshots = self._preload_track_snapshots(db, ctx)
+            worklist = self._build_worklist(snapshots, track_items)
+
+            # Batch-commit promotion: each batch runs under a savepoint
+            # and commits when done.  A failure mid-playlist rolls back
+            # only the in-flight batch; earlier batches are durable and
+            # not-yet-processed tracks keep their previous matches —
+            # never an all-unmatched wipe.  A retry re-runs the whole
+            # phase and upserts idempotently over the durable prefix.
+            for start in range(0, len(worklist), self.batch_size):
+                batch = worklist[start : start + self.batch_size]
+                with self._savepoint(db):
+                    for snapshot, reason in batch:
+                        if snapshot is None:
+                            failed += 1
+                            logger.warning("Match failed for sync %d: %s", ctx.sync_id, reason)
+                            continue
+                        result = self._match_snapshot(db, ctx, snapshot, engine, rules)
+                        if result.matched:
+                            matched += 1
+                        else:
+                            failed += 1
+                            logger.info(
+                                "No match for sync %d position %s (%s): %s",
+                                ctx.sync_id,
+                                snapshot.get("position"),
+                                snapshot.get("source_title"),
+                                result.message,
+                            )
+                self._commit_if_supported(db)
 
         logger.info(
             "Matched %d/%d tracks for sync %d target %s",
@@ -299,35 +328,150 @@ class MatchPhase(SyncPhase):
 
         return PhaseResult(data={"matched": matched, "failed": failed})
 
-    def _match_track(  # noqa: ANN001
+    @staticmethod
+    def _savepoint(db):  # noqa: ANN001, ANN202
+        """Per-batch savepoint when the session supports it (real DBs do)."""
+        from contextlib import nullcontext
+
+        begin_nested = getattr(db, "begin_nested", None)
+        if callable(begin_nested):
+            return begin_nested()
+        return nullcontext()
+
+    @staticmethod
+    def _commit_if_supported(db) -> None:  # noqa: ANN001
+        commit = getattr(db, "commit", None)
+        if callable(commit):
+            commit()
+
+    def _preload_track_snapshots(  # noqa: ANN001
+        self, db, ctx: SyncContext
+    ) -> list[dict[str, Any]]:
+        """Load all PlaylistTrack rows for this sync once, as plain dicts."""
+        stmt = (
+            select(PlaylistTrack)
+            .where(PlaylistTrack.sync_id == ctx.sync_id)
+            .order_by(PlaylistTrack.position)
+        )
+        rows = db.execute(stmt).scalars().all()
+        return [
+            {
+                "id": row.id,
+                "position": row.position,
+                "item_id": row.item_id,
+                "source_title": row.source_title,
+                "source_artist": row.source_artist,
+                "source_album": row.source_album,
+                "source_duration_ms": row.source_duration_ms,
+            }
+            for row in rows
+        ]
+
+    @staticmethod
+    def _build_worklist(
+        snapshots: list[dict[str, Any]], track_items: list[str]
+    ) -> list[tuple[dict[str, Any] | None, str]]:
+        """Resolve work entries per track row, in ``track_items`` order.
+
+        Each ``track_items`` entry consumes the next unconsumed row with
+        that ``item_id`` (duplicates matched per position), an empty entry
+        consumes the next missing-id row, and unknown ids become failed
+        entries with a reason.  Rows no entry referenced (e.g. missing-id
+        rows when the caller passed no placeholders) are appended in
+        position order so every row is counted exactly once.
+        """
+        from collections import deque
+
+        by_item: dict[str, deque[dict[str, Any]]] = {}
+        missing: deque[dict[str, Any]] = deque()
+        for snap in snapshots:
+            if snap.get("item_id"):
+                by_item.setdefault(snap["item_id"], deque()).append(snap)
+            else:
+                missing.append(snap)
+
+        consumed: set[int] = set()
+        worklist: list[tuple[dict[str, Any] | None, str]] = []
+        for item_id in track_items:
+            if item_id:
+                queue = by_item.get(item_id)
+                if queue:
+                    snap = queue.popleft()
+                    consumed.add(snap["id"])
+                    worklist.append((snap, ""))
+                else:
+                    worklist.append((None, f"track not found in DB (item={item_id})"))
+            else:
+                if missing:
+                    snap = missing.popleft()
+                    consumed.add(snap["id"])
+                    worklist.append((snap, "missing source item_id"))
+                else:
+                    worklist.append((None, "missing source item_id"))
+
+        leftovers = [s for s in snapshots if s["id"] not in consumed]
+        for snap in leftovers:
+            reason = "" if snap.get("item_id") else "missing source item_id"
+            # A leftover row with an id that no track_items entry consumed
+            # is still a playlist track row: match it like any other.
+            worklist.append((snap, reason))
+        return worklist
+
+    def _match_snapshot(  # noqa: ANN001
         self,
         db,
         ctx: SyncContext,
-        item_id: str,
+        snapshot: dict[str, Any],
         engine: MatchEngine | None,
         rules: list[MatchRule] | None,
     ) -> MatchResult:
-        """Match a single track and persist PlaylistTrackTarget on success."""
-        stmt = select(PlaylistTrack).where(
-            PlaylistTrack.sync_id == ctx.sync_id,
-            PlaylistTrack.item_id == item_id,
-        )
-        db_row = db.execute(stmt).scalars().first()
-        if not db_row:
-            return MatchResult(matched=False, message=f"Track not found (item={item_id})")
+        """Match one preloaded track row and persist its outcome.
+
+        On a genuine no-match the row's previous target entry is deleted
+        (per-batch replace: the batch's outcome fully replaces the prior
+        state for the tracks it covers).  Infrastructure errors from the
+        engine propagate before any write for this track, so the batch
+        savepoint rolls the batch back with prior matches intact.
+        """
+        if not snapshot.get("item_id"):
+            # Counted failed with a reason; drop any stale previous entry
+            # for this row (per-batch replace) so Finalize cannot sync it.
+            db.execute(
+                delete(PlaylistTrackTarget).where(
+                    PlaylistTrackTarget.playlist_track_id == snapshot["id"],
+                    PlaylistTrackTarget.target_id == ctx.target_id,
+                )
+            )
+            db.flush()
+            return MatchResult(
+                matched=False,
+                message=(
+                    f"Missing source item_id for '{snapshot.get('source_title')}' "
+                    f"at position {snapshot.get('position')}"
+                ),
+            )
 
         track = TrackMetadata(
-            title=db_row.source_title,
-            artist_name=db_row.source_artist,
-            album_name=db_row.source_album,
-            duration_ms=db_row.source_duration_ms,
-            source_id=db_row.item_id,
+            title=snapshot.get("source_title"),
+            artist_name=snapshot.get("source_artist"),
+            album_name=snapshot.get("source_album"),
+            duration_ms=snapshot.get("source_duration_ms"),
+            source_id=snapshot.get("item_id"),
         )
 
         match = self._match_with_rules(ctx, track, engine, rules)
 
         if not match:
-            return MatchResult(matched=False, message=f"No match for '{db_row.source_title}'")
+            db.execute(
+                delete(PlaylistTrackTarget).where(
+                    PlaylistTrackTarget.playlist_track_id == snapshot["id"],
+                    PlaylistTrackTarget.target_id == ctx.target_id,
+                )
+            )
+            db.flush()
+            return MatchResult(
+                matched=False, message=f"No match for '{snapshot.get('source_title')}'"
+            )
 
         match_item_id = match.get("item_id")
         duration = match.get("duration") or (
@@ -339,7 +483,7 @@ class MatchPhase(SyncPhase):
         insert_stmt = (
             pg_insert(PlaylistTrackTarget)
             .values(
-                playlist_track_id=db_row.id,
+                playlist_track_id=snapshot["id"],
                 target_id=ctx.target_id,
                 item_id=match_item_id,
                 title=match.get("title"),
@@ -367,14 +511,47 @@ class MatchPhase(SyncPhase):
 
         return MatchResult(
             matched=True,
-            message=f"Matched '{db_row.source_title}' to '{match.get('title', '')}'",
+            message=f"Matched '{snapshot.get('source_title')}' to '{match.get('title', '')}'",
             item_id=match_item_id,
             title=match.get("title"),
             artist_name=match.get("artist_name"),
             album_name=match.get("album_name"),
             duration=duration,
             rule_id=match.get("_rule_id"),
+            score=match.get("score"),
         )
+
+    def _match_track(  # noqa: ANN001
+        self,
+        db,
+        ctx: SyncContext,
+        item_id: str,
+        engine: MatchEngine | None,
+        rules: list[MatchRule] | None,
+    ) -> MatchResult:
+        """Match a single track by source item_id (legacy entry point).
+
+        Kept for direct callers: resolves the first row for *item_id*
+        with the same semantics as :meth:`_match_snapshot`.  The phase
+        itself uses the preloaded snapshots.
+        """
+        stmt = select(PlaylistTrack).where(
+            PlaylistTrack.sync_id == ctx.sync_id,
+            PlaylistTrack.item_id == item_id,
+        )
+        db_row = db.execute(stmt).scalars().first()
+        if not db_row:
+            return MatchResult(matched=False, message=f"Track not found (item={item_id})")
+        snapshot = {
+            "id": db_row.id,
+            "position": db_row.position,
+            "item_id": db_row.item_id,
+            "source_title": db_row.source_title,
+            "source_artist": db_row.source_artist,
+            "source_album": db_row.source_album,
+            "source_duration_ms": db_row.source_duration_ms,
+        }
+        return self._match_snapshot(db, ctx, snapshot, engine, rules)
 
     def _match_with_rules(
         self,
@@ -508,12 +685,18 @@ class FinalizePhase(SyncPhase):
 
         run_tracks_stmt = select(SyncRunTrack).where(SyncRunTrack.run_id == run.id)
         run_tracks = db.execute(run_tracks_stmt).scalars().all()
+        # Key history rows by position (the playlist-track identity), not
+        # item_id: duplicate source items at different positions formerly
+        # collapsed onto a single SyncRunTrack snapshot row.  The item_id
+        # map remains only as a fallback for legacy rows without position.
+        run_tracks_by_position = {rt.position: rt for rt in run_tracks}
         run_tracks_by_item = {rt.item_id: rt for rt in run_tracks if rt.item_id}
 
         playlist_tracks_stmt = (
             select(PlaylistTrack)
             .where(PlaylistTrack.sync_id == ctx.sync_id)
             .options(selectinload(PlaylistTrack.targets))
+            .order_by(PlaylistTrack.position)
         )
         playlist_tracks = db.execute(playlist_tracks_stmt).scalars().unique().all()
 
@@ -521,7 +704,9 @@ class FinalizePhase(SyncPhase):
         for pt in playlist_tracks:
             for t in pt.targets:
                 if t.target_id == ctx.target_id and t.item_id:
-                    rt = run_tracks_by_item.get(pt.item_id)
+                    rt = run_tracks_by_position.get(pt.position) or run_tracks_by_item.get(
+                        pt.item_id
+                    )
                     if rt:
                         values_by_key[(rt.id, ctx.target_id)] = {
                             "sync_run_track_id": rt.id,
@@ -532,6 +717,7 @@ class FinalizePhase(SyncPhase):
                             "album_name": t.album_name,
                             "duration": t.duration,
                             "rule_id": t.rule_id,
+                            "match_score": getattr(t, "match_score", None),
                         }
 
         if not values_by_key:
@@ -549,6 +735,7 @@ class FinalizePhase(SyncPhase):
                 "album_name": stmt.excluded.album_name,
                 "duration": stmt.excluded.duration,
                 "rule_id": stmt.excluded.rule_id,
+                "match_score": stmt.excluded.match_score,
             },
         )
         db.execute(stmt)
@@ -601,11 +788,18 @@ class FinalizePhase(SyncPhase):
         db.flush()
 
     def _collect_matched_ids(self, db, ctx: SyncContext) -> list[str]:  # noqa: ANN001
-        """Collect matched item_ids from PlaylistTrackTarget for this target."""
+        """Collect matched item_ids from PlaylistTrackTarget for this target.
+
+        Ordered by ``PlaylistTrack.position`` (one entry per track row,
+        duplicates preserved) so the target playlist is written in source
+        order and a reorder-only change is detectable downstream as a
+        changed ordered list.
+        """
         stmt = (
             select(PlaylistTrack)
             .where(PlaylistTrack.sync_id == ctx.sync_id)
             .options(selectinload(PlaylistTrack.targets))
+            .order_by(PlaylistTrack.position)
         )
         tracks = db.execute(stmt).scalars().unique().all()
 

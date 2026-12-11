@@ -4,13 +4,44 @@ import json
 import logging
 import urllib.parse
 import xml.etree.ElementTree as ET
+from collections import Counter, deque
 from typing import Any
 
 import httpx
 
+from src.app.core.errors import UpstreamUnavailableError
 from src.app.core.targets.plex.client import PlexClient
+from src.app.core.targets.plex_errors import categorize_plex_error
+from src.app.core.targets.retry import call_with_retry, is_not_found, to_upstream_error
 
 logger = logging.getLogger(__name__)
+
+
+def _plex_is_transient(error: Exception) -> bool:
+    return categorize_plex_error(error).is_transient
+
+
+def _multiset_excess(source: list[str], allowed: Counter[str]) -> list[str]:
+    """Items of *source* (in order, with multiplicity) beyond *allowed*."""
+    remaining = Counter(allowed)
+    excess: list[str] = []
+    for item in source:
+        if remaining[item] > 0:
+            remaining[item] -= 1
+        else:
+            excess.append(item)
+    return excess
+
+
+def _multiset_kept(source: list[str], allowed: Counter[str]) -> list[str]:
+    """Items of *source* (in order) covered by *allowed* (first copies)."""
+    remaining = Counter(allowed)
+    kept: list[str] = []
+    for item in source:
+        if remaining[item] > 0:
+            remaining[item] -= 1
+            kept.append(item)
+    return kept
 
 
 class PlexPlaylistManager:
@@ -30,11 +61,29 @@ class PlexPlaylistManager:
         )
 
     async def search_playlists(self, query: str) -> list[dict[str, Any]]:
-        """Searches for playlists matching a title or description."""
-        try:
-            response = await self._client.client.get("/playlists")
-            response.raise_for_status()
+        """Searches for playlists matching a title or description.
 
+        Transport/5xx failures raise :class:`UpstreamUnavailableError` —
+        returning ``[]`` there would make playlist lookup report "no such
+        playlist" and create a duplicate on the next sync.
+        """
+
+        async def _fetch():
+            resp = await self._client.client.get("/playlists")
+            resp.raise_for_status()
+            return resp
+
+        try:
+            response = await call_with_retry(_fetch, is_transient=_plex_is_transient)
+        except httpx.HTTPStatusError as e:
+            if is_not_found(e):
+                return []
+            self._client._log_plex_error("search_playlists", e)
+            raise to_upstream_error("Plex playlist search", e) from e
+        except httpx.HTTPError as e:
+            self._client._log_plex_error("search_playlists", e)
+            raise to_upstream_error("Plex playlist search", e) from e
+        try:
             root = ET.fromstring(response.text)
             results = []
             for pl in root.findall(".//Playlist"):
@@ -52,32 +101,43 @@ class PlexPlaylistManager:
 
             logger.debug("Found %d playlists matching query: %s", len(results), query or "*")
             return results
-        except httpx.HTTPStatusError as e:
-            self._client._log_plex_error("search_playlists", e)
-            return []
-        except httpx.RequestError as e:
-            self._client._log_plex_error("search_playlists", e)
-            return []
         except ET.ParseError as e:
             logger.error("XML parse error in search_playlists: %s", e)
-            return []
+            raise to_upstream_error("Plex playlist search", e) from e
 
     async def get_playlist_details(self, playlist_id: str) -> dict[str, Any] | None:
-        """Gets full details for a specific playlist."""
+        """Gets full details for a specific playlist.
+
+        ``None`` is reserved for a genuine absence (404 / no Playlist
+        element); transport and 5xx failures raise upstream-unavailable so
+        callers do not mistake "Plex is down" for "playlist is gone" and
+        create a duplicate.
+        """
+
+        async def _fetch():
+            resp = await self._client.client.get(f"/playlists/{playlist_id}")
+            resp.raise_for_status()
+            return resp
+
         try:
-            response = await self._client.client.get(f"/playlists/{playlist_id}")
-            response.raise_for_status()
-            root = ET.fromstring(response.text)
-            playlist = root.find("Playlist")
-            if playlist is None:
-                return None
-            return playlist.attrib
-        except ET.ParseError:
-            logger.warning("Failed to parse playlist details XML for %s", playlist_id)
-            return None
+            response = await call_with_retry(_fetch, is_transient=_plex_is_transient)
         except httpx.HTTPStatusError as e:
+            if is_not_found(e):
+                return None
             self._client._log_plex_error(f"get_playlist_details({playlist_id})", e)
+            raise to_upstream_error(f"Plex playlist details {playlist_id}", e) from e
+        except httpx.HTTPError as e:
+            self._client._log_plex_error(f"get_playlist_details({playlist_id})", e)
+            raise to_upstream_error(f"Plex playlist details {playlist_id}", e) from e
+        try:
+            root = ET.fromstring(response.text)
+        except ET.ParseError as e:
+            logger.warning("Failed to parse playlist details XML for %s", playlist_id)
+            raise to_upstream_error(f"Plex playlist details {playlist_id}", e) from e
+        playlist = root.find("Playlist")
+        if playlist is None:
             return None
+        return playlist.attrib
 
     async def create_playlist(
         self,
@@ -105,10 +165,15 @@ class PlexPlaylistManager:
                     )
 
             qs = "&".join(f"{k}={urllib.parse.quote(str(v))}" for k, v in params)
-            request = self._client.client.build_request("POST", f"/playlists?{qs}")
-            request.headers.pop("Content-Type", None)
-            response = await self._client.client.send(request)
-            response.raise_for_status()
+
+            async def _send_create():
+                request = self._client.client.build_request("POST", f"/playlists?{qs}")
+                request.headers.pop("Content-Type", None)
+                resp = await self._client.client.send(request)
+                resp.raise_for_status()
+                return resp
+
+            response = await call_with_retry(_send_create, is_transient=_plex_is_transient)
 
             root = ET.fromstring(response.text)
             playlist = root.find(".//Playlist")
@@ -141,7 +206,7 @@ class PlexPlaylistManager:
                 return None
 
             return playlist_id
-        except httpx.HTTPStatusError as e:
+        except httpx.HTTPError as e:
             self._client._log_plex_error("create_playlist", e)
             return None
         except ET.ParseError as e:
@@ -149,54 +214,63 @@ class PlexPlaylistManager:
             return None
 
     async def update_playlist(self, playlist_id: str, items: list[dict[str, Any]]) -> bool:
-        """Update playlist items in place while preserving its Plex ID."""
+        """Update playlist items in place while preserving its Plex ID.
+
+        Multiset (``Counter``) arithmetic throughout: a track appearing
+        twice in the playlist is two entries, so "remove one copy" and
+        "add one copy" are distinct from set membership.  The current
+        contents are snapshotted before any mutation; on a mid-update
+        failure (short remove/add counts, or an exception after mutations
+        began) the snapshot is restored best-effort so a failed reorder
+        never leaves a half-emptied playlist behind.  A failure to even
+        *read* the current contents raises upstream-unavailable before
+        anything was touched.
+        """
+        # Snapshot first: failures here raise (nothing mutated yet), and
+        # the snapshot is the restore point for failures below.
+        current_items = await self.get_items_in_playlist(playlist_id)
+        snapshot_ids = [item["item_id"] for item in current_items if item.get("item_id")]
+        desired_ids = [item["item_id"] for item in items if item.get("item_id")]
+
+        if snapshot_ids == desired_ids:
+            logger.debug(
+                "Playlist %s already up to date (%d items)",
+                playlist_id,
+                len(snapshot_ids),
+            )
+            return True
+
+        current_counter = Counter(snapshot_ids)
+        desired_counter = Counter(desired_ids)
+        # Excess copies currently present, and deficit copies wanted —
+        # each in playlist/desired order, multiplicity preserved.
+        to_remove = _multiset_excess(snapshot_ids, desired_counter)
+        to_add_ids = _multiset_excess(desired_ids, current_counter)
+        remaining_ids = _multiset_kept(snapshot_ids, desired_counter)
+
+        mutated = False
         try:
-            current_items = await self.get_items_in_playlist(playlist_id)
-            current_ids = [item["item_id"] for item in current_items if item.get("item_id")]
-            desired_ids = [item["item_id"] for item in items if item.get("item_id")]
-
-            if current_ids == desired_ids:
-                logger.debug(
-                    "Playlist %s already up to date (%d items)",
-                    playlist_id,
-                    len(current_ids),
-                )
-                return True
-
-            current_set = set(current_ids)
-            desired_set = set(desired_ids)
-
-            to_remove = [pid for pid in current_ids if pid not in desired_set]
-            to_add_ids = [pid for pid in desired_ids if pid not in current_set]
-
-            if to_remove:
-                removed = await self.remove_items_from_playlist(playlist_id, to_remove)
-                if removed < len(to_remove):
-                    logger.error(
-                        "Playlist %s: only removed %d/%d stale items",
-                        playlist_id,
-                        removed,
-                        len(to_remove),
-                    )
-                    return False
-
-            to_remove_set = set(to_remove)
-            remaining_ids = [pid for pid in current_ids if pid not in to_remove_set]
-
             needs_reorder = self._playlist_needs_reorder(remaining_ids, to_add_ids, desired_ids)
 
             if needs_reorder:
-                if remaining_ids:
-                    removed = await self.remove_items_from_playlist(playlist_id, remaining_ids)
-                    if removed < len(remaining_ids):
+                # Append-only cannot reach the desired order (Plex adds go
+                # to the end): rebuild the whole list — remove *every*
+                # physical entry (including excess copies), then add in
+                # desired order.
+                if snapshot_ids:
+                    mutated = True
+                    removed = await self.remove_items_from_playlist(playlist_id, snapshot_ids)
+                    if removed < len(snapshot_ids):
                         logger.error(
                             "Playlist %s: only removed %d/%d items during reorder",
                             playlist_id,
                             removed,
-                            len(remaining_ids),
+                            len(snapshot_ids),
                         )
+                        await self._restore_playlist(playlist_id, snapshot_ids)
                         return False
                 if desired_ids:
+                    mutated = True
                     added = await self.add_items_to_playlist(playlist_id, desired_ids)
                     if added < len(desired_ids):
                         logger.error(
@@ -205,10 +279,24 @@ class PlexPlaylistManager:
                             added,
                             len(desired_ids),
                         )
+                        await self._restore_playlist(playlist_id, snapshot_ids)
                         return False
                 logger.info("Reordered playlist %s: %d items", playlist_id, len(desired_ids))
             else:
+                if to_remove:
+                    mutated = True
+                    removed = await self.remove_items_from_playlist(playlist_id, to_remove)
+                    if removed < len(to_remove):
+                        logger.error(
+                            "Playlist %s: only removed %d/%d stale items",
+                            playlist_id,
+                            removed,
+                            len(to_remove),
+                        )
+                        await self._restore_playlist(playlist_id, snapshot_ids)
+                        return False
                 if to_add_ids:
+                    mutated = True
                     added = await self.add_items_to_playlist(playlist_id, to_add_ids)
                     if added < len(to_add_ids):
                         logger.error(
@@ -217,6 +305,7 @@ class PlexPlaylistManager:
                             added,
                             len(to_add_ids),
                         )
+                        await self._restore_playlist(playlist_id, snapshot_ids)
                         return False
                 logger.info(
                     "Updated playlist %s: removed %d, added %d",
@@ -224,10 +313,35 @@ class PlexPlaylistManager:
                     len(to_remove),
                     len(to_add_ids),
                 )
-
             return True
         except Exception as e:
             logger.error("Failed to update playlist %s in place: %s", playlist_id, e)
+            if mutated:
+                await self._restore_playlist(playlist_id, snapshot_ids)
+            return False
+
+    async def _restore_playlist(self, playlist_id: str, snapshot_ids: list[str]) -> bool:
+        """Best-effort restore of a playlist to its pre-update snapshot.
+
+        Clears whatever the failed update left behind and re-adds the
+        snapshot in order.  Returns whether the playlist verifiably holds
+        exactly the snapshot afterwards; the caller reports the overall
+        update as failed either way.
+        """
+        try:
+            current_items = await self.get_items_in_playlist(playlist_id)
+            current_ids = [i["item_id"] for i in current_items if i.get("item_id")]
+            if current_ids:
+                await self.remove_items_from_playlist(playlist_id, current_ids)
+            if snapshot_ids:
+                added = await self.add_items_to_playlist(playlist_id, snapshot_ids)
+                if added < len(snapshot_ids):
+                    return False
+            restored_items = await self.get_items_in_playlist(playlist_id)
+            restored_ids = [i["item_id"] for i in restored_items if i.get("item_id")]
+            return restored_ids == snapshot_ids
+        except Exception as e:  # noqa: BLE001 - restore is best-effort
+            logger.error("Failed to restore playlist %s after failed update: %s", playlist_id, e)
             return False
 
     @staticmethod
@@ -236,41 +350,42 @@ class PlexPlaylistManager:
         to_add_ids: list[str],
         desired_ids: list[str],
     ) -> bool:
-        """Check if the playlist needs a full reorder to match desired order."""
+        """Whether append-only edits cannot reach *desired_ids* order.
+
+        Appends land at the end, so append-only works iff the desired list
+        is exactly the remaining entries followed by the additions (in
+        desired order).  Anything else — remaining entries out of order,
+        duplicates interleaved, additions in the middle — needs a rebuild.
+        """
         if not remaining_ids:
             return False
-
-        it = iter(desired_ids)
-        for rid in remaining_ids:
-            found = False
-            for did in it:
-                if did == rid:
-                    found = True
-                    break
-            if not found:
-                return True
-
-        if to_add_ids:
-            last_remaining_pos = max(desired_ids.index(rid) for rid in remaining_ids)
-            for aid in to_add_ids:
-                if desired_ids.index(aid) < last_remaining_pos:
-                    return True
-
-        return False
+        additions_in_desired_order = _multiset_excess(desired_ids, Counter(remaining_ids))
+        return desired_ids != [*remaining_ids, *additions_in_desired_order]
 
     async def delete_playlist(self, playlist_id: str) -> bool:
         """Deletes a playlist from Plex."""
+
+        async def _delete():
+            resp = await self._client.client.delete(f"/playlists/{playlist_id}")
+            resp.raise_for_status()
+            return resp
+
         try:
-            response = await self._client.client.delete(f"/playlists/{playlist_id}")
-            response.raise_for_status()
+            await call_with_retry(_delete, is_transient=_plex_is_transient)
             logger.info("Successfully deleted playlist %s", playlist_id)
             return True
-        except httpx.HTTPStatusError as e:
+        except httpx.HTTPError as e:
             self._client._log_plex_error(f"delete_playlist({playlist_id})", e)
             return False
 
     async def get_items_in_playlist(self, playlist_id: str) -> list[dict[str, Any]]:
-        """Retrieves all individual items within a given playlist with pagination."""
+        """Retrieves all individual items within a given playlist with pagination.
+
+        Transport/5xx failures raise upstream-unavailable: returning ``[]``
+        there would make the update algorithm believe the playlist is empty
+        and re-add everything (duplicates) or wipe it on a "remove-all"
+        path.  Only a genuine 404 (playlist gone) yields ``[]``.
+        """
         items = []
         offset = 0
         limit = 500
@@ -278,8 +393,13 @@ class PlexPlaylistManager:
         try:
             while True:
                 url = f"/playlists/{playlist_id}/items?limit={limit}&offset={offset}"
-                response = await self._client.client.get(url)
-                response.raise_for_status()
+
+                async def _fetch_page(url: str = url):
+                    resp = await self._client.client.get(url)
+                    resp.raise_for_status()
+                    return resp
+
+                response = await call_with_retry(_fetch_page, is_transient=_plex_is_transient)
 
                 root = ET.fromstring(response.text)
                 tracks = root.findall(".//Track")
@@ -328,8 +448,13 @@ class PlexPlaylistManager:
             logger.debug("Playlist %s: Total items retrieved: %d", playlist_id, len(items))
             return items
         except httpx.HTTPStatusError as e:
+            if is_not_found(e):
+                return []
             self._client._log_plex_error(f"get_items_in_playlist({playlist_id})", e)
-            return []
+            raise to_upstream_error(f"Plex playlist items {playlist_id}", e) from e
+        except (httpx.HTTPError, ET.ParseError) as e:
+            self._client._log_plex_error(f"get_items_in_playlist({playlist_id})", e)
+            raise to_upstream_error(f"Plex playlist items {playlist_id}", e) from e
 
     async def add_items_to_playlist(self, playlist_id: str, item_ids: list[str]) -> int:
         """Adds tracks to a playlist one at a time to avoid URL length issues."""
@@ -342,11 +467,16 @@ class PlexPlaylistManager:
         for i, raw_id in enumerate(item_ids):
             uri = f"server://{mi}/com.plexapp.plugins.library/library/metadata/{self._client._rating_key(raw_id)}"
             params = {"uri": uri}
-            try:
-                response = await self._client.client.put(
+
+            async def _put_item(params: dict[str, str] = params):
+                resp = await self._client.client.put(
                     f"/playlists/{playlist_id}/items", params=params
                 )
-                response.raise_for_status()
+                resp.raise_for_status()
+                return resp
+
+            try:
+                await call_with_retry(_put_item, is_transient=_plex_is_transient)
                 added_count += 1
                 logger.debug(
                     "Added item %d/%d to playlist %s",
@@ -354,7 +484,7 @@ class PlexPlaylistManager:
                     len(item_ids),
                     playlist_id,
                 )
-            except httpx.HTTPStatusError as e:
+            except httpx.HTTPError as e:
                 self._client._log_plex_error(f"add_items_to_playlist({playlist_id})", e)
 
         return added_count
@@ -371,28 +501,38 @@ class PlexPlaylistManager:
             return 0
 
         entries = await self.get_items_in_playlist(playlist_id)
-        playlist_item_ids = {
-            entry["item_id"]: entry.get("playlist_item_id")
-            for entry in entries
-            if entry.get("item_id")
-        }
+        # Map item_id -> queue of playlist entry ids, in playlist order.
+        # A dict keyed by item_id would collapse duplicate entries of the
+        # same track into one and remove the wrong count.
+        playlist_item_ids: dict[str, deque[str]] = {}
+        for entry in entries:
+            if entry.get("item_id") and entry.get("playlist_item_id"):
+                playlist_item_ids.setdefault(entry["item_id"], deque()).append(
+                    entry["playlist_item_id"]
+                )
 
         removed_count = 0
 
         for i, raw_id in enumerate(item_ids):
-            playlist_item_id = playlist_item_ids.get(raw_id)
-            if not playlist_item_id:
+            queue = playlist_item_ids.get(raw_id)
+            if not queue:
                 logger.warning(
                     "Playlist %s: no playlist entry for item %s, skipping removal",
                     playlist_id,
                     raw_id,
                 )
                 continue
+            playlist_item_id = queue.popleft()
             try:
-                response = await self._client.client.delete(
-                    f"/playlists/{playlist_id}/items/{playlist_item_id}"
-                )
-                response.raise_for_status()
+
+                async def _delete_entry(playlist_item_id: str = playlist_item_id):
+                    resp = await self._client.client.delete(
+                        f"/playlists/{playlist_id}/items/{playlist_item_id}"
+                    )
+                    resp.raise_for_status()
+                    return resp
+
+                await call_with_retry(_delete_entry, is_transient=_plex_is_transient)
                 removed_count += 1
                 logger.debug(
                     "Removed item %d/%d from playlist %s",
@@ -400,7 +540,7 @@ class PlexPlaylistManager:
                     len(item_ids),
                     playlist_id,
                 )
-            except httpx.HTTPStatusError as e:
+            except httpx.HTTPError as e:
                 self._client._log_plex_error(f"remove_items_from_playlist({playlist_id})", e)
 
         return removed_count

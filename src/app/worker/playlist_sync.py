@@ -9,6 +9,7 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert
 
+from src.app.core.errors import UpstreamUnavailableError
 from src.app.core.urls import source_id_from_url
 from src.app.models import ScheduleTarget
 from src.app.worker.context import SyncContext
@@ -79,6 +80,10 @@ class PlaylistSync:
         if not existing_playlist_id and source_id:
             try:
                 found = await target.get_playlist_by_source_id(source_id)
+            except UpstreamUnavailableError:
+                # The target could not answer: proceeding would risk
+                # creating a duplicate playlist, so fail instead.
+                raise
             except Exception as e:
                 logger.warning(
                     "Could not look up an existing playlist by source id %s: %s",
@@ -107,6 +112,10 @@ class PlaylistSync:
         if existing_playlist_id:
             try:
                 existing = await target.get_playlist_details(existing_playlist_id)
+            except UpstreamUnavailableError:
+                # Target unreachable/5xx: "creating new" here duplicates
+                # the playlist.  Fail the sync instead.
+                raise
             except Exception as e:
                 logger.warning(
                     "Exception checking playlist %s: %s — creating new",
@@ -117,9 +126,14 @@ class PlaylistSync:
                 existing = None
 
             if existing:
+                # Errors reading the current contents propagate (an error
+                # must never look like an empty playlist to the update).
                 current_items = await target.get_items_in_playlist(existing_playlist_id)
-                current_ids = sorted(i["item_id"] for i in current_items if i.get("item_id"))
-                desired_ids = sorted(matched_item_ids)
+                # Ordered comparison: a reorder-only change (same multiset,
+                # different order) must propagate to the target as an
+                # update, not be skipped as "already up to date".
+                current_ids = [i["item_id"] for i in current_items if i.get("item_id")]
+                desired_ids = list(matched_item_ids)
                 if current_ids == desired_ids:
                     logger.info(
                         "Playlist %s already up to date (%d items), skipping",

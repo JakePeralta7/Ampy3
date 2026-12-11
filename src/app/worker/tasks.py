@@ -13,6 +13,7 @@ from celery.signals import task_postrun
 from sqlalchemy import select
 
 from src.app.constants import DEFAULT_SOURCE, DEFAULT_TARGET
+from src.app.core.errors import RuleConfigError
 from src.app.models import Config, SyncRun
 from src.app.services.audit import log_event_sync
 from src.app.services.config_fingerprint import _config_fingerprint
@@ -715,6 +716,32 @@ def sync_target_task(
                 e,
             )
             return {"status": "CONNECTION_FAILED", "sync_id": sync_id}
+        except RuleConfigError as e:
+            # Invalid persisted rule config: non-retryable (the same broken
+            # rule would fail every attempt).  Recorded as a failed run
+            # with the rule identity in the error message.
+            unregister_sync_task(sync_id, self.request.id)
+            _record_failed_run(ctx, str(e))
+            log_event_sync(
+                event_type="sync.failed",
+                resource_type="playlist",
+                resource_id=resource_id,
+                summary=f"Sync failed for {target_id}: {e}",
+                details={
+                    "error": str(e),
+                    "target_id": target_id,
+                    "rule_id": e.rule_id,
+                    "rule_name": e.rule_name,
+                },
+                actor_user_id=user_id,
+            )
+            logger.error(
+                "Target sync failed (non-retryable rule config): sync_id=%d target=%s: %s",
+                sync_id,
+                target_id,
+                e,
+            )
+            return {"status": "RULE_CONFIG_ERROR", "sync_id": sync_id}
         except Exception as e:
             # Scope by the concrete run claimed for this execution — never
             # the newest run for the target, which may belong to a sibling

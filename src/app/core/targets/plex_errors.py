@@ -77,6 +77,14 @@ def categorize_plex_error(error: Exception) -> PlexErrorInfo:
                 is_transient=False,
             )
 
+        # Request timeout (408) is transient, like rate limiting
+        if status_code == 408:
+            return PlexErrorInfo(
+                error_type=PlexErrorType.SERVER_ERROR,
+                message=f"Request timeout ({status_code}): {error_msg}",
+                is_transient=True,
+            )
+
         # Rate limited (429)
         if status_code == 429:
             return PlexErrorInfo(

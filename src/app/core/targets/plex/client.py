@@ -7,6 +7,7 @@ from typing import Any
 import httpx
 
 from src.app.core.targets.plex_errors import PlexErrorInfo, categorize_plex_error
+from src.app.core.targets.retry import call_with_retry, to_upstream_error
 from src.app.core.urls import InvalidServerUrlError, validate_server_url
 
 logger = logging.getLogger(__name__)
@@ -53,12 +54,25 @@ class PlexClient:
         """Return cached machine identifier."""
         return self._machine_identifier
 
+    @staticmethod
+    def _is_transient(error: Exception) -> bool:
+        return categorize_plex_error(error).is_transient
+
     async def _ensure_machine_id(self) -> str:
         """Lazily fetches and caches the Plex server machine identifier."""
         if self._machine_identifier:
             return self._machine_identifier
-        response = await self.client.get("/")
-        response.raise_for_status()
+
+        async def _fetch_root():
+            resp = await self.client.get("/")
+            resp.raise_for_status()
+            return resp
+
+        try:
+            response = await call_with_retry(_fetch_root, is_transient=self._is_transient)
+        except (httpx.HTTPStatusError, httpx.RequestError) as e:
+            self._log_plex_error("ensure_machine_id", e)
+            raise to_upstream_error("Plex machine-id lookup", e) from e
         root = ET.fromstring(response.text)
         self._machine_identifier = root.get("machineIdentifier", "")
         if not self._machine_identifier:
@@ -83,9 +97,14 @@ class PlexClient:
         the user running the connection test) sees *why* the call failed —
         a rejected token reads very differently from an unreachable server.
         """
-        try:
+
+        async def _fetch_sections():
             resp = await self.client.get("/library/sections")
             resp.raise_for_status()
+            return resp
+
+        try:
+            await call_with_retry(_fetch_sections, is_transient=self._is_transient)
         except (httpx.HTTPStatusError, httpx.RequestError) as e:
             info = categorize_plex_error(e)
             raise RuntimeError(f"Plex connection failed ({info.error_type}): {info.message}") from e

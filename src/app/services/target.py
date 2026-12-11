@@ -64,26 +64,21 @@ class TargetService(ServiceBase):
 
     @classmethod
     async def get_configured_targets(cls) -> list[str]:
-        """Return list of target IDs that have all required config in DB."""
-        from sqlalchemy import select
+        """Return list of target IDs that have all required config in DB.
 
+        Goes through each factory's shared loader (``is_configured``) so
+        decryption failures map uniformly to "not configured" instead of a
+        500 — the same semantics ``create()`` and connection tests apply.
+        """
         import src.app.core.targets  # noqa: F401 — trigger registrations
         from src.app.core.targets.registry import TargetRegistry
-        from src.app.db import AsyncSessionLocal
-        from src.app.models import Config
 
         configured = []
         for target_id in TargetRegistry.ids():
             factory_class = TargetRegistry.get_factory_class(target_id)
             # A target registered with a bare callable declares no required
             # config; it is always considered available.
-            required_keys = factory_class.REQUIRED_KEYS if factory_class else []
-            async with AsyncSessionLocal() as session:
-                stmt = select(Config).where(Config.key.in_(required_keys))
-                result = await session.execute(stmt)
-                rows = {row.key: row.value for row in result.scalars().all()}
-            # Check all required keys present and non-empty
-            if all(rows.get(k, "").strip() for k in required_keys):
+            if factory_class is None or await factory_class.is_configured():
                 configured.append(target_id)
         return configured
 
@@ -100,15 +95,11 @@ class TargetService(ServiceBase):
         Returns:
             Tuple of (success: bool, error_message: str | None)
         """
-        from sqlalchemy import select
-
         import src.app.core.targets  # noqa: F401 — trigger registrations
+        from src.app.core.errors import TargetNotConfiguredError
         from src.app.core.targets.registry import TargetRegistry
-        from src.app.db import AsyncSessionLocal
-        from src.app.models import Config
-        from src.app.services.crypto import decrypt_token
 
-        # Validate target exists
+        # Validate target exists (only this lookup maps to "unknown target")
         try:
             TargetRegistry.get(target_id)
         except KeyError:
@@ -118,34 +109,33 @@ class TargetService(ServiceBase):
         if factory is None:
             return False, f"Target '{target_id}' does not expose a configurable factory"
 
-        # Load existing DB config for fallback
-        expected_keys = factory.REQUIRED_KEYS
-        async with AsyncSessionLocal() as db:
-            result = await db.execute(select(Config).where(Config.key.in_(expected_keys)))
-            db_config = {}
-            for row in result.scalars().all():
-                value = row.value
-                if row.key in factory.SENSITIVE_KEYS:
-                    value = decrypt_token(value)
-                db_config[row.key] = value
-
-        # Merge: provided values take precedence, empty strings fall back to DB
-        merged = {k: (config.get(k, "") or db_config.get(k, "")) for k in expected_keys}
-
-        # Validate all required keys present
-        missing = [k for k in expected_keys if not merged.get(k, "").strip()]
-        if missing:
-            return False, f"Missing required config: {', '.join(missing)}"
+        # Shared loader: DB fallback + decrypt, with provided values winning.
+        # Decryption/missing-config failures are reported as a failed test
+        # (False, message), never raised as a 500.
+        try:
+            merged = await factory.load_config(overrides=config)
+            factory._validate_config(merged)
+        except TargetNotConfiguredError as exc:
+            return False, str(exc)
+        except Exception as exc:  # noqa: BLE001 - uniform failure reporting
+            logger.warning("Target config load failed for %s: %s", target_id, exc)
+            return False, str(exc)
 
         # Build target instance from merged config
+        target = None
         try:
             target = factory.target_class(**factory._build_kwargs(merged))
             await target.test_connection()
-            await target.close()
             return True, None
         except Exception as exc:
             logger.warning("Target test failed for %s: %s", target_id, exc)
             return False, str(exc)
+        finally:
+            if target is not None:
+                try:
+                    await target.close()
+                except Exception:  # noqa: BLE001 - close must not mask the result
+                    logger.debug("Failed to close test target %s", target_id, exc_info=True)
 
     @classmethod
     def reset(cls) -> None:

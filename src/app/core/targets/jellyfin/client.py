@@ -5,6 +5,7 @@ from typing import Any
 
 import httpx
 
+from src.app.core.targets.retry import call_with_retry
 from src.app.core.urls import InvalidServerUrlError, validate_server_url
 
 logger = logging.getLogger(__name__)
@@ -92,8 +93,13 @@ class JellyfinClient:
             page_params = dict(params)
             page_params["Limit"] = str(page_size)
             page_params["StartIndex"] = str(start_index)
-            resp = await self.client.get(path, params=page_params)
-            resp.raise_for_status()
+
+            async def _fetch_page(page_params: dict[str, Any] = page_params):
+                resp = await self.client.get(path, params=page_params)
+                resp.raise_for_status()
+                return resp
+
+            resp = await call_with_retry(_fetch_page)
             data = resp.json()
             items = data.get("Items", [])
             all_items.extend(items)
@@ -149,8 +155,13 @@ class JellyfinClient:
 
     async def test_connection(self) -> None:
         """Verify connectivity with the Jellyfin server."""
-        resp = await self.client.get(f"/Users/{self._user_id}")
-        resp.raise_for_status()
+
+        async def _fetch_user():
+            resp = await self.client.get(f"/Users/{self._user_id}")
+            resp.raise_for_status()
+            return resp
+
+        await call_with_retry(_fetch_user)
 
     # ─── Lifecycle ────────────────────────────────────────────────
 

@@ -369,6 +369,11 @@ class SyncRunTrackTarget(Base):
     album_name: Mapped[str | None] = mapped_column(String(255), nullable=True)
     duration: Mapped[int | None] = mapped_column(Integer, nullable=True)
     rule_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    # Confidence of the winning strategy (0..1), snapshotted alongside the
+    # match so history/diff views have score parity with the live
+    # ``playlist_track_targets`` rows (migration 006).  Nullable: older
+    # rows and MBID-exact matches have no score.
+    match_score: Mapped[float | None] = mapped_column(Float, nullable=True)
 
     sync_run_track: Mapped[SyncRunTrack] = relationship(back_populates="targets")
 
