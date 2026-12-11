@@ -1,33 +1,31 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect } from "react";
+import { useBlocker } from "react-router-dom";
 
 /**
- * Guard against losing unsaved canvas edits.
+ * Guard against losing unsaved canvas edits during in-app navigation.
  *
- * While dirty: the in-app Back action opens a confirm dialog instead of
- * navigating, browser-back re-pushes the current history entry and opens the
- * same dialog, and ``beforeunload`` asks the browser to warn on tab close.
- * Confirming discard clears the caller's dirty flag (via *onConfirmDiscard*)
- * and performs the navigation the caller supplies.
+ * Uses the data router's `useBlocker`, which intercepts **every** navigation
+ * while dirty — sidebar `Link` clicks, browser back/forward, and programmatic
+ * `navigate()` alike — because the router itself (not a `popstate` listener
+ * racing it) holds the transition. While blocked, render a confirm dialog
+ * from `showConfirm`: confirm calls `blocker.proceed()` to complete the
+ * pending navigation, cancel calls `blocker.reset()` and stays put.
+ *
+ * `beforeunload` is handled separately (tab close/reload never reach the
+ * router). Requires a data router (`RouterProvider`); calling this under a
+ * plain `<BrowserRouter>`/`<MemoryRouter>` throws — that is intentional, so
+ * the guard can never silently degrade to popstate-only interception.
  */
-export function useUnsavedChangesGuard(isDirty: boolean, onConfirmDiscard: () => void) {
-  const [showConfirm, setShowConfirm] = useState(false);
-
-  const requestBack = useCallback(() => {
-    if (isDirty) {
-      setShowConfirm(true);
-    } else {
-      onConfirmDiscard();
-    }
-  }, [isDirty, onConfirmDiscard]);
+export function useUnsavedChangesGuard(isDirty: boolean) {
+  const blocker = useBlocker(isDirty);
 
   const confirmDiscard = useCallback(() => {
-    setShowConfirm(false);
-    onConfirmDiscard();
-  }, [onConfirmDiscard]);
+    if (blocker.state === "blocked") blocker.proceed();
+  }, [blocker]);
 
   const cancelDiscard = useCallback(() => {
-    setShowConfirm(false);
-  }, []);
+    if (blocker.state === "blocked") blocker.reset();
+  }, [blocker]);
 
   useEffect(() => {
     if (!isDirty) return;
@@ -38,18 +36,12 @@ export function useUnsavedChangesGuard(isDirty: boolean, onConfirmDiscard: () =>
     return () => window.removeEventListener("beforeunload", handleBeforeUnload);
   }, [isDirty]);
 
-  useEffect(() => {
-    if (!isDirty) return;
-    const handlePopState = () => {
-      // Re-push so the router does not leave the editor; ask the user instead.
-      window.history.pushState(null, "", window.location.href);
-      setShowConfirm(true);
-    };
-    window.addEventListener("popstate", handlePopState);
-    return () => window.removeEventListener("popstate", handlePopState);
-  }, [isDirty]);
-
-  return { showConfirm, requestBack, confirmDiscard, cancelDiscard };
+  return {
+    blocker,
+    showConfirm: blocker.state === "blocked",
+    confirmDiscard,
+    cancelDiscard,
+  };
 }
 
 type DirtyChangeType = "add" | "remove" | "position" | "replace";

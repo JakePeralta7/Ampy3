@@ -1,4 +1,4 @@
-import { Button, LoadingSpinner, PageLayout, UpdateTimestamp } from "@ui";
+import { Button, ConfirmDialog, LoadingSpinner, PageLayout, UpdateTimestamp } from "@ui";
 import { AlertCircle, SlidersHorizontal } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
@@ -6,6 +6,7 @@ import { toast } from "sonner";
 import { type MatchRule, type MatchRuleCanvas, matchRulesAPI } from "../api/rules";
 import { canvasToYaml } from "../features/rules/canvasToYaml";
 import { ProgramCanvas } from "../features/rules/ProgramCanvas";
+import { useUnsavedChangesGuard } from "../features/rules/useUnsavedChangesGuard";
 import { POLLING_CONFIG } from "../lib/pollingConfig";
 import { getErrorMessage } from "../lib/utils";
 
@@ -24,10 +25,30 @@ export function RuleProgramPage() {
   const [saving, setSaving] = useState(false);
   const [lastUpdated, setLastUpdated] = useState<Date | null>(null);
   const [pollError, setPollError] = useState<string | null>(null);
+  const [isDirty, setIsDirty] = useState(false);
 
   const numericId = ruleId ? parseInt(ruleId, 10) : null;
   const isMountedRef = useRef(true);
   const dirtyRef = useRef(false);
+  // Bumped on every edit. A save captures the generation at snapshot time and
+  // only adopts the server echo (clearing dirty) if nothing changed since —
+  // edits made during the in-flight request stay dirty instead of being wiped.
+  const editGenerationRef = useRef(0);
+
+  // Router-level block (data router): intercepts sidebar Links, browser
+  // back/forward and programmatic navigate alike while dirty.
+  const unsavedGuard = useUnsavedChangesGuard(isDirty && !(rule?.is_default ?? false));
+
+  const markPageDirty = useCallback(() => {
+    dirtyRef.current = true;
+    editGenerationRef.current += 1;
+    setIsDirty(true);
+  }, []);
+
+  const clearPageDirty = useCallback(() => {
+    dirtyRef.current = false;
+    setIsDirty(false);
+  }, []);
 
   const fetchRule = useCallback(async () => {
     if (!numericId || !isMountedRef.current) return;
@@ -74,6 +95,7 @@ export function RuleProgramPage() {
     }
 
     dirtyRef.current = false;
+    setIsDirty(false);
     setLoading(true);
     // One GET serves both first load and the first poll tick.
     void fetchRule().finally(() => {
@@ -100,35 +122,63 @@ export function RuleProgramPage() {
     });
   }, [fetchRule, rule]);
 
-  const handleCanvasChange = useCallback((canvas: MatchRuleCanvas) => {
-    dirtyRef.current = true;
-    setRule((prev) => (prev ? { ...prev, canvas } : prev));
-  }, []);
+  const handleCanvasChange = useCallback(
+    (canvas: MatchRuleCanvas) => {
+      markPageDirty();
+      setRule((prev) => (prev ? { ...prev, canvas } : prev));
+    },
+    [markPageDirty],
+  );
 
-  const handleNameChange = useCallback((name: string) => {
-    dirtyRef.current = true;
-    setRule((prev) => (prev ? { ...prev, name } : prev));
-  }, []);
+  const handleNameChange = useCallback(
+    (name: string) => {
+      markPageDirty();
+      setRule((prev) => (prev ? { ...prev, name } : prev));
+    },
+    [markPageDirty],
+  );
 
   // Canvas-internal edits (drag/connect/configure) report dirty here so poll
   // merges preserve local work even before the canvas reaches this page.
-  const handleDirtyChange = useCallback((dirty: boolean) => {
-    dirtyRef.current = dirty;
-  }, []);
+  const handleDirtyChange = useCallback(
+    (dirty: boolean) => {
+      if (dirty) {
+        markPageDirty();
+      } else {
+        clearPageDirty();
+      }
+    },
+    [markPageDirty, clearPageDirty],
+  );
 
   const handleSave = useCallback(
     async (canvas: MatchRuleCanvas) => {
       if (!rule || !numericId) return;
+      // Snapshot identity: name/description/generation at persist time. The
+      // canvas remains editable during the request (only the Save button is
+      // disabled), so on response we may only adopt the server echo — which
+      // re-syncs the canvas via serverCanvasKey and clears dirty — when no
+      // edit landed after the snapshot. Otherwise the echo would wipe the
+      // newer edits and falsely clear the dirty guard.
+      const generationAtSave = editGenerationRef.current;
+      const nameAtSave = rule.name;
+      const descriptionAtSave = rule.description ?? null;
       setSaving(true);
       try {
-        const yamlContent = canvasToYaml(rule.name, canvas, rule.description ?? null);
+        const yamlContent = canvasToYaml(nameAtSave, canvas, descriptionAtSave);
         const updated = await matchRulesAPI.update(numericId, {
-          name: rule.name,
+          name: nameAtSave,
           yaml_content: yamlContent,
         });
-        setRule(updated);
-        dirtyRef.current = false;
         setLastUpdated(new Date());
+        if (editGenerationRef.current !== generationAtSave) {
+          // Edited during the flight: keep local state + dirty flag (the
+          // canvas keeps the newer edits) and ask for another save.
+          toast.warning("Saved — but you kept editing. Save again to keep the latest edits.");
+          return;
+        }
+        setRule(updated);
+        clearPageDirty();
         toast.success("Rule saved");
       } catch (err) {
         toast.error(getErrorMessage(err, "Failed to save rule"));
@@ -136,7 +186,7 @@ export function RuleProgramPage() {
         setSaving(false);
       }
     },
-    [rule, numericId],
+    [rule, numericId, clearPageDirty],
   );
 
   const handleClone = useCallback(async () => {
@@ -153,6 +203,12 @@ export function RuleProgramPage() {
   const handleBack = useCallback(() => {
     navigate("/settings/matching");
   }, [navigate]);
+
+  const handleConfirmDiscard = useCallback(() => {
+    // Proceed first (completes the blocked navigation), then drop the flag.
+    unsavedGuard.confirmDiscard();
+    clearPageDirty();
+  }, [unsavedGuard, clearPageDirty]);
 
   if (loading) {
     return <LoadingSpinner text="Loading rule..." />;
@@ -228,6 +284,16 @@ export function RuleProgramPage() {
           <UpdateTimestamp lastUpdated={lastUpdated} />
         </div>
       </div>
+
+      <ConfirmDialog
+        open={unsavedGuard.showConfirm}
+        title="Discard unsaved changes?"
+        message="You have unsaved edits to this rule. Discard them and leave?"
+        confirmLabel="Discard changes"
+        variant="danger"
+        onConfirm={handleConfirmDiscard}
+        onCancel={unsavedGuard.cancelDiscard}
+      />
     </PageLayout>
   );
 }

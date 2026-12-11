@@ -1,17 +1,9 @@
-import { ReactRouterUiProvider } from "@ui/adapters/react-router";
 import ReactDOM from "react-dom/client";
-import { BrowserRouter } from "react-router-dom";
-import { Ampy3AppLayout } from "./components/layout/Ampy3AppLayout";
-import { AuthProvider } from "./contexts/AuthContext";
+import { RouterProvider } from "react-router-dom";
 import "./globals.css";
+import { createAppBrowserRouter } from "./router";
 
 const root = ReactDOM.createRoot(document.getElementById("root") as HTMLElement);
-root.render(
-  <BrowserRouter>
-    <ReactRouterUiProvider>
-      <AuthProvider>
-        <Ampy3AppLayout />
-      </AuthProvider>
-    </ReactRouterUiProvider>
-  </BrowserRouter>,
-);
+// Data router (see router.tsx): required for useBlocker-based dirty guards.
+// The layout route element installs the @ui router adapter + auth providers.
+root.render(<RouterProvider router={createAppBrowserRouter()} />);

@@ -1,9 +1,12 @@
-import { Navigate, type RouteObject, useRoutes } from "react-router-dom";
+import { ReactRouterUiProvider } from "@ui/adapters/react-router";
+import { createBrowserRouter, Navigate, type RouteObject } from "react-router-dom";
 import { CheckSetup } from "./components/auth/CheckSetup";
 import { ProtectedRoute } from "./components/auth/ProtectedRoute";
 import { RequireServer } from "./components/auth/RequireServer";
 import { ExploreLayout } from "./components/Explore/ExploreLayout";
+import { Ampy3AppLayout } from "./components/layout/Ampy3AppLayout";
 import { SettingsLayout } from "./components/Settings/SettingsLayout";
+import { AuthProvider } from "./contexts/AuthContext";
 import { AuditLogPage } from "./pages/AuditLog";
 import { ExploreDeezerPage } from "./pages/ExploreDeezerPage";
 import { ExploreYTMusicPage } from "./pages/ExploreYTMusicPage";
@@ -81,6 +84,28 @@ export const routes: RouteObject[] = [
   },
 ];
 
-export function AppRoutes() {
-  return useRoutes(routes);
+/**
+ * App router (data router).
+ *
+ * A data router is required for `useBlocker` (the rule editor's unsaved-changes
+ * guard), which only works under `RouterProvider`/`createBrowserRouter` — the
+ * old `<BrowserRouter>` + `useRoutes` setup has no navigation-blocking API, so
+ * sidebar `Link` clicks and browser back could not be intercepted. The app
+ * layout is the root layout route (rendering `<Outlet/>`); the UI adapter and
+ * auth providers sit inside it so their router hooks run inside the provider.
+ */
+export function createAppBrowserRouter() {
+  return createBrowserRouter([
+    {
+      path: "/",
+      element: (
+        <ReactRouterUiProvider>
+          <AuthProvider>
+            <Ampy3AppLayout />
+          </AuthProvider>
+        </ReactRouterUiProvider>
+      ),
+      children: routes,
+    },
+  ]);
 }

@@ -19,7 +19,7 @@ import { AlignLeft, ChevronLeft, ChevronRight, Copy, LayoutGrid } from "lucide-r
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import "@xyflow/react/dist/style.css";
 
-import { Button, ConfirmDialog, graphColor } from "@ui";
+import { Button, graphColor } from "@ui";
 import type { MatchRuleCanvas, MatchRuleEdge, MatchRuleNode } from "../../api/rules";
 import { NODE_COMPONENTS } from "./NodeComponents";
 import { NodeInspector } from "./NodeInspector";
@@ -27,11 +27,7 @@ import { NodePalette } from "./NodePalette";
 import { genericNodeDef, NODE_TYPE_DEFS, type NodeTypeDef } from "./nodeTypes";
 import { TestPanel } from "./TestPanel";
 import { useNodeTypes } from "./useNodeTypes";
-import {
-  isDirtyingEdgeChanges,
-  isDirtyingNodeChanges,
-  useUnsavedChangesGuard,
-} from "./useUnsavedChangesGuard";
+import { isDirtyingEdgeChanges, isDirtyingNodeChanges } from "./useUnsavedChangesGuard";
 
 export type { MatchRuleCanvas, MatchRuleEdge, MatchRuleNode };
 
@@ -225,7 +221,8 @@ export function ProgramCanvasInner({
   const [hasBreakpoint, setHasBreakpoint] = useState(false);
   const [showNodePalette, setShowNodePalette] = useState(true);
   const [showInspector, setShowInspector] = useState(true);
-  const [isDirty, setIsDirty] = useState(false);
+  // Dirty state is owned by the page (it feeds the router blocker); this ref
+  // tracks the clean/dirty transition for clear notifications.
   const dirtyRef = useRef(false);
 
   const {
@@ -243,11 +240,11 @@ export function ProgramCanvasInner({
   );
 
   const markDirty = useCallback(() => {
-    if (!dirtyRef.current) {
-      dirtyRef.current = true;
-      onDirtyChange?.(true);
-    }
-    setIsDirty(true);
+    dirtyRef.current = true;
+    // Notify on *every* edit, not just the clean→dirty transition: the page
+    // bumps its edit generation per notification to detect edits made while
+    // a save is in flight (canvas drags stream many changes).
+    onDirtyChange?.(true);
   }, [onDirtyChange]);
 
   const clearDirty = useCallback(() => {
@@ -255,18 +252,7 @@ export function ProgramCanvasInner({
       dirtyRef.current = false;
       onDirtyChange?.(false);
     }
-    setIsDirty(false);
   }, [onDirtyChange]);
-
-  const handleDiscardAndBack = useCallback(() => {
-    clearDirty();
-    onBack();
-  }, [clearDirty, onBack]);
-
-  const { showConfirm, requestBack, confirmDiscard, cancelDiscard } = useUnsavedChangesGuard(
-    isDirty && !isDefault,
-    handleDiscardAndBack,
-  );
 
   // Re-sync ReactFlow state when the server canvas version changes (the echo
   // of a successful save carries a new updated_at). Polls that only refresh
@@ -539,7 +525,8 @@ export function ProgramCanvasInner({
     <div className="flex flex-col h-full">
       {/* Header */}
       <div className="flex items-center gap-3 px-4 py-2 border-b border-border bg-bg-surface">
-        <Button variant="ghost" size="xs" onClick={requestBack}>
+        {/* Plain navigate: the page's useBlocker intercepts it while dirty. */}
+        <Button variant="ghost" size="xs" onClick={onBack}>
           ← Back
         </Button>
         <input
@@ -706,16 +693,6 @@ export function ProgramCanvasInner({
 
       {/* Bottom: Test Panel */}
       <TestPanel ruleId={ruleId} />
-
-      <ConfirmDialog
-        open={showConfirm}
-        title="Discard unsaved changes?"
-        message="You have unsaved edits to this rule. Discard them and leave?"
-        confirmLabel="Discard changes"
-        variant="danger"
-        onConfirm={confirmDiscard}
-        onCancel={cancelDiscard}
-      />
     </div>
   );
 }

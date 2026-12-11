@@ -16,11 +16,11 @@ import {
   SlidersHorizontal,
   Sun,
 } from "lucide-react";
+import { Outlet } from "react-router-dom";
 import { useAuth } from "../../contexts/AuthContext";
 import { useVersion } from "../../hooks/useVersion";
 import { ICONS } from "../../lib/icons";
 import { isSafeHttpUrl, safeImageUrl } from "../../lib/urls";
-import { AppRoutes } from "../../router";
 import { Ampy3Icon } from "../ui/Ampy3Icon";
 import { DeezerIcon, YouTubeMusicIcon } from "../ui/SourceIcon";
 
@@ -121,7 +121,7 @@ export function Ampy3AppLayout() {
       }
       toaster={<ThemedToaster position="bottom-right" richColors closeButton duration={4000} />}
     >
-      <AppRoutes />
+      <Outlet />
     </AppLayout>
   );
 }
