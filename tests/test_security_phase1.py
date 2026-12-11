@@ -577,6 +577,32 @@ class FakeAsyncValkey:
         self.counts = list(counts or [])
         self.fail = fail
         self.evals: list[tuple[str, int, str, int]] = []
+        self.store: dict[str, str] = {}
+        self.ttls: dict[str, int | None] = {}
+
+    async def set(self, key, value, ex=None):
+        if self.fail:
+            raise RuntimeError("valkey down")
+        self.store[key] = value
+        self.ttls[key] = ex
+        return True
+
+    async def get(self, key):
+        if self.fail:
+            raise RuntimeError("valkey down")
+        return self.store.get(key)
+
+    async def getdel(self, key):
+        if self.fail:
+            raise RuntimeError("valkey down")
+        return self.store.pop(key, None)
+
+    async def delete(self, *keys):
+        if self.fail:
+            raise RuntimeError("valkey down")
+        for key in keys:
+            self.store.pop(key, None)
+        return len(keys)
 
     async def incr(self, key):
         if self.fail:
