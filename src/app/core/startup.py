@@ -27,6 +27,27 @@ def overrides_indicate_configured(overrides: dict[str, str]) -> bool:
     return "secret_key" in overrides
 
 
+_UNSET = object()
+
+
+def resolve_configured(state: Any = None, settings_obj: Any | None = None) -> bool:
+    """Resolve configured-ness for a request, honoring recorded state.
+
+    ``app.state.configured`` -- recorded by the lifespan from row existence
+    (`overrides_indicate_configured`) -- is authoritative when present,
+    *even when False*: a usable ``SECRET_KEY`` supplied via the environment
+    must never override an explicit unconfigured verdict (no secret_key
+    config row means no persisted setup, whatever the working key holds).
+    The working-secret fallback applies only when no state was recorded
+    (pre-lifespan direct calls in tests).
+    """
+    explicit = getattr(state, "configured", _UNSET) if state is not None else _UNSET
+    if explicit is not _UNSET:
+        return bool(explicit)
+    s = settings_obj or default_settings
+    return bool(getattr(s, "secret_key", ""))
+
+
 # -- One-time setup bootstrap token --------------------------------------
 #
 # While unconfigured, the setup endpoint is the only writable API route and

@@ -104,11 +104,37 @@ async def test_unconfigured_mutation_denied_after_csrf_passes(monkeypatch):
     assert response.status_code == 401
 
 
+async def test_explicit_unconfigured_state_overrides_env_secret(monkeypatch):
+    """Regression: app.state.configured=False is authoritative over a working
+    SECRET_KEY from the environment (no secret_key config row => no setup,
+    even though the env key lets the process boot)."""
+    monkeypatch.setattr(settings, "require_auth", False)
+    monkeypatch.setattr(settings, "secret_key", "k" * 32)
+    request = _request(configured=False)
+
+    async def call_next(req):
+        pytest.fail("explicitly unconfigured request reached the handler")
+
+    response = await main.session_middleware(request, call_next)
+    assert response.status_code == 401
+
+
 async def test_configured_auth_off_passes_the_gate(monkeypatch):
     monkeypatch.setattr(settings, "require_auth", False)
     monkeypatch.setattr(settings, "secret_key", "k" * 32)
-    request = _request(configured=False)  # working key alone counts as configured
+    request = _request(configured=True)
     assert (await main.session_middleware(request, _call_next)).status_code == 200
+
+
+async def test_absent_state_falls_back_to_working_secret(monkeypatch):
+    """Pre-lifespan only: with no recorded state, the working secret decides."""
+    monkeypatch.setattr(settings, "require_auth", False)
+    monkeypatch.setattr(settings, "secret_key", "k" * 32)
+    request = _request(configured=None)  # no configured attribute recorded
+    assert (await main.session_middleware(request, _call_next)).status_code == 200
+
+    monkeypatch.setattr(settings, "secret_key", "")
+    assert (await main.session_middleware(request, _call_next)).status_code == 401
 
 
 def test_fresh_boot_testclient_matrix(monkeypatch):
@@ -459,6 +485,26 @@ async def test_auth_off_stub_unavailable_while_unconfigured(monkeypatch):
     monkeypatch.setattr(settings, "secret_key", "k" * 32)
     stub = get_current_user(SimpleNamespace(state=SimpleNamespace(user=None)))
     assert stub["plex_user_id"] == "local"
+
+
+async def test_stub_identity_honours_explicit_unconfigured_state(monkeypatch):
+    """Regression: explicit app.state.configured=False beats an env secret
+    for the HTTP dependency and the WebSocket stub identity alike."""
+    monkeypatch.setattr(settings, "require_auth", False)
+    monkeypatch.setattr(settings, "secret_key", "k" * 32)
+    unconfigured_app = SimpleNamespace(state=SimpleNamespace(configured=False))
+
+    with pytest.raises(HTTPException) as exc:
+        get_current_user(SimpleNamespace(app=unconfigured_app, state=SimpleNamespace(user=None)))
+    assert exc.value.status_code == 401
+
+    ws = SimpleNamespace(cookies={}, app=unconfigured_app)
+    assert await _authenticate(ws) is None
+
+    configured_app = SimpleNamespace(state=SimpleNamespace(configured=True))
+    stub = get_current_user(SimpleNamespace(app=configured_app, state=SimpleNamespace(user=None)))
+    assert stub["plex_user_id"] == "local"
+    assert (await _authenticate(SimpleNamespace(cookies={}, app=configured_app))) is not None
 
 
 # ── app_env normalization + cookie Secure ────────────────────────────────

@@ -26,6 +26,7 @@ from src.app.core.startup import (
     invalidate_setup_token,
     load_settings_overrides_async,
     overrides_indicate_configured,
+    resolve_configured,
     validate_worker_startup,
 )
 from src.app.db import close_db, ensure_local_stub_session, init_db, revoke_local_stub_session
@@ -58,16 +59,14 @@ def enforce_startup_gate(*, allow_unconfigured: bool = False) -> None:
 def _is_configured(request: Request) -> bool:
     """Whether the instance has completed setup (a secret_key config row exists).
 
-    The lifespan records the row-existence verdict on ``app.state``; either
-    signal counts as configured so a just-completed setup (working key now
-    in memory) is honoured immediately. Before the lifespan runs (tests
-    calling the app/middleware directly) the working secret key is the
-    fallback signal.
+    The lifespan records the row-existence verdict on ``app.state`` and that
+    verdict is authoritative when present -- an explicit ``False`` stays
+    unconfigured even if a usable SECRET_KEY came from the environment.
+    The working-secret fallback applies only before the lifespan has
+    recorded any state (tests calling the app/middleware directly).
     """
     state = getattr(getattr(request, "app", None), "state", None)
-    if getattr(state, "configured", None):
-        return True
-    return bool(settings.secret_key)
+    return resolve_configured(state, settings)
 
 
 def _unconfigured_allows(request: Request) -> bool:

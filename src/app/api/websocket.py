@@ -8,6 +8,7 @@ from fastapi.websockets import WebSocket
 
 from src.app.auth.dependencies import SESSION_COOKIE
 from src.app.auth.tokens import verify_session
+from src.app.core.startup import resolve_configured
 from src.app.services.audit import set_audit_actor
 from src.app.services.crypto import get_session_signing_key
 from src.app.services.schedule_service import user_owns_schedule
@@ -53,8 +54,10 @@ async def _authenticate(websocket: WebSocket) -> dict[str, Any] | None:
     """
     if not settings.require_auth:
         # Auth-off is a persisted post-setup choice only; an unconfigured
-        # instance (no secret key yet) has no stub identity to offer.
-        if not settings.secret_key:
+        # instance (no secret_key config row, as recorded on app.state)
+        # has no stub identity to offer.
+        app_state = getattr(getattr(websocket, "app", None), "state", None)
+        if not resolve_configured(app_state, settings):
             return None
         return {
             "plex_user_id": "local",

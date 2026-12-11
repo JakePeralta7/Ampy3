@@ -4,6 +4,7 @@ from typing import Any
 
 from fastapi import HTTPException, Request
 
+from src.app.core.startup import resolve_configured
 from src.app.settings import settings
 
 SESSION_COOKIE = "ampy3_session"
@@ -17,10 +18,12 @@ def get_current_user(request: Request) -> dict[str, Any]:
     When ``REQUIRE_AUTH=false`` this always returns a stub user so that
     routes never need to guard against ``None`` -- but only on a configured
     instance. Auth-off is a persisted post-setup choice; before setup (no
-    secret key yet) there is no authenticated context at all.
+    secret_key config row, as recorded on ``app.state`` by the lifespan)
+    there is no authenticated context at all.
     """
     if not settings.require_auth:
-        if not settings.secret_key:
+        app_state = getattr(getattr(request, "app", None), "state", None)
+        if not resolve_configured(app_state, settings):
             raise HTTPException(status_code=401, detail="not configured")
         return {
             "plex_user_id": "local",
