@@ -431,7 +431,6 @@ class SchedulerService(ServiceBase):
             kwargs=schedule.kwargs,
             paused=schedule.paused,
             coalesce=schedule.coalesce,
-            job_executor=schedule.job_executor,
             misfire_grace_time=schedule.misfire_grace_time,
             max_jitter=schedule.max_jitter,
             job_result_expiration_time=schedule.job_result_expiration_time,

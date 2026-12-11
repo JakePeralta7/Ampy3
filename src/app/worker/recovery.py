@@ -1,6 +1,6 @@
 """Recovery for state left behind by workers that died mid-run.
 
-A worker killed by the hard time limit is acked (``task_acks_on_failure_or_timeout``),
+A worker killed by the hard time limit is acked on timeout (``task_acks_on_timeout``),
 so its ``SyncRun`` row stays ``running`` forever: the UI polls a pipeline that
 will never advance and the schedule never reports the failure. The sweep below
 runs once per worker start and closes those rows.

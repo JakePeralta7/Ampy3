@@ -1,5 +1,6 @@
 """Regressions for Phase 2 reliability and delivery hardening."""
 
+from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -74,22 +75,37 @@ class FakeScheduler:
     async def get_schedules(self):
         return list(self.schedules.values())
 
-    async def add_schedule(self, func_or_task_id, trigger, **kwargs):
-        job_id = kwargs["id"]
+    async def add_schedule(
+        self,
+        func_or_task_id,
+        trigger=None,
+        *,
+        id=None,
+        args=None,
+        kwargs=None,
+        paused=False,
+        coalesce=None,
+        misfire_grace_time=None,
+        max_jitter=None,
+        job_result_expiration_time=0,
+        conflict_policy=None,
+    ):
+        # Explicit signature: kwargs the restore path must not pass (e.g.
+        # ``job_executor``) raise TypeError instead of being swallowed.
+        job_id = id
         if job_id in self.fail_on:
             raise RuntimeError("add failed")
         self.schedules[job_id] = SimpleNamespace(
             id=job_id,
             task_id=func_or_task_id,
             trigger=trigger,
-            args=kwargs.get("args", ()),
-            kwargs=kwargs.get("kwargs", {}),
-            paused=kwargs.get("paused", False),
-            coalesce=kwargs.get("coalesce"),
-            job_executor=kwargs.get("job_executor"),
-            misfire_grace_time=kwargs.get("misfire_grace_time"),
-            max_jitter=kwargs.get("max_jitter"),
-            job_result_expiration_time=kwargs.get("job_result_expiration_time", 0),
+            args=args or (),
+            kwargs=kwargs or {},
+            paused=paused,
+            coalesce=coalesce,
+            misfire_grace_time=misfire_grace_time,
+            max_jitter=max_jitter,
+            job_result_expiration_time=job_result_expiration_time,
         )
 
     async def remove_schedule(self, job_id):
@@ -105,7 +121,6 @@ async def test_failed_schedule_reload_restores_previous_jobs():
         kwargs={"marker": "old"},
         paused=False,
         coalesce=None,
-        job_executor=None,
         misfire_grace_time=None,
         max_jitter=None,
         job_result_expiration_time=0,
@@ -122,6 +137,50 @@ async def test_failed_schedule_reload_restores_previous_jobs():
 
     assert scheduler.schedules["sync_1"].kwargs == {"marker": "old"}
     assert "sync_2" not in scheduler.schedules
+
+
+async def test_restore_schedule_against_real_apscheduler():
+    """Rollback restore works against the real APScheduler 4.0.0a6 surface."""
+    from apscheduler import AsyncScheduler
+    from apscheduler.datastores.memory import MemoryDataStore
+
+    sync = SimpleNamespace(
+        id=1,
+        schedule_interval="every_6h",
+        next_sync_at=datetime.now(UTC),
+        source_url="https://example.invalid/list",
+        source="youtube_music",
+        target_ids=["Plex"],
+        target_playlist_name="Mix",
+        user_id="owner-1",
+    )
+    spec = SchedulerService._spec_from_sync(sync)
+    async with AsyncScheduler(data_store=MemoryDataStore()) as scheduler:
+        await SchedulerService._add_spec(scheduler, spec)
+        (original,) = await scheduler.get_schedules()
+
+        changed = SchedulerService._spec_from_sync(sync)
+        changed["kwargs"] = {**changed["kwargs"], "target_playlist_name": "Changed"}
+        await SchedulerService._add_spec(scheduler, changed)
+
+        await SchedulerService._restore_schedule(scheduler, original)
+
+        (restored,) = await scheduler.get_schedules()
+        assert restored.id == original.id
+        assert restored.kwargs == original.kwargs
+        assert restored.args == original.args
+        assert restored.paused == original.paused
+
+
+def test_celery_uses_split_acks_settings():
+    conf = worker.celery_app.conf
+    assert conf.task_acks_on_failure is True
+    assert conf.task_acks_on_timeout is True
+
+    source = (ROOT / "src" / "app" / "worker" / "app.py").read_text(encoding="utf-8")
+    assert "task_acks_on_failure_or_timeout" not in source
+    assert "task_acks_on_failure=True" in source
+    assert "task_acks_on_timeout=True" in source
 
 
 def test_compose_requires_credentials_and_pins_images():
