@@ -21,8 +21,14 @@ from src.app.auth.router import _cookie_secure
 from src.app.auth.tokens import purge_expired_sessions, verify_session
 from src.app.core.cors import DynamicCORSMiddleware, validate_cors_settings
 from src.app.core.startup import enforce_startup_gate as _enforce_startup_gate
-from src.app.core.startup import load_settings_overrides_async, validate_worker_startup
-from src.app.db import close_db, init_db
+from src.app.core.startup import (
+    get_or_create_setup_token,
+    invalidate_setup_token,
+    load_settings_overrides_async,
+    overrides_indicate_configured,
+    validate_worker_startup,
+)
+from src.app.db import close_db, ensure_local_stub_session, init_db, revoke_local_stub_session
 from src.app.log_config import setup_logging
 from src.app.services import get_sync_target
 from src.app.services.audit import set_audit_actor
@@ -49,6 +55,27 @@ def enforce_startup_gate(*, allow_unconfigured: bool = False) -> None:
     _enforce_startup_gate(settings, allow_unconfigured=allow_unconfigured)
 
 
+def _is_configured(request: Request) -> bool:
+    """Whether the instance has completed setup (a secret_key config row exists).
+
+    The lifespan records the row-existence verdict on ``app.state``; either
+    signal counts as configured so a just-completed setup (working key now
+    in memory) is honoured immediately. Before the lifespan runs (tests
+    calling the app/middleware directly) the working secret key is the
+    fallback signal.
+    """
+    state = getattr(getattr(request, "app", None), "state", None)
+    if getattr(state, "configured", None):
+        return True
+    return bool(settings.secret_key)
+
+
+def _unconfigured_allows(request: Request) -> bool:
+    """The only /api route served while unconfigured: the setup POST itself."""
+    path = request.url.path.rstrip("/") or "/"
+    return request.method == "POST" and path == "/api/v1/settings/setup"
+
+
 # ── Lifespan (replaces deprecated on_event) ─────────────────────────────
 
 
@@ -65,11 +92,17 @@ async def lifespan(app: FastAPI):
     # the secret-key gate: the working key normally lives in the config table.
     try:
         overrides = await load_settings_overrides_async()
-        configured = "secret_key" in overrides
+        # Configured = a secret_key config row exists (row-existence check on
+        # the raw overrides; the stored value is never decrypted for this).
+        configured = overrides_indicate_configured(overrides)
     except Exception as e:
         # Unknown config state: fail closed rather than assume a fresh install.
         logger.warning("Could not load settings overrides: %s", e)
         configured = True
+
+    # Explicit unconfigured state for the session-middleware gate. Setup
+    # flips this to True in-process once the wizard completes.
+    app.state.configured = configured
 
     # Fail closed: production requires a SECRET_KEY so token encryption at
     # rest is never keyed from a fixed, well-known value. A fresh install
@@ -81,6 +114,32 @@ async def lifespan(app: FastAPI):
 
     # Validate CORS-related settings (require_auth + app_url) after DB overrides.
     validate_cors_settings()
+
+    if configured:
+        # A completed setup burns any bootstrap token minted while fresh.
+        invalidate_setup_token()
+    else:
+        # Generate (and log) the one-time setup token for this boot. It is
+        # never exposed via the API; the operator reads it from this log or
+        # supplies AMPY3_SETUP_TOKEN in the environment instead.
+        get_or_create_setup_token()
+        logger.warning(
+            "Ampy3 is not configured yet: only the setup endpoint, health "
+            "checks, and static assets are served. Complete setup in the "
+            "wizard using the setup token above (or AMPY3_SETUP_TOKEN)."
+        )
+
+    # Align the local stub session row with the persisted auth choice:
+    # created (random id) only when configured with auth off, revoked when
+    # configured with auth on. Never seeded before overrides load.
+    if configured:
+        try:
+            if settings.require_auth:
+                await revoke_local_stub_session()
+            else:
+                await ensure_local_stub_session()
+        except Exception as e:
+            logger.warning("Failed to sync local stub session: %s", e)
 
     # Persist the configured flag and publish it so the worker can start.
     # The flag also covers workers starting after the publish.
@@ -206,6 +265,19 @@ async def session_middleware(request: Request, call_next):
             content={"detail": "CSRF token missing or invalid"},
         )
 
+    # Unconfigured-state gate: until setup persists a secret_key row, every
+    # /api/* route except the setup POST itself is denied -- including when
+    # require_auth is off (auth-off is only reachable as a persisted
+    # post-setup choice). Health, static SPA/assets, and CSRF-cookie
+    # issuance (needed by the wizard) stay available.
+    if (
+        path.startswith("/api/")
+        and not _is_configured(request)
+        and not _unconfigured_allows(request)
+    ):
+        response = JSONResponse(status_code=401, content={"detail": "not configured"})
+        return _ensure_csrf_cookie(response, request)
+
     if not settings.require_auth:
         # Mirror the stub user returned by ``get_current_user`` so audit
         # entries raised in no-auth mode are attributed to the same identity
@@ -231,7 +303,13 @@ async def session_middleware(request: Request, call_next):
     if not token:
         return JSONResponse(status_code=401, content={"detail": "unauthenticated"})
 
-    user = await verify_session(token, get_session_signing_key())
+    try:
+        signing_key = get_session_signing_key()
+    except RuntimeError:
+        # No usable secret: refuse rather than verify against a well-known key.
+        return JSONResponse(status_code=401, content={"detail": "unauthenticated"})
+
+    user = await verify_session(token, signing_key)
     if user is None:
         return JSONResponse(status_code=401, content={"detail": "unauthenticated"})
 

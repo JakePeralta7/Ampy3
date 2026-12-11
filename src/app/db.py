@@ -1,15 +1,20 @@
 """Database configuration and initialization."""
 
+import logging
+import secrets
 from collections.abc import AsyncGenerator, Generator
-from datetime import UTC
+from datetime import UTC, datetime
 
 from alembic.config import Config
-from sqlalchemy import create_engine, inspect, select
+from sqlalchemy import create_engine, delete, inspect, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
 
 from alembic import command
 from src.app.settings import settings
+
+logger = logging.getLogger(__name__)
 
 # Create async engine for PostgreSQL (used by FastAPI)
 async_engine = create_async_engine(
@@ -104,27 +109,85 @@ async def init_db() -> None:
 
     await seed_default_rules()
 
-    # Ensure "local" user session exists when REQUIRE_AUTH=false
-    if not settings.require_auth:
-        from datetime import datetime, timezone
 
-        from src.app.models import UserSession
+# The auth-off stub identity. Its user_sessions row is only an FK anchor for
+# scheduled syncs owned by "local"; the row's session id is a random secret
+# (never the literal "local") and is revoked/rotated whenever auth is on.
+LOCAL_STUB_USER_ID = "local"
 
-        async with AsyncSessionLocal() as session:
-            existing = await session.execute(
-                select(UserSession).where(UserSession.plex_user_id == "local")
+
+def _new_local_stub_id() -> str:
+    return secrets.token_hex(32)
+
+
+async def ensure_local_stub_session() -> None:
+    """Create the auth-off stub session row if needed, with a random id.
+
+    Called only for a configured instance with auth off (lifespan and
+    settings transitions) -- never at init_db time, before the persisted
+    require_auth choice has been loaded. A legacy row with the predictable
+    literal id is rotated to a random one.
+    """
+    from src.app.models import UserSession
+
+    async with AsyncSessionLocal() as session:
+        existing = (
+            await session.execute(
+                select(UserSession).where(UserSession.plex_user_id == LOCAL_STUB_USER_ID)
             )
-            if not existing.scalar():
-                session.add(
-                    UserSession(
-                        id="local",
-                        plex_user_id="local",
-                        username="local",
-                        plex_token="",
-                        expires_at=datetime(2099, 12, 31, 23, 59, 59, tzinfo=UTC),
-                    )
-                )
+        ).scalar_one_or_none()
+        if existing is not None:
+            if existing.id == LOCAL_STUB_USER_ID:
+                existing.id = _new_local_stub_id()
                 await session.commit()
+            return
+        session.add(
+            UserSession(
+                id=_new_local_stub_id(),
+                plex_user_id=LOCAL_STUB_USER_ID,
+                username=LOCAL_STUB_USER_ID,
+                plex_token="",
+                expires_at=datetime(2099, 12, 31, 23, 59, 59, tzinfo=UTC),
+            )
+        )
+        try:
+            await session.commit()
+        except IntegrityError:
+            # A concurrent boot created the row first; that is fine.
+            await session.rollback()
+
+
+async def revoke_local_stub_session() -> None:
+    """Revoke the auth-off stub session (configured + auth-on transitions).
+
+    Deletes the row outright. If existing schedules still reference it via
+    FK, the delete is refused; fall back to rotating the session id to a
+    fresh random value, which revokes any credential forged against the
+    old id while keeping the FK anchor the schedules point at.
+    """
+    from src.app.models import UserSession
+
+    async with AsyncSessionLocal() as session:
+        try:
+            await session.execute(
+                delete(UserSession).where(UserSession.plex_user_id == LOCAL_STUB_USER_ID)
+            )
+            await session.commit()
+            return
+        except IntegrityError:
+            await session.rollback()
+            logger.warning(
+                "Local stub session is referenced by existing schedules; "
+                "rotating its session id instead of deleting the row."
+            )
+        existing = (
+            await session.execute(
+                select(UserSession).where(UserSession.plex_user_id == LOCAL_STUB_USER_ID)
+            )
+        ).scalar_one_or_none()
+        if existing is not None:
+            existing.id = _new_local_stub_id()
+            await session.commit()
 
 
 async def close_db() -> None:

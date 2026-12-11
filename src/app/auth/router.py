@@ -114,8 +114,17 @@ async def get_plex_server_url() -> str | None:
 
 
 def _cookie_secure(request: Request | None = None) -> bool:
-    """Cookies must use the Secure flag in production or behind a trusted HTTPS proxy."""
-    if settings.app_env == "production":
+    """Cookies must use the Secure flag in production or behind a trusted HTTPS proxy.
+
+    Secure is also required whenever auth is on or the public app URL is
+    https, regardless of environment label casing (app_env is normalized
+    at settings load; the lower() here keeps monkeypatched values honest).
+    """
+    if str(settings.app_env).lower() == "production":
+        return True
+    if settings.require_auth:
+        return True
+    if str(settings.app_url or "").lower().startswith("https://"):
         return True
     if request:
         proto = forwarded_proto(

@@ -70,7 +70,17 @@ def get_session_signing_key() -> bytes:
     """Get the session signing key derived via HKDF.
 
     Used for HMAC-SHA256 session cookie signing.
+
+    An empty SECRET_KEY is a hard error: the derived key would be a
+    well-known HKDF output anyone can reproduce, letting an attacker forge
+    a signed cookie for any (e.g. predictable) session ID. Refusing to
+    derive closes that path even on a misconfigured deployment.
     """
+    if not settings.secret_key:
+        raise RuntimeError(
+            "SECRET_KEY is not set; refusing to derive a session signing key "
+            "from an empty secret. Complete setup first."
+        )
     global _SESSION_KEY
     if _SESSION_KEY is None:
         _SESSION_KEY = _derive_key(b"session-signing")

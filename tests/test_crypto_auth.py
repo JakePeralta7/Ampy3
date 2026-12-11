@@ -73,8 +73,12 @@ class TestCrypto:
         decrypted = decrypt_token(rotated)
         assert decrypted == token
 
-    def test_session_signing_key_derivation(self):
+    def test_session_signing_key_derivation(self, monkeypatch):
         """Session signing key is derived consistently."""
+        import src.app.services.crypto as crypto_mod
+
+        monkeypatch.setattr(crypto_mod.settings, "secret_key", "k" * 32)
+        monkeypatch.setattr(crypto_mod, "_SESSION_KEY", None)
         key1 = get_session_signing_key()
         key2 = get_session_signing_key()
         assert key1 == key2

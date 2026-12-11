@@ -52,6 +52,10 @@ async def _authenticate(websocket: WebSocket) -> dict[str, Any] | None:
     connection is not authorized.
     """
     if not settings.require_auth:
+        # Auth-off is a persisted post-setup choice only; an unconfigured
+        # instance (no secret key yet) has no stub identity to offer.
+        if not settings.secret_key:
+            return None
         return {
             "plex_user_id": "local",
             "username": "local",

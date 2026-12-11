@@ -1,7 +1,7 @@
 import logging
 from typing import Annotated, Any, Literal, Self
 
-from pydantic import Field, field_validator, model_validator
+from pydantic import AliasChoices, Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, NoDecode
 from sqlalchemy.engine import URL
 
@@ -92,7 +92,7 @@ class Settings(BaseSettings):
     # when a configured instance has ciphertext under the wrong key.
     failed_decryptions: set[str] = Field(default_factory=set, exclude=True)
 
-    @field_validator("celery_log_level", "log_format", mode="before")
+    @field_validator("celery_log_level", "log_format", "app_env", mode="before")
     @classmethod
     def _lower_on_reading(cls, value: Any) -> Any:
         if isinstance(value, str):
@@ -119,8 +119,18 @@ class Settings(BaseSettings):
     # App
     # Default to development mode unless explicitly set to production via env
     # This allows tests and local dev to run without SECRET_KEY requirements
-    app_env: Annotated[str, Field(validation_alias="APP_ENV")] = "development"
+    app_env: Annotated[Literal["production", "development"], Field(validation_alias="APP_ENV")] = (
+        "development"
+    )
     debug: bool = False
+
+    # One-time setup bootstrap token (deployment-only env setting, like
+    # DATABASE_*). When set, it replaces the per-process token generated and
+    # logged on an unconfigured first boot. Never editable via the config
+    # table or the settings API (see ENV_ONLY_CONFIG_KEYS).
+    ampy3_setup_token: str = Field(
+        default="", validation_alias=AliasChoices("AMPY3_SETUP_TOKEN", "ampy3_setup_token")
+    )
 
     model_config = {
         "env_prefix": "",

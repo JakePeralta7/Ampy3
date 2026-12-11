@@ -54,7 +54,12 @@ def csrf_token_matches(request: Request) -> bool:
     header = request.headers.get(CSRF_HEADER)
     if not cookie or not header:
         return False
-    return secrets.compare_digest(cookie, header)
+    # compare_digest on str raises TypeError for non-ASCII input; compare the
+    # encoded bytes so a forged non-ASCII pair is a mismatch, not a 500.
+    try:
+        return secrets.compare_digest(cookie.encode(), header.encode())
+    except TypeError, UnicodeEncodeError, ValueError:
+        return False
 
 
 def set_csrf_cookie(response: Response, request: Request, *, secure: bool) -> None:

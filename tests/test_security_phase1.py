@@ -142,6 +142,7 @@ def compile_sql(stmt) -> str:
 async def test_ws_authenticate_allows_local_user_when_auth_disabled(monkeypatch):
     """With REQUIRE_AUTH=false the WebSocket endpoints accept the local stub user."""
     monkeypatch.setattr(ws_api.settings, "require_auth", False)
+    monkeypatch.setattr(ws_api.settings, "secret_key", "a" * 32)
 
     user = await ws_api._authenticate(FakeWebSocket())
 
@@ -202,6 +203,7 @@ async def test_ws_syncs_closes_unauthorized_connection(monkeypatch):
 async def test_ws_syncs_connects_without_auth_when_disabled(monkeypatch):
     """REQUIRE_AUTH=false keeps the realtime channel working."""
     monkeypatch.setattr(ws_api.settings, "require_auth", False)
+    monkeypatch.setattr(ws_api.settings, "secret_key", "a" * 32)
     manager = WebSocketConnectionManager()
     monkeypatch.setattr(ws_api, "get_websocket_manager", lambda: manager)
 
@@ -267,6 +269,7 @@ async def test_ws_syncs_sets_audit_actor(monkeypatch):
     actors: list[dict] = []
     monkeypatch.setattr(ws_api, "set_audit_actor", actors.append)
     monkeypatch.setattr(ws_api.settings, "require_auth", False)
+    monkeypatch.setattr(ws_api.settings, "secret_key", "a" * 32)
     manager = WebSocketConnectionManager()
     monkeypatch.setattr(ws_api, "get_websocket_manager", lambda: manager)
 
@@ -281,6 +284,7 @@ async def test_ws_pipeline_sets_audit_actor_for_authenticated_owner(monkeypatch)
     actors: list[dict] = []
     monkeypatch.setattr(ws_api, "set_audit_actor", actors.append)
     monkeypatch.setattr(ws_api.settings, "require_auth", True)
+    monkeypatch.setattr(ws_api.settings, "secret_key", "a" * 32)
     monkeypatch.setattr(
         ws_api, "verify_session", AsyncMock(return_value={"plex_user_id": "user-1"})
     )

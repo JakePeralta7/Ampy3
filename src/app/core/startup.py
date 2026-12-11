@@ -8,11 +8,89 @@ environment/DB merge and SECRET_KEY gate.
 from __future__ import annotations
 
 import logging
+import secrets
 from typing import Any
 
 from src.app.settings import settings as default_settings
 
 logger = logging.getLogger(__name__)
+
+
+def overrides_indicate_configured(overrides: dict[str, str]) -> bool:
+    """Whether raw config rows say the instance is configured.
+
+    Detection is deliberately by row existence only: a secret_key row is
+    present, whatever its stored value looks like. The value is not
+    decrypted or inspected here, so this stays correct whatever wrapping
+    later applies to stored secrets.
+    """
+    return "secret_key" in overrides
+
+
+# -- One-time setup bootstrap token --------------------------------------
+#
+# While unconfigured, the setup endpoint is the only writable API route and
+# anyone who can reach the port could claim the instance. A per-process
+# token generated at unconfigured startup (and printed to the server log
+# only -- never returned by any API response) gates that first POST. It
+# rotates on every process restart while unconfigured and is invalidated
+# once setup completes. Setting the deployment env var AMPY3_SETUP_TOKEN
+# replaces the generated token with a stable, operator-chosen one.
+
+_GENERATED_SETUP_TOKEN: str | None = None
+_SETUP_TOKEN_INVALIDATED = False
+
+
+def get_or_create_setup_token(settings_obj: Any | None = None) -> str | None:
+    """Return the active setup token, generating (and logging) one if needed.
+
+    Returns None once the token has been invalidated by a completed setup.
+    An AMPY3_SETUP_TOKEN env override takes precedence over the generated
+    token.
+    """
+    global _GENERATED_SETUP_TOKEN
+    if _SETUP_TOKEN_INVALIDATED:
+        return None
+    s = settings_obj or default_settings
+    env_token = getattr(s, "ampy3_setup_token", "") or ""
+    if env_token:
+        return env_token
+    if _GENERATED_SETUP_TOKEN is None:
+        _GENERATED_SETUP_TOKEN = secrets.token_urlsafe(32)
+        logger.warning(
+            "Ampy3 setup token for this boot: %s "
+            "(valid until setup completes or the process restarts; keep it secret)",
+            _GENERATED_SETUP_TOKEN,
+        )
+    return _GENERATED_SETUP_TOKEN
+
+
+def verify_setup_token(candidate: Any, settings_obj: Any | None = None) -> bool:
+    """Constant-time check of a presented setup token (header or body field)."""
+    if _SETUP_TOKEN_INVALIDATED or not candidate:
+        return False
+    expected = get_or_create_setup_token(settings_obj)
+    if not expected:
+        return False
+    try:
+        candidate_bytes = candidate if isinstance(candidate, bytes) else candidate.encode()
+        return secrets.compare_digest(candidate_bytes, expected.encode())
+    except AttributeError, TypeError, UnicodeEncodeError, ValueError:
+        return False
+
+
+def invalidate_setup_token() -> None:
+    """Burn the setup token once the instance is configured."""
+    global _GENERATED_SETUP_TOKEN, _SETUP_TOKEN_INVALIDATED
+    _GENERATED_SETUP_TOKEN = None
+    _SETUP_TOKEN_INVALIDATED = True
+
+
+def reset_setup_token_state() -> None:
+    """Restore a fresh token state (tests only)."""
+    global _GENERATED_SETUP_TOKEN, _SETUP_TOKEN_INVALIDATED
+    _GENERATED_SETUP_TOKEN = None
+    _SETUP_TOKEN_INVALIDATED = False
 
 
 async def load_settings_overrides_async(settings_obj: Any | None = None) -> dict[str, str]:

@@ -43,11 +43,16 @@ def verify_session_id(cookie_value: str, secret: bytes) -> str | None:
     """Verify the cookie signature and return the session ID, or ``None``."""
     try:
         session_id, sig = cookie_value.rsplit(".", 1)
-    except ValueError:
+    except AttributeError, TypeError, ValueError:
         return None
 
-    expected_sig = _sign(session_id, secret)
-    if not hmac.compare_digest(sig, expected_sig):
+    # compare_digest on str raises TypeError for non-ASCII input; compare the
+    # encoded bytes so a forged non-ASCII cookie is a rejection, not a 500.
+    try:
+        expected_sig = _sign(session_id, secret)
+        if not hmac.compare_digest(sig.encode(), expected_sig.encode()):
+            return None
+    except TypeError, UnicodeEncodeError, ValueError:
         return None
 
     return session_id

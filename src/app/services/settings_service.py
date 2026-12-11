@@ -13,11 +13,13 @@ from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.app.constants import SENSITIVE_CONFIG_KEYS
 from src.app.core.errors import BadRequestError
-from src.app.db import AsyncSessionLocal
+from src.app.core.startup import invalidate_setup_token
+from src.app.db import AsyncSessionLocal, ensure_local_stub_session, revoke_local_stub_session
 from src.app.models import Config
 from src.app.schemas.settings import SettingsOut
 from src.app.services.crypto import (
@@ -30,6 +32,38 @@ from src.app.services.crypto import (
 from src.app.settings import settings
 
 logger = logging.getLogger(__name__)
+
+
+def _truthy(value: Any) -> bool:
+    """Parse a persisted/API boolean that may arrive as a string."""
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, str):
+        return value.strip().lower() in ("true", "1", "yes")
+    return bool(value)
+
+
+async def _align_local_stub(require_auth: bool) -> None:
+    """Ensure/revoke the local stub session for the given auth mode.
+
+    Best-effort: the settings change is already committed, so a stub sync
+    failure is logged rather than failing the request.
+    """
+    try:
+        if require_auth:
+            await revoke_local_stub_session()
+        else:
+            await ensure_local_stub_session()
+    except Exception:
+        logger.warning("Failed to sync local stub session after auth change", exc_info=True)
+
+
+async def _sync_local_stub_after_auth_change(
+    was_require_auth: bool, now_require_auth: bool
+) -> None:
+    """Align the local stub session row only when the auth mode changed."""
+    if was_require_auth != now_require_auth:
+        await _align_local_stub(now_require_auth)
 
 
 @asynccontextmanager
@@ -166,6 +200,18 @@ class SettingsService:
 
     # ── Public API ────────────────────────────────────────────────
 
+    async def is_configured(self, *, session: AsyncSession | None = None) -> bool:
+        """Whether a secret_key config row already exists (setup completed).
+
+        Row-presence detection only -- the stored value is not decrypted or
+        format-checked, so wrapping stored secrets later cannot break this.
+        """
+        async with _session_scope(session) as session:
+            stmt = select(Config).where(Config.key == "secret_key")
+            result = await session.execute(stmt)
+            existing = result.scalar_one_or_none()
+            return bool(existing and existing.value)
+
     async def setup_initial_config(
         self, secret_key: str, require_auth: bool, *, session: AsyncSession | None = None
     ) -> tuple[bool, str]:
@@ -203,12 +249,22 @@ class SettingsService:
                 else:
                     session.add(Config(key=key, value=value, updated_at=datetime.now(UTC)))
 
-            await session.commit()
+            try:
+                await session.commit()
+            except IntegrityError:
+                # A concurrent setup POST won the race to the secret_key row.
+                await session.rollback()
+                return False, "Setup already completed"
 
         # Update in-memory settings object so subsequent requests see the new values
         settings.secret_key = secret_key
         settings.require_auth = require_auth
         reset_crypto_caches()
+
+        # Setup completes the configured transition: burn the bootstrap token
+        # and align the local stub session with the persisted auth choice.
+        invalidate_setup_token()
+        await _align_local_stub(require_auth)
 
         # Persist the configured flag before publishing, so a worker starting
         # later doesn't miss the signal.
@@ -256,6 +312,16 @@ class SettingsService:
         # is encrypted with it, so a plain write would make them undecryptable.
         if "secret_key" in incoming:
             raise BadRequestError("Use rotate_secret_key() to change the secret key")
+
+        # Enabling auth requires a usable secret key to sign sessions with;
+        # without one the app would derive a well-known signing key.
+        if _truthy(incoming.get("require_auth")) and len(settings.secret_key or "") < 32:
+            raise BadRequestError(
+                "Cannot enable require_auth without a usable secret key (at least "
+                "32 characters). Complete setup or rotate the secret key first."
+            )
+
+        was_require_auth = settings.require_auth
 
         # Skip sensitive keys when empty — preserves existing value.
         for key in _SENSITIVE_KEYS:
@@ -309,6 +375,8 @@ class SettingsService:
             overrides = {row.key: row.value for row in rows}
 
         settings.load_overrides(overrides)
+
+        await _sync_local_stub_after_auth_change(was_require_auth, settings.require_auth)
 
         return self._build_settings_out(overrides)
 

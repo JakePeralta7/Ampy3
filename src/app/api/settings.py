@@ -3,12 +3,13 @@
 import logging
 from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.app.auth.dependencies import get_current_user
 from src.app.core.errors import BadRequestError
+from src.app.core.startup import verify_setup_token
 from src.app.db import get_async_session
 from src.app.schemas.settings import SettingsOut, SettingsUpdate
 from src.app.services import get_settings_service
@@ -29,6 +30,9 @@ class SetupRequest(BaseModel):
 
     secret_key: str  # Required, ≥32 chars
     require_auth: bool
+    # One-time bootstrap token (server log at unconfigured startup, or the
+    # AMPY3_SETUP_TOKEN env value). May also be sent as X-Setup-Token header.
+    setup_token: str | None = None
 
 
 class SetupResponse(BaseModel):
@@ -41,12 +45,17 @@ class SetupResponse(BaseModel):
 @router.post("/setup", response_model=SetupResponse)
 async def setup_initial_config(
     body: SetupRequest,
+    request: Request,
     db: AsyncSession = Depends(get_async_session),  # noqa: B008
 ):
     """Configure initial system settings (first boot only).
 
     This endpoint is public (no auth required) and only works if secret_key
-    is not yet configured. After setup, normal auth endpoints are enforced.
+    is not yet configured. While unconfigured it additionally requires the
+    one-time setup bootstrap token (X-Setup-Token header or setup_token
+    field; printed to the server log at startup, never returned here).
+    The already-configured check runs first so repeat setup stays a 409
+    and the token is effectively burned by a completed setup.
     """
     service = get_settings_service()
 
@@ -57,12 +66,31 @@ async def setup_initial_config(
             detail="Secret key must be at least 32 characters",
         )
 
+    if await service.is_configured(session=db):
+        raise HTTPException(status_code=409, detail="Setup already completed")
+
+    candidate_token = request.headers.get("x-setup-token") or body.setup_token
+    if not verify_setup_token(candidate_token):
+        raise HTTPException(
+            status_code=401,
+            detail=(
+                "Invalid or missing setup token. Provide the token printed "
+                "in the server log at startup (or the AMPY3_SETUP_TOKEN value)."
+            ),
+        )
+
     success, message = await service.setup_initial_config(
         body.secret_key, body.require_auth, session=db
     )
 
     if not success:
         raise HTTPException(status_code=409, detail=message)
+
+    # Flip the running app to configured so the unconfigured-state gate in
+    # the session middleware lets normal routes through without a restart.
+    app_state = getattr(getattr(request, "app", None), "state", None)
+    if app_state is not None:
+        app_state.configured = True
 
     return SetupResponse(success=True, message=message)
 

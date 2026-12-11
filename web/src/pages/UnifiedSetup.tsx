@@ -32,6 +32,7 @@ type SetupStep = "system" | "target" | "complete";
 interface SystemConfig {
   secret_key: string;
   require_auth: boolean;
+  setup_token: string;
 }
 
 export function UnifiedSetupPage() {
@@ -49,6 +50,7 @@ export function UnifiedSetupPage() {
   const [systemConfig, setSystemConfig] = useState<SystemConfig>({
     secret_key: "",
     require_auth: false,
+    setup_token: "",
   });
   const [errors, setErrors] = useState<Record<string, string>>({});
 
@@ -143,6 +145,10 @@ export function UnifiedSetupPage() {
 
   const validateSystemConfig = (): boolean => {
     const newErrors: Record<string, string> = {};
+
+    if (!systemConfig.setup_token.trim()) {
+      newErrors.setup_token = "Setup token is required (see the server log)";
+    }
 
     if (!systemConfig.secret_key.trim()) {
       newErrors.secret_key = "Secret key is required";
@@ -297,6 +303,33 @@ export function UnifiedSetupPage() {
         {/* Step 1: System Configuration */}
         {step === "system" && (
           <Card className="p-6 space-y-4">
+            <Field
+              id="setup-token"
+              label={
+                <>
+                  Setup Token <span className="text-danger-500">*</span>
+                </>
+              }
+              error={errors.setup_token}
+            >
+              <Input
+                id="setup-token"
+                type="password"
+                placeholder="Token printed in the server log at startup"
+                value={systemConfig.setup_token}
+                onChange={(e) => {
+                  setSystemConfig({ ...systemConfig, setup_token: e.target.value });
+                  if (errors.setup_token) {
+                    setErrors({ ...errors, setup_token: "" });
+                  }
+                }}
+              />
+              <p className="text-sm text-fg-muted">
+                One-time token from the server log (or the AMPY3_SETUP_TOKEN environment value). It
+                proves you control this deployment before setup is claimed.
+              </p>
+            </Field>
+
             <Field
               id="secret-key"
               label={

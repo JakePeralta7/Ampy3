@@ -42,6 +42,7 @@ export type SettingsUpdate = Partial<AppSettings> & {
 export interface SetupRequest {
   secret_key: string;
   require_auth: boolean;
+  setup_token?: string;
 }
 
 export interface SetupResponse {

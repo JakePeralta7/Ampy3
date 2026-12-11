@@ -15,9 +15,13 @@ def get_current_user(request: Request) -> dict[str, Any]:
     Raises ``401`` if auth is required and no valid session is present.
 
     When ``REQUIRE_AUTH=false`` this always returns a stub user so that
-    routes never need to guard against ``None``.
+    routes never need to guard against ``None`` -- but only on a configured
+    instance. Auth-off is a persisted post-setup choice; before setup (no
+    secret key yet) there is no authenticated context at all.
     """
     if not settings.require_auth:
+        if not settings.secret_key:
+            raise HTTPException(status_code=401, detail="not configured")
         return {
             "plex_user_id": "local",
             "username": "local",

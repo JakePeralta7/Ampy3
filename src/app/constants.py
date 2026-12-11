@@ -54,5 +54,6 @@ ENV_ONLY_CONFIG_KEYS: frozenset[str] = frozenset(
         "celery_broker_url",
         "celery_result_backend",
         "celery_worker_concurrency",
+        "ampy3_setup_token",
     }
 )
