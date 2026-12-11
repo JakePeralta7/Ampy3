@@ -1,12 +1,19 @@
-import { LoadingSpinner, PageLayout, UpdateTimestamp } from "@ui";
-import { SlidersHorizontal } from "lucide-react";
+import { Button, LoadingSpinner, PageLayout, UpdateTimestamp } from "@ui";
+import { AlertCircle, SlidersHorizontal } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import { toast } from "sonner";
 import { type MatchRule, type MatchRuleCanvas, matchRulesAPI } from "../api/rules";
+import { canvasToYaml } from "../features/rules/canvasToYaml";
 import { ProgramCanvas } from "../features/rules/ProgramCanvas";
 import { POLLING_CONFIG } from "../lib/pollingConfig";
 import { getErrorMessage } from "../lib/utils";
+
+/** True only for a genuine 404 — the one poll failure that leaves the page. */
+export function isNotFoundError(err: unknown): boolean {
+  if (typeof err !== "object" || err === null) return false;
+  return (err as { status?: unknown }).status === 404;
+}
 
 export function RuleProgramPage() {
   const { ruleId } = useParams<{ ruleId: string }>();
@@ -16,6 +23,7 @@ export function RuleProgramPage() {
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [lastUpdated, setLastUpdated] = useState<Date | null>(null);
+  const [pollError, setPollError] = useState<string | null>(null);
 
   const numericId = ruleId ? parseInt(ruleId, 10) : null;
   const isMountedRef = useRef(true);
@@ -27,7 +35,8 @@ export function RuleProgramPage() {
       const remote = await matchRulesAPI.get(numericId);
       if (!isMountedRef.current) return;
       // Polling refreshes server-owned metadata only. A rule with unsaved
-      // edits keeps its local name/canvas/YAML until the user saves or resets.
+      // edits keeps its local name/canvas/YAML (and updated_at, which keys
+      // the canvas server-sync) until the user saves or resets.
       setRule((prev) => {
         if (!prev || !dirtyRef.current) return remote;
         return {
@@ -36,21 +45,33 @@ export function RuleProgramPage() {
           description: prev.description,
           yaml_content: prev.yaml_content,
           canvas: prev.canvas,
+          updated_at: prev.updated_at,
         };
       });
+      setPollError(null);
       setLastUpdated(new Date());
     } catch (err) {
-      if (isMountedRef.current) {
-        toast.error(getErrorMessage(err, "Failed to reload rule"));
+      if (!isMountedRef.current) return;
+      if (isNotFoundError(err)) {
+        // The rule is gone: leaving is the only sensible action.
+        setPollError(null);
         navigate("/settings/matching");
+        return;
       }
+      // Transient failure: keep the editor (and any unsaved work) alive and
+      // surface a persistent inline error with a retry instead of ejecting
+      // the user to the rule list mid-edit.
+      setPollError(getErrorMessage(err, "Failed to reload rule"));
     }
   }, [numericId, navigate]);
 
   useEffect(() => {
     isMountedRef.current = true;
 
-    if (!numericId) return;
+    if (!numericId) {
+      setLoading(false);
+      return;
+    }
 
     dirtyRef.current = false;
     setLoading(true);
@@ -69,6 +90,16 @@ export function RuleProgramPage() {
     };
   }, [numericId, fetchRule]);
 
+  const handleRetry = useCallback(() => {
+    // Only spin when there is no editor on screen yet: flipping `loading`
+    // with a rule loaded would unmount ProgramCanvas and throw away the
+    // unsaved canvas edits the retry is meant to preserve.
+    if (!rule) setLoading(true);
+    void fetchRule().finally(() => {
+      if (isMountedRef.current) setLoading(false);
+    });
+  }, [fetchRule, rule]);
+
   const handleCanvasChange = useCallback((canvas: MatchRuleCanvas) => {
     dirtyRef.current = true;
     setRule((prev) => (prev ? { ...prev, canvas } : prev));
@@ -77,6 +108,12 @@ export function RuleProgramPage() {
   const handleNameChange = useCallback((name: string) => {
     dirtyRef.current = true;
     setRule((prev) => (prev ? { ...prev, name } : prev));
+  }, []);
+
+  // Canvas-internal edits (drag/connect/configure) report dirty here so poll
+  // merges preserve local work even before the canvas reaches this page.
+  const handleDirtyChange = useCallback((dirty: boolean) => {
+    dirtyRef.current = dirty;
   }, []);
 
   const handleSave = useCallback(
@@ -117,8 +154,38 @@ export function RuleProgramPage() {
     navigate("/settings/matching");
   }, [navigate]);
 
-  if (loading || !rule) {
+  if (loading) {
     return <LoadingSpinner text="Loading rule..." />;
+  }
+
+  if (!rule) {
+    return (
+      <PageLayout
+        title="Match rule"
+        icon={<SlidersHorizontal size={28} className="text-fg-muted" />}
+        subtitle="Rule program canvas"
+      >
+        <div
+          role="alert"
+          className="flex items-start gap-2 rounded-sm border border-danger-500/30 bg-danger-500/10 p-3"
+        >
+          <AlertCircle size={16} className="mt-0.5 shrink-0 text-danger-500" />
+          <div className="flex-1">
+            <p className="text-sm text-danger-500">
+              {pollError ?? "This rule could not be loaded."}
+            </p>
+            <div className="mt-2 flex gap-2">
+              <Button variant="secondary" size="sm" onClick={handleRetry}>
+                Retry
+              </Button>
+              <Button variant="ghost" size="sm" onClick={handleBack}>
+                Back to match rules
+              </Button>
+            </div>
+          </div>
+        </div>
+      </PageLayout>
+    );
   }
 
   return (
@@ -128,6 +195,20 @@ export function RuleProgramPage() {
       subtitle="Rule program canvas"
     >
       <div className="flex min-h-0 flex-1 flex-col">
+        {pollError && (
+          <div
+            role="alert"
+            className="flex items-center gap-2 border-b border-danger-500/30 bg-danger-500/10 px-4 py-2"
+          >
+            <AlertCircle size={14} className="shrink-0 text-danger-500" />
+            <p className="flex-1 text-xs text-danger-500">
+              {pollError}. Your unsaved edits are preserved.
+            </p>
+            <Button variant="secondary" size="xs" onClick={handleRetry}>
+              Retry
+            </Button>
+          </div>
+        )}
         <ProgramCanvas
           key={numericId}
           ruleId={numericId}
@@ -140,6 +221,8 @@ export function RuleProgramPage() {
           onSave={handleSave}
           onClone={handleClone}
           saving={saving}
+          onDirtyChange={handleDirtyChange}
+          serverCanvasKey={`${rule.id}:${rule.updated_at}`}
         />
         <div className="border-t border-border bg-bg-muted p-3 text-xs text-fg-subtle">
           <UpdateTimestamp lastUpdated={lastUpdated} />
@@ -147,47 +230,4 @@ export function RuleProgramPage() {
       </div>
     </PageLayout>
   );
-}
-
-/**
- * Minimal client-side canvas → YAML serialiser.
- * Mirrors the Python backend's canvas_to_yaml().
- */
-function canvasToYaml(
-  ruleName: string,
-  canvas: MatchRuleCanvas,
-  description?: string | null,
-): string {
-  const lines: string[] = [];
-  lines.push(`name: ${JSON.stringify(ruleName)}`);
-  if (description) {
-    lines.push(`description: ${JSON.stringify(description)}`);
-  }
-  lines.push("nodes:");
-
-  for (const node of canvas.nodes) {
-    lines.push(`  ${node.id}:`);
-    lines.push(`    type: ${node.type}`);
-    const config = node.config;
-    if (config && Object.keys(config).length > 0) {
-      lines.push("    config:");
-      for (const [k, v] of Object.entries(config)) {
-        lines.push(`      ${k}: ${JSON.stringify(v)}`);
-      }
-    }
-  }
-
-  lines.push("edges:");
-  for (const edge of canvas.edges) {
-    const src = edge.source;
-    const tgt = edge.target;
-    const sh = edge.sourceHandle ?? "out";
-    const th = edge.targetHandle ?? "in";
-    lines.push(`  - from: ${src}`);
-    lines.push(`    to: ${tgt}`);
-    if (sh !== "out") lines.push(`    source_handle: ${sh}`);
-    if (th !== "in") lines.push(`    target_handle: ${th}`);
-  }
-
-  return `${lines.join("\n")}\n`;
 }

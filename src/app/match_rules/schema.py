@@ -215,6 +215,10 @@ class NodeDef(BaseModel):
     """A single node inside a rule canvas."""
 
     type: NodeType
+    # Optional canvas display name, set by the rule editor's rename field.
+    # Without a declared field Pydantic silently drops ``label`` on parse,
+    # so a rename would vanish on the next save/load round-trip.
+    label: str | None = Field(default=None, max_length=100)
     config: dict[str, Any] = Field(default_factory=dict)
 
 

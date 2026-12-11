@@ -61,6 +61,25 @@ def test_canvas_to_yaml_round_trips_without_positions():
     assert "position:" not in serialized
 
 
+def test_node_label_round_trips_through_yaml_and_canvas():
+    """A canvas rename must survive validate -> canvas -> YAML -> validate."""
+    labeled = VALID_YAML.replace(
+        "  search:\n    type: search\n",
+        "  search:\n    type: search\n    label: Find candidates\n",
+    )
+
+    rule = validate_rule_yaml(labeled)
+    assert rule.nodes["search"].label == "Find candidates"
+
+    canvas = yaml_to_canvas(rule)
+    search_node = next(node for node in canvas["nodes"] if node["id"] == "search")
+    assert search_node["label"] == "Find candidates"
+
+    serialized = canvas_to_yaml(canvas, name="Labeled")
+    reparsed = validate_rule_yaml(serialized)
+    assert reparsed.nodes["search"].label == "Find candidates"
+
+
 def test_validate_rule_yaml_rejects_missing_output():
     invalid = """\
 name: No Output

@@ -18,7 +18,7 @@ const CATEGORY_TOKENS: Record<string, string> = {
   string: "--graph-node-string",
   logic: "--graph-node-logic",
   plex: "--graph-node-plex",
-  compare: "--graph-node-compare",
+  match: "--graph-node-compare",
 };
 
 interface NodeData {
@@ -61,6 +61,18 @@ function BaseNode({ data, selected }: { data: NodeData; selected: boolean }) {
 
             if (Array.isArray(value)) {
               if (value.length === 0) return null;
+              // Object lists (match_composite strategies): summarise by type
+              // instead of rendering "[object Object]".
+              if (value[0] && typeof value[0] === "object") {
+                const kinds = value
+                  .map((v) => (v as { type?: string }).type ?? "strategy")
+                  .join(", ");
+                return (
+                  <div key={key} className="text-fg font-medium">
+                    {value.length} {key.replace(/_/g, " ")}: {kinds}
+                  </div>
+                );
+              }
               const items = value
                 .map((v) => {
                   if (typeof v === "string") {
@@ -225,19 +237,22 @@ function GenericNodeComponent({ data, selected }: NodeProps) {
 }
 
 // ─── Node Types Map ──────────────────────
+// Keys are exactly the backend-registered types (nodeTypes.snapshot.json,
+// guarded by nodeTypes.test.ts). The old phantom entries (string_op,
+// compare, pick_best, sort_by_score) are gone; compare's role is covered by
+// the real match_fuzzy / match_album / match_composite types.
 export const NODE_COMPONENTS = {
   track_source: TrackSourceNode,
   constant: ConstantNode,
   match_output: MatchOutputNode,
   transform: GenericNodeComponent,
-  string_op: GenericNodeComponent,
   logic_op: GenericNodeComponent,
-  compare: GenericNodeComponent,
   search: GenericNodeComponent,
+  plex_search: GenericNodeComponent,
+  match_fuzzy: GenericNodeComponent,
+  match_album: GenericNodeComponent,
+  match_composite: GenericNodeComponent,
   similarity: GenericNodeComponent,
   threshold: GenericNodeComponent,
-  plex_search: GenericNodeComponent,
   filter: GenericNodeComponent,
-  pick_best: GenericNodeComponent,
-  sort_by_score: GenericNodeComponent,
 } as const;

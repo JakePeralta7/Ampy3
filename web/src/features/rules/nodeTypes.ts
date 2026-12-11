@@ -13,7 +13,7 @@ export interface NodeTypeDef {
   label: string;
   colorToken: string;
   icon: string;
-  category: "input-output" | "string" | "logic" | "plex" | "external" | "compare";
+  category: "input-output" | "string" | "logic" | "plex" | "external" | "match";
   inputs: PortDef[];
   outputs: PortDef[];
   defaultConfig: Record<string, unknown>;
@@ -23,7 +23,7 @@ export interface NodeTypeDef {
 export interface ConfigFieldDef {
   key: string;
   label: string;
-  type: "text" | "number" | "boolean" | "select" | "slider" | "checkbox_list";
+  type: "text" | "number" | "boolean" | "select" | "slider" | "checkbox_list" | "strategies";
   default: unknown;
   options?: { label: string; value: string | number }[];
   min?: number;
@@ -55,7 +55,9 @@ export const STRING_OP_OPTIONS = [
 
 export const NODE_TYPE_DEFS: Record<string, NodeTypeDef> = {
   // ────────────────────────────────────────────────────────
-  // ESSENTIAL NODES ONLY (v2)
+  // Curated UI metadata for every backend registered type. Config keys,
+  // defaults and enums mirror the per-type config models in
+  // src/app/match_rules/schema.py and the handlers in src/app/core/nodes/.
   // ────────────────────────────────────────────────────────
 
   // ── Transform (prepare/normalize data) ──
@@ -228,10 +230,368 @@ export const NODE_TYPE_DEFS: Record<string, NodeTypeDef> = {
           { label: "Album", value: "search_album" },
         ],
       },
-      { key: "max_results", label: "Max results", type: "number", default: 50, min: 1, max: 100 },
+      { key: "max_results", label: "Max results", type: "number", default: 50, min: 1, max: 500 },
+    ],
+  },
+
+  // ── Track source / constant / output ──
+  track_source: {
+    type: "track_source",
+    label: "Track Source",
+    colorToken: "--graph-node-input",
+    icon: "♫",
+    category: "input-output",
+    inputs: [],
+    outputs: [{ id: "out", label: "Track", type: "track" }],
+    defaultConfig: {},
+  },
+  constant: {
+    type: "constant",
+    label: "Constant",
+    colorToken: "--graph-node-input",
+    icon: "🔢",
+    category: "input-output",
+    inputs: [],
+    outputs: [{ id: "out", label: "Value", type: "any" }],
+    defaultConfig: { value: "" },
+    configFields: [{ key: "value", label: "Value", type: "text", default: "" }],
+  },
+  match_output: {
+    type: "match_output",
+    label: "Match Output",
+    colorToken: "--graph-node-input",
+    icon: "✓",
+    category: "input-output",
+    inputs: [{ id: "in", label: "Match", type: "any" }],
+    outputs: [],
+    defaultConfig: {},
+  },
+
+  // ── Plex search (legacy search variant) ──
+  plex_search: {
+    type: "plex_search",
+    label: "Plex Search",
+    colorToken: "--graph-node-plex",
+    icon: "🔍",
+    category: "plex",
+    inputs: [{ id: "in", label: "Track", type: "track" }],
+    outputs: [{ id: "out", label: "Results", type: "list" }],
+    defaultConfig: { search_type: "title_artist_album", max_results: 50 },
+    configFields: [
+      {
+        key: "search_type",
+        label: "Search type",
+        type: "select",
+        default: "title_artist_album",
+        options: [
+          { label: "Title + artist + album", value: "title_artist_album" },
+          { label: "Title + artist", value: "title_artist" },
+          { label: "Artist + album", value: "artist_album" },
+          { label: "Title only", value: "title_only" },
+          { label: "Artist only", value: "artist_only" },
+          { label: "Artist tracks", value: "artist_tracks" },
+          { label: "Album only", value: "album_only" },
+        ],
+      },
+      { key: "max_results", label: "Max results", type: "number", default: 50, min: 1, max: 500 },
+    ],
+  },
+
+  // ── Match nodes (replace the phantom "compare" type) ──
+  // Handles mirror NODE_IN_HANDLES/NODE_OUT_HANDLES in match_rules/schema.py.
+  match_fuzzy: {
+    type: "match_fuzzy",
+    label: "Match Fuzzy",
+    colorToken: "--graph-node-compare",
+    icon: "≈",
+    category: "match",
+    inputs: [
+      { id: "candidates", label: "Candidates", type: "list" },
+      { id: "in", label: "Input", type: "list" },
+      { id: "reference", label: "Reference", type: "track" },
+    ],
+    outputs: [{ id: "out", label: "Match", type: "dict" }],
+    defaultConfig: { title_threshold: 0.75, title_weight: 0.6, artist_weight: 0.4 },
+    configFields: [
+      {
+        key: "title_threshold",
+        label: "Title threshold",
+        type: "slider",
+        default: 0.75,
+        min: 0,
+        max: 1,
+        step: 0.05,
+      },
+      {
+        key: "title_weight",
+        label: "Title weight",
+        type: "slider",
+        default: 0.6,
+        min: 0,
+        max: 1,
+        step: 0.05,
+      },
+      {
+        key: "artist_weight",
+        label: "Artist weight",
+        type: "slider",
+        default: 0.4,
+        min: 0,
+        max: 1,
+        step: 0.05,
+      },
+    ],
+  },
+  match_album: {
+    type: "match_album",
+    label: "Match Album",
+    colorToken: "--graph-node-compare",
+    icon: "💿",
+    category: "match",
+    inputs: [
+      { id: "candidates", label: "Candidates", type: "list" },
+      { id: "in", label: "Input", type: "list" },
+      { id: "reference", label: "Reference", type: "track" },
+    ],
+    outputs: [{ id: "out", label: "Match", type: "dict" }],
+    defaultConfig: { strategy: "exact", threshold: 0.7 },
+    configFields: [
+      {
+        key: "strategy",
+        label: "Album strategy",
+        type: "select",
+        default: "exact",
+        options: [
+          { label: "Exact", value: "exact" },
+          { label: "Contains", value: "contains" },
+          { label: "Fuzzy", value: "fuzzy" },
+        ],
+      },
+      {
+        key: "threshold",
+        label: "Threshold",
+        type: "slider",
+        default: 0.7,
+        min: 0,
+        max: 1,
+        step: 0.05,
+      },
+    ],
+  },
+  match_composite: {
+    type: "match_composite",
+    label: "Match Composite",
+    colorToken: "--graph-node-compare",
+    icon: "🧩",
+    category: "match",
+    inputs: [
+      { id: "candidates", label: "Candidates", type: "list" },
+      { id: "in", label: "Input", type: "list" },
+      { id: "reference", label: "Reference", type: "track" },
+    ],
+    outputs: [{ id: "out", label: "Match", type: "dict" }],
+    defaultConfig: {
+      strategies: defaultCompositeStrategies(),
+      require_all: false,
+    },
+    configFields: [
+      { key: "strategies", label: "Strategies", type: "strategies", default: [] },
+      { key: "require_all", label: "Require all strategies", type: "boolean", default: false },
+      {
+        key: "mode",
+        label: "Mode",
+        type: "select",
+        default: "sequential",
+        options: [
+          { label: "Sequential", value: "sequential" },
+          { label: "Intersection", value: "intersection" },
+        ],
+      },
+    ],
+  },
+
+  // ── Similarity / threshold / filter ──
+  similarity: {
+    type: "similarity",
+    label: "Similarity",
+    colorToken: "--graph-node-logic",
+    icon: "％",
+    category: "logic",
+    inputs: [
+      { id: "a", label: "A", type: "string" },
+      { id: "b", label: "B", type: "string" },
+      { id: "in", label: "Input", type: "string" },
+    ],
+    outputs: [{ id: "out", label: "Score", type: "number" }],
+    defaultConfig: { algorithm: "jaccard" },
+    configFields: [
+      {
+        key: "algorithm",
+        label: "Algorithm",
+        type: "select",
+        default: "jaccard",
+        options: [
+          { label: "Exact", value: "exact" },
+          { label: "Substring", value: "substring" },
+          { label: "Jaccard", value: "jaccard" },
+          { label: "Token sort", value: "token_sort" },
+        ],
+      },
+    ],
+  },
+  threshold: {
+    type: "threshold",
+    label: "Threshold",
+    colorToken: "--graph-node-logic",
+    icon: "🚦",
+    category: "logic",
+    inputs: [{ id: "in", label: "Input", type: "number" }],
+    outputs: [{ id: "out", label: "Output", type: "number" }],
+    defaultConfig: { threshold: 0.75 },
+    configFields: [
+      {
+        key: "threshold",
+        label: "Threshold",
+        type: "slider",
+        default: 0.75,
+        min: 0,
+        max: 1,
+        step: 0.05,
+      },
+    ],
+  },
+  filter: {
+    type: "filter",
+    label: "Filter",
+    colorToken: "--graph-node-logic",
+    icon: "⏷",
+    category: "logic",
+    inputs: [
+      { id: "candidates", label: "Candidates", type: "list" },
+      { id: "in", label: "Input", type: "list" },
+      { id: "reference", label: "Reference", type: "track" },
+    ],
+    outputs: [{ id: "out", label: "Filtered", type: "list" }],
+    defaultConfig: { field: "artist_name", threshold: 0.6, substring_score: 0.85 },
+    configFields: [
+      {
+        key: "field",
+        label: "Field to compare",
+        type: "select",
+        default: "artist_name",
+        options: [
+          { label: "Title", value: "title" },
+          { label: "Artist", value: "artist_name" },
+          { label: "Album", value: "album_name" },
+        ],
+      },
+      {
+        key: "threshold",
+        label: "Threshold",
+        type: "slider",
+        default: 0.6,
+        min: 0,
+        max: 1,
+        step: 0.05,
+      },
+      {
+        key: "substring_score",
+        label: "Substring score",
+        type: "slider",
+        default: 0.85,
+        min: 0,
+        max: 1,
+        step: 0.05,
+      },
+    ],
+  },
+
+  // ── Logic ──
+  logic_op: {
+    type: "logic_op",
+    label: "Logic Op",
+    colorToken: "--graph-node-logic",
+    icon: "∧∨",
+    category: "logic",
+    inputs: [
+      { id: "a", label: "A", type: "boolean" },
+      { id: "b", label: "B", type: "boolean" },
+      { id: "in", label: "Input", type: "any" },
+      { id: "condition", label: "Condition", type: "boolean" },
+      { id: "true", label: "True value", type: "any" },
+      { id: "false", label: "False value", type: "any" },
+    ],
+    outputs: [
+      { id: "out", label: "Output", type: "boolean" },
+      { id: "true", label: "True", type: "any" },
+      { id: "false", label: "False", type: "any" },
+    ],
+    defaultConfig: { operation: "and" },
+    configFields: [
+      {
+        key: "operation",
+        label: "Operation",
+        type: "select",
+        default: "and",
+        options: [
+          { label: "AND", value: "and" },
+          { label: "OR", value: "or" },
+          { label: "NOT", value: "not" },
+          { label: "If / else", value: "if_else" },
+        ],
+      },
     ],
   },
 };
+
+/**
+ * Node types surfaced first in the palette. Every entry must be a backend
+ * registered type (guarded by nodeTypes.test.ts against the snapshot); the
+ * phantom ``compare`` entry that used to live here is replaced by the real
+ * match types, which carry the config fields the backend handlers read.
+ */
+export const ESSENTIAL_NODES: ReadonlySet<string> = new Set([
+  "track_source",
+  "transform",
+  "search",
+  "match_fuzzy",
+  "match_album",
+  "match_composite",
+  "match_output",
+]);
+
+/** Real backend types that decide whether a test trace matched. */
+export const MATCH_NODE_TYPES: ReadonlySet<string> = new Set([
+  "match_fuzzy",
+  "match_album",
+  "match_composite",
+]);
+
+export function isMatchNodeType(nodeType: string): boolean {
+  return MATCH_NODE_TYPES.has(nodeType);
+}
+
+export interface CompositeStrategy {
+  type: string;
+  title_threshold?: number;
+  title_weight?: number;
+  artist_weight?: number;
+  strategy?: string;
+  threshold?: number;
+}
+
+/** Default strategies for a new match_composite node (fuzzy, as shipped). */
+export function defaultCompositeStrategies(): CompositeStrategy[] {
+  return [{ type: "fuzzy", title_threshold: 0.75, title_weight: 0.6, artist_weight: 0.4 }];
+}
+
+export function updateStrategyAt(
+  strategies: CompositeStrategy[],
+  index: number,
+  patch: Partial<CompositeStrategy>,
+): CompositeStrategy[] {
+  return strategies.map((strategy, i) => (i === index ? { ...strategy, ...patch } : strategy));
+}
 
 /**
  * Generic definition for a backend node type without hand-written UI metadata.
@@ -239,11 +599,14 @@ export const NODE_TYPE_DEFS: Record<string, NodeTypeDef> = {
  * The backend registry decides which types exist; this keeps an un-styled type
  * renderable and inspectable instead of surfacing it as an unknown node.
  */
-export function genericNodeDef(type: string): NodeTypeDef {
-  const label = type
-    .split("_")
-    .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
-    .join(" ");
+export function genericNodeDef(type: string, labelHint?: string): NodeTypeDef {
+  const label =
+    labelHint && labelHint.length > 0
+      ? labelHint
+      : type
+          .split("_")
+          .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
+          .join(" ");
   return {
     type,
     label,
@@ -256,8 +619,65 @@ export function genericNodeDef(type: string): NodeTypeDef {
   };
 }
 
+export interface ResolveNodeDefOptions {
+  /** Production builds degrade to a generic def; other modes fail loud. */
+  production?: boolean;
+  warn?: (message: string) => void;
+}
+
+/**
+ * Resolve a definition for *type* from *defs*.
+ *
+ * Unknown types are a contract break between the backend registry and this
+ * UI metadata: fail loud outside production, and in production fall back to
+ * a generic def with a warning so an existing rule still renders.
+ */
+export function resolveNodeDef(
+  type: string,
+  defs: Record<string, NodeTypeDef> = NODE_TYPE_DEFS,
+  options: ResolveNodeDefOptions = {},
+): NodeTypeDef {
+  const def = defs[type];
+  if (def) return def;
+  const message = `Unknown node type "${type}": no UI definition (backend registry and frontend metadata have drifted).`;
+  if (!options.production) {
+    throw new Error(message);
+  }
+  (options.warn ?? console.warn)(message);
+  return genericNodeDef(type);
+}
+
 export function getNodeDef(type: string): NodeTypeDef {
-  return NODE_TYPE_DEFS[type] ?? genericNodeDef(type);
+  return resolveNodeDef(type, NODE_TYPE_DEFS, {
+    production: import.meta.env.MODE === "production",
+  });
+}
+
+/**
+ * Build the palette registry from the backend ``GET /v1/match-rules/nodes``
+ * payload. The endpoint currently carries only ``{type, name}`` (the handler
+ * class name) — no config fields or handles — so curated defs keyed by type
+ * supply the editable fields for known types, and endpoint-only types get a
+ * generic def labelled from the class name with the ``Node`` suffix stripped.
+ */
+export function nodeDefFromEndpoint(node: { type: string; name: string }): NodeTypeDef {
+  const curated = NODE_TYPE_DEFS[node.type];
+  if (curated) return curated;
+  const label = node.name
+    .replace(/Node$/, "")
+    .replace(/([a-z0-9])([A-Z])/g, "$1 $2")
+    .trim();
+  return genericNodeDef(node.type, label.length > 0 ? label : undefined);
+}
+
+export function buildNodeDefs(
+  nodes: readonly { type: string; name: string }[],
+): Record<string, NodeTypeDef> {
+  const defs: Record<string, NodeTypeDef> = {};
+  for (const node of nodes) {
+    defs[node.type] = nodeDefFromEndpoint(node);
+  }
+  return defs;
 }
 
 export function getVisibleConfigFields(

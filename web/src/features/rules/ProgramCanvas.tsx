@@ -19,13 +19,19 @@ import { AlignLeft, ChevronLeft, ChevronRight, Copy, LayoutGrid } from "lucide-r
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import "@xyflow/react/dist/style.css";
 
-import { Button, graphColor } from "@ui";
+import { Button, ConfirmDialog, graphColor } from "@ui";
 import type { MatchRuleCanvas, MatchRuleEdge, MatchRuleNode } from "../../api/rules";
 import { NODE_COMPONENTS } from "./NodeComponents";
 import { NodeInspector } from "./NodeInspector";
 import { NodePalette } from "./NodePalette";
-import { getNodeDef } from "./nodeTypes";
+import { genericNodeDef, NODE_TYPE_DEFS, type NodeTypeDef } from "./nodeTypes";
 import { TestPanel } from "./TestPanel";
+import { useNodeTypes } from "./useNodeTypes";
+import {
+  isDirtyingEdgeChanges,
+  isDirtyingNodeChanges,
+  useUnsavedChangesGuard,
+} from "./useUnsavedChangesGuard";
 
 export type { MatchRuleCanvas, MatchRuleEdge, MatchRuleNode };
 
@@ -46,6 +52,14 @@ interface ProgramCanvasProps {
   onSave: (canvas: MatchRuleCanvas) => void;
   onClone: () => void;
   saving?: boolean;
+  /** Notified synchronously when canvas edits make the canvas dirty. */
+  onDirtyChange?: (dirty: boolean) => void;
+  /**
+   * Version of the server canvas (rule id + updated_at). When it changes —
+   * e.g. the echo of a successful save — ReactFlow state is re-synced from
+   * the server canvas and the dirty flag clears.
+   */
+  serverCanvasKey?: string;
 }
 
 /**
@@ -132,7 +146,11 @@ function reactFlowNodeFromRule(n: MatchRuleNode): Node {
     type: n.type,
     position: n.position,
     data: {
-      label: n.label || (n.config?.label as string) || getNodeDef(n.type)?.label || n.type,
+      label:
+        n.label ||
+        (n.config?.label as string) ||
+        NODE_TYPE_DEFS[n.type]?.label ||
+        genericNodeDef(n.type).label,
       nodeType: n.type,
       config: n.config || {},
     },
@@ -189,6 +207,8 @@ export function ProgramCanvasInner({
   saving,
   ruleName,
   isDefault,
+  onDirtyChange,
+  serverCanvasKey,
 }: ProgramCanvasProps) {
   const reactFlowWrapper = useRef<HTMLDivElement>(null);
   const [rfInstance, setRfInstance] = useState<ReactFlowInstance | null>(null);
@@ -205,6 +225,80 @@ export function ProgramCanvasInner({
   const [hasBreakpoint, setHasBreakpoint] = useState(false);
   const [showNodePalette, setShowNodePalette] = useState(true);
   const [showInspector, setShowInspector] = useState(true);
+  const [isDirty, setIsDirty] = useState(false);
+  const dirtyRef = useRef(false);
+
+  const {
+    defs: registryDefs,
+    types: registryTypes,
+    loading: registryLoading,
+    error: registryError,
+    refresh: refreshNodeTypes,
+  } = useNodeTypes();
+
+  const resolveDef = useCallback(
+    (type: string): NodeTypeDef =>
+      registryDefs[type] ?? NODE_TYPE_DEFS[type] ?? genericNodeDef(type),
+    [registryDefs],
+  );
+
+  const markDirty = useCallback(() => {
+    if (!dirtyRef.current) {
+      dirtyRef.current = true;
+      onDirtyChange?.(true);
+    }
+    setIsDirty(true);
+  }, [onDirtyChange]);
+
+  const clearDirty = useCallback(() => {
+    if (dirtyRef.current) {
+      dirtyRef.current = false;
+      onDirtyChange?.(false);
+    }
+    setIsDirty(false);
+  }, [onDirtyChange]);
+
+  const handleDiscardAndBack = useCallback(() => {
+    clearDirty();
+    onBack();
+  }, [clearDirty, onBack]);
+
+  const { showConfirm, requestBack, confirmDiscard, cancelDiscard } = useUnsavedChangesGuard(
+    isDirty && !isDefault,
+    handleDiscardAndBack,
+  );
+
+  // Re-sync ReactFlow state when the server canvas version changes (the echo
+  // of a successful save carries a new updated_at). Polls that only refresh
+  // metadata keep the same key, so in-progress edits are never overwritten;
+  // the parent also preserves updated_at while dirty.
+  const lastSyncedKeyRef = useRef(serverCanvasKey);
+  useEffect(() => {
+    if (serverCanvasKey === undefined || serverCanvasKey === lastSyncedKeyRef.current) return;
+    lastSyncedKeyRef.current = serverCanvasKey;
+    setNodes(initialNodes);
+    setEdges(initialEdges);
+    setSelectedNode(null);
+    setSelectedEdge(null);
+    setNodeName("");
+    clearDirty();
+  }, [serverCanvasKey, initialNodes, initialEdges, setNodes, setEdges, clearDirty]);
+
+  const handleNodesChange = useCallback(
+    (changes: Parameters<typeof onNodesChange>[0]) => {
+      onNodesChange(changes);
+      if (isDirtyingNodeChanges(changes)) markDirty();
+    },
+    [onNodesChange, markDirty],
+  );
+
+  const handleEdgesChange = useCallback(
+    (changes: Parameters<typeof onEdgesChange>[0]) => {
+      onEdgesChange(changes);
+      if (isDirtyingEdgeChanges(changes)) markDirty();
+    },
+    [onEdgesChange, markDirty],
+  );
 
   const nodeTypes = useMemo(() => NODE_COMPONENTS as unknown as NodeTypes, []);
 
@@ -248,8 +342,9 @@ export function ProgramCanvasInner({
         };
         return addEdge(newEdge, eds);
       });
+      markDirty();
     },
-    [setEdges],
+    [setEdges, markDirty],
   );
 
   const onDragOver = useCallback((event: React.DragEvent) => {
@@ -262,15 +357,14 @@ export function ProgramCanvasInner({
       event.preventDefault();
       if (isDefault) return; // read-only
       const type = event.dataTransfer.getData("application/reactflow");
-      if (!type || !getNodeDef(type)) return;
+      const def = type ? registryDefs[type] : undefined;
+      if (!type || !def) return;
 
       const screenPos = rfInstance?.screenToFlowPosition({
         x: event.clientX,
         y: event.clientY,
       });
       if (!screenPos) return;
-
-      const def = getNodeDef(type);
       setNodes((nds) => {
         const existingIds = new Set(nds.map((n) => n.id));
         let position = screenPos;
@@ -303,8 +397,9 @@ export function ProgramCanvasInner({
         };
         return nds.concat(newNode);
       });
+      markDirty();
     },
-    [rfInstance, setNodes, isDefault],
+    [rfInstance, setNodes, isDefault, registryDefs, markDirty],
   );
 
   /** Apply automatic tidy-up layout to current nodes/edges. */
@@ -318,7 +413,8 @@ export function ProgramCanvasInner({
     );
     // Fit view after layout settles
     setTimeout(() => fitView({ padding: 0.15, duration: 300 }), 50);
-  }, [nodes, edges, setNodes, fitView]);
+    markDirty();
+  }, [nodes, edges, setNodes, fitView, markDirty]);
 
   const onNodeClick = useCallback((_: React.MouseEvent, node: Node) => {
     setSelectedNode(node.id);
@@ -336,7 +432,8 @@ export function ProgramCanvasInner({
     if (!selectedEdge) return;
     setEdges((eds) => eds.filter((e) => e.id !== selectedEdge.id));
     setSelectedEdge(null);
-  }, [selectedEdge, setEdges]);
+    markDirty();
+  }, [selectedEdge, setEdges, markDirty]);
 
   const onPaneClick = useCallback(() => {
     setSelectedNode(null);
@@ -349,8 +446,9 @@ export function ProgramCanvasInner({
       setNodes((nds) =>
         nds.map((n) => (n.id === selectedNode ? { ...n, data: { ...n.data, label: name } } : n)),
       );
+      markDirty();
     },
-    [selectedNode, setNodes],
+    [selectedNode, setNodes, markDirty],
   );
 
   const handleConfigChange = useCallback(
@@ -360,8 +458,9 @@ export function ProgramCanvasInner({
           n.id === selectedNode ? { ...n, data: { ...n.data, config: newConfig } } : n,
         ),
       );
+      markDirty();
     },
-    [selectedNode, setNodes],
+    [selectedNode, setNodes, markDirty],
   );
 
   const handleBreakpointToggle = useCallback(() => {
@@ -383,19 +482,21 @@ export function ProgramCanvasInner({
           : n,
       ),
     );
-  }, [selectedNode, hasBreakpoint, setNodes]);
+    markDirty();
+  }, [selectedNode, hasBreakpoint, setNodes, markDirty]);
 
   const handleDeleteNode = useCallback(() => {
     if (!selectedNode) return;
     setNodes((nds) => nds.filter((n) => n.id !== selectedNode));
     setEdges((eds) => eds.filter((e) => e.source !== selectedNode && e.target !== selectedNode));
     setSelectedNode(null);
-  }, [selectedNode, setNodes, setEdges]);
+    markDirty();
+  }, [selectedNode, setNodes, setEdges, markDirty]);
 
   const handleAddNode = useCallback(
     (type: string) => {
       if (!rfInstance) return;
-      const def = getNodeDef(type);
+      const def = resolveDef(type);
       const center = rfInstance.screenToFlowPosition({
         x: document.documentElement.clientWidth / 2,
         y: document.documentElement.clientHeight / 3,
@@ -414,8 +515,9 @@ export function ProgramCanvasInner({
         };
         return nds.concat(newNode);
       });
+      markDirty();
     },
-    [rfInstance, setNodes],
+    [rfInstance, setNodes, resolveDef, markDirty],
   );
 
   const persistCanvas = useCallback(() => {
@@ -437,13 +539,16 @@ export function ProgramCanvasInner({
     <div className="flex flex-col h-full">
       {/* Header */}
       <div className="flex items-center gap-3 px-4 py-2 border-b border-border bg-bg-surface">
-        <Button variant="ghost" size="xs" onClick={onBack}>
+        <Button variant="ghost" size="xs" onClick={requestBack}>
           ← Back
         </Button>
         <input
           type="text"
           value={ruleName}
-          onChange={(e) => onNameChange(e.target.value)}
+          onChange={(e) => {
+            markDirty();
+            onNameChange(e.target.value);
+          }}
           readOnly={isDefault}
           className="flex-1 px-2 py-1 text-sm font-medium bg-transparent border border-border rounded-sm focus:outline-none focus:ring-1 focus:ring-border-focus text-fg disabled:opacity-50"
           placeholder="Rule name"
@@ -501,7 +606,16 @@ export function ProgramCanvasInner({
       {/* Body */}
       <div className="flex flex-1 overflow-hidden">
         {/* Left: Node Palette */}
-        {showNodePalette && <NodePalette onAddNode={isDefault ? () => {} : handleAddNode} />}
+        {showNodePalette && (
+          <NodePalette
+            onAddNode={isDefault ? () => {} : handleAddNode}
+            nodeDefs={registryDefs}
+            types={registryTypes}
+            loading={registryLoading}
+            error={registryError}
+            onRefresh={() => void refreshNodeTypes()}
+          />
+        )}
 
         {/* Center: Canvas */}
         <div
@@ -515,8 +629,8 @@ export function ProgramCanvasInner({
           <ReactFlow
             nodes={nodes}
             edges={edges}
-            onNodesChange={isDefault ? undefined : onNodesChange}
-            onEdgesChange={isDefault ? undefined : onEdgesChange}
+            onNodesChange={isDefault ? undefined : handleNodesChange}
+            onEdgesChange={isDefault ? undefined : handleEdgesChange}
             onConnect={isDefault ? undefined : onConnect}
             onInit={setRfInstance}
             onNodeClick={onNodeClick}
@@ -577,6 +691,7 @@ export function ProgramCanvasInner({
             <NodeInspector
               nodeId={selectedNode}
               nodeType={selectedNodeType}
+              nodeDef={selectedNodeType ? resolveDef(selectedNodeType) : undefined}
               nodeName={nodeName}
               config={selectedNodeConfig}
               onNameChange={isDefault ? () => {} : handleNodeNameChange}
@@ -591,6 +706,16 @@ export function ProgramCanvasInner({
 
       {/* Bottom: Test Panel */}
       <TestPanel ruleId={ruleId} />
+
+      <ConfirmDialog
+        open={showConfirm}
+        title="Discard unsaved changes?"
+        message="You have unsaved edits to this rule. Discard them and leave?"
+        confirmLabel="Discard changes"
+        variant="danger"
+        onConfirm={confirmDiscard}
+        onCancel={cancelDiscard}
+      />
     </div>
   );
 }

@@ -33,15 +33,17 @@ def yaml_to_canvas(rule: RuleDefinition) -> dict[str, Any]:
 
     positions = auto_layout(node_ids, raw_edges)
 
-    canvas_nodes = [
-        {
+    canvas_nodes = []
+    for node_id, node_def in rule.nodes.items():
+        canvas_node: dict[str, Any] = {
             "id": node_id,
             "type": node_def.type,
             "position": positions.get(node_id, {"x": 0.0, "y": 0.0}),
             "config": node_def.config,
         }
-        for node_id, node_def in rule.nodes.items()
-    ]
+        if node_def.label:
+            canvas_node["label"] = node_def.label
+        canvas_nodes.append(canvas_node)
 
     canvas_edges = [
         {
@@ -74,6 +76,9 @@ def canvas_to_yaml(
         nodes_yaml[node_id] = {
             "type": node.get("type") or node.get("data", {}).get("type", ""),
         }
+        label = node.get("label") or node.get("data", {}).get("label")
+        if label:
+            nodes_yaml[node_id]["label"] = label
         config = node.get("config") or node.get("data", {}).get("config", {})
         if config:
             nodes_yaml[node_id]["config"] = config
