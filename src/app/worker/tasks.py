@@ -203,14 +203,28 @@ def _spawn_target_children(  # noqa: PLR0913
     dispatch_token: str | None,
     progress: dict[str, Any] | None = None,
 ) -> tuple[bool, list[int]]:
-    """Claim-then-dispatch one child per target; idempotent across retries.
+    """Claim, flip, then dispatch one child per target; idempotent across retries.
 
     For each target the parent first claims its SyncRun (``pending``) via
     the active-unique ``(sync_id, target_id, execution_id)`` index, then
-    enqueues the child, then flips the run to ``running`` and counts the
-    child against the dispatch lock. A retry/redelivery therefore skips
-    targets already dispatched or terminal, and re-dispatches only the
-    ones still ``pending`` (claimed but never enqueued).
+    flips it to ``running`` *before* ``.delay()``, and only the flip winner
+    enqueues. The brief-mandated claim-before-delay ordering removes the
+    delay→flip window in which a crash after broker-accept could respawn a
+    duplicate child: a redelivered parent sees ``dispatched`` and skips.
+    The accepted tradeoff is the mirror window — a crash after the flip
+    but before ``.delay()`` leaves a counted slot with no child, retired
+    by the dispatch-lock TTL / orphan sweep (documented on
+    ``mark_run_dispatched``).
+
+    Counter model: slots are counted upfront at lock acquire
+    (``len(target_ids)``; see ``acquire_dispatch_lock``), so this loop
+    performs no per-child increments. A broker-refusal exception from
+    ``.delay()`` rolls the flip back to ``pending`` (the slot stays counted
+    for the retry that re-flips and re-delays); only permanent parent
+    failure retires never-enqueued slots, via one compensating decrement
+    per terminally failed unspawned run. A ``BaseException`` from
+    ``.delay()`` (kill / worker-lost) propagates without rollback, exactly
+    as a real kill would — rollback only runs for broker refusals.
 
     Returns ``(spawned_any, pending_run_ids)`` where *pending_run_ids* are
     claims whose child was not (successfully) enqueued by this call — the
@@ -218,14 +232,18 @@ def _spawn_target_children(  # noqa: PLR0913
     stay pending for the next attempt. Broker errors from ``.delay()``
     propagate to the caller.
     """
-    from src.app.services.scheduler import increment_dispatch_counter
-    from src.app.worker.pipeline import claim_target_run, mark_run_dispatched
+    from src.app.worker.pipeline import (
+        claim_target_run,
+        mark_run_dispatched,
+        rollback_run_dispatched,
+    )
 
     spawned_any = False
     pending_run_ids: list[int] = []
     if progress is not None:
         progress["spawned_any"] = False
         progress["pending_run_ids"] = pending_run_ids
+        progress["started"] = True
     for tid in target_ids:
         run_id, disposition = claim_target_run(sync_id, tid, execution_id)
         if disposition != "pending":
@@ -236,30 +254,49 @@ def _spawn_target_children(  # noqa: PLR0913
             continue
         if run_id is not None:
             pending_run_ids.append(run_id)
-        child = sync_target_task.delay(
-            sync_id=sync_id,
-            target_id=tid,
-            playlist_title=playlist_title,
-            track_items=track_items,
-            source=source,
-            playlist_url=playlist_url,
-            resource_id=resource_id,
-            execution_id=execution_id,
-            user_id=user_id,
-            schedule_id=schedule_id,
-            dispatch_token=dispatch_token,
-        )
+        # Flip at claim time, before .delay(): the True result gates the
+        # spawn, so a concurrent/redelivered attempt that lost the flip
+        # enqueues nothing and touches no counter slot twice.
+        if not mark_run_dispatched(run_id):
+            if run_id in pending_run_ids:
+                pending_run_ids.remove(run_id)
+            spawned_any = True
+            if progress is not None:
+                progress["spawned_any"] = True
+            continue
+        try:
+            child = sync_target_task.delay(
+                sync_id=sync_id,
+                target_id=tid,
+                playlist_title=playlist_title,
+                track_items=track_items,
+                source=source,
+                playlist_url=playlist_url,
+                resource_id=resource_id,
+                execution_id=execution_id,
+                user_id=user_id,
+                schedule_id=schedule_id,
+                dispatch_token=dispatch_token,
+            )
+        except Exception:
+            # Broker refusal: the child was not accepted, so undo the flip
+            # and let the parent retry re-flip/re-delay this same run. The
+            # upfront slot stays counted throughout — no decrement here;
+            # permanent failure compensates slots that never spawn. A
+            # failed rollback must not mask the broker error: the run stays
+            # running (counted, TTL/sweep backstop) and the refusal raises.
+            try:
+                rollback_run_dispatched(run_id)
+            except Exception:
+                logger.warning("Failed to roll back claim flip for run %s", run_id, exc_info=True)
+            raise
+        # Broker accepted: the child now owns this slot's single terminal
+        # decrement. Remove from pending before registering so a register
+        # failure (propagated, retried by the parent) cannot reclassify an
+        # already-enqueued child as unspawned.
+        if run_id in pending_run_ids:
+            pending_run_ids.remove(run_id)
         register_sync_task(sync_id, child.id)
-        # Flip + count only after the broker accepted the child. Counting
-        # here (not at claim time) keeps the counter equal to children
-        # actually enqueued; a crash between delay and flip may respawn a
-        # duplicate child for the same run on redelivery, but _ensure_sync_run
-        # reuses the one run, so the duplicate is harmless extra work.
-        mark_run_dispatched(run_id)
-        if pending_run_ids and pending_run_ids[-1] == run_id:
-            pending_run_ids.pop()
-        if schedule_id is not None and dispatch_token:
-            increment_dispatch_counter(int(schedule_id), str(dispatch_token))
         spawned_any = True
         if progress is not None:
             progress["spawned_any"] = True
@@ -337,7 +374,7 @@ def sync_playlists_task(
     # terminally only if this parent attempt fails permanently. The spawn
     # helper updates this progress dict as it goes so a mid-loop broker
     # failure still reports what was dispatched/claimed before the raise.
-    spawn_progress: dict[str, Any] = {"spawned_any": False, "pending_run_ids": []}
+    spawn_progress: dict[str, Any] = {"spawned_any": False, "pending_run_ids": [], "started": False}
 
     with task_scope(
         # sync_id is known upfront for API-triggered syncs (created in API handler for idempotency)
@@ -479,15 +516,32 @@ def sync_playlists_task(
                     playlist_url,
                     exc_info=True,
                 )
-                # Partial spawn: targets claimed but never dispatched are
-                # recorded terminally failed now, not left pending until
-                # the lock TTL. Already-dispatched children still own their
-                # counter decrements, so the lock drains as they finish;
-                # with none dispatched the postrun releases it outright.
-                from src.app.worker.pipeline import fail_pending_runs
+                # Partial spawn under upfront slot counting: every target's
+                # slot was counted at lock acquire, so targets whose child
+                # was never enqueued (claimed-and-rolled-back, or never
+                # reached this loop) are recorded terminally failed now —
+                # not left pending until the lock TTL — and each such slot
+                # is retired with exactly one compensating decrement,
+                # gated by the pending→failed transition in
+                # fail_unspawned_target_runs. Already-dispatched children
+                # still own their slots' terminal decrements, so the lock
+                # drains as they finish; with none dispatched (or
+                # outstanding) the postrun releases it outright.
+                from src.app.services.scheduler import decrement_dispatch_counter
+                from src.app.worker.pipeline import fail_pending_runs, fail_unspawned_target_runs
 
-                self.spawned_targets = bool(spawn_progress.get("spawned_any"))
-                fail_pending_runs(list(spawn_progress.get("pending_run_ids") or []), str(e))
+                compensable_run_ids: list[int] = []
+                has_dispatched = False
+                if spawn_progress.get("started") and sync_id is not None:
+                    compensable_run_ids, has_dispatched = fail_unspawned_target_runs(
+                        sync_id, target_ids, execution_id, str(e)
+                    )
+                else:
+                    fail_pending_runs(list(spawn_progress.get("pending_run_ids") or []), str(e))
+                self.spawned_targets = bool(spawn_progress.get("spawned_any") or has_dispatched)
+                if schedule_id is not None and dispatch_token:
+                    for _run_id in compensable_run_ids:
+                        decrement_dispatch_counter(int(schedule_id), str(dispatch_token))
                 set_fetch_phase(
                     registry_id,
                     "failed",

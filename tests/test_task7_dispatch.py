@@ -94,7 +94,7 @@ class _ClaimStore:
         self.by_target: dict[str, dict] = {}
         self._next_id = 1
 
-    def claim(self, sync_id, target_id, execution_id):
+    def claim(self, sync_id, target_id, execution_id, **_kwargs):
         existing = self.by_target.get(target_id)
         if existing is not None:
             status = existing["status"]
@@ -118,6 +118,22 @@ class _ClaimStore:
                 return True
         return False
 
+    def rollback_dispatched(self, run_id):
+        for run in self.by_target.values():
+            if run["id"] == run_id and run["status"] == "running":
+                run["status"] = "pending"
+                return True
+        return False
+
+    def fail_pending(self, run_ids, error, **_kwargs):
+        count = 0
+        for run_id in run_ids:
+            for run in self.by_target.values():
+                if run["id"] == run_id and run["status"] == "pending":
+                    run["status"] = "failed"
+                    count += 1
+        return count
+
 
 def test_spawn_retry_after_mid_loop_broker_failure_does_not_duplicate(monkeypatch):
     from src.app.services import scheduler as scheduler_module
@@ -126,14 +142,11 @@ def test_spawn_retry_after_mid_loop_broker_failure_does_not_duplicate(monkeypatc
     store = _ClaimStore()
     monkeypatch.setattr(pipeline_module, "claim_target_run", store.claim)
     monkeypatch.setattr(pipeline_module, "mark_run_dispatched", store.mark_dispatched)
+    monkeypatch.setattr(pipeline_module, "rollback_run_dispatched", store.rollback_dispatched)
     monkeypatch.setattr(worker_tasks, "register_sync_task", lambda *a: None)
 
-    increments: list[tuple[int, str]] = []
-    monkeypatch.setattr(
-        scheduler_module,
-        "increment_dispatch_counter",
-        lambda sid, tok: increments.append((sid, tok)),
-    )
+    # Upfront counting: the spawn loop performs no per-child increments.
+    assert not hasattr(scheduler_module, "increment_dispatch_counter")
 
     enqueued: list[str] = []
     failing = {"Jellyfin"}
@@ -170,6 +183,10 @@ def test_spawn_retry_after_mid_loop_broker_failure_does_not_duplicate(monkeypatc
         worker_tasks._spawn_target_children(**kwargs, progress=progress)
     assert progress["spawned_any"] is True
     assert len(progress["pending_run_ids"]) == 1  # Jellyfin claimed, not enqueued
+    # Broker refusal rolled the flip back: Jellyfin is pending again (its
+    # upfront slot stays counted for the retry), Plex stays dispatched.
+    assert store.by_target["Plex"]["status"] == "running"
+    assert store.by_target["Jellyfin"]["status"] == "pending"
 
     # Attempt 2 (parent retry/redelivery): only Jellyfin + Youtube spawn.
     failing.clear()
@@ -182,8 +199,274 @@ def test_spawn_retry_after_mid_loop_broker_failure_does_not_duplicate(monkeypatc
     spawned_any, pending = worker_tasks._spawn_target_children(**kwargs, progress=progress)
     assert spawned_any is True
     assert enqueued == ["Plex", "Jellyfin", "Youtube"]
-    # Counter incremented exactly once per dispatched child.
-    assert increments == [(7, "token-1")] * 3
+    assert all(run["status"] == "running" for run in store.by_target.values())
+
+
+class _SimulatedCrash(BaseException):
+    """Worker kill: unlike a broker refusal, no cleanup code can run."""
+
+
+class _MiniFakeValkey:
+    """Eval fake for the acquire / child-finished scripts (upfront model)."""
+
+    def __init__(self):
+        self.store: dict[str, str] = {}
+
+    def eval(self, script, numkeys, *args):
+        from src.app.services.scheduler import _ACQUIRE_LOCK_SCRIPT, _CHILD_FINISHED_SCRIPT
+
+        keys = list(args[:numkeys])
+        argv = list(args[numkeys:])
+        if script == _ACQUIRE_LOCK_SCRIPT:
+            if keys[0] in self.store:
+                return 0
+            self.store[keys[0]] = argv[0]
+            self.store[keys[1]] = f"{argv[0]}:{argv[2]}"
+            return 1
+        if script == _CHILD_FINISHED_SCRIPT:
+            val = self.store.get(keys[1])
+            if val is None:
+                return 0
+            tok, _, raw = val.partition(":")
+            if tok != argv[0] or not raw.isdigit():
+                return 0
+            n = int(raw) - 1
+            if n <= 0:
+                self.store.pop(keys[1], None)
+                self.store.pop(keys[0], None)
+                return 1
+            self.store[keys[1]] = f"{tok}:{n}"
+            return 0
+        raise AssertionError(f"Unexpected Lua script: {script[:40]}...")
+
+
+def test_fast_first_child_and_broker_refusal_keep_lock_until_all_slots_retire(monkeypatch):
+    """Transient-zero regression, integrated with the real spawn loop.
+
+    Child 1 finishes (fast-fail) while the parent is still spawning target
+    2; target 2 then hits a broker refusal and is rolled back; the parent
+    retry spawns 2 and 3. The lock must survive until all three upfront
+    slots retire — and retire exactly once each.
+    """
+    from src.app.services import scheduler as scheduler_module
+    from src.app.worker import pipeline as pipeline_module
+
+    fake = _MiniFakeValkey()
+
+    class FakeService:
+        @classmethod
+        def get_sync_instance(cls):
+            return fake
+
+    monkeypatch.setattr(scheduler_module, "ValkeyService", FakeService)
+    token = scheduler_module.acquire_dispatch_lock(7, child_count=3)
+    assert token
+    assert fake.store["ampy3:dispatch_counter:7"] == f"{token}:3"
+
+    store = _ClaimStore()
+    monkeypatch.setattr(pipeline_module, "claim_target_run", store.claim)
+    monkeypatch.setattr(pipeline_module, "mark_run_dispatched", store.mark_dispatched)
+    monkeypatch.setattr(pipeline_module, "rollback_run_dispatched", store.rollback_dispatched)
+    monkeypatch.setattr(worker_tasks, "register_sync_task", lambda *a: None)
+
+    enqueued: list[str] = []
+    failing = {"Jellyfin"}
+    finish_first_child = {"Plex"}
+
+    class FakeResult:
+        def __init__(self, task_id):
+            self.id = task_id
+
+    def fake_delay(**kwargs):
+        tid = kwargs["target_id"]
+        if tid in failing:
+            raise RuntimeError("broker refused Jellyfin")
+        enqueued.append(tid)
+        if tid in finish_first_child:
+            # Child 1 runs to completion before the parent claims target 2.
+            finish_first_child.discard(tid)
+            scheduler_module._child_finished_dispatch_lock(7, token)
+        return FakeResult(f"child-{tid}")
+
+    monkeypatch.setattr(worker_tasks.sync_target_task, "delay", fake_delay)
+
+    kwargs = dict(
+        sync_id=7,
+        target_ids=["Plex", "Jellyfin", "Youtube"],
+        playlist_title="Mix",
+        track_items=["t1"],
+        source="deezer",
+        playlist_url="https://www.deezer.com/playlist/1",
+        resource_id=None,
+        execution_id="exec-1",
+        user_id="user-1",
+        schedule_id=7,
+        dispatch_token=token,
+    )
+
+    # Attempt 1: Plex spawns and finishes mid-loop; Jellyfin broker-refused.
+    with pytest.raises(RuntimeError, match="broker refused"):
+        worker_tasks._spawn_target_children(**kwargs, progress={})
+    # Counter dropped only by Plex's finish (3 -> 2); the refusal rollback
+    # performed no decrement, and the lock was never transiently released.
+    assert fake.store["ampy3:dispatch_counter:7"] == f"{token}:2"
+    assert fake.store["ampy3:dispatch_lock:7"] == token
+    assert store.by_target["Jellyfin"]["status"] == "pending"
+
+    # Attempt 2 (retry): Jellyfin + Youtube spawn; slots retire as their
+    # children finish, exactly once each.
+    failing.clear()
+    spawned_any, pending = worker_tasks._spawn_target_children(**kwargs, progress={})
+    assert spawned_any is True and pending == []
+    assert enqueued == ["Plex", "Jellyfin", "Youtube"]
+    assert fake.store["ampy3:dispatch_counter:7"] == f"{token}:2"
+
+    scheduler_module._child_finished_dispatch_lock(7, token)
+    assert fake.store["ampy3:dispatch_lock:7"] == token
+    scheduler_module._child_finished_dispatch_lock(7, token)
+    assert "ampy3:dispatch_lock:7" not in fake.store
+    assert "ampy3:dispatch_counter:7" not in fake.store
+
+
+def test_crash_after_broker_accept_before_delay_return_does_not_duplicate(monkeypatch):
+    """Kill in the old delay→flip window: flip-first means no duplicate spawn.
+
+    The fake broker accepts Plex's child, then the parent is killed
+    (BaseException — no rollback/cleanup can run, as in a real kill) before
+    ``.delay()`` returns. Redelivery must see Plex as dispatched.
+    """
+    from src.app.worker import pipeline as pipeline_module
+
+    store = _ClaimStore()
+    monkeypatch.setattr(pipeline_module, "claim_target_run", store.claim)
+    monkeypatch.setattr(pipeline_module, "mark_run_dispatched", store.mark_dispatched)
+    monkeypatch.setattr(pipeline_module, "rollback_run_dispatched", store.rollback_dispatched)
+    monkeypatch.setattr(worker_tasks, "register_sync_task", lambda *a: None)
+
+    enqueued: list[str] = []
+    crash_on = {"Plex"}
+
+    class FakeResult:
+        def __init__(self, task_id):
+            self.id = task_id
+
+    def fake_delay(**kwargs):
+        tid = kwargs["target_id"]
+        enqueued.append(tid)
+        if tid in crash_on:
+            crash_on.discard(tid)
+            raise _SimulatedCrash("worker killed after broker accept")
+        return FakeResult(f"child-{tid}")
+
+    monkeypatch.setattr(worker_tasks.sync_target_task, "delay", fake_delay)
+
+    kwargs = dict(
+        sync_id=7,
+        target_ids=["Plex", "Youtube"],
+        playlist_title="Mix",
+        track_items=["t1"],
+        source="deezer",
+        playlist_url="https://www.deezer.com/playlist/1",
+        resource_id=None,
+        execution_id="exec-1",
+        user_id="user-1",
+        schedule_id=7,
+        dispatch_token="token-1",
+    )
+
+    with pytest.raises(_SimulatedCrash):
+        worker_tasks._spawn_target_children(**kwargs, progress={})
+    # The flip-first claim survived the kill: still running, not pending,
+    # so the redelivered parent cannot spawn a second Plex child.
+    assert store.by_target["Plex"]["status"] == "running"
+
+    spawned_any, pending = worker_tasks._spawn_target_children(**kwargs, progress={})
+    assert spawned_any is True and pending == []
+    assert enqueued == ["Plex", "Youtube"]  # each exactly once
+
+
+def test_fail_unspawned_runs_compensates_exactly_once(monkeypatch):
+    """Permanent failure: pending + never-claimed fail once; dispatched keep slots."""
+    from src.app.worker import pipeline as pipeline_module
+
+    store = _ClaimStore()
+    monkeypatch.setattr(pipeline_module, "claim_target_run", store.claim)
+    monkeypatch.setattr(pipeline_module, "fail_pending_runs", store.fail_pending)
+
+    # Plex dispatched in an earlier attempt; Jellyfin claimed + rolled back
+    # (pending); Youtube never reached.
+    plex_id, _ = store.claim(7, "Plex", "exec-1")
+    store.mark_dispatched(plex_id)
+    jellyfin_id, _ = store.claim(7, "Jellyfin", "exec-1")
+
+    compensable, has_dispatched = pipeline_module.fail_unspawned_target_runs(
+        7, ["Plex", "Jellyfin", "Youtube"], "exec-1", "broker down"
+    )
+    assert has_dispatched is True
+    assert set(compensable) == {jellyfin_id, store.by_target["Youtube"]["id"]}
+    assert store.by_target["Plex"]["status"] == "running"
+    assert store.by_target["Jellyfin"]["status"] == "failed"
+    assert store.by_target["Youtube"]["status"] == "failed"
+
+    # Redelivered permanent-failure handling: nothing left to compensate.
+    compensable2, has_dispatched2 = pipeline_module.fail_unspawned_target_runs(
+        7, ["Plex", "Jellyfin", "Youtube"], "exec-1", "broker down"
+    )
+    assert compensable2 == []
+    assert has_dispatched2 is True
+
+
+def test_permanent_parent_failure_decrements_once_per_unspawned_slot(monkeypatch):
+    """Wiring: permanent branch compensates each unspawned slot exactly once."""
+    from src.app.services import scheduler as scheduler_module
+    from src.app.worker import pipeline as pipeline_module
+
+    _patch_parent(
+        monkeypatch,
+        {"sync_id": 55, "track_items": ["t1"], "playlist_title": "Mix"},
+    )
+    monkeypatch.setattr(worker_tasks, "set_fetch_phase", lambda *a, **k: None)
+    monkeypatch.setattr(worker_tasks.sync_playlists_task, "max_retries", 0)
+
+    def fake_spawn(**kwargs):
+        kwargs["progress"]["started"] = True
+        kwargs["progress"]["spawned_any"] = True
+        kwargs["progress"]["pending_run_ids"] = [101]
+        raise RuntimeError("broker down mid-loop")
+
+    monkeypatch.setattr(worker_tasks, "_spawn_target_children", fake_spawn)
+
+    helper_calls = []
+
+    def fake_fail_unspawned(sync_id, target_ids, execution_id, error):
+        helper_calls.append((sync_id, list(target_ids), execution_id))
+        return [101, 102], True
+
+    monkeypatch.setattr(pipeline_module, "fail_unspawned_target_runs", fake_fail_unspawned)
+
+    decrements: list[tuple[int, str]] = []
+    monkeypatch.setattr(
+        scheduler_module,
+        "decrement_dispatch_counter",
+        lambda sid, tok: decrements.append((sid, tok)) or True,
+    )
+
+    with pytest.raises(RuntimeError, match="broker down"):
+        worker_tasks.sync_playlists_task.run(
+            playlist_url="https://www.deezer.com/playlist/1",
+            source="deezer",
+            target_ids=["Plex", "Jellyfin"],
+            schedule_id=7,
+            dispatch_token="token-1",
+            sync_id=55,
+            execution_id="exec-1",
+        )
+
+    assert helper_calls == [(55, ["Plex", "Jellyfin"], "exec-1")]
+    assert decrements == [(7, "token-1"), (7, "token-1")]
+    # A dispatched child remains outstanding, so the parent postrun must not
+    # release the lock outright.
+    assert worker_tasks.sync_playlists_task.spawned_targets is True
 
 
 # ─── Worker-lost retry adoption (bounded, per-task) ───────────────────────
@@ -574,5 +857,78 @@ def test_claim_target_run_dedupes_postgres():
             sync_id, "Jellyfin", "exec-1", session_factory=factory
         )
         assert (late_id, late_disposition) == (other_id, "terminal")
+    finally:
+        engine.dispose()
+
+
+def test_rollback_and_fail_unspawned_exactly_once_postgres():
+    from src.app.worker.pipeline import (
+        claim_target_run,
+        fail_unspawned_target_runs,
+        mark_run_dispatched,
+        rollback_run_dispatched,
+    )
+
+    engine = _pg_engine()
+    try:
+        with _committing_session(engine) as db:
+            sync_id = _seed_sync(db)
+            db.add(
+                PlaylistTrack(sync_id=sync_id, position=0, item_id="src1", source_title="Song 1")
+            )
+            db.flush()
+        factory = lambda: Session(engine)  # noqa: E731
+
+        # Broker-refusal rollback: flip at claim time, undo on refusal,
+        # re-flip on retry — each transition wins exactly once.
+        run_id, disposition = claim_target_run(sync_id, "Plex", "exec-1", session_factory=factory)
+        assert disposition == "pending"
+        assert mark_run_dispatched(run_id, session_factory=factory) is True
+        assert rollback_run_dispatched(run_id, session_factory=factory) is True
+        assert rollback_run_dispatched(run_id, session_factory=factory) is False
+        assert claim_target_run(sync_id, "Plex", "exec-1", session_factory=factory) == (
+            run_id,
+            "pending",
+        )
+        assert mark_run_dispatched(run_id, session_factory=factory) is True
+
+        # Permanent failure: Youtube was claimed but never enqueued (still
+        # pending after a rollback); Deezer was never reached by the loop.
+        yt_id, yt_disposition = claim_target_run(
+            sync_id, "Youtube", "exec-1", session_factory=factory
+        )
+        assert yt_disposition == "pending"
+
+        compensable, has_dispatched = fail_unspawned_target_runs(
+            sync_id,
+            ["Plex", "Youtube", "Deezer"],
+            "exec-1",
+            "broker down",
+            session_factory=factory,
+        )
+        assert has_dispatched is True
+        assert yt_id in compensable
+        assert len(compensable) == 2
+        with engine.connect() as conn:
+            statuses = {
+                r.target_id: r.status
+                for r in conn.execute(
+                    select(SyncRun.target_id, SyncRun.status).where(
+                        SyncRun.execution_id == "exec-1"
+                    )
+                )
+            }
+        assert statuses == {"Plex": "running", "Youtube": "failed", "Deezer": "failed"}
+
+        # Re-entry (redelivered permanent failure) compensates nothing twice.
+        compensable2, has_dispatched2 = fail_unspawned_target_runs(
+            sync_id,
+            ["Plex", "Youtube", "Deezer"],
+            "exec-1",
+            "broker down",
+            session_factory=factory,
+        )
+        assert compensable2 == []
+        assert has_dispatched2 is True
     finally:
         engine.dispose()

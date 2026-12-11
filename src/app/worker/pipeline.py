@@ -292,8 +292,9 @@ def claim_target_run(
     index — no new table. Dispositions:
 
     * ``"pending"`` — claimed by this call (or an earlier attempt that never
-      finished dispatching it); the caller should enqueue the child and then
-      flip it via :func:`mark_run_dispatched`.
+      finished dispatching it); the caller should flip it via
+      :func:`mark_run_dispatched` *before* enqueuing the child (see
+      :func:`rollback_run_dispatched` for the broker-refusal undo).
     * ``"dispatched"`` — a child was already enqueued for this execution
       (run is ``running``); do not spawn a duplicate.
     * ``"terminal"`` — the run already finished (completed/failed); do not
@@ -383,12 +384,22 @@ def claim_target_run(
 
 
 def mark_run_dispatched(run_id: int | None, *, session_factory=None) -> bool:  # noqa: ANN001
-    """Flip a claimed ``pending`` run to ``running`` after its child was enqueued.
+    """Flip a claimed ``pending`` run to ``running`` at claim time, before ``.delay()``.
 
-    Returns True exactly once — for the caller that wins the
-    pending→running transition — which is the parent's cue to count the
-    child against the dispatch lock. A False result means the run was
-    already dispatched or finished by someone else.
+    The parent flips *before* enqueueing so the transition itself is the
+    spawn claim: a crash/kill between broker-accept and any later parent
+    bookkeeping leaves the run ``running`` and a redelivered parent sees
+    ``dispatched`` and cannot respawn a duplicate child. Returns True
+    exactly once — for the caller that wins pending→running — and only
+    that winner may call ``.delay()``. A False result means another attempt
+    already dispatched (or finished) the run; the caller must not spawn.
+
+    Tradeoff (accepted, brief-mandated): a crash after the flip but before
+    ``.delay()`` leaves a counted slot whose child never ran. The slot is
+    retired by the dispatch-lock TTL / orphan sweep rather than by a child
+    postrun — preferable to the duplicate-child window the post-delay flip
+    allowed. Broker-refusal exceptions from ``.delay()`` are undone with
+    :func:`rollback_run_dispatched`.
     """
     if run_id is None:
         return False
@@ -398,6 +409,31 @@ def mark_run_dispatched(run_id: int | None, *, session_factory=None) -> bool:  #
             update(SyncRun)
             .where(SyncRun.id == run_id, SyncRun.status == "pending")
             .values(status="running")
+        )
+        db.commit()
+        return (result.rowcount or 0) > 0
+
+
+def rollback_run_dispatched(run_id: int | None, *, session_factory=None) -> bool:  # noqa: ANN001
+    """Undo a claim flip after the broker refused ``.delay()`` (running→pending).
+
+    Runs only on a broker-refusal *exception* from ``.delay()`` — i.e. the
+    child was not accepted, so no child postrun will ever retire this
+    slot's upfront count. Rolling back to ``pending`` lets a parent retry
+    re-flip and re-delay the same run, still owning the one slot counted
+    at lock acquire (no counter change here). A process kill cannot run
+    this rollback, which is exactly why the flip-first ordering is safe
+    against duplicates. Returns True exactly once, for the caller that
+    wins the running→pending transition.
+    """
+    if run_id is None:
+        return False
+    factory = _sync_session_factory(session_factory)
+    with factory() as db:
+        result = db.execute(
+            update(SyncRun)
+            .where(SyncRun.id == run_id, SyncRun.status == "running")
+            .values(status="pending")
         )
         db.commit()
         return (result.rowcount or 0) > 0
@@ -428,3 +464,49 @@ def fail_pending_runs(
         )
         db.commit()
         return result.rowcount or 0
+
+
+def fail_unspawned_target_runs(
+    sync_id: int,
+    target_ids: list[str],
+    execution_id: str | None,
+    error: str,
+    *,
+    session_factory=None,  # noqa: ANN001
+) -> tuple[list[int], bool]:
+    """Terminally fail every target of this execution whose child never spawned.
+
+    Used on permanent parent failure under upfront slot counting: each
+    target's slot was counted at lock acquire, so a slot with no dispatched
+    child must be retired with exactly one compensating counter decrement
+    by the caller. Per target, exactly one outcome applies:
+
+    * ``pending`` (claimed, possibly rolled back after a broker refusal,
+      or not yet claimed — claimed here) → failed terminally; its run id
+      is returned for the caller's one compensating decrement. The
+      pending→failed transition (and, for a first claim, the
+      active-unique insert) is the exactly-once gate: a redelivered
+      permanent-failure attempt re-classifies the row as ``terminal``
+      and returns no id, so the counter is never decremented twice.
+    * ``dispatched`` (``running``) → left alone; its child owns the slot
+      and will retire it in its terminal postrun. Reported via the
+      ``has_dispatched`` flag so the parent does not release the lock
+      outright while children are still in flight.
+    * ``terminal`` → left alone; its child's postrun already retired
+      the slot.
+    """
+    compensable_run_ids: list[int] = []
+    has_dispatched = False
+    for tid in target_ids:
+        run_id, disposition = claim_target_run(
+            sync_id, tid, execution_id, session_factory=session_factory
+        )
+        if disposition == "dispatched":
+            has_dispatched = True
+        elif (
+            disposition == "pending"
+            and run_id is not None
+            and fail_pending_runs([run_id], error, session_factory=session_factory) == 1
+        ):
+            compensable_run_ids.append(run_id)
+    return compensable_run_ids, has_dispatched

@@ -631,7 +631,8 @@ class SyncService:
                 schedule_record = schedule.scalar_one_or_none()
                 if not schedule_record:
                     raise SyncNotFoundError("Schedule not found")
-                dispatch_token = await acquire_dispatch_lock_async(body.schedule_id)
+                # Single-target trigger: exactly one upfront-counted slot.
+                dispatch_token = await acquire_dispatch_lock_async(body.schedule_id, child_count=1)
                 if dispatch_token is None:
                     raise SyncConflictError(
                         f"A sync for schedule {body.schedule_id} is already in progress"

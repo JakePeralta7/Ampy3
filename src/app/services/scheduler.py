@@ -48,33 +48,19 @@ def _dispatch_counter_key(schedule_id: int) -> str:
 # Atomically create the dispatch lock *and* its pending-child counter. The
 # previous two-step SET NX + SET left a crash window between the calls in
 # which the lock existed with no counter, so no child could ever release it
-# and it leaked until the TTL. The counter starts at 0 and is incremented by
-# the parent per successfully dispatched child (see
-# ``_INCR_COUNTER_SCRIPT``); each child's terminal postrun decrements it
-# exactly once, so the count matches children actually enqueued.
+# and it leaked until the TTL. The counter is initialised upfront to the
+# number of target slots in this dispatch (ARGV[3]): every slot is counted
+# before any child can finish, so a fast first child decrementing can never
+# transiently reach zero while the parent is still spawning the remaining
+# targets. Each slot is then retired exactly once — by its child's terminal
+# postrun, or by a compensating decrement on permanent parent failure for a
+# slot whose child was never enqueued (see ``decrement_dispatch_counter``).
 _ACQUIRE_LOCK_SCRIPT = """\
 if redis.call('exists', KEYS[1]) == 1 then
   return 0
 end
 redis.call('set', KEYS[1], ARGV[1], 'EX', ARGV[2])
 redis.call('set', KEYS[2], ARGV[1] .. ':' .. ARGV[3], 'EX', ARGV[2])
-return 1
-"""
-
-
-# Increment the pending-child counter for the lock owner, refreshing the TTL.
-# Token-bound: a stale owner from a superseded dispatch is inert.
-_INCR_COUNTER_SCRIPT = """\
-local val = redis.call('get', KEYS[2])
-if not val then
-  return 0
-end
-local tok, n = string.match(val, '^(.-):(%d+)$')
-if not tok or tok ~= ARGV[1] then
-  return 0
-end
-n = tonumber(n) + 1
-redis.call('set', KEYS[2], tok .. ':' .. n, 'EX', ARGV[2])
 return 1
 """
 
@@ -92,9 +78,12 @@ return 1
 """
 
 
-# Decrement the run's pending-child counter; the child that reaches zero
-# deletes the counter and the dispatch lock. Ownership is bound to the lock
-# token, so a stale child from a superseded dispatch is inert, and the TTL is
+# Retire one counted slot from the run's pending-child counter; the slot
+# that reaches zero deletes the counter and the dispatch lock. Slots are
+# counted upfront at acquire (see ``_ACQUIRE_LOCK_SCRIPT``), so reaching zero
+# means every slot in the dispatch is terminal — never a transient zero
+# while the parent is still spawning. Ownership is bound to the lock token,
+# so a stale child from a superseded dispatch is inert, and the TTL is
 # refreshed on every decrement so a long run never dies under a live lock.
 _CHILD_FINISHED_SCRIPT = """\
 local val = redis.call('get', KEYS[2])
@@ -116,7 +105,13 @@ return 0
 """
 
 
-def acquire_dispatch_lock(schedule_id: int) -> str | None:
+def _initial_child_count(child_count: int) -> str:
+    # The parent defaults an empty target list to a single default target
+    # before spawning, so a dispatch always owns at least one slot.
+    return str(max(1, int(child_count)))
+
+
+def acquire_dispatch_lock(schedule_id: int, child_count: int = 1) -> str | None:
     """Return an owner token when this schedule may dispatch a new run.
 
     Lock and pending-child counter are created in one Lua script keyed per
@@ -124,9 +119,11 @@ def acquire_dispatch_lock(schedule_id: int) -> str | None:
     dispatch's run is still in flight, later dispatches are skipped instead
     of enqueuing duplicate work. The token is stored as the lock value so
     the worker can release the lock it owns when the run finishes. The
-    counter starts at zero and the parent increments it per dispatched
-    child (see ``increment_dispatch_counter``); the TTL only expires locks
-    whose owner never released.
+    counter is initialised upfront to *child_count* — the number of target
+    slots this dispatch will spawn (every dispatch path knows it:
+    ``len(target_ids)``, or 1 for a single-target trigger) — so no child
+    finishing early can transiently zero the counter mid-spawn. The TTL
+    only expires locks whose owner never released.
 
     Returns ``None`` when a run is already in flight. Also fails closed on a
     Valkey outage: without the lock there is no protection against duplicate
@@ -142,7 +139,7 @@ def acquire_dispatch_lock(schedule_id: int) -> str | None:
             _dispatch_counter_key(schedule_id),
             token,
             str(_DISPATCH_LOCK_TTL_SECONDS),
-            "0",
+            _initial_child_count(child_count),
         )
         return token if acquired else None
     except Exception as e:
@@ -151,7 +148,7 @@ def acquire_dispatch_lock(schedule_id: int) -> str | None:
         return None
 
 
-async def acquire_dispatch_lock_async(schedule_id: int) -> str | None:
+async def acquire_dispatch_lock_async(schedule_id: int, child_count: int = 1) -> str | None:
     """Async variant of :func:`acquire_dispatch_lock` for event-loop callers."""
     token = uuid.uuid4().hex
     try:
@@ -163,7 +160,7 @@ async def acquire_dispatch_lock_async(schedule_id: int) -> str | None:
             _dispatch_counter_key(schedule_id),
             token,
             str(_DISPATCH_LOCK_TTL_SECONDS),
-            "0",
+            _initial_child_count(child_count),
         )
         return token if acquired else None
     except Exception as e:
@@ -171,29 +168,38 @@ async def acquire_dispatch_lock_async(schedule_id: int) -> str | None:
         return None
 
 
-def increment_dispatch_counter(schedule_id: int, token: str) -> None:
-    """Count one successfully dispatched child against the lock owner's budget.
+def decrement_dispatch_counter(schedule_id: int, token: str) -> bool:
+    """Retire one upfront-counted slot from the lock owner's counter.
 
-    Best effort and token-bound: a missing/mismatched counter (lock expired
-    or replaced) is logged and swallowed, mirroring
-    :func:`_child_finished_dispatch_lock`.
+    Used for the two exactly-once slot retirements: a child's terminal
+    postrun (via :func:`_child_finished_dispatch_lock`) and the parent's
+    compensating decrement on permanent failure for a claimed target whose
+    child was never enqueued. Token-bound, so a stale owner is inert.
+
+    Returns True when the script ran (whether or not it was the last slot);
+    a Valkey outage is logged and reported False — the lock TTL remains the
+    backstop. There are no per-child increments to lose silently: slots are
+    counted atomically at acquire, so a failed decrement can only delay
+    release until the TTL, never inflate the count past a child that runs.
     """
     try:
         client = ValkeyService.get_sync_instance()
         client.eval(
-            _INCR_COUNTER_SCRIPT,
+            _CHILD_FINISHED_SCRIPT,
             2,
             _dispatch_lock_key(schedule_id),
             _dispatch_counter_key(schedule_id),
             token,
             str(_DISPATCH_LOCK_TTL_SECONDS),
         )
+        return True
     except Exception as e:
         logger.warning(
-            "Could not increment dispatch counter for schedule %d: %s",
+            "Could not decrement dispatch counter for schedule %d: %s",
             schedule_id,
             e,
         )
+        return False
 
 
 def release_dispatch_lock(schedule_id: int, token: str | None) -> None:
@@ -243,22 +249,7 @@ def _child_finished_dispatch_lock(schedule_id: int, token: str) -> None:
     held for the whole run — fetch, matching *and* every target update — not
     just the fetch phase. Dead children fall back to the lock TTL.
     """
-    try:
-        client = ValkeyService.get_sync_instance()
-        client.eval(
-            _CHILD_FINISHED_SCRIPT,
-            2,
-            _dispatch_lock_key(schedule_id),
-            _dispatch_counter_key(schedule_id),
-            token,
-            str(_DISPATCH_LOCK_TTL_SECONDS),
-        )
-    except Exception as e:
-        logger.warning(
-            "Could not record child completion for schedule %d: %s",
-            schedule_id,
-            e,
-        )
+    decrement_dispatch_counter(schedule_id, token)
 
 
 def _create_failed_run_sync(
@@ -345,7 +336,7 @@ def _dispatch_targets(
     ``user_id`` is the owner of the schedule. It is forwarded to the worker so
     audit events raised during the run are attributed to that user.
     """
-    token = acquire_dispatch_lock(sync_id)
+    token = acquire_dispatch_lock(sync_id, child_count=len(target_ids))
     if token is None:
         logger.warning(
             "Scheduled dispatch for schedule %d failed: could not acquire lock",
@@ -643,7 +634,7 @@ class SchedulerService(ServiceBase):
         real task id (usable with the status endpoint). Returns ``None`` if a
         run is already in flight for this schedule (overlap guard).
         """
-        token = await acquire_dispatch_lock_async(sync.id)
+        token = await acquire_dispatch_lock_async(sync.id, child_count=len(sync.target_ids))
         if token is None:
             logger.info(
                 "Skipping manual sync for schedule %d: a run is already in progress",

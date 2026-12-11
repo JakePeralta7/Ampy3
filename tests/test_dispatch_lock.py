@@ -9,7 +9,6 @@ from src.app.services import scheduler as scheduler_service
 from src.app.services.scheduler import (
     _ACQUIRE_LOCK_SCRIPT,
     _CHILD_FINISHED_SCRIPT,
-    _INCR_COUNTER_SCRIPT,
     _RELEASE_LOCK_SCRIPT,
 )
 from src.app.services.sync_service import SyncConflictError
@@ -49,8 +48,6 @@ class FakeValkey:
         argv = list(args[numkeys:])
         if script == _ACQUIRE_LOCK_SCRIPT:
             return self._acquire(keys[0], keys[1], argv[0], argv[2])
-        if script == _INCR_COUNTER_SCRIPT:
-            return self._incr(keys[0], keys[1], argv[0])
         if script == _CHILD_FINISHED_SCRIPT:
             return self._child_finished(keys[0], keys[1], argv[0], int(argv[1]))
         if script == _RELEASE_LOCK_SCRIPT:
@@ -62,16 +59,6 @@ class FakeValkey:
             return 0
         self.store[lock_key] = token
         self.store[counter_key] = f"{token}:{initial}"
-        return 1
-
-    def _incr(self, lock_key, counter_key, token):
-        val = self.store.get(counter_key)
-        if val is None:
-            return 0
-        stored_token, _, raw_n = val.partition(":")
-        if stored_token != token or not raw_n.isdigit():
-            return 0
-        self.store[counter_key] = f"{stored_token}:{int(raw_n) + 1}"
         return 1
 
     def _release(self, lock_key, counter_key, token):
@@ -131,23 +118,22 @@ def _patch_valkey(monkeypatch, valkey):
     FakeValkeyService.client = valkey
 
 
-def test_acquire_returns_owner_token_and_initializes_counter(monkeypatch):
+def test_acquire_returns_owner_token_and_initializes_counter_upfront(monkeypatch):
     valkey = FakeValkey()
     _patch_valkey(monkeypatch, valkey)
 
-    token = scheduler_service.acquire_dispatch_lock(7)
+    token = scheduler_service.acquire_dispatch_lock(7, child_count=3)
     assert token
     assert valkey.store["ampy3:dispatch_lock:7"] == token
-    # Atomic init: the counter exists from the same script, starting at 0 —
-    # the parent increments it per dispatched child.
-    assert valkey.store["ampy3:dispatch_counter:7"] == f"{token}:0"
+    # Atomic init: the counter exists from the same script, already holding
+    # every target slot of this dispatch — no per-child increments follow.
+    assert valkey.store["ampy3:dispatch_counter:7"] == f"{token}:3"
+    # The per-child increment path is gone with the upfront model.
+    assert not hasattr(scheduler_service, "increment_dispatch_counter")
 
-    scheduler_service.increment_dispatch_counter(7, token)
-    scheduler_service.increment_dispatch_counter(7, token)
-    assert valkey.store["ampy3:dispatch_counter:7"] == f"{token}:2"
-    # A stale token cannot inflate another owner's counter.
-    scheduler_service.increment_dispatch_counter(7, "some-other-token")
-    assert valkey.store["ampy3:dispatch_counter:7"] == f"{token}:2"
+    # A stale token cannot retire another owner's slots.
+    scheduler_service.decrement_dispatch_counter(7, "some-other-token")
+    assert valkey.store["ampy3:dispatch_counter:7"] == f"{token}:3"
 
 
 def test_acquire_returns_none_when_locked(monkeypatch):
@@ -203,9 +189,7 @@ def test_child_finish_decrements_and_last_child_releases(monkeypatch):
     valkey = FakeValkey()
     _patch_valkey(monkeypatch, valkey)
 
-    token = scheduler_service.acquire_dispatch_lock(11)
-    scheduler_service.increment_dispatch_counter(11, token)
-    scheduler_service.increment_dispatch_counter(11, token)
+    token = scheduler_service.acquire_dispatch_lock(11, child_count=2)
 
     scheduler_service._child_finished_dispatch_lock(11, token)
     assert valkey.store["ampy3:dispatch_counter:11"] == f"{token}:1"
@@ -214,14 +198,39 @@ def test_child_finish_decrements_and_last_child_releases(monkeypatch):
     scheduler_service._child_finished_dispatch_lock(11, token)
     assert "ampy3:dispatch_counter:11" not in valkey.store
     assert "ampy3:dispatch_lock:11" not in valkey.store
+    # A further decrement against the deleted counter is inert (no resurrection).
+    scheduler_service.decrement_dispatch_counter(11, token)
+    assert "ampy3:dispatch_lock:11" not in valkey.store
+    assert "ampy3:dispatch_counter:11" not in valkey.store
+
+
+def test_fast_first_child_cannot_transiently_zero_counter_mid_spawn(monkeypatch):
+    """Regression: upfront counting keeps the lock while the parent still spawns."""
+    valkey = FakeValkey()
+    _patch_valkey(monkeypatch, valkey)
+
+    token = scheduler_service.acquire_dispatch_lock(14, child_count=3)
+
+    # First child (fast-fail connection test) finishes before the parent has
+    # claimed/spawned targets 2..3: counter drops 3 -> 2, lock stays held.
+    scheduler_service._child_finished_dispatch_lock(14, token)
+    assert valkey.store["ampy3:dispatch_counter:14"] == f"{token}:2"
+    assert valkey.store["ampy3:dispatch_lock:14"] == token
+    # A new dispatch cannot slip in during the remaining spawn window.
+    assert scheduler_service.acquire_dispatch_lock(14, child_count=3) is None
+
+    scheduler_service._child_finished_dispatch_lock(14, token)
+    assert valkey.store["ampy3:dispatch_lock:14"] == token
+    scheduler_service._child_finished_dispatch_lock(14, token)
+    assert "ampy3:dispatch_lock:14" not in valkey.store
+    assert "ampy3:dispatch_counter:14" not in valkey.store
 
 
 def test_child_finish_ignores_stale_token(monkeypatch):
     valkey = FakeValkey()
     _patch_valkey(monkeypatch, valkey)
 
-    token = scheduler_service.acquire_dispatch_lock(12)
-    scheduler_service.increment_dispatch_counter(12, token)
+    token = scheduler_service.acquire_dispatch_lock(12, child_count=1)
     scheduler_service._child_finished_dispatch_lock(12, "some-other-token")
     assert valkey.store["ampy3:dispatch_counter:12"] == f"{token}:1"
     assert "ampy3:dispatch_lock:12" in valkey.store
@@ -264,7 +273,8 @@ async def test_trigger_sync_now_passes_owner_token_to_dispatch(monkeypatch):
     assert calls[0]["dispatch_token"]
     # The owner is forwarded so the worker can attribute its audit events.
     assert calls[0]["user_id"] == "user-1"
-    assert valkey.store["ampy3:dispatch_counter:7"] == f"{calls[0]['dispatch_token']}:0"
+    # One target => one upfront-counted slot from acquire.
+    assert valkey.store["ampy3:dispatch_counter:7"] == f"{calls[0]['dispatch_token']}:1"
     # The task→sync mapping is written before the client can poll for it.
     scheduler_service.register_sync_task_async.assert_awaited_once_with(7, "task-1")
 
