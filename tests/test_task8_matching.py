@@ -466,7 +466,13 @@ def test_manual_matcher_persists_match_score_like_bulk(monkeypatch):
 # ── PG-gated real-session durability (skipped without a test DB) ──
 
 
-async def _pg_batch_test(monkeypatch) -> None:  # noqa: ANN001
+def _pg_batch_test(monkeypatch) -> None:  # noqa: ANN001
+    # Deliberately synchronous: MatchPhase.execute is sync Celery-side code
+    # whose run_async bridge is patched to asyncio.run(), which cannot be
+    # called from inside a running loop.  (Production bridges via a
+    # dedicated loop thread in worker/session.run_async instead.)  Keeping
+    # this harness sync runs the phase exactly as the worker would, outside
+    # any event loop, so the PG durability assertions genuinely execute.
     import os
 
     from sqlalchemy import create_engine, text
@@ -569,7 +575,7 @@ def test_match_phase_durability_postgres(monkeypatch):
 
     if not os.environ.get("AMPY3_TEST_DATABASE_URL"):
         pytest.skip("AMPY3_TEST_DATABASE_URL not set: PG-gated durability test")
-    asyncio.run(_pg_batch_test(monkeypatch))
+    _pg_batch_test(monkeypatch)
 
 
 def test_sync_run_track_target_model_has_match_score():

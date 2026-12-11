@@ -9,7 +9,12 @@ import httpx
 
 from src.app.core.targets.jellyfin.client import JellyfinClient
 from src.app.core.targets.playlist_lookup import meta_from_summary
-from src.app.core.targets.retry import call_with_retry, is_not_found, to_upstream_error
+from src.app.core.targets.retry import (
+    call_with_retry,
+    is_explicit_transient_http_error,
+    is_not_found,
+    to_upstream_error,
+)
 from src.app.core.urls import source_id_from_url
 
 logger = logging.getLogger(__name__)
@@ -128,7 +133,11 @@ class JellyfinPlaylistManager:
                 resp.raise_for_status()
                 return resp
 
-            resp = await call_with_retry(_create)
+            # Non-idempotent create: retry only explicit 429/5xx (see
+            # is_explicit_transient_http_error).  A transport timeout may
+            # already have created the playlist server-side; retrying would
+            # orphan a duplicate Jellyfin cannot find by source id.
+            resp = await call_with_retry(_create, is_transient=is_explicit_transient_http_error)
             data = resp.json()
             playlist_id = data.get("Id")
             if (not isinstance(playlist_id, str) or not playlist_id) and isinstance(
@@ -270,12 +279,36 @@ class JellyfinPlaylistManager:
             return False
 
     async def _restore_playlist(self, playlist_id: str, snapshot_ids: list[str]) -> bool:
-        """Best-effort restore of a playlist to its pre-update snapshot."""
+        """Best-effort restore of a playlist to its pre-update snapshot.
+
+        The snapshot is appended only once the remnants are verifiably
+        gone: appending on top of a partially-failed clear would duplicate
+        tracks and leave the playlist worse than the failed update did.
+        """
         try:
             current = await self.get_items_in_playlist(playlist_id)
             current_ids = [str(i.get("item_id")) for i in current if i.get("item_id")]
             if current_ids:
-                await self.remove_items_from_playlist(playlist_id, current_ids)
+                removed = await self.remove_items_from_playlist(playlist_id, current_ids)
+                if removed < len(current_ids):
+                    logger.error(
+                        "Jellyfin playlist %s: restore cleared only %d/%d remnants; "
+                        "not appending snapshot on top of them",
+                        playlist_id,
+                        removed,
+                        len(current_ids),
+                    )
+                    return False
+                remaining = await self.get_items_in_playlist(playlist_id)
+                remaining_ids = [str(i.get("item_id")) for i in remaining if i.get("item_id")]
+                if remaining_ids:
+                    logger.error(
+                        "Jellyfin playlist %s: restore clear left %d entries behind; "
+                        "not appending snapshot",
+                        playlist_id,
+                        len(remaining_ids),
+                    )
+                    return False
             if snapshot_ids:
                 added = await self.add_items_to_playlist(playlist_id, snapshot_ids)
                 if added < len(snapshot_ids):
@@ -356,7 +389,8 @@ class JellyfinPlaylistManager:
                 resp.raise_for_status()
                 return resp
 
-            await call_with_retry(_add)
+            # Non-idempotent add: explicit 429/5xx only (see _create note).
+            await call_with_retry(_add, is_transient=is_explicit_transient_http_error)
             return len(ids)
         except Exception as exc:
             logger.error("Failed adding items to Jellyfin playlist %s: %s", playlist_id, exc)

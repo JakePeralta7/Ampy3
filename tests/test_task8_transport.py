@@ -18,7 +18,12 @@ from src.app.core.targets.jellyfin.playlist import JellyfinPlaylistManager
 from src.app.core.targets.jellyfin.search import JellyfinSearchManager
 from src.app.core.targets.plex.playlist import PlexPlaylistManager
 from src.app.core.targets.plex.search import PlexSearchManager
-from src.app.core.targets.retry import call_with_retry, parse_retry_after
+from src.app.core.targets.retry import (
+    call_with_retry,
+    is_explicit_transient_http_error,
+    is_transient_http_error,
+    parse_retry_after,
+)
 
 
 def _http_error(status: int, headers: dict | None = None) -> httpx.HTTPStatusError:
@@ -83,6 +88,53 @@ def test_parse_retry_after_seconds_date_and_garbage():
     assert parse_retry_after("not a date") is None
     assert parse_retry_after(None) is None
     assert parse_retry_after("9999") == 60.0  # capped
+
+
+def _connect_error() -> httpx.ConnectError:
+    return httpx.ConnectError("boom", request=httpx.Request("POST", "http://target.test/x"))
+
+
+def test_explicit_predicate_only_retries_429_and_5xx_responses():
+    # Transport errors are transient-wide for reads, but ambiguous for
+    # non-idempotent writes: the explicit predicate must reject them.
+    assert is_transient_http_error(_connect_error()) is True
+    assert is_explicit_transient_http_error(_connect_error()) is False
+    timeout = httpx.ReadTimeout("boom", request=httpx.Request("POST", "http://target.test/x"))
+    assert is_explicit_transient_http_error(timeout) is False
+    # Server answered and rejected: safe to retry, bounded by caller.
+    assert is_explicit_transient_http_error(_http_error(429)) is True
+    assert is_explicit_transient_http_error(_http_error(503)) is True
+    assert is_explicit_transient_http_error(_http_error(500)) is True
+    # 408 and ordinary 4xx are not in the 429/5xx ruling.
+    assert is_explicit_transient_http_error(_http_error(408)) is False
+    assert is_explicit_transient_http_error(_http_error(401)) is False
+    assert is_explicit_transient_http_error(_http_error(404)) is False
+
+
+async def test_explicit_predicate_transport_error_single_attempt():
+    calls = 0
+
+    async def _op():
+        nonlocal calls
+        calls += 1
+        raise _connect_error()
+
+    with pytest.raises(httpx.ConnectError):
+        await call_with_retry(_op, is_transient=is_explicit_transient_http_error, sleep=_no_sleep)
+    assert calls == 1
+
+
+async def test_explicit_predicate_503_retried_bounded():
+    calls = 0
+
+    async def _op():
+        nonlocal calls
+        calls += 1
+        raise _http_error(503, {"Retry-After": "0"})
+
+    with pytest.raises(httpx.HTTPStatusError):
+        await call_with_retry(_op, is_transient=is_explicit_transient_http_error, sleep=_no_sleep)
+    assert calls == 4  # first attempt + max 3 retries
 
 
 # ── Plex infra-error propagation ──────────────────────────────────
@@ -316,12 +368,24 @@ class _PlexUpdateManager(PlexPlaylistManager):
         self.remove_calls: list[list[str]] = []
         self.add_calls: list[list[str]] = []
         self.fail_next_add = False
+        # 1-based call numbers on which to simulate per-item failures that
+        # the primitives swallow (short counts, partial state change).
+        self.partial_remove_on_call: int | None = None
+        self.partial_add_on_call: int | None = None
 
     async def get_items_in_playlist(self, playlist_id: str) -> list[dict]:
         return [{"item_id": item} for item in self.state]
 
     async def remove_items_from_playlist(self, playlist_id: str, item_ids: list[str]) -> int:
         self.remove_calls.append(list(item_ids))
+        if self.partial_remove_on_call == len(self.remove_calls):
+            # Partial clear: a 1-item demand removes nothing; a larger
+            # demand removes only the first copy.  Either way the returned
+            # count is short of len(item_ids).
+            if len(item_ids) > 1 and item_ids[0] in self.state:
+                self.state.remove(item_ids[0])
+                return 1
+            return 0
         demand = Counter(item_ids)
         kept = []
         for item in self.state:
@@ -335,6 +399,11 @@ class _PlexUpdateManager(PlexPlaylistManager):
 
     async def add_items_to_playlist(self, playlist_id: str, item_ids: list[str]) -> int:
         self.add_calls.append(list(item_ids))
+        if self.partial_add_on_call == len(self.add_calls):
+            if item_ids:
+                self.state.append(item_ids[0])
+                return 1
+            return 0
         if self.fail_next_add:
             self.fail_next_add = False
             return 0
@@ -372,6 +441,32 @@ async def test_plex_update_failed_append_restores_snapshot():
     ok = await manager.update_playlist("pl", [{"item_id": "A"}, {"item_id": "B"}])
     assert ok is False
     assert manager.state == ["A"]
+
+
+async def test_plex_restore_partial_clear_does_not_append_snapshot():
+    # Reorder B,A: rebuild removes [A,B] (call 1, ok), adds only [B]
+    # (call 1, short) -> restore reads [B], its clear (remove call 2)
+    # removes nothing.  Restore must NOT append the snapshot on top of
+    # the remnant (old behaviour left [B, A, B]).
+    manager = _PlexUpdateManager(["A", "B"])
+    manager.partial_add_on_call = 1
+    manager.partial_remove_on_call = 2
+    ok = await manager.update_playlist("pl", [{"item_id": "B"}, {"item_id": "A"}])
+    assert ok is False
+    assert manager.remove_calls == [["A", "B"], ["B"]]
+    assert manager.add_calls == [["B", "A"]]  # no snapshot append in restore
+    assert manager.state == ["B"]  # remnant untouched, not worsened
+
+
+async def test_plex_restore_partial_clear_direct():
+    # Direct helper check with a multi-item remnant: clear removes only
+    # the first remnant, so no snapshot append may happen.
+    manager = _PlexUpdateManager(["X", "Y"])
+    manager.partial_remove_on_call = 1
+    restored = await manager._restore_playlist("pl", ["A", "B"])
+    assert restored is False
+    assert manager.add_calls == []
+    assert manager.state == ["Y"]
 
 
 # ── Plex removal maps entry-id lists (duplicates) ─────────────────
@@ -436,12 +531,22 @@ class _JellyfinUpdateManager(JellyfinPlaylistManager):
         self.remove_calls: list[list[str]] = []
         self.add_calls: list[list[str]] = []
         self.fail_next_add = False
+        # 1-based call numbers on which to simulate per-item failures that
+        # the primitives swallow (short counts, partial state change).
+        self.partial_remove_on_call: int | None = None
+        self.partial_add_on_call: int | None = None
 
     async def get_items_in_playlist(self, playlist_id: str) -> list[dict]:
         return [{"item_id": item} for item in self.state]
 
     async def remove_items_from_playlist(self, playlist_id: str, item_ids: list[str]) -> int:
         self.remove_calls.append(list(item_ids))
+        if self.partial_remove_on_call == len(self.remove_calls):
+            # Partial clear (see _PlexUpdateManager): short count returned.
+            if len(item_ids) > 1 and item_ids[0] in self.state:
+                self.state.remove(item_ids[0])
+                return 1
+            return 0
         demand = Counter(item_ids)
         kept = []
         for item in self.state:
@@ -455,6 +560,11 @@ class _JellyfinUpdateManager(JellyfinPlaylistManager):
 
     async def add_items_to_playlist(self, playlist_id: str, item_ids: list[str]) -> int:
         self.add_calls.append(list(item_ids))
+        if self.partial_add_on_call == len(self.add_calls):
+            if item_ids:
+                self.state.append(item_ids[0])
+                return 1
+            return 0
         if self.fail_next_add:
             self.fail_next_add = False
             return 0
@@ -477,6 +587,29 @@ async def test_jellyfin_update_mid_rebuild_failure_restores_snapshot():
     ok = await manager.update_playlist("pl", [{"item_id": "B"}, {"item_id": "A"}])
     assert ok is False
     assert manager.state == ["A", "B"]
+
+
+async def test_jellyfin_restore_partial_clear_does_not_append_snapshot():
+    # Same shape as the Plex case: rebuild add partially lands [B],
+    # restore clear of [B] removes nothing -> no snapshot append
+    # (old behaviour left [B, A, B]).
+    manager = _JellyfinUpdateManager(["A", "B"])
+    manager.partial_add_on_call = 1
+    manager.partial_remove_on_call = 2
+    ok = await manager.update_playlist("pl", [{"item_id": "B"}, {"item_id": "A"}])
+    assert ok is False
+    assert manager.remove_calls == [["A", "B"], ["B"]]
+    assert manager.add_calls == [["B", "A"]]  # no snapshot append in restore
+    assert manager.state == ["B"]  # remnant untouched, not worsened
+
+
+async def test_jellyfin_restore_partial_clear_direct():
+    manager = _JellyfinUpdateManager(["X", "Y"])
+    manager.partial_remove_on_call = 1
+    restored = await manager._restore_playlist("pl", ["A", "B"])
+    assert restored is False
+    assert manager.add_calls == []
+    assert manager.state == ["Y"]
 
 
 class _JellyfinEntryHttp:
@@ -509,3 +642,110 @@ async def test_jellyfin_remove_one_duplicate_removes_one_entry():
     removed = await manager.remove_items_from_playlist("pl", ["A"])
     assert removed == 1
     assert http.deletes == [{"UserId": "u1", "EntryIds": "e1"}]
+
+
+# ── Non-idempotent writes: no retry on ambiguous transport errors ──
+
+
+class _FailingJellyfinWriteHttp:
+    def __init__(self, error_factory) -> None:  # noqa: ANN001
+        self.error_factory = error_factory
+        self.post_calls = 0
+
+    async def post(self, url: str, params=None, json=None):  # noqa: ANN001
+        self.post_calls += 1
+        raise self.error_factory()
+
+
+def _jellyfin_write_manager(http) -> JellyfinPlaylistManager:  # noqa: ANN001
+    stub_client = SimpleNamespace(user_id="u1", client=http)
+    return JellyfinPlaylistManager(stub_client)  # type: ignore[arg-type]
+
+
+async def test_jellyfin_create_transport_error_single_attempt():
+    http = _FailingJellyfinWriteHttp(_connect_error)
+    manager = _jellyfin_write_manager(http)
+    assert await manager.create_playlist("Mix", [{"item_id": "a"}]) is None
+    assert http.post_calls == 1  # ambiguous: may already exist server-side
+
+
+async def test_jellyfin_create_explicit_503_retried_bounded():
+    http = _FailingJellyfinWriteHttp(lambda: _http_error(503, {"Retry-After": "0"}))
+    manager = _jellyfin_write_manager(http)
+    assert await manager.create_playlist("Mix", [{"item_id": "a"}]) is None
+    assert http.post_calls == 4  # server rejected each time: safe to retry
+
+
+async def test_jellyfin_add_transport_error_single_attempt():
+    http = _FailingJellyfinWriteHttp(_connect_error)
+    manager = _jellyfin_write_manager(http)
+    assert await manager.add_items_to_playlist("pl", ["a", "b"]) == 0
+    assert http.post_calls == 1
+
+
+async def test_jellyfin_add_explicit_429_retried_bounded():
+    http = _FailingJellyfinWriteHttp(lambda: _http_error(429, {"Retry-After": "0"}))
+    manager = _jellyfin_write_manager(http)
+    assert await manager.add_items_to_playlist("pl", ["a", "b"]) == 0
+    assert http.post_calls == 4
+
+
+class _FailingPlexWriteHttp:
+    def __init__(self, error_factory) -> None:  # noqa: ANN001
+        self.error_factory = error_factory
+        self.send_calls = 0
+        self.put_calls = 0
+
+    def build_request(self, method: str, url: str):  # noqa: ANN001
+        return SimpleNamespace(headers={})
+
+    async def send(self, request) -> None:  # noqa: ANN001
+        self.send_calls += 1
+        raise self.error_factory()
+
+    async def put(self, url: str, params=None) -> None:  # noqa: ANN001
+        self.put_calls += 1
+        raise self.error_factory()
+
+
+class _FakePlexWriteClient:
+    def __init__(self, http) -> None:  # noqa: ANN001
+        self.client = http
+        self.base_url = "http://plex.test"
+
+    async def _ensure_machine_id(self) -> str:
+        return "mi-1"
+
+    def _rating_key(self, item_id: str) -> str:
+        return "123"
+
+    def _log_plex_error(self, *args, **kwargs) -> None:  # noqa: ANN002, ANN003
+        return None
+
+
+async def test_plex_create_transport_error_single_attempt():
+    http = _FailingPlexWriteHttp(_connect_error)
+    manager = PlexPlaylistManager(_FakePlexWriteClient(http))  # type: ignore[arg-type]
+    assert await manager.create_playlist("Mix", [{"item_id": "a"}]) is None
+    assert http.send_calls == 1
+
+
+async def test_plex_create_explicit_503_retried_bounded():
+    http = _FailingPlexWriteHttp(lambda: _http_error(503, {"Retry-After": "0"}))
+    manager = PlexPlaylistManager(_FakePlexWriteClient(http))  # type: ignore[arg-type]
+    assert await manager.create_playlist("Mix", [{"item_id": "a"}]) is None
+    assert http.send_calls == 4
+
+
+async def test_plex_add_transport_error_single_attempt_per_item():
+    http = _FailingPlexWriteHttp(_connect_error)
+    manager = PlexPlaylistManager(_FakePlexWriteClient(http))  # type: ignore[arg-type]
+    assert await manager.add_items_to_playlist("pl", ["a"]) == 0
+    assert http.put_calls == 1  # ambiguous: item may already be added
+
+
+async def test_plex_add_explicit_429_retried_bounded():
+    http = _FailingPlexWriteHttp(lambda: _http_error(429, {"Retry-After": "0"}))
+    manager = PlexPlaylistManager(_FakePlexWriteClient(http))  # type: ignore[arg-type]
+    assert await manager.add_items_to_playlist("pl", ["a"]) == 0
+    assert http.put_calls == 4

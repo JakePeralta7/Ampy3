@@ -12,7 +12,12 @@ import httpx
 from src.app.core.errors import UpstreamUnavailableError
 from src.app.core.targets.plex.client import PlexClient
 from src.app.core.targets.plex_errors import categorize_plex_error
-from src.app.core.targets.retry import call_with_retry, is_not_found, to_upstream_error
+from src.app.core.targets.retry import (
+    call_with_retry,
+    is_explicit_transient_http_error,
+    is_not_found,
+    to_upstream_error,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -173,7 +178,14 @@ class PlexPlaylistManager:
                 resp.raise_for_status()
                 return resp
 
-            response = await call_with_retry(_send_create, is_transient=_plex_is_transient)
+            # Non-idempotent create: retry only explicit 429/5xx responses
+            # (see retry.is_explicit_transient_http_error).  A transport
+            # timeout may already have created the playlist server-side;
+            # retrying under the transient-wide Plex predicate would
+            # duplicate it.
+            response = await call_with_retry(
+                _send_create, is_transient=is_explicit_transient_http_error
+            )
 
             root = ET.fromstring(response.text)
             playlist = root.find(".//Playlist")
@@ -327,12 +339,34 @@ class PlexPlaylistManager:
         snapshot in order.  Returns whether the playlist verifiably holds
         exactly the snapshot afterwards; the caller reports the overall
         update as failed either way.
+
+        The snapshot is appended only once the remnants are verifiably
+        gone: appending on top of a partially-failed clear would duplicate
+        tracks and leave the playlist worse than the failed update did.
         """
         try:
             current_items = await self.get_items_in_playlist(playlist_id)
             current_ids = [i["item_id"] for i in current_items if i.get("item_id")]
             if current_ids:
-                await self.remove_items_from_playlist(playlist_id, current_ids)
+                removed = await self.remove_items_from_playlist(playlist_id, current_ids)
+                if removed < len(current_ids):
+                    logger.error(
+                        "Playlist %s: restore cleared only %d/%d remnants; "
+                        "not appending snapshot on top of them",
+                        playlist_id,
+                        removed,
+                        len(current_ids),
+                    )
+                    return False
+                remaining_items = await self.get_items_in_playlist(playlist_id)
+                remaining_ids = [i["item_id"] for i in remaining_items if i.get("item_id")]
+                if remaining_ids:
+                    logger.error(
+                        "Playlist %s: restore clear left %d entries behind; not appending snapshot",
+                        playlist_id,
+                        len(remaining_ids),
+                    )
+                    return False
             if snapshot_ids:
                 added = await self.add_items_to_playlist(playlist_id, snapshot_ids)
                 if added < len(snapshot_ids):
@@ -476,7 +510,9 @@ class PlexPlaylistManager:
                 return resp
 
             try:
-                await call_with_retry(_put_item, is_transient=_plex_is_transient)
+                # Non-idempotent add: explicit 429/5xx only — a transport
+                # timeout may already have added the item server-side.
+                await call_with_retry(_put_item, is_transient=is_explicit_transient_http_error)
                 added_count += 1
                 logger.debug(
                     "Added item %d/%d to playlist %s",

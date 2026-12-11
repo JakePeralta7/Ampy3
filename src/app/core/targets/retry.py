@@ -9,6 +9,14 @@ backoff and is capped so a hostile or buggy server cannot park a worker.
 
 Non-transient failures (auth, ordinary 4xx, parse errors) are never retried —
 repeating them cannot help and only delays the real error.
+
+Non-idempotent writes (playlist create / add-items) must NOT use the
+transient-wide predicate above: a timeout may fire *after* the server
+processed the request, so retrying creates a duplicate playlist/entry.
+Those call sites use :func:`is_explicit_transient_http_error`, which retries
+only explicit HTTP 429/5xx responses (the server answered and rejected the
+request, so nothing was created).  Reads/searches and idempotent
+DELETE/remove operations keep the transient-wide policy.
 """
 
 from __future__ import annotations
@@ -62,6 +70,19 @@ def is_transient_http_error(exc: BaseException) -> bool:
             exc.response.status_code >= 500
         )
     return isinstance(exc, httpx.RequestError)
+
+
+def is_explicit_transient_http_error(exc: BaseException) -> bool:
+    """Retry predicate for non-idempotent writes (create/add).
+
+    True only for an explicit HTTP 429 or 5xx response — the server
+    answered and rejected the request, so retrying cannot duplicate a
+    playlist or entry.  Transport failures (timeout/connect/reset) are
+    ambiguous (the server may already have processed the write) and are
+    never retried here; 408 is likewise excluded.
+    """
+    status = http_status_code(exc)
+    return status is not None and (status == 429 or status >= 500)
 
 
 def parse_retry_after(value: str | int | float | None) -> float | None:
