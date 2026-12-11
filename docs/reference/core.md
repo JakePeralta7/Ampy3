@@ -22,6 +22,17 @@ Pure scoring helpers — no I/O. Used by both the legacy matcher and the rule-gr
     options:
       show_source: true
 
+## Registry
+
+`app.core.registry` holds the shared plugin machinery: [`TypeRegistry`][app.core.registry.TypeRegistry]
+(the id-keyed base class every domain registry subclasses), `bind_id` (id
+assignment with a typo guard), and `autoload` (recursive submodule import that
+fires the registration decorators).
+
+::: app.core.registry
+    options:
+      show_source: true
+
 ## Sources
 
 ::: app.core.sources

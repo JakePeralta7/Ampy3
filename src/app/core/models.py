@@ -9,6 +9,10 @@ class IPlatformSource(ABC):
 
     Subclasses must set ``source_id`` and ``display_name`` class
     attributes and implement ``_fetch_playlist`` and ``supports_url``.
+
+    It lives here rather than in ``core/sources/base.py`` because
+    :meth:`get_playlist` returns :class:`PlaylistMetadata`, defined below;
+    moving it would make ``models`` and ``sources`` import each other.
     """
 
     source_id: str

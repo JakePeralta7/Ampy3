@@ -3,51 +3,24 @@
 from __future__ import annotations
 
 import contextvars
-import logging
 from collections.abc import Callable
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING
 
 from src.app.core.nodes.base import NodeConfig, NodeHandlerBase, NodeInputs, NodeOutputs
+from src.app.core.registry import TypeRegistry, bind_id
 
 if TYPE_CHECKING:
     from src.app.core.models import TrackMetadata
     from src.app.core.targets.base import BaseTarget
 
-logger = logging.getLogger(__name__)
 
-
-class NodeRegistry:
+class NodeRegistry(TypeRegistry[NodeHandlerBase]):
     """Central registry of node handler classes.
 
     Node types self-register via the ``@register_node`` decorator.
     """
 
-    _nodes: dict[str, type[NodeHandlerBase]] = {}
-
-    @classmethod
-    def register(cls, node_type: str, node_class: type[NodeHandlerBase]) -> None:
-        """Register a node handler class under *node_type*."""
-        if node_type in cls._nodes:
-            logger.warning(
-                "Overwriting existing node registration for '%s': %s -> %s",
-                node_type,
-                cls._nodes[node_type].__name__,
-                node_class.__name__,
-            )
-        cls._nodes[node_type] = node_class
-        logger.debug("Registered node '%s' -> %s", node_type, node_class.__name__)
-
-    @classmethod
-    def get(cls, node_type: str) -> type[NodeHandlerBase]:
-        """Return the node handler class for *node_type*.
-
-        Raises ``KeyError`` if the node type is not registered.
-        """
-        try:
-            return cls._nodes[node_type]
-        except KeyError:
-            available = ", ".join(sorted(cls._nodes)) or "(none)"
-            raise KeyError(f"Unknown node type '{node_type}'. Available: {available}") from None
+    label = "node type"
 
     @classmethod
     def create(cls, node_type: str, config: NodeConfig) -> NodeHandlerBase:
@@ -56,10 +29,14 @@ class NodeRegistry:
 
     @classmethod
     def list_nodes(cls) -> list[dict[str, str]]:
-        """Return metadata for all registered node types."""
+        """Return metadata for all registered node types, sorted by type.
+
+        Registration order follows ``autoload``'s filesystem traversal, so
+        sort here to keep the API response deterministic.
+        """
         return [
             {"type": node_type, "name": node_class.__name__}
-            for node_type, node_class in cls._nodes.items()
+            for node_type, node_class in sorted(cls.items())
         ]
 
 
@@ -80,12 +57,12 @@ def register_node(
         register_node("search", SearchNode)
     """
     if node_class is not None:
-        node_class.node_type = node_type  # type: ignore[misc]
+        bind_id(node_class, node_type, "node_type")
         NodeRegistry.register(node_type, node_class)
         return node_class
 
     def decorator(cls: type[NodeHandlerBase]) -> type[NodeHandlerBase]:
-        cls.node_type = node_type  # type: ignore[misc]
+        bind_id(cls, node_type, "node_type")
         NodeRegistry.register(node_type, cls)
         return cls
 
@@ -94,7 +71,7 @@ def register_node(
 
 def get_registered_types() -> list[str]:
     """Return sorted list of all registered node type strings."""
-    return sorted(NodeRegistry._nodes.keys())
+    return NodeRegistry.ids()
 
 
 def build_node_type_literal() -> type:

@@ -4,9 +4,6 @@ Auto-imports all modules so that ``@register_explore_provider``
 decorators in sub-modules fire on startup.
 """
 
-import importlib
-import pkgutil
+from src.app.core.registry import autoload
 
-for _importer, _name, _is_pkg in pkgutil.iter_modules(__path__):
-    if not _is_pkg:
-        importlib.import_module(f"{__name__}.{_name}")
+autoload(__path__, __name__)

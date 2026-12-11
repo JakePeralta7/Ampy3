@@ -1,10 +1,12 @@
 # Sources and targets
 
-Ampy3 is **pluggable at both ends** — any source that can produce a list of tracks can be wired in, and any media server that exposes a "playlist" concept can be a target. Both registries live in `src/app/core/`.
+Ampy3 is **pluggable at both ends** — any source that can produce a list of tracks can be wired in, and any media server that exposes a "playlist" concept can be a target. Both registries live in `src/app/core/` and share [`TypeRegistry`][app.core.registry.TypeRegistry] — an id-keyed dictionary with per-subclass storage, so the four plugin domains (sources, targets, Explore providers, match-rule nodes) cannot leak into each other.
+
+Each domain is three layers: a **base** ABC declaring the contract, a **registry** mapping id to adapter class, and **modules** — one module or package per adapter that registers itself at import time.
 
 ## Source registry
 
-[`SourceRegistry`][app.core.sources.registry.SourceRegistry] is a simple class-level dictionary. Sources self-register with the [`@register_source`][app.core.sources.registry.register_source] decorator:
+[`SourceRegistry`][app.core.sources.registry.SourceRegistry] is a class-level dictionary. Sources self-register with the [`@register_source`][app.core.sources.registry.register_source] decorator:
 
 ```python
 from src.app.core.sources.registry import register_source
@@ -41,7 +43,7 @@ SourceRegistry.list_sources()
 2. Implement `_fetch_playlist(playlist_url) -> PlaylistMetadata` and `supports_url(url)` (classmethod).
 3. Set class attributes `source_id` and `display_name`.
 4. Decorate with `@register_source("your_id")`.
-5. Import the module from somewhere that gets loaded at startup (see how `app.core.sources.deezer` is imported in `app.api.playlists`).
+5. Drop the module (or a package) into `app/core/sources/` — the package `__init__` auto-imports every submodule, so the decorator fires with no manual wiring.
 
 The new source automatically appears in the **Add sync** dropdown.
 
@@ -49,37 +51,37 @@ Fetching is **cached inside the platform's shared client** (`src/app/core/client
 
 ## Target registry
 
-[`TargetRegistry`][app.core.targets.registry.TargetRegistry] follows the same pattern but additionally accepts an **async factory** that builds a fully-initialised target from DB config. The bundled Plex/Jellyfin targets use the direct `register(...)` call rather than the decorator, so here's the canonical pattern from `app/core/targets/plex.py`:
+[`TargetRegistry`][app.core.targets.registry.TargetRegistry] follows the same pattern but additionally accepts an **async factory** that builds a fully-initialised target from DB config. Factories subclass [`TargetFactory`][app.core.targets.factory.TargetFactory], which owns config loading, decryption, and validation; `@target_factory` registers the target class and its factory in one step. The bundled Plex target, from `app/core/targets/plex/__init__.py`:
 
 ```python
+from src.app.constants import TARGET_PLEX
 from src.app.core.targets.base import BaseTarget
-from src.app.core.targets.registry import TargetRegistry
-
-TARGET_PLEX = "Plex"  # case-sensitive!
-
-async def _create_plex_target() -> "PlexTarget":
-    # Read plex_host / plex_token from the config table and build a connected instance.
-    ...
+from src.app.core.targets.factory import TargetFactory, target_factory
 
 class PlexTarget(BaseTarget):
-    target_id: ClassVar[str] = TARGET_PLEX
+    target_id: ClassVar[str] = TARGET_PLEX  # must match the decorator argument
     display_name: ClassVar[str] = TARGET_PLEX
 
     async def search_library(self, *, title, artist, album) -> list[dict]: ...
     async def get_playlist_details(self, playlist_id: str) -> dict | None: ...
     async def create_playlist(self, name: str, item_ids: list[str]) -> str: ...
 
-# Register at module load (the @register_target decorator exists too and works).
-TargetRegistry.register(TARGET_PLEX, PlexTarget, factory=_create_plex_target)
+@target_factory(TARGET_PLEX, "Plex Media Server")
+class PlexTargetFactory(TargetFactory):
+    REQUIRED_KEYS = ["plex_host", "plex_token"]
+    SENSITIVE_KEYS = {"plex_token"}
+    target_class = PlexTarget
 ```
 
-The factory is what reads `plex_host` / `plex_token` from the `config` table and returns a connected `BaseTarget`. Use [`TargetService`][app.services.target.TargetService] for construction. Note that `TargetService` does **not** cache the constructed instance today — every call to `get_target_async(target_id)` builds a fresh instance via the factory.
+`TargetFactory.create` reads the declared `REQUIRED_KEYS` from the `config` table, decrypts the `SENSITIVE_KEYS` subset, and passes the result to `target_class.__init__` through `_build_kwargs`. Declaring an id in the class body that differs from the decorator argument raises `ValueError` at import time, so the two can never drift.
+
+[`TargetService`][app.services.target.TargetService] caches the constructed instance per target id; `get_target_async(target_id)` is the entry point.
 
 ### Built-in targets
 
 | ID | Module | Notes |
 |----|--------|-------|
-| `Plex` | [`app.core.targets.plex`][app.core.targets.plex] | Uses `plexapi`. SSO-driven setup via `app.auth.router`. Registered with `TargetRegistry.register(TARGET_PLEX, PlexTarget, factory=_create_plex_target)`. |
+| `Plex` | [`app.core.targets.plex`][app.core.targets.plex] | Uses `plexapi`. SSO-driven setup via `app.auth.router`. Registered by `@target_factory(TARGET_PLEX, "Plex Media Server")`. |
 | `Jellyfin` | [`app.core.targets.jellyfin`][app.core.targets.jellyfin] | Uses Jellyfin's REST API. Registered the same way with `TARGET_JELLYFIN`. |
 
 !!! note "Case-sensitive target IDs"
@@ -88,26 +90,29 @@ The factory is what reads `plex_host` / `plex_token` from the `config` table and
 ### Adding a new target
 
 1. Subclass [`BaseTarget`][app.core.targets.base.BaseTarget].
-2. Implement `search_library(...)`, `get_playlist_details(...)`, `create_playlist(...)`, etc. See the `plex.py` reference for the full set of methods to override.
-3. Write an `async def _create_your_target() -> YourTarget` factory that reads its config from the DB.
-4. Register via `TargetRegistry.register(TARGET_ID, YourTarget, factory=_create_your_target)` at module load time (see `plex.py` for the pattern). The `@register_target` decorator also exists and works — pick whichever fits your style.
-5. Add a "Connect" UI flow (or expose a settings API endpoint) that writes the target's config to the `config` table.
+2. Implement `search_library(...)`, `get_playlist_details(...)`, `create_playlist(...)`, etc. See the `plex/` package for the full set of methods to override.
+3. Subclass [`TargetFactory`][app.core.targets.factory.TargetFactory] and declare `REQUIRED_KEYS`, `SENSITIVE_KEYS`, and `target_class`.
+4. Decorate the factory with `@target_factory(TARGET_ID, "Your Media Server")` — that registers the target class and its factory together. A target with no factory can use `@register_target(TARGET_ID)` instead; both wrap `TargetRegistry.register(...)`.
+5. Put the module (or package) under `app/core/targets/`; it is auto-imported on startup.
+6. Add a "Connect" UI flow (or expose a settings API endpoint) that writes the target's config to the `config` table.
 
 The new target shows up in the **Setup wizard** immediately.
 
 ## URL detection
 
-`SourceRegistry.detect(url)` walks all registered sources and returns the first whose `supports_url(url)` returns `True`. The web UI uses this to pre-select the source when you paste a playlist URL.
+Playlist ids are extracted by [`source_id_from_url`][app.core.urls.source_id_from_url], which understands both the query shape (`/playlist?list=PLabc`) and the path shape (`/playlist/123456`). Platform detection is explicit: the sync request carries the source id.
 
 ## Single source of truth
 
-Both registries are class-level (`_sources`, `_targets`). That means:
+Every registry is class-level state inherited from [`TypeRegistry`][app.core.registry.TypeRegistry]. That means:
 
-- **Import side effects matter.** A source/target module must be imported somewhere that runs at startup — otherwise it won't be registered when a request lands.
-- **Test isolation.** In tests, `SourceRegistry._sources.clear()` (and the equivalent for targets) resets state. Pytest fixtures in `tests/` use this.
+- **Import side effects matter.** A source/target module must be imported somewhere that runs at startup — `autoload()` in each domain package does that, recursing into subpackages so an adapter written as a package (like `targets/plex/`) registers too.
+- **Test isolation.** `SourceRegistry.clear()` (and the equivalent on every registry) empties it, and re-registering the same class is silent, so a double import is harmless.
+- **Errors are actionable.** `get()` raises `KeyError("Unknown target 'X'. Available: A, B")` instead of a bare lookup failure.
 
 ## Where to look next
 
+- [`app.core.registry`][app.core.registry] — shared `TypeRegistry`, `bind_id`, `autoload`
 - [`app.core.sources`][app.core.sources] — source base + adapters
 - [`app.core.targets`][app.core.targets] — target base + adapters
 - [`app.services.target`][app.services.target] — lazy target singleton service

@@ -15,14 +15,16 @@ import sys
 from pathlib import Path
 from types import SimpleNamespace
 
+import pytest
+
 REPO_ROOT = Path(__file__).resolve().parents[1]
 
 _CHECK = """
 import src.app.services  # noqa: F401  (service layer must be enough)
 from src.app.core.targets.registry import TargetRegistry
 
-print(",".join(sorted(TargetRegistry._targets)))
-print(",".join(sorted(TargetRegistry._factories)))
+print(",".join(TargetRegistry.ids()))
+print(",".join(TargetRegistry.factory_ids()))
 """
 
 
@@ -78,7 +80,7 @@ def test_every_target_exposes_factory_metadata():
     import src.app.core.targets  # noqa: F401 — trigger registrations
     from src.app.core.targets.registry import TargetRegistry
 
-    for target_id in TargetRegistry._targets:
+    for target_id in TargetRegistry.ids():
         factory_class = TargetRegistry.get_factory_class(target_id)
 
         assert factory_class is not None, f"{target_id} has no factory class"
@@ -93,7 +95,7 @@ async def test_configured_targets_are_discovered_from_factory_metadata(monkeypat
     from src.app.services.target import TargetService
 
     required: set[str] = set()
-    for target_id in TargetRegistry._targets:
+    for target_id in TargetRegistry.ids():
         required.update(TargetRegistry.get_factory_class(target_id).REQUIRED_KEYS)
 
     rows = [SimpleNamespace(key=key, value="stored") for key in required]
@@ -101,4 +103,26 @@ async def test_configured_targets_are_discovered_from_factory_metadata(monkeypat
 
     configured = await TargetService.get_configured_targets()
 
-    assert set(configured) == set(TargetRegistry._targets)
+    assert set(configured) == set(TargetRegistry.ids())
+
+
+def test_target_factory_rejects_mismatched_target_id():
+    """@target_factory must enforce the same guard as @register_target.
+
+    A target class declaring a different ``target_id`` in its class body than
+    the factory's registration key would otherwise register under the key
+    while ``list_targets()`` reports the declared id.
+    """
+    from src.app.core.targets.base import BaseTarget
+    from src.app.core.targets.factory import TargetFactory, target_factory
+
+    class _Target(BaseTarget):
+        target_id = "DeclaredId"
+        display_name = "Fake"
+
+    with pytest.raises(ValueError, match="does not match registration key"):
+
+        @target_factory("RegisteredId", "Fake")
+        class _Factory(TargetFactory):
+            REQUIRED_KEYS = []
+            target_class = _Target

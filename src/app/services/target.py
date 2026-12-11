@@ -73,7 +73,7 @@ class TargetService(ServiceBase):
         from src.app.models import Config
 
         configured = []
-        for target_id in TargetRegistry._targets:
+        for target_id in TargetRegistry.ids():
             factory_class = TargetRegistry.get_factory_class(target_id)
             # A target registered with a bare callable declares no required
             # config; it is always considered available.

@@ -84,3 +84,5 @@ def test_list_node_types_returns_the_registry():
 
     assert types == set(get_registered_types())
     assert all(entry["name"] for entry in list_node_types())
+    # Registration order follows autoload traversal; the listing is sorted.
+    assert [entry["type"] for entry in list_node_types()] == get_registered_types()
