@@ -81,6 +81,11 @@ class Settings(BaseSettings):
     require_auth: bool = False
     plex_client_id: str = ""
     app_url: str = "http://localhost:8000"
+    # The encryption master key. Precedence (preserved): a DB-stored
+    # secret_key row overrides any SECRET_KEY supplied via the environment
+    # for the master value itself (see load_overrides). The stored row may
+    # be wrapped under AMPY3_SECRET_WRAP_KEY (``wrapped:v1:...``); the
+    # working value held here is always the unwrapped plaintext key.
     secret_key: str = ""
     session_ttl_hours: int = Field(default=168, ge=1, le=8760)
 
@@ -132,6 +137,16 @@ class Settings(BaseSettings):
         default="", validation_alias=AliasChoices("AMPY3_SETUP_TOKEN", "ampy3_setup_token")
     )
 
+    # Deployment-only env var that wraps the DB-stored master key at rest
+    # (HKDF-derived Fernet, ``wrapped:v1:`` prefix; see services/crypto.py).
+    # Env-only like DATABASE_* and AMPY3_SETUP_TOKEN: it is never read from
+    # or written to the config table (see ENV_ONLY_CONFIG_KEYS), so a leaked
+    # database backup alone cannot unwrap the master key.
+    ampy3_secret_wrap_key: str = Field(
+        default="",
+        validation_alias=AliasChoices("AMPY3_SECRET_WRAP_KEY", "ampy3_secret_wrap_key"),
+    )
+
     model_config = {
         "env_prefix": "",
         "validate_assignment": True,
@@ -154,18 +169,47 @@ class Settings(BaseSettings):
         decrypted here before being applied to the settings object.
         """
         from src.app.constants import ENV_ONLY_CONFIG_KEYS, SENSITIVE_CONFIG_KEYS
-        from src.app.services.crypto import DecryptionError, decrypt_token, reset_crypto_caches
+        from src.app.services.crypto import (
+            DecryptionError,
+            decrypt_token,
+            reset_crypto_caches,
+            unwrap_secret_key,
+        )
 
         self.failed_decryptions = set()
 
         # Apply the secret key first so dependent values (and the startup
         # gate) see the working key; config row order is not guaranteed.
+        # The stored value may be wrapped (``wrapped:v1:...``) under the
+        # env-only AMPY3_SECRET_WRAP_KEY; unwrap it here so settings always
+        # holds the plaintext master key. DB-over-env precedence for the
+        # master value itself is preserved: a successfully unwrapped DB
+        # value replaces any SECRET_KEY from the environment.
         items = sorted(overrides.items(), key=lambda item: item[0] != "secret_key")
 
         for key, value in items:
             if key in ENV_ONLY_CONFIG_KEYS:
                 continue
             if key in type(self).model_fields:
+                if key == "secret_key":
+                    raw = "" if value is None else str(value)
+                    try:
+                        value = unwrap_secret_key(
+                            raw, getattr(self, "ampy3_secret_wrap_key", "") or ""
+                        )
+                    except DecryptionError:
+                        # Fail closed: never fall back to using the wrapped
+                        # ciphertext as the master key. Record the failure so
+                        # the startup gate refuses to run configured.
+                        self.failed_decryptions.add("secret_key")
+                        logger.error(
+                            "Failed to unwrap stored secret_key (wrapped:v1) -- "
+                            "AMPY3_SECRET_WRAP_KEY is missing or wrong. Refusing "
+                            "to use the stored ciphertext as the SECRET_KEY."
+                        )
+                        continue
+                    setattr(self, key, value)
+                    continue
                 if key in SENSITIVE_CONFIG_KEYS:
                     try:
                         value = decrypt_token(value)

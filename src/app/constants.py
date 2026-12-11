@@ -32,8 +32,10 @@ INTERVAL_DELTAS: dict[str, timedelta] = {
 AD_HOC_INTERVAL = "once"
 
 # Config keys that contain sensitive credentials and should be encrypted at rest
-# NOTE: secret_key is intentionally NOT encrypted - it's the key used to encrypt everything else.
-# Storing it encrypted would create a chicken-and-egg decryption problem.
+# NOTE: secret_key is intentionally NOT encrypted under itself - it's the key
+# used to encrypt everything else. It may additionally be *wrapped* under the
+# deployment-only AMPY3_SECRET_WRAP_KEY env var (``wrapped:v1:...`` at rest)
+# so a database dump alone does not reveal the master key.
 SENSITIVE_CONFIG_KEYS: frozenset[str] = frozenset(
     {
         "plex_token",
@@ -55,5 +57,8 @@ ENV_ONLY_CONFIG_KEYS: frozenset[str] = frozenset(
         "celery_result_backend",
         "celery_worker_concurrency",
         "ampy3_setup_token",
+        # The master-key wrap key is deployment-only: a config-table row must
+        # never be able to override (or supply) it.
+        "ampy3_secret_wrap_key",
     }
 )

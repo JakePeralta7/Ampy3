@@ -188,6 +188,18 @@ def enforce_startup_gate(
     configured instance with an unusable key still fails hard.
     """
     s = settings_obj or default_settings
+
+    # A stored secret_key that could not be unwrapped (wrapped:v1 with a
+    # missing/wrong AMPY3_SECRET_WRAP_KEY) fails closed even if an env
+    # SECRET_KEY happens to be usable: the DB master is authoritative and
+    # its ciphertext must never stand in for it.
+    if "secret_key" in (getattr(s, "failed_decryptions", set()) or set()):
+        raise RuntimeError(
+            "Stored secret_key could not be unwrapped (wrapped:v1). "
+            "AMPY3_SECRET_WRAP_KEY is missing or wrong for the stored value; "
+            "set the original AMPY3_SECRET_WRAP_KEY in the environment."
+        )
+
     has_key = bool(s.secret_key)
     has_usable_key = has_key and len(s.secret_key) >= 32
 
@@ -224,8 +236,10 @@ def validate_worker_startup(configured: bool | None, settings_obj: Any | None = 
     if "secret_key" in failed:
         raise RuntimeError(
             "Failed to decrypt the stored SECRET_KEY from the config table. "
-            "This usually means the deployment SECRET_KEY changed. Set the original "
-            "SECRET_KEY in the environment, or clear the 'secret_key' row from the "
+            "This usually means the deployment SECRET_KEY changed, or the stored "
+            "secret_key is wrapped (wrapped:v1) and AMPY3_SECRET_WRAP_KEY is "
+            "missing or wrong. Set the original SECRET_KEY / AMPY3_SECRET_WRAP_KEY "
+            "in the environment, or clear the 'secret_key' row from the "
             "config table and reconfigure via the setup wizard."
         )
 

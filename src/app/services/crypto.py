@@ -5,11 +5,22 @@ Key rotation is supported via MultiFernet:
 - Decryption tries all keys in order (newest to oldest)
 - Key rotation: add new key to front, call rotate() on existing tokens
 
-The secret_key IS the encryption master key - stored plaintext in config table.
-No boot-key chain: secret_key directly derives the Fernet key via HKDF.
+The secret_key IS the encryption master key. It derives the Fernet key via
+HKDF (domain-separated per purpose). At rest in the config table it may be
+*wrapped* under the deployment-only ``AMPY3_SECRET_WRAP_KEY`` env var: the
+stored form is ``wrapped:v1:<fernet-ciphertext>`` where the wrapping Fernet
+key is itself HKDF-derived from the wrap key with its own domain-separated
+purpose, so it shares no key material with token encryption or session
+signing. Legacy plaintext stored values keep working (with a loud
+``secret_key stored unwrapped`` warning on each settings load) and are
+rewrapped on the next write when a wrap key is configured.
+A wrapped value with a missing or wrong wrap key fails closed with
+``DecryptionError`` -- the ciphertext is never used as the master key.
 """
 
 import base64
+import logging
+import sys
 
 from cryptography.fernet import Fernet, InvalidToken, MultiFernet
 from cryptography.hazmat.primitives import hashes
@@ -17,16 +28,35 @@ from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 
 from src.app.settings import settings
 
+logger = logging.getLogger(__name__)
+
 _MULTIFERNET: MultiFernet | None = None
 _SESSION_KEY: bytes | None = None
+
+# Stored master-key format when a wrap key is configured.
+WRAPPED_SECRET_PREFIX = "wrapped:v1:"
+WRAP_KEY_PURPOSE = b"secret-key-wrap-v1"
 
 
 def reset_crypto_caches() -> None:
     """Clear cached MultiFernet and session signing keys so they are re-derived
-    when the SECRET_KEY changes (e.g., after rotation)."""
+    when the SECRET_KEY changes (e.g., after rotation).
+
+    Also drops the cached YouTube Music auth payload when that module is
+    already loaded: it was decrypted under the previous master key, so the
+    next caller must re-read it under the current key.
+    """
     global _MULTIFERNET, _SESSION_KEY
     _MULTIFERNET = None
     _SESSION_KEY = None
+    ytauth = sys.modules.get("src.app.services.ytauth")
+    if ytauth is not None:
+        try:
+            ytauth.invalidate_ytmusic_auth_cache()
+        except Exception:  # noqa: BLE001 - cache drop must never break a reset
+            logger.debug(
+                "Could not invalidate ytmusic auth cache during crypto reset", exc_info=True
+            )
 
 
 def _derive_key(purpose: bytes, secret_key: str | None = None) -> bytes:
@@ -49,6 +79,92 @@ def _fernet_for(secret_key: str) -> Fernet:
     """Build a Fernet cipher for an explicit secret key."""
     key = _derive_key(b"fernet-token-encryption", secret_key)
     return Fernet(base64.urlsafe_b64encode(key))
+
+
+def _resolve_wrap_key(wrap_key: str | None) -> str:
+    """Resolve a wrap key argument: ``None`` means the settings/env value
+    (``AMPY3_SECRET_WRAP_KEY``); an explicit ``""`` means no wrap key."""
+    if wrap_key is None:
+        return getattr(settings, "ampy3_secret_wrap_key", "") or ""
+    return wrap_key or ""
+
+
+def _fernet_for_wrap_key(wrap_key: str) -> Fernet:
+    """Build the wrapping Fernet from the deployment wrap key.
+
+    HKDF domain separation (``WRAP_KEY_PURPOSE``) keeps the wrapping key
+    independent of the token-encryption and session-signing keys derived
+    from the same or related material.
+    """
+    key = _derive_key(WRAP_KEY_PURPOSE, wrap_key)
+    return Fernet(base64.urlsafe_b64encode(key))
+
+
+def is_wrapped_secret_key(value: str | None) -> bool:
+    """Whether a stored ``secret_key`` value uses the ``wrapped:v1:`` form."""
+    return bool(value) and value.startswith(WRAPPED_SECRET_PREFIX)
+
+
+def _warn_unwrapped_secret() -> None:
+    logger.warning(
+        "secret_key stored unwrapped: the master key is stored in plaintext "
+        "in the config table. Set AMPY3_SECRET_WRAP_KEY in the environment "
+        "and save settings (or rotate the secret key) so it is rewrapped "
+        "(wrapped:v1) at rest."
+    )
+
+
+def wrap_secret_key(secret_key: str, wrap_key: str | None = None) -> str:
+    """Return the stored form of the master key.
+
+    With a wrap key configured this is ``wrapped:v1:<fernet-ciphertext>``;
+    without one the legacy plaintext form is returned unchanged (existing
+    deployments keep working until a wrap key is introduced).
+    """
+    if not secret_key:
+        return secret_key
+    resolved = _resolve_wrap_key(wrap_key)
+    if not resolved:
+        return secret_key
+    ciphertext = _fernet_for_wrap_key(resolved).encrypt(secret_key.encode()).decode()
+    return f"{WRAPPED_SECRET_PREFIX}{ciphertext}"
+
+
+def unwrap_secret_key(stored: str, wrap_key: str | None = None) -> str:
+    """Return the plaintext master key for a stored ``secret_key`` value.
+
+    Legacy plaintext values pass through (logging the loud unwrapped
+    warning). Wrapped values are decrypted under the wrap key; a missing or
+    wrong wrap key raises ``DecryptionError`` -- the ciphertext is never
+    returned as a fallback key.
+    """
+    if not stored:
+        return stored
+    if not is_wrapped_secret_key(stored):
+        _warn_unwrapped_secret()
+        return stored
+    resolved = _resolve_wrap_key(wrap_key)
+    if not resolved:
+        raise DecryptionError(
+            "Stored secret_key is wrapped (wrapped:v1) but AMPY3_SECRET_WRAP_KEY "
+            "is not configured; refusing to use the wrapped ciphertext as the "
+            "master key. Set AMPY3_SECRET_WRAP_KEY to the value the secret was "
+            "wrapped with."
+        )
+    ciphertext = stored[len(WRAPPED_SECRET_PREFIX) :]
+    try:
+        return _fernet_for_wrap_key(resolved).decrypt(ciphertext.encode()).decode()
+    except InvalidToken:
+        raise DecryptionError(
+            "Failed to unwrap stored secret_key: AMPY3_SECRET_WRAP_KEY is wrong "
+            "or the stored wrapped value is corrupted. Refusing to use the "
+            "wrapped ciphertext as the master key."
+        ) from None
+
+
+# Aliases matching the encrypt/decrypt vocabulary used elsewhere in this module.
+encrypt_secret_key = wrap_secret_key
+decrypt_secret_key = unwrap_secret_key
 
 
 def _get_multifernet() -> MultiFernet:

@@ -84,6 +84,81 @@ def _record_failed_run(ctx: SyncContext, error: str) -> None:
         logger.warning("Failed to record failed SyncRun", exc_info=True)
 
 
+def _refresh_config_if_changed() -> None:
+    """Reload DB settings/crypto when the config fingerprint changed.
+
+    Per-process check run before a task uses target credentials: the web API
+    writes the Valkey fingerprint on every settings change, so comparing
+    against that key would mask changes from the worker's own reads. Tracking
+    the last processed fingerprint here means the next task after a config
+    change (including a secret-key rotation) deliberately reloads DB
+    overrides and resets crypto (and the cached YouTube Music auth payload)
+    *before* resetting cached targets, so the rebuilt targets are constructed
+    under the current key without a worker restart.
+
+    Fails closed if the reloaded stored secret_key cannot be unwrapped
+    (wrapped:v1 with a missing/wrong AMPY3_SECRET_WRAP_KEY in this worker).
+
+    Collaborators are resolved at call time (local imports, as elsewhere in
+    this module): a module-global of the same name, when set, takes
+    precedence over the canonical import.
+    """
+    from src.app.core.startup import load_settings_overrides_sync as _load_settings
+    from src.app.services.crypto import reset_crypto_caches as _reset_crypto
+    from src.app.services.target import TargetService as _TargetService
+    from src.app.services.ytauth import invalidate_ytmusic_auth_cache as _invalidate_ytauth
+
+    target_service = globals().get("TargetService") or _TargetService
+    load_settings_overrides_sync = globals().get("load_settings_overrides_sync") or _load_settings
+    reset_crypto_caches = globals().get("reset_crypto_caches") or _reset_crypto
+    invalidate_ytmusic_auth_cache = (
+        globals().get("invalidate_ytmusic_auth_cache") or _invalidate_ytauth
+    )
+
+    try:
+        fp = _config_fingerprint()
+    except Exception as e:
+        logger.warning("Config fingerprint check failed (resetting targets conservatively): %s", e)
+        target_service.reset()
+        return
+
+    if fp == target_service._processed_fp:
+        return
+
+    try:
+        # Reload first: applying the new overrides unwraps the (possibly
+        # rotated) master key and re-derives crypto caches under it. The
+        # explicit resets afterwards also drop the ytauth payload cache,
+        # which was decrypted under the previous key.
+        load_settings_overrides_sync()
+        reset_crypto_caches()
+        invalidate_ytmusic_auth_cache()
+    except Exception as e:
+        logger.warning(
+            "Config reload after fingerprint change failed (resetting targets conservatively): %s",
+            e,
+        )
+        target_service.reset()
+        return
+
+    from src.app.settings import settings as worker_settings
+
+    if "secret_key" in (getattr(worker_settings, "failed_decryptions", set()) or set()):
+        raise RuntimeError(
+            "Stored secret_key could not be unwrapped after config reload "
+            "(wrapped:v1): AMPY3_SECRET_WRAP_KEY is missing or wrong in this "
+            "worker. Refusing to run with an undecryptable master key."
+        )
+
+    target_service.reset()
+    target_service._processed_fp = fp
+    logger.info("Config changed — reloaded settings/crypto and reset cached targets")
+
+
+# Alias: same per-child fingerprint refresh, named for the reload it performs.
+_reload_config_if_changed = _refresh_config_if_changed
+
+
 def _retry_countdown(completed_retries: int) -> int:
     """Exponential backoff with jitter for task retries.
 
@@ -356,25 +431,10 @@ def sync_target_task(
 
     register_sync_task(sync_id, self.request.id)
 
-    # Detect config changes the same way the pipeline does, but per-process.
-    # The web API writes the Valkey fingerprint on every settings change, so a
-    # worker comparing against that key would never notice a config change via
-    # its own reads (the caching in TargetService hides it). Tracking the last
-    # processed fingerprint here means the next task after a config change
-    # rebuilds the target instance deliberately.
-    try:
-        from src.app.services.target import TargetService
-
-        fp = _config_fingerprint()
-        if fp != TargetService._processed_fp:
-            TargetService.reset()
-            TargetService._processed_fp = fp
-            logger.info("Target config changed — reset cached target instances")
-    except Exception as e:
-        logger.warning("Config fingerprint check failed (resetting targets conservatively): %s", e)
-        from src.app.services.target import TargetService
-
-        TargetService.reset()
+    # Detect config changes per-process (see _refresh_config_if_changed):
+    # reload DB overrides + crypto before resetting cached targets, so a
+    # secret-key rotation takes effect here without a worker restart.
+    _refresh_config_if_changed()
     ctx = SyncContext(
         sync_id=sync_id,
         target_id=target_id,
@@ -517,6 +577,9 @@ def match_track_task(
     user_id: str | None = None,
 ):
     """Match a single track (for manual re-match from the UI)."""
+    # Same per-process fingerprint check as the sync tasks: reload DB
+    # overrides + crypto before matching under possibly rotated credentials.
+    _refresh_config_if_changed()
     # Register the task so the API can resolve task_id → sync_id when the UI
     # polls the task status.
     register_sync_task(sync_id, self.request.id)
