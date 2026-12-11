@@ -66,6 +66,12 @@ class _FakeDB:
             entity = None
         return _FakeResult(self.by_entity.get(entity, []))
 
+    def get(self, model, pk):
+        for row in self.by_entity.get(model, []):
+            if getattr(row, "id", None) == pk:
+                return row
+        return None
+
     def add(self, obj):
         if isinstance(obj, ScheduledPlaylistSync) and obj.id is None:
             obj.id = 42
@@ -91,9 +97,13 @@ def _compiled_insert(fake_db: _FakeDB) -> str:
 class _FakeCtx:
     """Minimal SyncContext stand-in for the session bridge."""
 
-    def __init__(self, sync_id: int, target_id: str, db: _FakeDB):
+    def __init__(
+        self, sync_id: int, target_id: str, db: _FakeDB, *, sync_run_id=None, execution_id=None
+    ):
         self.sync_id = sync_id
         self.target_id = target_id
+        self.sync_run_id = sync_run_id
+        self.execution_id = execution_id
         self.playlist_title = None
         self.source_url = "https://www.deezer.com/playlist/1"
         self.target = None
@@ -361,7 +371,7 @@ class TestFinalizePhase:
         run.id = 5
         fake_db.by_entity[SyncRun] = [run]
 
-        FinalizePhase()._set_counts(fake_db, _FakeCtx(1, "jellyfin", fake_db), 3, 1)
+        FinalizePhase()._set_counts(fake_db, _FakeCtx(1, "jellyfin", fake_db, sync_run_id=5), 3, 1)
 
         assert run.matched_count == 3
         assert run.failed_count == 1
@@ -374,9 +384,30 @@ class TestFinalizePhase:
         run.id = 5
         fake_db.by_entity[SyncRun] = [run]
 
-        FinalizePhase()._mark_completed(fake_db, _FakeCtx(1, "jellyfin", fake_db))
+        FinalizePhase()._mark_completed(fake_db, _FakeCtx(1, "jellyfin", fake_db, sync_run_id=5))
 
         assert run.status == "completed"
+
+    def test_set_counts_scopes_by_run_id_not_recency(self):
+        """A newer sibling execution's run must not receive this run's counts."""
+        fake_db = _FakeDB()
+        mine = SyncRun(sync_id=1, target_id="jellyfin", status="running", execution_id="e1")
+        mine.id = 5
+        newer_sibling = SyncRun(
+            sync_id=1,
+            target_id="jellyfin",
+            status="running",
+            execution_id="e2",
+            matched_count=0,
+            failed_count=0,
+        )
+        newer_sibling.id = 9
+        fake_db.by_entity[SyncRun] = [mine, newer_sibling]
+
+        FinalizePhase()._set_counts(fake_db, _FakeCtx(1, "jellyfin", fake_db, sync_run_id=5), 7, 2)
+
+        assert (mine.matched_count, mine.failed_count) == (7, 2)
+        assert (newer_sibling.matched_count, newer_sibling.failed_count) == (0, 0)
 
     def test_snapshot_history_builds_target_rows(self):
         fake_db = _FakeDB()
@@ -393,14 +424,17 @@ class TestFinalizePhase:
         fake_db.by_entity[SyncRunTrack] = [run_track]
         fake_db.by_entity[PlaylistTrack] = [track]
 
-        FinalizePhase()._snapshot_history(fake_db, _FakeCtx(1, "jellyfin", fake_db))
+        FinalizePhase()._snapshot_history(fake_db, _FakeCtx(1, "jellyfin", fake_db, sync_run_id=5))
 
-        assert len(fake_db.added) == 1
-        row = fake_db.added[0]
-        assert isinstance(row, SyncRunTrackTarget)
-        assert row.sync_run_track_id == 100
-        assert row.item_id == "plex-1"
-        assert row.target_id == "jellyfin"
+        # Snapshot rows are written with an upsert on
+        # uq_sync_run_track_target, not ORM adds, so a second finalize of
+        # the same run updates instead of violating the constraint.
+        assert not any(isinstance(obj, SyncRunTrackTarget) for obj in fake_db.added)
+        insert_sql = _compiled_insert(fake_db)
+        assert "INSERT INTO sync_run_track_targets" in insert_sql
+        assert "ON CONFLICT ON CONSTRAINT uq_sync_run_track_target DO UPDATE" in insert_sql
+        assert "'plex-1'" in insert_sql
+        assert "'jellyfin'" in insert_sql
 
     def test_execute_wiring(self, monkeypatch):
         fake_db = _FakeDB()
@@ -419,7 +453,7 @@ class TestFinalizePhase:
         assert result.data["matched"] == 2
         assert result.data["failed"] == 1
         assert result.data["target_playlist_id"] == "plex-list-1"
-        phase._set_counts.assert_called_once_with(fake_db, ctx, 2, 1)
+        phase._set_counts.assert_called_once_with(fake_db, ctx, 2, 1, run_id=None)
         phase._mark_completed.assert_called_once()
 
     def test_execute_does_not_complete_when_target_write_fails(self, monkeypatch):

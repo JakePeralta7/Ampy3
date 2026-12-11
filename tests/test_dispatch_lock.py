@@ -7,7 +7,9 @@ import pytest
 
 from src.app.services import scheduler as scheduler_service
 from src.app.services.scheduler import (
+    _ACQUIRE_LOCK_SCRIPT,
     _CHILD_FINISHED_SCRIPT,
+    _INCR_COUNTER_SCRIPT,
     _RELEASE_LOCK_SCRIPT,
 )
 from src.app.services.sync_service import SyncConflictError
@@ -45,11 +47,32 @@ class FakeValkey:
             raise RuntimeError("valkey down")
         keys = list(args[:numkeys])
         argv = list(args[numkeys:])
+        if script == _ACQUIRE_LOCK_SCRIPT:
+            return self._acquire(keys[0], keys[1], argv[0], argv[2])
+        if script == _INCR_COUNTER_SCRIPT:
+            return self._incr(keys[0], keys[1], argv[0])
         if script == _CHILD_FINISHED_SCRIPT:
             return self._child_finished(keys[0], keys[1], argv[0], int(argv[1]))
         if script == _RELEASE_LOCK_SCRIPT:
             return self._release(keys[0], keys[1], argv[0])
         raise AssertionError(f"Unexpected Lua script: {script[:40]}...")
+
+    def _acquire(self, lock_key, counter_key, token, initial):
+        if lock_key in self.store:
+            return 0
+        self.store[lock_key] = token
+        self.store[counter_key] = f"{token}:{initial}"
+        return 1
+
+    def _incr(self, lock_key, counter_key, token):
+        val = self.store.get(counter_key)
+        if val is None:
+            return 0
+        stored_token, _, raw_n = val.partition(":")
+        if stored_token != token or not raw_n.isdigit():
+            return 0
+        self.store[counter_key] = f"{stored_token}:{int(raw_n) + 1}"
+        return 1
 
     def _release(self, lock_key, counter_key, token):
         current = self.store.get(lock_key)
@@ -82,6 +105,26 @@ class FakeValkeyService:
     def get_sync_instance(cls):
         return cls.client
 
+    @classmethod
+    def get_instance(cls):
+        return AsyncFakeValkeyAdapter(cls.client)
+
+
+class AsyncFakeValkeyAdapter:
+    """Async facade over the synchronous FakeValkey store."""
+
+    def __init__(self, inner):
+        self.inner = inner
+
+    async def eval(self, script, numkeys, *args):
+        return self.inner.eval(script, numkeys, *args)
+
+    async def set(self, name, value, **kwargs):
+        return self.inner.set(name, value, **kwargs)
+
+    async def get(self, name):
+        return self.inner.get(name)
+
 
 def _patch_valkey(monkeypatch, valkey):
     monkeypatch.setattr(scheduler_service, "ValkeyService", FakeValkeyService)
@@ -92,9 +135,18 @@ def test_acquire_returns_owner_token_and_initializes_counter(monkeypatch):
     valkey = FakeValkey()
     _patch_valkey(monkeypatch, valkey)
 
-    token = scheduler_service.acquire_dispatch_lock(7, child_count=2)
+    token = scheduler_service.acquire_dispatch_lock(7)
     assert token
     assert valkey.store["ampy3:dispatch_lock:7"] == token
+    # Atomic init: the counter exists from the same script, starting at 0 —
+    # the parent increments it per dispatched child.
+    assert valkey.store["ampy3:dispatch_counter:7"] == f"{token}:0"
+
+    scheduler_service.increment_dispatch_counter(7, token)
+    scheduler_service.increment_dispatch_counter(7, token)
+    assert valkey.store["ampy3:dispatch_counter:7"] == f"{token}:2"
+    # A stale token cannot inflate another owner's counter.
+    scheduler_service.increment_dispatch_counter(7, "some-other-token")
     assert valkey.store["ampy3:dispatch_counter:7"] == f"{token}:2"
 
 
@@ -102,7 +154,7 @@ def test_acquire_returns_none_when_locked(monkeypatch):
     valkey = FakeValkey({"ampy3:dispatch_lock:7": "other-owner"})
     _patch_valkey(monkeypatch, valkey)
 
-    assert scheduler_service.acquire_dispatch_lock(7, child_count=2) is None
+    assert scheduler_service.acquire_dispatch_lock(7) is None
     assert "ampy3:dispatch_counter:7" not in valkey.store
 
 
@@ -111,7 +163,7 @@ def test_acquire_fails_closed_on_valkey_outage(monkeypatch):
     valkey = FakeValkey(fail=True)
     _patch_valkey(monkeypatch, valkey)
 
-    assert scheduler_service.acquire_dispatch_lock(7, child_count=2) is None
+    assert scheduler_service.acquire_dispatch_lock(7) is None
     assert "ampy3:dispatch_lock:7" not in valkey.store
     assert "ampy3:dispatch_counter:7" not in valkey.store
 
@@ -151,7 +203,9 @@ def test_child_finish_decrements_and_last_child_releases(monkeypatch):
     valkey = FakeValkey()
     _patch_valkey(monkeypatch, valkey)
 
-    token = scheduler_service.acquire_dispatch_lock(11, child_count=2)
+    token = scheduler_service.acquire_dispatch_lock(11)
+    scheduler_service.increment_dispatch_counter(11, token)
+    scheduler_service.increment_dispatch_counter(11, token)
 
     scheduler_service._child_finished_dispatch_lock(11, token)
     assert valkey.store["ampy3:dispatch_counter:11"] == f"{token}:1"
@@ -166,7 +220,8 @@ def test_child_finish_ignores_stale_token(monkeypatch):
     valkey = FakeValkey()
     _patch_valkey(monkeypatch, valkey)
 
-    token = scheduler_service.acquire_dispatch_lock(12, child_count=1)
+    token = scheduler_service.acquire_dispatch_lock(12)
+    scheduler_service.increment_dispatch_counter(12, token)
     scheduler_service._child_finished_dispatch_lock(12, "some-other-token")
     assert valkey.store["ampy3:dispatch_counter:12"] == f"{token}:1"
     assert "ampy3:dispatch_lock:12" in valkey.store
@@ -209,7 +264,7 @@ async def test_trigger_sync_now_passes_owner_token_to_dispatch(monkeypatch):
     assert calls[0]["dispatch_token"]
     # The owner is forwarded so the worker can attribute its audit events.
     assert calls[0]["user_id"] == "user-1"
-    assert valkey.store["ampy3:dispatch_counter:7"] == f"{calls[0]['dispatch_token']}:1"
+    assert valkey.store["ampy3:dispatch_counter:7"] == f"{calls[0]['dispatch_token']}:0"
     # The task→sync mapping is written before the client can poll for it.
     scheduler_service.register_sync_task_async.assert_awaited_once_with(7, "task-1")
 
@@ -259,7 +314,42 @@ async def test_api_trigger_refuses_when_a_run_is_in_flight(monkeypatch):
         "list_sync_targets",
         AsyncMock(return_value=[{"id": "Plex"}]),
     )
-    monkeypatch.setattr(scheduler_service, "acquire_dispatch_lock", lambda *a, **k: None)
+    # The lock is taken (asynchronously) only after the idempotency and
+    # ownership checks, so the test supplies the rows those checks read:
+    # no existing execution, then the owned schedule.
+    monkeypatch.setattr(
+        scheduler_service,
+        "acquire_dispatch_lock_async",
+        AsyncMock(return_value=None),
+    )
+
+    class _Result:
+        def __init__(self, row):
+            self._row = row
+
+        def scalar_one_or_none(self):
+            return self._row
+
+    class _Session:
+        def __init__(self):
+            self._results = [_Result(None), _Result(SimpleNamespace(id=5, execution_id=None))]
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *exc):
+            return False
+
+        async def execute(self, stmt):
+            return self._results.pop(0)
+
+        async def commit(self):
+            pass
+
+        async def rollback(self):
+            pass
+
+    monkeypatch.setattr(sync_service_module, "AsyncSessionLocal", lambda: _Session())
 
     body = SimpleNamespace(
         schedule_id=5,
@@ -299,6 +389,60 @@ def test_dispatch_lock_failure_records_failed_runs_without_an_event_loop(monkeyp
     assert sync_id == 21
     assert target_ids == ["Plex", "Jellyfin"]
     assert "lock" in message
+
+
+def test_dispatch_targets_releases_lock_when_broker_refuses(monkeypatch):
+    """A failed enqueue must not leak the acquired dispatch lock."""
+    released = []
+    monkeypatch.setattr(scheduler_service, "acquire_dispatch_lock", lambda *a, **k: "token-1")
+    monkeypatch.setattr(
+        scheduler_service, "release_dispatch_lock", lambda sid, tok: released.append((sid, tok))
+    )
+
+    def boom(**kwargs):
+        raise RuntimeError("broker down")
+
+    monkeypatch.setattr(scheduler_service, "dispatch_sync_task", boom)
+
+    with pytest.raises(RuntimeError, match="broker down"):
+        scheduler_service._dispatch_targets(
+            sync_id=21,
+            source_url="https://www.deezer.com/playlist/1",
+            source="deezer",
+            target_ids=["Plex"],
+            target_playlist_name="Mix",
+            user_id="user-1",
+        )
+    assert released == [(21, "token-1")]
+
+
+async def test_trigger_sync_now_releases_lock_when_broker_refuses(monkeypatch):
+    released = []
+    monkeypatch.setattr(
+        scheduler_service, "acquire_dispatch_lock_async", AsyncMock(return_value="token-1")
+    )
+
+    async def fake_release(schedule_id, token):
+        released.append((schedule_id, token))
+
+    monkeypatch.setattr(scheduler_service, "release_dispatch_lock_async", fake_release)
+
+    def boom(**kwargs):
+        raise RuntimeError("broker down")
+
+    monkeypatch.setattr(scheduler_service, "dispatch_sync_task", boom)
+
+    sync = SimpleNamespace(
+        id=7,
+        source_url="https://music.youtube.com/playlist?list=PLabc",
+        source="youtube_music",
+        target_ids=["Plex"],
+        target_playlist_name="Mix",
+        user_id="user-1",
+    )
+    with pytest.raises(RuntimeError, match="broker down"):
+        await scheduler_service.SchedulerService.trigger_sync_now(sync)
+    assert released == [(7, "token-1")]
 
 
 def test_postrun_parent_releases_when_never_spawned(monkeypatch):

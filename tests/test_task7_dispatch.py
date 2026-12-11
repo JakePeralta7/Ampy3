@@ -1,0 +1,578 @@
+"""Task 7: dispatch idempotency, lock accounting, finalize run-scoping.
+
+Unit/simulated-redelivery tests run anywhere; the constraint-backed tests
+(second finalize, execution-scoped failure marking, claim dedupe) run
+against real PostgreSQL when ``AMPY3_TEST_DATABASE_URL`` is set (the CI
+migration job), following the Task 6 pattern — filter-blind fakes cannot
+prove those paths.
+"""
+
+import os
+from contextlib import contextmanager, nullcontext
+from datetime import UTC, datetime
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
+
+import pytest
+from sqlalchemy import create_engine, func, select
+from sqlalchemy.orm import Session
+
+import src.app.models  # noqa: F401
+from src.app.db import Base
+from src.app.models import (
+    PlaylistTrack,
+    PlaylistTrackTarget,
+    ScheduledPlaylistSync,
+    SyncRun,
+    SyncRunTrack,
+    SyncRunTrackTarget,
+    UserSession,
+)
+from src.app.worker import tasks as worker_tasks
+
+SKIP_REASON = (
+    "AMPY3_TEST_DATABASE_URL not set: PostgreSQL constraint tests run in the CI migration job"
+)
+
+
+def _pg_engine():
+    raw = os.environ.get("AMPY3_TEST_DATABASE_URL") or os.environ.get("TEST_DATABASE_URL")
+    if not raw:
+        pytest.skip(SKIP_REASON)
+    url = raw.replace("postgresql://", "postgresql+psycopg://", 1)
+    url = url.replace("postgres://", "postgresql+psycopg://", 1)
+    engine = create_engine(url)
+    Base.metadata.drop_all(engine)
+    Base.metadata.create_all(engine)
+    return engine
+
+
+@contextmanager
+def _committing_session(engine):
+    session = Session(engine)
+    try:
+        yield session
+        session.commit()
+    except Exception:
+        session.rollback()
+        raise
+    finally:
+        session.close()
+
+
+def _seed_sync(session) -> int:
+    session.add(
+        UserSession(
+            id="sess-1",
+            plex_user_id="user-1",
+            username="User One",
+            plex_token="token",
+            expires_at=datetime(2099, 1, 1, tzinfo=UTC),
+        )
+    )
+    sync = ScheduledPlaylistSync(
+        user_id="user-1",
+        source="deezer",
+        source_url="https://www.deezer.com/playlist/1",
+        target_playlist_name="Mix",
+        schedule_interval="daily",
+        is_active=True,
+        next_sync_at=datetime(2099, 1, 1, tzinfo=UTC),
+    )
+    session.add(sync)
+    session.flush()
+    return sync.id
+
+
+# ─── Spawn claim: no duplicate children after partial failure ─────────────
+
+
+class _ClaimStore:
+    """In-memory claim/mark semantics mirroring pipeline.claim_target_run."""
+
+    def __init__(self):
+        self.by_target: dict[str, dict] = {}
+        self._next_id = 1
+
+    def claim(self, sync_id, target_id, execution_id):
+        existing = self.by_target.get(target_id)
+        if existing is not None:
+            status = existing["status"]
+            disposition = (
+                "pending"
+                if status == "pending"
+                else "dispatched"
+                if status == "running"
+                else "terminal"
+            )
+            return existing["id"], disposition
+        run = {"id": self._next_id, "status": "pending"}
+        self._next_id += 1
+        self.by_target[target_id] = run
+        return run["id"], "pending"
+
+    def mark_dispatched(self, run_id):
+        for run in self.by_target.values():
+            if run["id"] == run_id and run["status"] == "pending":
+                run["status"] = "running"
+                return True
+        return False
+
+
+def test_spawn_retry_after_mid_loop_broker_failure_does_not_duplicate(monkeypatch):
+    from src.app.services import scheduler as scheduler_module
+    from src.app.worker import pipeline as pipeline_module
+
+    store = _ClaimStore()
+    monkeypatch.setattr(pipeline_module, "claim_target_run", store.claim)
+    monkeypatch.setattr(pipeline_module, "mark_run_dispatched", store.mark_dispatched)
+    monkeypatch.setattr(worker_tasks, "register_sync_task", lambda *a: None)
+
+    increments: list[tuple[int, str]] = []
+    monkeypatch.setattr(
+        scheduler_module,
+        "increment_dispatch_counter",
+        lambda sid, tok: increments.append((sid, tok)),
+    )
+
+    enqueued: list[str] = []
+    failing = {"Jellyfin"}
+
+    class FakeResult:
+        def __init__(self, task_id):
+            self.id = task_id
+
+    def fake_delay(**kwargs):
+        if kwargs["target_id"] in failing:
+            raise RuntimeError("broker down mid-loop")
+        enqueued.append(kwargs["target_id"])
+        return FakeResult(f"child-{kwargs['target_id']}")
+
+    monkeypatch.setattr(worker_tasks.sync_target_task, "delay", fake_delay)
+
+    kwargs = dict(
+        sync_id=7,
+        target_ids=["Plex", "Jellyfin", "Youtube"],
+        playlist_title="Mix",
+        track_items=["t1"],
+        source="deezer",
+        playlist_url="https://www.deezer.com/playlist/1",
+        resource_id=None,
+        execution_id="exec-1",
+        user_id="user-1",
+        schedule_id=7,
+        dispatch_token="token-1",
+    )
+
+    # Attempt 1: Plex dispatched, broker dies on Jellyfin.
+    progress: dict = {}
+    with pytest.raises(RuntimeError, match="broker down"):
+        worker_tasks._spawn_target_children(**kwargs, progress=progress)
+    assert progress["spawned_any"] is True
+    assert len(progress["pending_run_ids"]) == 1  # Jellyfin claimed, not enqueued
+
+    # Attempt 2 (parent retry/redelivery): only Jellyfin + Youtube spawn.
+    failing.clear()
+    spawned_any, pending = worker_tasks._spawn_target_children(**kwargs, progress=progress)
+    assert spawned_any is True
+    assert pending == []
+    assert enqueued == ["Plex", "Jellyfin", "Youtube"]
+
+    # Attempt 3 (redelivery after full dispatch): nothing respawns.
+    spawned_any, pending = worker_tasks._spawn_target_children(**kwargs, progress=progress)
+    assert spawned_any is True
+    assert enqueued == ["Plex", "Jellyfin", "Youtube"]
+    # Counter incremented exactly once per dispatched child.
+    assert increments == [(7, "token-1")] * 3
+
+
+# ─── Worker-lost retry adoption (bounded, per-task) ───────────────────────
+
+
+def test_worker_lost_retry_is_bounded_per_task():
+    for task in (
+        worker_tasks.sync_playlists_task,
+        worker_tasks.sync_target_task,
+        worker_tasks.match_track_task,
+    ):
+        assert task.retry_on_worker_lost is True
+        assert task.max_retries == 3
+        # Aligned with the first _retry_countdown backoff step (60s + jitter).
+        assert task.default_retry_delay == 60
+
+
+def test_dispatch_mints_stable_execution_id_when_omitted(monkeypatch):
+    from src.app.services import scheduler as scheduler_module
+
+    captured = {}
+
+    class FakeTask:
+        @staticmethod
+        def delay(**kwargs):
+            captured.update(kwargs)
+            return SimpleNamespace(id="task-1")
+
+    monkeypatch.setattr(scheduler_module, "sync_playlists_task", FakeTask)
+    scheduler_module.dispatch_sync_task(
+        playlist_url="https://www.deezer.com/playlist/1",
+        source="deezer",
+        target_ids=["Plex"],
+        target_playlist_name="Mix",
+        user_id="user-1",
+    )
+    # Minted at enqueue time so retries/redeliveries of the same message
+    # carry the identical id into the claim dedupe.
+    assert captured["execution_id"]
+    assert len(captured["execution_id"]) == 32
+
+
+# ─── Parent fetch-phase keying + spawned-flag reset order ─────────────────
+
+
+def _patch_parent(monkeypatch, fetch_result):
+    monkeypatch.setattr(worker_tasks, "_refresh_config_if_changed", lambda: None)
+    monkeypatch.setattr(worker_tasks, "register_sync_task", lambda *a: None)
+    monkeypatch.setattr(worker_tasks, "unregister_sync_task", lambda *a: None)
+    monkeypatch.setattr(worker_tasks, "log_event_sync", lambda **k: None)
+    monkeypatch.setattr(worker_tasks, "task_scope", lambda **k: nullcontext())
+    monkeypatch.setattr(
+        worker_tasks.SyncPipeline, "fetch_source", staticmethod(lambda *a, **k: fetch_result)
+    )
+
+
+def test_ad_hoc_fetch_phase_keyed_by_sync_id(monkeypatch):
+    phases: list[tuple] = []
+    monkeypatch.setattr(
+        worker_tasks, "set_fetch_phase", lambda sid, status, **k: phases.append((sid, status))
+    )
+    _patch_parent(
+        monkeypatch,
+        {"sync_id": 55, "track_items": [], "playlist_title": "Mix"},
+    )
+
+    result = worker_tasks.sync_playlists_task.run(
+        playlist_url="https://www.deezer.com/playlist/1",
+        source="deezer",
+        target_ids=["Plex"],
+        sync_id=55,
+        execution_id="exec-1",
+    )
+
+    assert result["status"] == "SUCCESS"
+    assert phases[0] == (55, "running")
+
+
+def test_spawned_flag_reset_before_config_refresh(monkeypatch):
+    """A stale spawned_targets=True must not survive a fail-closed refresh error."""
+
+    def boom():
+        raise RuntimeError("secret_key could not be unwrapped")
+
+    monkeypatch.setattr(worker_tasks, "_refresh_config_if_changed", boom)
+    worker_tasks.sync_playlists_task.spawned_targets = True
+
+    with pytest.raises(RuntimeError, match="unwrapped"):
+        worker_tasks.sync_playlists_task.run(playlist_url="https://example.test/pl")
+
+    assert worker_tasks.sync_playlists_task.spawned_targets is False
+
+
+# ─── Revocation set at async enqueue time ─────────────────────────────────
+
+
+async def test_register_sync_task_async_writes_revocation_set(monkeypatch):
+    from src.app.services import sync_tasks
+
+    class FakeAsyncValkey:
+        def __init__(self):
+            self.sets: dict[str, set] = {}
+            self.expires: dict[str, int] = {}
+            self.strings: dict[str, str] = {}
+
+        async def sadd(self, key, value):
+            self.sets.setdefault(key, set()).add(value)
+
+        async def expire(self, key, ttl):
+            self.expires[key] = ttl
+
+        async def set(self, key, value, ex=None):
+            self.strings[key] = value
+
+    fake = FakeAsyncValkey()
+
+    class FakeService:
+        @classmethod
+        def get_instance(cls):
+            return fake
+
+    monkeypatch.setattr(sync_tasks, "ValkeyService", FakeService)
+    await sync_tasks.register_sync_task_async(42, "task-a")
+
+    assert fake.sets["ampy3:sync-tasks:42"] == {"task-a"}
+    assert fake.expires["ampy3:sync-tasks:42"] == sync_tasks.KEY_TTL_SECONDS
+    assert fake.strings["ampy3:task-to-sync:task-a"] == "42"
+
+
+# ─── Deleted schedule while queued: drop before source fetch ──────────────
+
+
+def test_fetch_phase_drops_deleted_schedule_before_fetch(monkeypatch):
+    from src.app.worker import phases as phases_module
+    from src.app.worker.errors import SyncScheduleMissingError
+    from src.app.worker.phases import FetchPhase
+
+    fetched = []
+
+    class FakeDb:
+        def get(self, model, pk):
+            return None
+
+    class FakeSource:
+        source_id = "deezer"
+
+        @classmethod
+        def supports_url(cls, url):
+            return True
+
+        async def get_playlist(self, url):
+            fetched.append(url)
+            raise AssertionError("source must not be fetched for a deleted schedule")
+
+    monkeypatch.setattr(phases_module, "session_scope", lambda: nullcontext(FakeDb()))
+    monkeypatch.setattr(phases_module.SourceRegistry, "get", lambda source_id: FakeSource)
+
+    ctx = SimpleNamespace(playlist_title=None, target_id="Plex")
+    with pytest.raises(SyncScheduleMissingError):
+        FetchPhase().execute(
+            ctx,
+            {
+                "source_url": "https://www.deezer.com/playlist/1",
+                "source": "deezer",
+                "schedule_id": 999,
+                "target_ids": ["Plex"],
+            },
+        )
+    assert fetched == []
+
+
+# ─── DISPATCHED parent status is not terminal ─────────────────────────────
+
+
+def _run_row(run_id, target_id, status, execution_id="exec-1"):
+    return SimpleNamespace(
+        id=run_id,
+        target_id=target_id,
+        status=status,
+        execution_id=execution_id,
+        matched_count=0,
+        failed_count=0,
+        error_message=None,
+    )
+
+
+async def _status_for_runs(monkeypatch, runs):
+    from src.app.services import sync_task_status
+
+    dispatched = {
+        "task_id": "parent-1",
+        "status": "SUCCESS",
+        "ready": True,
+        "result": {"status": "DISPATCHED", "sync_id": 42, "execution_id": "exec-1"},
+    }
+    monkeypatch.setattr(sync_task_status, "get_sync_id_for_task_async", AsyncMock(return_value=42))
+    monkeypatch.setattr(sync_task_status, "get_sync_status_task", lambda task_id: dispatched)
+
+    class _Result:
+        def __init__(self, rows):
+            self._rows = rows
+
+        def scalar_one_or_none(self):
+            return self._rows[0] if self._rows else None
+
+        def scalars(self):
+            return SimpleNamespace(all=lambda: self._rows)
+
+    class _Session:
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *exc):
+            return False
+
+        async def execute(self, stmt):
+            entity = stmt.column_descriptions[0]["type"]
+            if entity is SyncRun:
+                return _Result(runs)
+            return _Result([SimpleNamespace(id=42, user_id="user-1")])
+
+    monkeypatch.setattr(sync_task_status, "AsyncSessionLocal", lambda: _Session())
+    return await sync_task_status.get_task_status("parent-1", "user-1")
+
+
+async def test_dispatched_parent_with_running_child_is_not_ready(monkeypatch):
+    result = await _status_for_runs(
+        monkeypatch,
+        [_run_row(1, "Plex", "completed"), _run_row(2, "Jellyfin", "running")],
+    )
+    assert result["status"] == "RUNNING"
+    assert result["ready"] is False
+    assert {t["target_id"] for t in result["result"]["targets"]} == {"Plex", "Jellyfin"}
+
+
+async def test_dispatched_parent_with_all_children_terminal_is_ready(monkeypatch):
+    result = await _status_for_runs(
+        monkeypatch,
+        [_run_row(1, "Plex", "completed"), _run_row(2, "Jellyfin", "failed")],
+    )
+    assert result["ready"] is True
+    assert result["result"]["status"] == "DISPATCHED"
+
+
+async def test_dispatched_parent_without_children_is_not_ready(monkeypatch):
+    result = await _status_for_runs(monkeypatch, [])
+    assert result["status"] == "RUNNING"
+    assert result["ready"] is False
+
+
+# ─── PostgreSQL-enforced constraint paths ─────────────────────────────────
+
+
+def test_second_finalize_snapshot_is_idempotent_postgres():
+    from src.app.worker.phases import FinalizePhase
+
+    engine = _pg_engine()
+    try:
+        with _committing_session(engine) as db:
+            sync_id = _seed_sync(db)
+            run = SyncRun(
+                sync_id=sync_id, target_id="jellyfin", status="running", execution_id="exec-1"
+            )
+            db.add(run)
+            db.flush()
+            run_track = SyncRunTrack(
+                run_id=run.id, position=0, item_id="src1", source_title="Song 1"
+            )
+            db.add(run_track)
+            track = PlaylistTrack(
+                sync_id=sync_id, position=0, item_id="src1", source_title="Song 1"
+            )
+            db.add(track)
+            db.flush()
+            db.add(
+                PlaylistTrackTarget(
+                    playlist_track_id=track.id,
+                    target_id="jellyfin",
+                    item_id="plex-1",
+                    title="Song 1",
+                )
+            )
+            db.flush()
+            run_id, run_track_id = run.id, run_track.id
+
+        ctx = SimpleNamespace(
+            sync_id=sync_id, target_id="jellyfin", sync_run_id=run_id, execution_id="exec-1"
+        )
+        with _committing_session(engine) as db:
+            FinalizePhase()._snapshot_history(db, ctx)
+        # Second finalize of the same run hits the unique constraint path:
+        # ON CONFLICT DO UPDATE keeps exactly one snapshot row.
+        with _committing_session(engine) as db:
+            FinalizePhase()._snapshot_history(db, ctx)
+
+        with engine.connect() as conn:
+            count = conn.execute(
+                select(func.count())
+                .select_from(SyncRunTrackTarget)
+                .where(SyncRunTrackTarget.sync_run_track_id == run_track_id)
+            ).scalar_one()
+        assert count == 1
+    finally:
+        engine.dispose()
+
+
+def test_record_failed_run_scopes_to_execution_postgres(monkeypatch):
+    from src.app.worker.context import SyncContext
+
+    engine = _pg_engine()
+    try:
+        with _committing_session(engine) as db:
+            sync_id = _seed_sync(db)
+            run_a = SyncRun(
+                sync_id=sync_id, target_id="Plex", status="running", execution_id="exec-a"
+            )
+            run_b = SyncRun(
+                sync_id=sync_id, target_id="Plex", status="running", execution_id="exec-b"
+            )
+            db.add_all([run_a, run_b])
+            db.flush()
+            a_id, b_id = run_a.id, run_b.id
+
+        ctx = SyncContext(
+            sync_id=sync_id,
+            target_id="Plex",
+            execution_id="exec-a",
+            sync_run_id=a_id,
+        )
+        monkeypatch.setattr(ctx, "session", lambda: _committing_session(engine))
+        worker_tasks._record_failed_run(ctx, "boom")
+
+        with engine.connect() as conn:
+            rows = {
+                r.id: (r.status, r.error_message)
+                for r in conn.execute(select(SyncRun.id, SyncRun.status, SyncRun.error_message))
+            }
+        assert rows[a_id] == ("failed", "boom")
+        assert rows[b_id][0] == "running"
+    finally:
+        engine.dispose()
+
+
+def test_claim_target_run_dedupes_postgres():
+    from src.app.worker.pipeline import claim_target_run, fail_pending_runs, mark_run_dispatched
+
+    engine = _pg_engine()
+    try:
+        with _committing_session(engine) as db:
+            sync_id = _seed_sync(db)
+            db.add(
+                PlaylistTrack(sync_id=sync_id, position=0, item_id="src1", source_title="Song 1")
+            )
+            db.flush()
+        factory = lambda: Session(engine)  # noqa: E731
+
+        run_id, disposition = claim_target_run(sync_id, "Plex", "exec-1", session_factory=factory)
+        assert disposition == "pending"
+        assert run_id is not None
+        # Re-claim before dispatch: same pending run, no duplicate row.
+        again_id, again_disposition = claim_target_run(
+            sync_id, "Plex", "exec-1", session_factory=factory
+        )
+        assert (again_id, again_disposition) == (run_id, "pending")
+
+        assert mark_run_dispatched(run_id, session_factory=factory) is True
+        # Exactly-once flip gate.
+        assert mark_run_dispatched(run_id, session_factory=factory) is False
+        # After dispatch the claim reports dispatched: parent must not respawn.
+        third_id, third_disposition = claim_target_run(
+            sync_id, "Plex", "exec-1", session_factory=factory
+        )
+        assert (third_id, third_disposition) == (run_id, "dispatched")
+
+        # Claimed-but-unspawned on permanent parent failure: terminally failed.
+        other_id, other_disposition = claim_target_run(
+            sync_id, "Jellyfin", "exec-1", session_factory=factory
+        )
+        assert other_disposition == "pending"
+        assert fail_pending_runs([other_id], "broker down", session_factory=factory) == 1
+        with engine.connect() as conn:
+            row = conn.execute(
+                select(SyncRun.status, SyncRun.error_message).where(SyncRun.id == other_id)
+            ).one()
+        assert row == ("failed", "broker down")
+        # A later claim for that target/execution is terminal, not respawned.
+        late_id, late_disposition = claim_target_run(
+            sync_id, "Jellyfin", "exec-1", session_factory=factory
+        )
+        assert (late_id, late_disposition) == (other_id, "terminal")
+    finally:
+        engine.dispose()

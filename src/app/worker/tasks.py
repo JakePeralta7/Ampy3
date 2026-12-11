@@ -50,23 +50,39 @@ def _verify_target_connection(ctx: SyncContext) -> None:
 
 
 def _record_failed_run(ctx: SyncContext, error: str) -> None:
-    """Reuse or create the target's SyncRun and mark it failed with an error."""
-    from src.app.models import SyncRun
+    """Reuse or create the target's SyncRun and mark it failed with an error.
 
+    Scoped first by the concrete ``ctx.sync_run_id`` threaded from
+    ``_ensure_sync_run``; the execution-scoped active-run lookup remains for
+    failures before that claim exists (e.g. the pre-flight connection
+    check). Never touches another execution's run.
+    """
     try:
         with ctx.session() as db:
-            run = (
-                db.execute(
-                    select(SyncRun).where(
-                        SyncRun.sync_id == ctx.sync_id,
-                        SyncRun.target_id == ctx.target_id,
-                        SyncRun.execution_id == ctx.execution_id,
-                        SyncRun.status.in_(("running", "pending")),
+            run = None
+            run_id = getattr(ctx, "sync_run_id", None)
+            if run_id is not None:
+                candidate = db.get(SyncRun, run_id)
+                if (
+                    candidate is not None
+                    and candidate.sync_id == ctx.sync_id
+                    and candidate.target_id == ctx.target_id
+                    and candidate.status in ("running", "pending")
+                ):
+                    run = candidate
+            if run is None:
+                run = (
+                    db.execute(
+                        select(SyncRun).where(
+                            SyncRun.sync_id == ctx.sync_id,
+                            SyncRun.target_id == ctx.target_id,
+                            SyncRun.execution_id == ctx.execution_id,
+                            SyncRun.status.in_(("running", "pending")),
+                        )
                     )
+                    .scalars()
+                    .first()
                 )
-                .scalars()
-                .first()
-            )
             if run is None:
                 run = SyncRun(
                     sync_id=ctx.sync_id,
@@ -172,7 +188,90 @@ def _retry_countdown(completed_retries: int) -> int:
     return base + random.randint(0, 10)
 
 
-@celery_app.task(bind=True, max_retries=3)
+def _spawn_target_children(  # noqa: PLR0913
+    *,
+    sync_id: int,
+    target_ids: list[str],
+    playlist_title: str,
+    track_items: list[str],
+    source: str,
+    playlist_url: str,
+    resource_id: str | None,
+    execution_id: str,
+    user_id: str | None,
+    schedule_id: int | None,
+    dispatch_token: str | None,
+    progress: dict[str, Any] | None = None,
+) -> tuple[bool, list[int]]:
+    """Claim-then-dispatch one child per target; idempotent across retries.
+
+    For each target the parent first claims its SyncRun (``pending``) via
+    the active-unique ``(sync_id, target_id, execution_id)`` index, then
+    enqueues the child, then flips the run to ``running`` and counts the
+    child against the dispatch lock. A retry/redelivery therefore skips
+    targets already dispatched or terminal, and re-dispatches only the
+    ones still ``pending`` (claimed but never enqueued).
+
+    Returns ``(spawned_any, pending_run_ids)`` where *pending_run_ids* are
+    claims whose child was not (successfully) enqueued by this call — the
+    caller fails them terminally only on permanent failure; on retry they
+    stay pending for the next attempt. Broker errors from ``.delay()``
+    propagate to the caller.
+    """
+    from src.app.services.scheduler import increment_dispatch_counter
+    from src.app.worker.pipeline import claim_target_run, mark_run_dispatched
+
+    spawned_any = False
+    pending_run_ids: list[int] = []
+    if progress is not None:
+        progress["spawned_any"] = False
+        progress["pending_run_ids"] = pending_run_ids
+    for tid in target_ids:
+        run_id, disposition = claim_target_run(sync_id, tid, execution_id)
+        if disposition != "pending":
+            if disposition == "dispatched":
+                spawned_any = True
+                if progress is not None:
+                    progress["spawned_any"] = True
+            continue
+        if run_id is not None:
+            pending_run_ids.append(run_id)
+        child = sync_target_task.delay(
+            sync_id=sync_id,
+            target_id=tid,
+            playlist_title=playlist_title,
+            track_items=track_items,
+            source=source,
+            playlist_url=playlist_url,
+            resource_id=resource_id,
+            execution_id=execution_id,
+            user_id=user_id,
+            schedule_id=schedule_id,
+            dispatch_token=dispatch_token,
+        )
+        register_sync_task(sync_id, child.id)
+        # Flip + count only after the broker accepted the child. Counting
+        # here (not at claim time) keeps the counter equal to children
+        # actually enqueued; a crash between delay and flip may respawn a
+        # duplicate child for the same run on redelivery, but _ensure_sync_run
+        # reuses the one run, so the duplicate is harmless extra work.
+        mark_run_dispatched(run_id)
+        if pending_run_ids and pending_run_ids[-1] == run_id:
+            pending_run_ids.pop()
+        if schedule_id is not None and dispatch_token:
+            increment_dispatch_counter(int(schedule_id), str(dispatch_token))
+        spawned_any = True
+        if progress is not None:
+            progress["spawned_any"] = True
+    return spawned_any, pending_run_ids
+
+
+@celery_app.task(
+    bind=True,
+    max_retries=3,
+    retry_on_worker_lost=True,
+    default_retry_delay=60,
+)
 def sync_playlists_task(
     self,
     playlist_url: str,
@@ -194,6 +293,15 @@ def sync_playlists_task(
 
     ``sync_id`` is the pre-created ScheduledPlaylistSync record ID (for idempotency).
     """
+    # Whether this run handed the dispatch lock to per-target children. See
+    # ``_release_dispatch_lock_on_postrun`` — the parent only releases the
+    # lock when it never spawned children. Reset *before* the config
+    # refresh: Celery task objects are reused across executions in a worker
+    # process, so a stale True left by a previous run would make the
+    # fail-closed RuntimeError path skip the dispatch-lock release and leak
+    # the lock until its TTL.
+    self.spawned_targets = False
+
     # Same per-process fingerprint check as the child tasks, at parent entry:
     # the fetch phase decrypts source credentials (e.g. ytmusic_auth) in this
     # process before dispatching any children, so a rotation must refresh
@@ -203,11 +311,6 @@ def sync_playlists_task(
 
     if not target_ids:
         target_ids = [DEFAULT_TARGET]
-
-    # Whether this run handed the dispatch lock to per-target children. See
-    # ``_release_dispatch_lock_on_postrun`` — the parent only releases the
-    # lock when it never spawned children.
-    self.spawned_targets = False
 
     # The id the task is tracked under. API-triggered runs know the sync
     # record upfront (ad-hoc: pre-created by the handler, scheduled: the
@@ -229,6 +332,12 @@ def sync_playlists_task(
 
     started_at: str | None = None
     execution_id = execution_id or uuid.uuid4().hex
+    requested_sync_id = sync_id
+    # Claims whose child was never enqueued (partial spawn); failed
+    # terminally only if this parent attempt fails permanently. The spawn
+    # helper updates this progress dict as it goes so a mid-loop broker
+    # failure still reports what was dispatched/claimed before the raise.
+    spawn_progress: dict[str, Any] = {"spawned_any": False, "pending_run_ids": []}
 
     with task_scope(
         # sync_id is known upfront for API-triggered syncs (created in API handler for idempotency)
@@ -250,9 +359,12 @@ def sync_playlists_task(
         try:
             title = target_playlist_name or playlist_url
             started_at = datetime.now(UTC).isoformat()
-            if schedule_id is not None:
+            # Key the fetch phase by sync_id or schedule_id consistently
+            # (ad-hoc syncs have no schedule_id; keying only by schedule
+            # left their fetch status invisible until completion).
+            if registry_id is not None:
                 set_fetch_phase(
-                    schedule_id,
+                    registry_id,
                     "running",
                     started_at=started_at,
                     execution_id=execution_id,
@@ -289,22 +401,23 @@ def sync_playlists_task(
                     unregister_sync_task(registry_id, self.request.id)
                 return {"status": "SUCCESS", "stats": {"matched": 0, "failed": 0}}
 
-            self.spawned_targets = True
-            for tid in target_ids:
-                child = sync_target_task.delay(
-                    sync_id=sync_id,
-                    target_id=tid,
-                    playlist_title=result["playlist_title"],
-                    track_items=track_items,
-                    source=source,
-                    playlist_url=playlist_url,
-                    resource_id=resource_id,
-                    execution_id=execution_id,
-                    user_id=user_id,
-                    schedule_id=schedule_id,
-                    dispatch_token=dispatch_token,
-                )
-                register_sync_task(sync_id, child.id)
+            # Claim-then-dispatch per target: a retry/redelivery after a
+            # partial failure respawns only the targets still pending.
+            spawned_any, _pending = _spawn_target_children(
+                sync_id=sync_id,
+                target_ids=target_ids,
+                playlist_title=result["playlist_title"],
+                track_items=track_items,
+                source=source,
+                playlist_url=playlist_url,
+                resource_id=resource_id,
+                execution_id=execution_id,
+                user_id=user_id,
+                schedule_id=schedule_id,
+                dispatch_token=dispatch_token,
+                progress=spawn_progress,
+            )
+            self.spawned_targets = spawned_any
 
             if registry_id is not None:
                 unregister_sync_task(registry_id, self.request.id)
@@ -314,19 +427,19 @@ def sync_playlists_task(
                 sync_id,
                 time.monotonic() - t0,
             )
-            return {"status": "DISPATCHED", "sync_id": sync_id}
+            return {"status": "DISPATCHED", "sync_id": sync_id, "execution_id": execution_id}
         except SyncScheduleMissingError as e:
             if registry_id is not None:
                 unregister_sync_task(registry_id, self.request.id)
             set_fetch_phase(
-                schedule_id,
+                registry_id,
                 "failed",
                 started_at=started_at,
                 completed_at=datetime.now(UTC).isoformat(),
                 execution_id=execution_id,
             )
             logger.warning("Dropping task: %s", e)
-            return {"status": "DROPPED", "sync_id": schedule_id}
+            return {"status": "DROPPED", "sync_id": registry_id}
         except SyncValidationError as e:
             # Validation errors are permanent — do not retry
             log_event_sync(
@@ -341,13 +454,13 @@ def sync_playlists_task(
             if registry_id is not None:
                 unregister_sync_task(registry_id, self.request.id)
             set_fetch_phase(
-                schedule_id,
+                registry_id,
                 "failed",
                 started_at=started_at,
                 completed_at=datetime.now(UTC).isoformat(),
                 execution_id=execution_id,
             )
-            return {"status": "VALIDATION_ERROR", "sync_id": schedule_id}
+            return {"status": "VALIDATION_ERROR", "sync_id": registry_id}
         except Exception as e:
             log_event_sync(
                 event_type="sync.failed",
@@ -366,8 +479,17 @@ def sync_playlists_task(
                     playlist_url,
                     exc_info=True,
                 )
+                # Partial spawn: targets claimed but never dispatched are
+                # recorded terminally failed now, not left pending until
+                # the lock TTL. Already-dispatched children still own their
+                # counter decrements, so the lock drains as they finish;
+                # with none dispatched the postrun releases it outright.
+                from src.app.worker.pipeline import fail_pending_runs
+
+                self.spawned_targets = bool(spawn_progress.get("spawned_any"))
+                fail_pending_runs(list(spawn_progress.get("pending_run_ids") or []), str(e))
                 set_fetch_phase(
-                    sync_id or schedule_id,
+                    registry_id,
                     "failed",
                     started_at=started_at,
                     completed_at=datetime.now(UTC).isoformat(),
@@ -385,7 +507,25 @@ def sync_playlists_task(
                 playlist_url,
                 exc_info=True,
             )
-            raise self.retry(exc=e, countdown=_retry_countdown(self.request.retries)) from e
+            # Carry the (possibly locally minted) execution_id into the
+            # retry message so per-target claims dedupe across attempts
+            # even when the original enqueue omitted it.
+            retry_kwargs: dict[str, Any] = {
+                "playlist_url": playlist_url,
+                "source": source,
+                "target_ids": target_ids,
+                "schedule_id": schedule_id,
+                "target_playlist_name": target_playlist_name,
+                "dispatch_token": dispatch_token,
+                "execution_id": execution_id,
+                "user_id": user_id,
+                "sync_id": requested_sync_id,
+            }
+            raise self.retry(
+                exc=e,
+                countdown=_retry_countdown(self.request.retries),
+                kwargs=retry_kwargs,
+            ) from e
 
 
 @task_postrun.connect
@@ -418,7 +558,12 @@ def _release_dispatch_lock_on_postrun(sender=None, kwargs=None, state=None, **_)
         release_dispatch_lock(int(schedule_id), str(token))
 
 
-@celery_app.task(bind=True, max_retries=3)
+@celery_app.task(
+    bind=True,
+    max_retries=3,
+    retry_on_worker_lost=True,
+    default_retry_delay=60,
+)
 def sync_target_task(
     self,
     sync_id: int,
@@ -517,27 +662,10 @@ def sync_target_task(
             )
             return {"status": "CONNECTION_FAILED", "sync_id": sync_id}
         except Exception as e:
-            try:
-                with ctx.session() as db:
-                    stmt = (
-                        select(SyncRun)
-                        .where(
-                            SyncRun.sync_id == sync_id,
-                            SyncRun.target_id == target_id,
-                        )
-                        .order_by(SyncRun.created_at.desc())
-                        .limit(1)
-                    )
-                    run = db.execute(stmt).scalars().first()
-                    if run:
-                        run.status = "failed"
-                        run.error_message = str(e)[:2000]
-            except Exception as db_exc:
-                logger.warning(
-                    "Failed to mark SyncRun as failed: %s",
-                    db_exc,
-                    exc_info=True,
-                )
+            # Scope by the concrete run claimed for this execution — never
+            # the newest run for the target, which may belong to a sibling
+            # execution that is still running.
+            _record_failed_run(ctx, str(e))
 
             log_event_sync(
                 event_type="sync.failed",
@@ -575,7 +703,12 @@ def sync_target_task(
             raise self.retry(exc=e, countdown=_retry_countdown(self.request.retries)) from e
 
 
-@celery_app.task(bind=True, max_retries=3)
+@celery_app.task(
+    bind=True,
+    max_retries=3,
+    retry_on_worker_lost=True,
+    default_retry_delay=60,
+)
 def match_track_task(
     self,
     sync_id: int,

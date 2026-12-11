@@ -523,9 +523,12 @@ def trigger_env(monkeypatch):
         AsyncMock(return_value=[{"id": "plex", "name": "Plex"}]),
     )
     monkeypatch.setattr(scheduler_module.sync_playlists_task, "delay", fake_delay)
-    # Dispatch goes through the scheduler, which takes the per-schedule lock.
-    monkeypatch.setattr(scheduler_module, "acquire_dispatch_lock", lambda *a, **k: "token-1")
-    monkeypatch.setattr(scheduler_module, "release_dispatch_lock", lambda *a, **k: None)
+    # Dispatch goes through the scheduler, which takes the per-schedule lock
+    # (asynchronously, after validation) on the API path.
+    monkeypatch.setattr(
+        scheduler_module, "acquire_dispatch_lock_async", AsyncMock(return_value="token-1")
+    )
+    monkeypatch.setattr(scheduler_module, "release_dispatch_lock_async", AsyncMock())
     monkeypatch.setattr(sync_service_module, "log_event", AsyncMock())
     # The reverse task→sync mapping lives in Valkey; keep the test hermetic.
     monkeypatch.setattr(sync_service_module, "register_sync_task_async", AsyncMock())

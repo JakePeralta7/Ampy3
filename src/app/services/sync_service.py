@@ -455,7 +455,9 @@ class SyncService:
             if not sync_record or sync_record.user_id != user_id:
                 raise SyncNotFoundError(f"Sync {sync_id} not found")
 
-        task = match_track_task.delay(
+        # `.delay()` is blocking broker I/O: keep it off the event loop.
+        task = await asyncio.to_thread(
+            match_track_task.delay,
             sync_id=sync_id,
             item_id=item_id,
             target_id=target_id,
@@ -571,21 +573,20 @@ class SyncService:
 
         # Manual dispatch must take the same per-schedule lock as the
         # scheduler, otherwise "Sync now" racing an interval tick enqueues two
-        # runs for the same schedule and duplicates every track row. Acquire it
-        # before any row is written so a conflict leaves no phantom sync behind.
+        # runs for the same schedule and duplicates every track row. The lock
+        # is acquired *after* the existence/ownership and idempotency checks
+        # below: taking it earlier leaked it on the idempotent-hit and
+        # schedule-not-found exits, which returned/raised without releasing.
+        # From acquisition onwards every failure path releases the token
+        # (see the commit/enqueue guards); success transfers ownership to
+        # the enqueued run.
         from src.app.services.scheduler import (
-            acquire_dispatch_lock,
+            acquire_dispatch_lock_async,
             dispatch_sync_task,
-            release_dispatch_lock,
+            release_dispatch_lock_async,
         )
 
-        dispatch_token = None
-        if body.schedule_id is not None:
-            dispatch_token = acquire_dispatch_lock(body.schedule_id, 1)
-            if dispatch_token is None:
-                raise SyncConflictError(
-                    f"A sync for schedule {body.schedule_id} is already in progress"
-                )
+        dispatch_token: str | None = None
 
         async with _session_scope(session) as session:
             existing = await session.execute(existing_stmt)
@@ -630,15 +631,24 @@ class SyncService:
                 schedule_record = schedule.scalar_one_or_none()
                 if not schedule_record:
                     raise SyncNotFoundError("Schedule not found")
+                dispatch_token = await acquire_dispatch_lock_async(body.schedule_id)
+                if dispatch_token is None:
+                    raise SyncConflictError(
+                        f"A sync for schedule {body.schedule_id} is already in progress"
+                    )
                 # Persist the idempotency key on the schedule so a retried
                 # request with the same execution_id resolves to this sync
                 # instead of triggering a second run. The id is read before the
                 # commit — expire_on_commit would otherwise turn the attribute
                 # access into an implicit (non-awaitable) IO in the async session.
-                sync_id = schedule_record.id
-                previous_execution_id = schedule_record.execution_id
-                schedule_record.execution_id = execution_id
-                await session.commit()
+                try:
+                    sync_id = schedule_record.id
+                    previous_execution_id = schedule_record.execution_id
+                    schedule_record.execution_id = execution_id
+                    await session.commit()
+                except Exception:
+                    await release_dispatch_lock_async(body.schedule_id, dispatch_token)
+                    raise
             else:
                 # Ad-hoc sync: create new sync record NOW (before enqueueing task)
                 # This ensures the unique constraint on (user_id, execution_id) is
@@ -711,9 +721,12 @@ class SyncService:
                     execution_id,
                 )
 
-        # Now enqueue the task with the sync_id
+        # Now enqueue the task with the sync_id. `.delay()` is blocking
+        # broker I/O, so it runs off the event loop; on failure the dispatch
+        # lock (when taken) is released before discarding the record.
         try:
-            task = dispatch_sync_task(
+            task = await asyncio.to_thread(
+                dispatch_sync_task,
                 playlist_url=body.playlist_url,
                 source=body.source,
                 target_ids=[body.target_id],
@@ -725,7 +738,8 @@ class SyncService:
                 dispatch_token=dispatch_token,
             )
         except Exception as exc:
-            release_dispatch_lock(body.schedule_id, dispatch_token)
+            if body.schedule_id is not None:
+                await release_dispatch_lock_async(body.schedule_id, dispatch_token)
             # The broker refused the task: undo the record created above so no
             # phantom sync is left behind.
             logger.error("Failed to enqueue sync task for sync %s: %s", sync_id, exc)

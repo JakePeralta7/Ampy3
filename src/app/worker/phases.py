@@ -85,6 +85,16 @@ class FetchPhase(SyncPhase):
             sync_id,
         )
 
+        # Fail fast before touching the source: a schedule deleted while
+        # this task sat queued (revocation is best-effort against a queued
+        # message) must drop here instead of after a wasted fetch, when
+        # _save_source_tracks would raise the same error too late.
+        record_id = sync_id if sync_id is not None else schedule_id
+        if record_id is not None:
+            with session_scope() as db:
+                if db.get(ScheduledPlaylistSync, record_id) is None:
+                    raise SyncScheduleMissingError(record_id)
+
         source_cls = SourceRegistry.get(source_id)
         source_adapter = source_cls()
         validate_url = getattr(source_cls, "is_valid_url", source_cls.supports_url)
@@ -401,19 +411,24 @@ class FinalizePhase(SyncPhase):
     def execute(self, ctx: SyncContext, input_data: dict[str, Any]) -> PhaseResult:
         matched_count: int = input_data["matched"]
         failed_count: int = input_data["failed"]
+        # The concrete run claimed by _ensure_sync_run, threaded through the
+        # pipeline (input_data) / context. Finalize scopes every write by
+        # this id — never by "latest run for the target", which races a
+        # sibling execution that started in the meantime.
+        run_id = input_data.get("sync_run_id") or getattr(ctx, "sync_run_id", None)
 
         # Counts and history are recorded before the target write so a write
         # failure still leaves an auditable run; the run is only marked
         # ``completed`` after the target has confirmed the playlist.
         with ctx.session() as db:
-            self._set_counts(db, ctx, matched_count, failed_count)
-            self._snapshot_history(db, ctx)
+            self._set_counts(db, ctx, matched_count, failed_count, run_id=run_id)
+            self._snapshot_history(db, ctx, run_id=run_id)
             matched_item_ids = self._collect_matched_ids(db, ctx)
 
         written_playlist_id = self._sync_target_playlist(ctx, matched_item_ids)
 
         with ctx.session() as db:
-            self._mark_completed(db, ctx)
+            self._mark_completed(db, ctx, run_id=run_id)
             self._update_stats(db, ctx)
 
         target_playlist_id = written_playlist_id or self._get_playlist_id(ctx)
@@ -423,45 +438,71 @@ class FinalizePhase(SyncPhase):
                 "matched": matched_count,
                 "failed": failed_count,
                 "target_playlist_id": target_playlist_id,
+                "sync_run_id": run_id,
             }
         )
 
-    def _latest_run(self, db, ctx: SyncContext):  # noqa: ANN001, ANN202
-        """Return the newest SyncRun for this sync/target, if any."""
-        stmt = (
-            select(SyncRun)
-            .where(SyncRun.sync_id == ctx.sync_id, SyncRun.target_id == ctx.target_id)
-            .order_by(SyncRun.created_at.desc())
-            .limit(1)
+    def _run_for_ctx(self, db, ctx: SyncContext, run_id: int | None = None):  # noqa: ANN001, ANN202
+        """Resolve this execution's SyncRun: by concrete id, else execution-scoped.
+
+        The pipeline always threads ``sync_run_id`` (claimed in
+        ``_ensure_sync_run``), so the fallback only serves direct/manual
+        phase invocations: it scopes by ``execution_id`` and active status,
+        which the active-unique index keeps to at most one row. There is
+        deliberately no newest-by-recency fallback across executions.
+        """
+        resolved_id = run_id or getattr(ctx, "sync_run_id", None)
+        if resolved_id is not None:
+            run = db.get(SyncRun, resolved_id)
+            if run is None:
+                return None
+            if run.sync_id != ctx.sync_id or run.target_id != ctx.target_id:
+                logger.warning(
+                    "SyncRun %s does not belong to sync %s target %s; ignoring",
+                    resolved_id,
+                    ctx.sync_id,
+                    ctx.target_id,
+                )
+                return None
+            return run
+        execution_id = getattr(ctx, "execution_id", None)
+        if not execution_id:
+            return None
+        stmt = select(SyncRun).where(
+            SyncRun.sync_id == ctx.sync_id,
+            SyncRun.target_id == ctx.target_id,
+            SyncRun.execution_id == execution_id,
+            SyncRun.status.in_(("running", "pending")),
         )
         return db.execute(stmt).scalars().first()
 
-    def _set_counts(self, db, ctx: SyncContext, matched: int, failed: int) -> None:  # noqa: ANN001
+    def _set_counts(  # noqa: ANN001
+        self, db, ctx: SyncContext, matched: int, failed: int, run_id: int | None = None
+    ) -> None:
         """Record match counts without deciding the run's terminal state."""
-        run = self._latest_run(db, ctx)
+        run = self._run_for_ctx(db, ctx, run_id=run_id)
         if run:
             run.matched_count = matched
             run.failed_count = failed
 
-    def _mark_completed(self, db, ctx: SyncContext) -> None:  # noqa: ANN001
+    def _mark_completed(self, db, ctx: SyncContext, run_id: int | None = None) -> None:  # noqa: ANN001
         """Mark the run completed — only after the target write succeeded."""
-        run = self._latest_run(db, ctx)
+        run = self._run_for_ctx(db, ctx, run_id=run_id)
         if run:
             run.status = "completed"
 
-    def _snapshot_history(self, db, ctx: SyncContext) -> None:  # noqa: ANN001
+    def _snapshot_history(self, db, ctx: SyncContext, run_id: int | None = None) -> None:  # noqa: ANN001
         """Populate SyncRunTrackTarget rows for the diff.
 
         This is the fix for the 'No changes since previous run' bug — without
         these rows, the diff endpoint cannot determine match status.
+
+        The insert is an upsert on ``uq_sync_run_track_target``
+        (``sync_run_track_id, target_id``), matching the MatchPhase pattern:
+        a second finalize of the same run (retry/redelivery) updates the
+        snapshot rows instead of violating the unique constraint.
         """
-        stmt = (
-            select(SyncRun)
-            .where(SyncRun.sync_id == ctx.sync_id, SyncRun.target_id == ctx.target_id)
-            .order_by(SyncRun.created_at.desc())
-            .limit(1)
-        )
-        run = db.execute(stmt).scalars().first()
+        run = self._run_for_ctx(db, ctx, run_id=run_id)
         if not run:
             return
 
@@ -476,28 +517,42 @@ class FinalizePhase(SyncPhase):
         )
         playlist_tracks = db.execute(playlist_tracks_stmt).scalars().unique().all()
 
-        new_targets = []
+        values_by_key: dict[tuple[int, str], dict[str, Any]] = {}
         for pt in playlist_tracks:
             for t in pt.targets:
                 if t.target_id == ctx.target_id and t.item_id:
                     rt = run_tracks_by_item.get(pt.item_id)
                     if rt:
-                        new_targets.append(
-                            SyncRunTrackTarget(
-                                sync_run_track_id=rt.id,
-                                target_id=ctx.target_id,
-                                item_id=t.item_id,
-                                title=t.title,
-                                artist_name=t.artist_name,
-                                album_name=t.album_name,
-                                duration=t.duration,
-                                rule_id=t.rule_id,
-                            )
-                        )
+                        values_by_key[(rt.id, ctx.target_id)] = {
+                            "sync_run_track_id": rt.id,
+                            "target_id": ctx.target_id,
+                            "item_id": t.item_id,
+                            "title": t.title,
+                            "artist_name": t.artist_name,
+                            "album_name": t.album_name,
+                            "duration": t.duration,
+                            "rule_id": t.rule_id,
+                        }
 
-        if new_targets:
-            db.add_all(new_targets)
-            db.flush()
+        if not values_by_key:
+            return
+
+        from sqlalchemy.dialects.postgresql import insert as pg_insert
+
+        stmt = pg_insert(SyncRunTrackTarget).values(list(values_by_key.values()))
+        stmt = stmt.on_conflict_do_update(
+            constraint="uq_sync_run_track_target",
+            set_={
+                "item_id": stmt.excluded.item_id,
+                "title": stmt.excluded.title,
+                "artist_name": stmt.excluded.artist_name,
+                "album_name": stmt.excluded.album_name,
+                "duration": stmt.excluded.duration,
+                "rule_id": stmt.excluded.rule_id,
+            },
+        )
+        db.execute(stmt)
+        db.flush()
 
     def _update_stats(self, db, ctx: SyncContext) -> None:  # noqa: ANN001
         """Update ScheduledPlaylistSync stats and schedule next run.

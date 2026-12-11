@@ -8,11 +8,12 @@ Two modes of operation:
 from __future__ import annotations
 
 import logging
+from contextlib import suppress
 from typing import Any
 
-from sqlalchemy import insert, select, text
+from sqlalchemy import insert, select, text, update
 
-from src.app.models import ScheduledPlaylistSync, SyncRun, SyncRunTrack
+from src.app.models import PlaylistTrack, ScheduledPlaylistSync, SyncRun, SyncRunTrack
 from src.app.worker.context import SyncContext
 from src.app.worker.errors import (
     FinalizeError,
@@ -103,7 +104,12 @@ class SyncPipeline:
         """Run all target phases sequentially (ensure_sync_run → match → finalize)."""
         self._ensure_sync_run()
 
-        input_data: dict[str, Any] = {"track_items": track_items}
+        # Thread the concrete run id claimed by _ensure_sync_run through the
+        # phases so Match→Finalize scope by it, never by recency.
+        input_data: dict[str, Any] = {
+            "track_items": track_items,
+            "sync_run_id": getattr(self.ctx, "sync_run_id", None),
+        }
         for phase in self.phases:
             logger.info(
                 "Running %s for sync %d target %s",
@@ -195,41 +201,230 @@ class SyncPipeline:
                 self.ctx.execution_id,
             )
 
-            from src.app.models import PlaylistTrack
+            # Thread the concrete run id onto the context so Match→Finalize
+            # and the generic failure handler scope by it, never by recency.
+            with suppress(AttributeError):
+                self.ctx.sync_run_id = run.id
 
-            track_rows = (
-                db.execute(
-                    select(PlaylistTrack)
-                    .where(PlaylistTrack.sync_id == self.ctx.sync_id)
-                    .order_by(PlaylistTrack.position)
-                )
-                .scalars()
-                .all()
-            )
-
-            if track_rows and run_created:
-                run_track_rows = [
-                    {
-                        "run_id": run.id,
-                        "position": row.position,
-                        "source_title": row.source_title,
-                        "source_artist": row.source_artist,
-                        "source_album": row.source_album,
-                        "source_duration_ms": row.source_duration_ms,
-                        "item_id": row.item_id,
-                    }
-                    for row in track_rows
-                ]
-                db.execute(insert(SyncRunTrack), run_track_rows)
-                logger.info(
-                    "Recorded %d SyncRunTrack rows for run %d",
-                    len(run_track_rows),
-                    run.id,
-                )
-            elif track_rows:
-                logger.info(
-                    "Skipping SyncRunTrack rows for reused run %d (already recorded)",
-                    run.id,
-                )
+            # Record the history batch when this attempt created the run, or
+            # when a reused run (e.g. claimed by the parent before dispatch)
+            # has none yet. A reused run that already has its batch is left
+            # alone, so retries/redeliveries never duplicate history rows.
+            _record_run_tracks(db, run, self.ctx.sync_id)
 
             return run_created
+
+
+def _record_run_tracks(db, run: SyncRun, sync_id: int) -> int:  # noqa: ANN001
+    """Insert the SyncRunTrack history batch for *run* if it has none yet."""
+    track_rows = (
+        db.execute(
+            select(PlaylistTrack)
+            .where(PlaylistTrack.sync_id == sync_id)
+            .order_by(PlaylistTrack.position)
+        )
+        .scalars()
+        .all()
+    )
+    if not track_rows:
+        return 0
+    already = (
+        db.execute(select(SyncRunTrack).where(SyncRunTrack.run_id == run.id)).scalars().first()
+    )
+    if already is not None:
+        logger.info(
+            "Skipping SyncRunTrack rows for reused run %d (already recorded)",
+            run.id,
+        )
+        return 0
+    run_track_rows = [
+        {
+            "run_id": run.id,
+            "position": row.position,
+            "source_title": row.source_title,
+            "source_artist": row.source_artist,
+            "source_album": row.source_album,
+            "source_duration_ms": row.source_duration_ms,
+            "item_id": row.item_id,
+        }
+        for row in track_rows
+    ]
+    db.execute(insert(SyncRunTrack), run_track_rows)
+    logger.info(
+        "Recorded %d SyncRunTrack rows for run %d",
+        len(run_track_rows),
+        run.id,
+    )
+    return len(run_track_rows)
+
+
+def _sync_session_factory(session_factory=None):  # noqa: ANN001, ANN202
+    if session_factory is not None:
+        return session_factory
+    from src.app.db import SessionLocal
+
+    return SessionLocal
+
+
+def _classify_run(run: SyncRun | None) -> tuple[int | None, str]:
+    """Map an existing run to a claim disposition for the parent dispatch loop."""
+    if run is None:
+        return None, "pending"
+    if run.status == "pending":
+        return run.id, "pending"
+    if run.status == "running":
+        return run.id, "dispatched"
+    return run.id, "terminal"
+
+
+def claim_target_run(
+    sync_id: int,
+    target_id: str,
+    execution_id: str | None,
+    *,
+    session_factory=None,  # noqa: ANN001
+) -> tuple[int | None, str]:
+    """Claim the per-target SyncRun for this execution before spawning its child.
+
+    The parent claims *before* ``.delay()`` so a retry/redelivery after a
+    partial spawn can tell already-claimed targets apart from missing ones
+    using the existing active-unique ``(sync_id, target_id, execution_id)``
+    index — no new table. Dispositions:
+
+    * ``"pending"`` — claimed by this call (or an earlier attempt that never
+      finished dispatching it); the caller should enqueue the child and then
+      flip it via :func:`mark_run_dispatched`.
+    * ``"dispatched"`` — a child was already enqueued for this execution
+      (run is ``running``); do not spawn a duplicate.
+    * ``"terminal"`` — the run already finished (completed/failed); do not
+      spawn a duplicate.
+    """
+    from sqlalchemy.dialects.postgresql import insert as pg_insert
+
+    factory = _sync_session_factory(session_factory)
+    with factory() as db:
+        existing = (
+            db.execute(
+                select(SyncRun)
+                .where(
+                    SyncRun.sync_id == sync_id,
+                    SyncRun.target_id == target_id,
+                    SyncRun.execution_id == execution_id,
+                )
+                .order_by(SyncRun.created_at.desc(), SyncRun.id.desc())
+                .limit(1)
+            )
+            .scalars()
+            .first()
+        )
+        if existing is not None:
+            # Prefer an active row over a newer terminal one when both exist
+            # for the same execution (a child retry may have created a fresh
+            # attempt after a terminal failure).
+            if existing.status in ("pending", "running"):
+                return _classify_run(existing)
+            active = (
+                db.execute(
+                    select(SyncRun).where(
+                        SyncRun.sync_id == sync_id,
+                        SyncRun.target_id == target_id,
+                        SyncRun.execution_id == execution_id,
+                        SyncRun.status.in_(("pending", "running")),
+                    )
+                )
+                .scalars()
+                .first()
+            )
+            if active is not None:
+                return _classify_run(active)
+            return _classify_run(existing)
+
+        # Insert-or-ignore against the active-unique index, then classify
+        # whatever row now owns the slot. The result rowcount cannot be
+        # trusted here: psycopg reports -1 for ON CONFLICT inserts, so
+        # "did my insert win?" must come from the re-read, not rowcount.
+        # _record_run_tracks is itself guarded by an existence check, so
+        # recording here is safe whether we won the insert or a concurrent
+        # claim did.
+        db.execute(
+            pg_insert(SyncRun)
+            .values(
+                sync_id=sync_id,
+                target_id=target_id,
+                status="pending",
+                matched_count=0,
+                failed_count=0,
+                execution_id=execution_id,
+            )
+            .on_conflict_do_nothing(
+                index_elements=["sync_id", "target_id", "execution_id"],
+                index_where=text("status IN ('running', 'pending') AND execution_id IS NOT NULL"),
+            )
+        )
+        run = (
+            db.execute(
+                select(SyncRun).where(
+                    SyncRun.sync_id == sync_id,
+                    SyncRun.target_id == target_id,
+                    SyncRun.execution_id == execution_id,
+                    SyncRun.status.in_(("pending", "running")),
+                )
+            )
+            .scalars()
+            .first()
+        )
+        if run is None:  # pragma: no cover - defensive
+            db.commit()
+            return None, "pending"
+        if run.status == "pending":
+            _record_run_tracks(db, run, sync_id)
+        db.commit()
+        return _classify_run(run)
+
+
+def mark_run_dispatched(run_id: int | None, *, session_factory=None) -> bool:  # noqa: ANN001
+    """Flip a claimed ``pending`` run to ``running`` after its child was enqueued.
+
+    Returns True exactly once — for the caller that wins the
+    pending→running transition — which is the parent's cue to count the
+    child against the dispatch lock. A False result means the run was
+    already dispatched or finished by someone else.
+    """
+    if run_id is None:
+        return False
+    factory = _sync_session_factory(session_factory)
+    with factory() as db:
+        result = db.execute(
+            update(SyncRun)
+            .where(SyncRun.id == run_id, SyncRun.status == "pending")
+            .values(status="running")
+        )
+        db.commit()
+        return (result.rowcount or 0) > 0
+
+
+def fail_pending_runs(
+    run_ids: list[int],
+    error: str,
+    *,
+    session_factory=None,  # noqa: ANN001
+) -> int:
+    """Record claimed-but-never-dispatched runs as terminally failed.
+
+    Used when the parent fails permanently after claiming targets it never
+    spawned: the rows must not linger ``pending`` (they would look in flight
+    forever and block the active-unique slot for a later retry of the same
+    execution).
+    """
+    ids = [r for r in run_ids if r is not None]
+    if not ids:
+        return 0
+    factory = _sync_session_factory(session_factory)
+    with factory() as db:
+        result = db.execute(
+            update(SyncRun)
+            .where(SyncRun.id.in_(ids), SyncRun.status == "pending")
+            .values(status="failed", error_message=error[:2000])
+        )
+        db.commit()
+        return result.rowcount or 0

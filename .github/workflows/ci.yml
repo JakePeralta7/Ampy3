@@ -198,6 +198,7 @@ jobs:
           tests/test_migrations.py
           tests/test_phase0_deleted_revision_probe.py
           tests/test_phase0_bulk_expire_probe.py
+          tests/test_task7_dispatch.py
         env:
           PYTHONPATH: src
           DATABASE_USERNAME: ci_test
