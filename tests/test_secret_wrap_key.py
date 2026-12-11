@@ -453,6 +453,100 @@ def test_match_track_task_refreshes_config(monkeypatch):
     assert worker_pkg.celery_app.main == "ampy3"
 
 
+def _patch_parent_fetch(monkeypatch, tasks, fetch_source):
+    """Stub everything around the parent fetch except the refresh helper."""
+
+    @contextmanager
+    def _scope(**kwargs):
+        yield
+
+    class _FakePipeline:
+        @staticmethod
+        def fetch_source(*args, **kwargs):
+            return fetch_source(*args, **kwargs)
+
+    monkeypatch.setattr(tasks, "SyncPipeline", _FakePipeline)
+    monkeypatch.setattr(tasks, "log_event_sync", lambda **kwargs: None)
+    monkeypatch.setattr(tasks, "set_fetch_phase", lambda *a, **k: None)
+    monkeypatch.setattr(tasks, "register_sync_task", lambda *a: None)
+    monkeypatch.setattr(tasks, "unregister_sync_task", lambda *a: None)
+    monkeypatch.setattr(tasks, "task_scope", _scope)
+
+
+def test_parent_fetch_refreshes_config_before_decrypting_source_auth(monkeypatch):
+    """Rotation regression: the parent fetch decrypts ytmusic_auth in-process
+    before dispatching children, so it must reload settings/crypto first."""
+    from src.app.core import startup as startup_mod
+    from src.app.services import ytauth
+    from src.app.services.target import TargetService
+    from src.app.worker import tasks
+
+    events: list[str] = []
+    _bind_global_settings(monkeypatch, secret_key=MASTER, wrap_key=WRAP)
+    yt_ciphertext = crypto_mod.encrypt_token_with_key("yt-auth-plain", NEW_MASTER)
+    wrapped_new = crypto_mod.wrap_secret_key(NEW_MASTER, WRAP)
+
+    def fake_loader():
+        events.append("load")
+        settings.load_overrides({"secret_key": wrapped_new, "ytmusic_auth": yt_ciphertext})
+        return {"secret_key": wrapped_new}
+
+    def fake_fetch(*args, **kwargs):
+        events.append("fetch")
+        # The real fetch path decrypts the stored ytmusic_auth under the
+        # working key; under the stale MASTER key this raises DecryptionError.
+        events.append(crypto_mod.decrypt_token(yt_ciphertext))
+        return {"sync_id": 99, "track_items": [], "playlist_title": "Mix"}
+
+    def fake_target_reset(cls):
+        events.append("targets")
+        cls._processed_fp = None
+
+    _patch_parent_fetch(monkeypatch, tasks, fake_fetch)
+    monkeypatch.setattr(startup_mod, "load_settings_overrides_sync", fake_loader)
+    monkeypatch.setattr(ytauth, "invalidate_ytmusic_auth_cache", lambda: events.append("ytauth"))
+    monkeypatch.setattr(TargetService, "reset", classmethod(fake_target_reset))
+    monkeypatch.setattr(TargetService, "_processed_fp", "fp-old")
+    monkeypatch.setattr(tasks, "_config_fingerprint", lambda: "fp-new")
+
+    result = tasks.sync_playlists_task.run("https://youtube.example/playlist?list=x")
+
+    assert result == {"status": "SUCCESS", "stats": {"matched": 0, "failed": 0}}
+    # Refresh happens at parent entry, before the fetch decrypts anything.
+    assert events.index("load") < events.index("fetch")
+    assert events.index("fetch") < events.index("yt-auth-plain")
+    assert settings.secret_key == NEW_MASTER
+
+
+def test_parent_fetch_noop_when_fingerprint_unchanged(monkeypatch):
+    from src.app.core import startup as startup_mod
+    from src.app.services.target import TargetService
+    from src.app.worker import tasks
+
+    events: list[str] = []
+    _bind_global_settings(monkeypatch, secret_key=MASTER, wrap_key=WRAP)
+
+    def fake_fetch(*args, **kwargs):
+        events.append("fetch")
+        return {"sync_id": 99, "track_items": [], "playlist_title": "Mix"}
+
+    def fake_target_reset(cls):
+        events.append("targets")
+        cls._processed_fp = None
+
+    _patch_parent_fetch(monkeypatch, tasks, fake_fetch)
+    monkeypatch.setattr(startup_mod, "load_settings_overrides_sync", lambda: events.append("load"))
+    monkeypatch.setattr(TargetService, "reset", classmethod(fake_target_reset))
+    monkeypatch.setattr(TargetService, "_processed_fp", "fp-same")
+    monkeypatch.setattr(tasks, "_config_fingerprint", lambda: "fp-same")
+
+    result = tasks.sync_playlists_task.run("https://youtube.example/playlist?list=x")
+
+    assert result == {"status": "SUCCESS", "stats": {"matched": 0, "failed": 0}}
+    assert events == ["fetch"]  # no reload, no target reset
+    assert settings.secret_key == MASTER
+
+
 # ── Compose forwarding ────────────────────────────────────────────────────
 
 

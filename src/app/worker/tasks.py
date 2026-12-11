@@ -194,6 +194,13 @@ def sync_playlists_task(
 
     ``sync_id`` is the pre-created ScheduledPlaylistSync record ID (for idempotency).
     """
+    # Same per-process fingerprint check as the child tasks, at parent entry:
+    # the fetch phase decrypts source credentials (e.g. ytmusic_auth) in this
+    # process before dispatching any children, so a rotation must refresh
+    # settings/crypto here first — children refreshing later cannot rescue a
+    # parent that already failed (or fetched) under the old key.
+    _refresh_config_if_changed()
+
     if not target_ids:
         target_ids = [DEFAULT_TARGET]
 
