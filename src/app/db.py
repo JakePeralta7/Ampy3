@@ -6,7 +6,8 @@ from collections.abc import AsyncGenerator, Generator
 from datetime import UTC, datetime
 
 from alembic.config import Config
-from sqlalchemy import create_engine, delete, inspect, select
+from alembic.script import ScriptDirectory
+from sqlalchemy import create_engine, delete, inspect, select, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
@@ -80,30 +81,119 @@ def _alembic_config() -> Config:
     return cfg
 
 
-async def _is_alembic_managed() -> bool:
-    """Return whether the database has already been stamped by Alembic."""
+# The ORM-baseline revision: restamping to it and replaying every later
+# migration is the recovery path for databases stamped at revisions that no
+# longer exist in ``alembic/versions/`` (pre-0.1.32 stamps) and for databases
+# that carry application tables but were never stamped at all.
+BASELINE_REVISION = "001_orm_schema_baseline"
+
+
+def _known_revisions(cfg: Config) -> set[str]:
+    """Return every revision ID present in ``alembic/versions/``."""
+    script = ScriptDirectory.from_config(cfg)
+    return {rev.revision for rev in script.walk_revisions()}
+
+
+async def _alembic_state() -> tuple[bool, list[str]]:
+    """Return ``(has_version_table, stamped_revisions)`` for this database."""
+
+    def _read(sync_conn) -> tuple[bool, list[str]]:  # noqa: ANN001
+        inspector = inspect(sync_conn)
+        if not inspector.has_table("alembic_version"):
+            return False, []
+        rows = sync_conn.execute(text("SELECT version_num FROM alembic_version")).fetchall()
+        return True, [row[0] for row in rows]
+
     async with async_engine.connect() as conn:
-        return await conn.run_sync(
-            lambda sync_conn: inspect(sync_conn).has_table("alembic_version")
+        return await conn.run_sync(_read)
+
+
+async def _existing_app_tables() -> list[str]:
+    """Return application tables (per current ORM metadata) already present."""
+
+    def _read(sync_conn) -> list[str]:  # noqa: ANN001
+        present = set(inspect(sync_conn).get_table_names())
+        return sorted(name for name in Base.metadata.tables if name in present)
+
+    async with async_engine.connect() as conn:
+        return await conn.run_sync(_read)
+
+
+async def _restamp_to_baseline() -> None:
+    """Rewrite the ``alembic_version`` row directly to the baseline revision.
+
+    ``command.stamp`` cannot do this: Alembic resolves the *current* heads
+    before stamping and raises ``ResolutionError`` for a deleted revision,
+    which is exactly the state being recovered from. Rewriting the row
+    (delete + insert, so stray duplicate rows cannot survive) leaves a
+    known revision for the subsequent ``upgrade`` to resolve.
+    """
+    async with async_engine.begin() as conn:
+        await conn.execute(text("DELETE FROM alembic_version"))
+        await conn.execute(
+            text("INSERT INTO alembic_version (version_num) VALUES (:rev)"),
+            {"rev": BASELINE_REVISION},
         )
+
+
+async def _is_alembic_managed() -> bool:
+    """Return whether the database has a non-empty Alembic version stamp."""
+    _has_table, versions = await _alembic_state()
+    return bool(versions)
 
 
 async def init_db() -> None:
     """Bootstrap fresh databases and upgrade Alembic-managed databases.
 
-    A fresh database is created from the current ORM metadata and stamped at
-    Alembic head. Once stamped, all later schema changes must be handled by
-    Alembic migrations; ``create_all`` is never run for an existing database.
+    A fresh database (no application tables, no version stamp) is created
+    from the current ORM metadata and stamped at Alembic head. Once stamped,
+    all later schema changes must be handled by Alembic migrations;
+    ``create_all`` is never run for an existing database.
+
+    Two drifted states are recovered loudly instead of failing obscurely:
+
+    * a stamp naming a revision deleted from ``alembic/versions/`` — logged
+      at ERROR, restamped to the ORM baseline, then upgraded to head;
+    * application tables with no (or an empty) version stamp — logged at
+      ERROR, stamped at the ORM baseline, then upgraded to head, so the
+      migrations actually run instead of drift being masked by a head stamp.
+      A schema that is already at head will fail those migrations loudly;
+      stamp it at head manually after verifying it.
     """
     import src.app.models  # noqa: F401
 
     cfg = _alembic_config()
-    if await _is_alembic_managed():
+    _has_version_table, versions = await _alembic_state()
+
+    if versions:
+        unknown = sorted(set(versions) - _known_revisions(cfg))
+        if unknown:
+            logger.error(
+                "Database is stamped at unknown Alembic revision(s) %s (not present in "
+                "alembic/versions/); restamping to %s and upgrading to head. Verify the "
+                "schema afterwards with `python migrate.py status`.",
+                unknown,
+                BASELINE_REVISION,
+            )
+            await _restamp_to_baseline()
         command.upgrade(cfg, "head")
     else:
-        async with async_engine.begin() as conn:
-            await conn.run_sync(Base.metadata.create_all, checkfirst=True)
-        command.stamp(cfg, "head")
+        app_tables = await _existing_app_tables()
+        if app_tables:
+            logger.error(
+                "Database has application tables %s but no Alembic version stamp; "
+                "stamping baseline %s and upgrading to head instead of silently "
+                "stamping head. If this schema is already at head, stamp it at "
+                "head manually (see `python migrate.py status`).",
+                app_tables,
+                BASELINE_REVISION,
+            )
+            command.stamp(cfg, BASELINE_REVISION)
+            command.upgrade(cfg, "head")
+        else:
+            async with async_engine.begin() as conn:
+                await conn.run_sync(Base.metadata.create_all, checkfirst=True)
+            command.stamp(cfg, "head")
 
     from src.app.match_rules.loader import seed_default_rules
 

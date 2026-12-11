@@ -26,6 +26,17 @@ from src.app.models import AuditLog, Config, MatchRule, PlaylistTrack, Scheduled
 
 target_metadata = Base.metadata
 
+# Tables owned by the APScheduler SQLAlchemy datastore (see
+# ``SchedulerService.create_async``). They live in the same database but are
+# not part of the application schema: autogenerate must never propose
+# creating or dropping them.
+_APSCHEDULER_TABLES = frozenset({"metadata", "tasks", "schedules", "jobs", "job_results"})
+
+
+def include_object(object, name, type_, reflected, compare_to):
+    """Exclude APScheduler datastore tables from autogenerate comparisons."""
+    return not (type_ == "table" and name in _APSCHEDULER_TABLES)
+
 
 def run_migrations_offline() -> None:
     """Run migrations in 'offline' mode."""
@@ -40,6 +51,7 @@ def run_migrations_offline() -> None:
         target_metadata=target_metadata,
         literal_binds=True,
         dialect_opts={"paramstyle": "named"},
+        include_object=include_object,
     )
 
     with context.begin_transaction():
@@ -59,7 +71,9 @@ def run_migrations_online() -> None:
     )
 
     with connectable.connect() as connection:
-        context.configure(connection=connection, target_metadata=target_metadata)
+        context.configure(
+            connection=connection, target_metadata=target_metadata, include_object=include_object
+        )
 
         with context.begin_transaction():
             context.run_migrations()

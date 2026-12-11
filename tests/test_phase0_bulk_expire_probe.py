@@ -1,28 +1,28 @@
-"""Phase-0 probe: bulk schedule actions under production session settings.
+"""Bulk schedule actions under production session settings (Task 6 fix).
 
 Production ``AsyncSessionLocal`` uses ``expire_on_commit=True``
 (``src/app/db.py``), unlike the ``expire_on_commit=False`` factory in
-``tests/test_schedule_service.py``. Under the production setting, the objects
-returned by ``schedule_service.bulk_toggle_active`` are expired at commit, so
-the audit-summary dereference in ``api/schedules.py`` (``s.target_playlist_name``)
-performs implicit IO on an expired async object and raises ``MissingGreenlet``.
+``tests/test_schedule_service.py``. Before the fix, the objects returned by
+``schedule_service.bulk_toggle_active`` were expired at commit, so the
+audit-summary dereference in ``api/schedules.py``
+(``s.target_playlist_name``) performed implicit IO on an expired async
+object and raised ``MissingGreenlet`` (Task 2 probe, 2026-12-11).
 
-Observed on SQLite/aiosqlite (Task 2 probe, 2026-12-11)::
+The service now captures IDs before commit and refetches after it, so the
+toggle test is a plain regression test. The delete test remains a green
+characterization from Task 2 (deleted objects are detached at commit with
+loaded attributes retained, so the bulk delete audit dereference does not
+raise); ``bulk_delete`` was intentionally left untouched.
 
-    sqlalchemy.exc.MissingGreenlet: greenlet_spawn has not been called;
-    can't call await_only() here. Was IO attempted in an unexpected place?
-    at src/app/api/schedules.py bulk_toggle_active audit line
-
-The toggle test encodes the desired behaviour and is marked xfail for the
-Task 6 bulk-expire fix (capture names before commit, as ``delete_schedule``
-already does). The delete test is a green characterization: deleted objects
-are detached at commit with their loaded attributes retained, so the bulk
-delete audit dereference does *not* raise under the same settings (probed
-2026-12-11; see task-2 report). Dialect limits: SQLite/aiosqlite in-memory;
-object-expiry semantics are SQLAlchemy-level and dialect-independent, but a
-PostgreSQL run is still advisable in CI (Task 6 harness).
+Dialect limits: the local tests run on SQLite/aiosqlite in-memory.
+Object-expiry semantics are SQLAlchemy-level, but the toggle path is also
+exercised against PostgreSQL when ``AMPY3_TEST_DATABASE_URL`` is configured
+(the CI migration job; skipped locally with that reason otherwise).
+PostgreSQL enforces the ``scheduled_playlist_syncs.user_id`` FK, so the PG
+variant seeds the owning user row first.
 """
 
+import os
 from datetime import UTC, datetime
 
 import pytest
@@ -31,7 +31,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_asyn
 
 from src.app.api import schedules as schedules_api
 from src.app.db import AsyncSessionLocal, Base
-from src.app.models import ScheduledPlaylistSync, ScheduleTarget
+from src.app.models import ScheduledPlaylistSync, ScheduleTarget, UserSession
 from src.app.schemas.schedules import BulkDeleteInput, BulkToggleActiveInput
 from src.app.services import schedule_service
 
@@ -99,14 +99,6 @@ def test_production_async_factory_expires_on_commit():
     assert AsyncSessionLocal.kw["expire_on_commit"] is True
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason=(
-        "Task 6 (bulk expire bug): bulk_toggle_active returns expired objects; "
-        "the api/schedules.py audit dereference raises MissingGreenlet under "
-        "expire_on_commit=True. Unmark when names are captured before commit."
-    ),
-)
 async def test_bulk_toggle_endpoint_survives_expire_on_commit(prod_session, audit_summaries):
     first = await _seed(prod_session, "One")
     second = await _seed(prod_session, "Two")
@@ -132,7 +124,7 @@ async def test_bulk_delete_endpoint_survives_expire_on_commit(prod_session, audi
 
     Deleted instances are detached at commit with loaded attributes retained,
     so ``target_playlist_name`` stays readable after commit in the same session.
-    If Task 6 changes the service return shape, this endpoint-level contract
+    If the service return shape changes, this endpoint-level contract
     (processed count + audit summary + rows gone) should still hold.
     """
     first = await _seed(prod_session, "One")
@@ -150,3 +142,66 @@ async def test_bulk_delete_endpoint_survives_expire_on_commit(prod_session, audi
     assert "Two" in audit_summaries[0]
     remaining = await schedule_service.fetch_schedules(prod_session, [first, second], user_id="u")
     assert remaining == []
+
+
+def _pg_async_url() -> str | None:
+    raw = os.environ.get("AMPY3_TEST_DATABASE_URL") or os.environ.get("TEST_DATABASE_URL")
+    if not raw:
+        return None
+    url = raw.replace("postgresql+psycopg://", "postgresql+asyncpg://", 1)
+    return url.replace("postgresql://", "postgresql+asyncpg://", 1)
+
+
+@pytest.mark.skipif(
+    _pg_async_url() is None,
+    reason=(
+        "AMPY3_TEST_DATABASE_URL not set: PostgreSQL bulk-toggle variant "
+        "runs in the CI migration job"
+    ),
+)
+async def test_bulk_toggle_endpoint_survives_expire_on_commit_on_postgres(audit_summaries):
+    engine = create_async_engine(_pg_async_url())
+    try:
+        async with engine.begin() as conn:
+            await conn.run_sync(Base.metadata.drop_all)
+            await conn.run_sync(Base.metadata.create_all)
+        factory = async_sessionmaker(
+            engine,
+            class_=AsyncSession,
+            expire_on_commit=AsyncSessionLocal.kw["expire_on_commit"],
+        )
+        async with factory() as db:
+            # PostgreSQL enforces the user FK the SQLite variant ignores.
+            db.add(
+                UserSession(
+                    id="session-u",
+                    plex_user_id="u",
+                    username="u",
+                    plex_token="",
+                    expires_at=datetime(2099, 1, 1, tzinfo=UTC),
+                )
+            )
+            await db.commit()
+            first = await _seed(db, "One")
+            second = await _seed(db, "Two")
+
+            response = await schedules_api.bulk_toggle_active(
+                BulkToggleActiveInput(ids=[first, second], is_active=False),
+                db=db,
+                user={"plex_user_id": "u"},
+            )
+
+            assert response.processed == 2
+            assert len(audit_summaries) == 1
+            assert "One" in audit_summaries[0]
+            assert "Two" in audit_summaries[0]
+            result = await db.execute(
+                select(ScheduledPlaylistSync.is_active).where(
+                    ScheduledPlaylistSync.id.in_([first, second])
+                )
+            )
+            assert sorted(result.scalars().all()) == [False, False]
+        async with engine.begin() as conn:
+            await conn.run_sync(Base.metadata.drop_all)
+    finally:
+        await engine.dispose()

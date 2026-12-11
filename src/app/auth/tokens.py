@@ -14,9 +14,10 @@ from typing import Any
 
 from sqlalchemy import delete, select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.app.db import AsyncSessionLocal
-from src.app.models import UserSession
+from src.app.models import ScheduledPlaylistSync, UserSession
 from src.app.services.crypto import DecryptionError, decrypt_token, encrypt_token
 
 SESSION_ID_BYTES = 32
@@ -103,6 +104,40 @@ async def create_session(
     return f"{session_id}.{sig}"
 
 
+def _as_utc(value: datetime) -> datetime:
+    """Return *value* as timezone-aware UTC (SQLite drivers drop tzinfo)."""
+    return value.replace(tzinfo=UTC) if value.tzinfo is None else value
+
+
+async def _has_schedules(db: AsyncSession, plex_user_id: str) -> bool:
+    """Return whether any schedule references this user's session row.
+
+    ``scheduled_playlist_syncs.user_id`` is a FK to
+    ``user_sessions.plex_user_id`` (no ``ondelete`` cascade — deleting the
+    session row would either destroy the schedules or fail outright).
+    """
+    result = await db.execute(
+        select(ScheduledPlaylistSync.id)
+        .where(ScheduledPlaylistSync.user_id == plex_user_id)
+        .limit(1)
+    )
+    return result.first() is not None
+
+
+async def _revoke_or_delete(db: AsyncSession, row: UserSession) -> None:
+    """Revoke *row* in place when schedules reference it, else delete it.
+
+    Revoking in place keeps the FK anchor row (and therefore the schedules)
+    alive while making the credential unusable: the token is cleared and
+    the expiry is moved into the past.
+    """
+    if await _has_schedules(db, row.plex_user_id):
+        row.plex_token = ""
+        row.expires_at = datetime.now(UTC)
+    else:
+        await db.execute(delete(UserSession).where(UserSession.id == row.id))
+
+
 async def verify_session(cookie_value: str, secret: bytes) -> dict[str, Any] | None:
     """Verify the cookie and load session data from the DB.
 
@@ -121,8 +156,8 @@ async def verify_session(cookie_value: str, secret: bytes) -> dict[str, Any] | N
         if row is None:
             return None
 
-        if row.expires_at < datetime.now(UTC):
-            await db.execute(delete(UserSession).where(UserSession.id == session_id))
+        if _as_utc(row.expires_at) < datetime.now(UTC):
+            await _revoke_or_delete(db, row)
             await db.commit()
             return None
 
@@ -145,14 +180,38 @@ async def verify_session(cookie_value: str, secret: bytes) -> dict[str, Any] | N
 
 
 async def destroy_session(session_id: str) -> None:
-    """Delete a session from the database (server-side revocation)."""
+    """Revoke a session server-side (logout).
+
+    Deletes the row only when no schedule references it; otherwise revokes
+    in place so the schedules survive (see ``_revoke_or_delete``).
+    """
     async with AsyncSessionLocal() as db:
-        await db.execute(delete(UserSession).where(UserSession.id == session_id))
+        row = (
+            await db.execute(select(UserSession).where(UserSession.id == session_id))
+        ).scalar_one_or_none()
+        if row is None:
+            return
+        await _revoke_or_delete(db, row)
         await db.commit()
 
 
 async def purge_expired_sessions() -> None:
-    """Remove all expired sessions from the database."""
+    """Remove all expired sessions from the database.
+
+    Sessions that still own schedules are revoked in place (token cleared)
+    rather than deleted, so the purge cannot fail on — or destroy through —
+    the ``scheduled_playlist_syncs`` FK.
+    """
     async with AsyncSessionLocal() as db:
-        await db.execute(delete(UserSession).where(UserSession.expires_at < datetime.now(UTC)))
+        rows = (
+            (
+                await db.execute(
+                    select(UserSession).where(UserSession.expires_at < datetime.now(UTC))
+                )
+            )
+            .scalars()
+            .all()
+        )
+        for row in rows:
+            await _revoke_or_delete(db, row)
         await db.commit()

@@ -344,12 +344,19 @@ async def bulk_toggle_active(
     if not syncs:
         raise NotFoundError("No matching schedules found for the provided IDs")
 
+    # Capture IDs before commit: the production session factory expires
+    # instances on commit, so reading ``sync.id`` afterwards would need IO
+    # on an expired async object (MissingGreenlet).
+    captured_ids = [sync.id for sync in syncs]
     for sync in syncs:
         sync.is_active = is_active
     await db.commit()
 
     await reload_scheduler()
-    return syncs
+    # Refetch after commit (the create/update paths do the same) so callers
+    # receive live objects whose attributes — e.g. the playlist names the
+    # router writes to the audit log — are safe to read.
+    return await fetch_schedules(db, captured_ids, user_id=user_id)
 
 
 async def bulk_delete(
