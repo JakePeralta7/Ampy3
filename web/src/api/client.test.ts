@@ -136,6 +136,71 @@ describe("apiRequest", () => {
     document.cookie = "ampy3_csrf=; expires=Thu, 01 Jan 1970 00:00:00 GMT";
   });
 
+  it("retries exactly once on a CSRF 403, carrying the freshly minted token", async () => {
+    // biome-ignore lint/suspicious/noDocumentCookie: test sets the stale CSRF cookie the client reads
+    document.cookie = "ampy3_csrf=stale-token";
+    fetchMock
+      .mockImplementationOnce(async () => {
+        // biome-ignore lint/suspicious/noDocumentCookie: test simulates the server minting a fresh token on the 403 response
+        document.cookie = "ampy3_csrf=fresh-token";
+        return jsonResponse({ detail: "CSRF token missing or invalid" }, 403, "Forbidden");
+      })
+      .mockResolvedValueOnce(jsonResponse({ updated: true }));
+
+    await expect(apiPost("/write", { value: 1 })).resolves.toEqual({ updated: true });
+
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    const firstInit = fetchMock.mock.calls[0][1] as RequestInit;
+    expect(new Headers(firstInit.headers).get("X-CSRF-Token")).toBe("stale-token");
+    const retryInit = fetchMock.mock.calls[1][1] as RequestInit;
+    expect(new Headers(retryInit.headers).get("X-CSRF-Token")).toBe("fresh-token");
+
+    // biome-ignore lint/suspicious/noDocumentCookie: test clears the cookie set above
+    document.cookie = "ampy3_csrf=; expires=Thu, 01 Jan 1970 00:00:00 GMT";
+  });
+
+  it("surfaces a second CSRF 403 as an error after exactly one retry", async () => {
+    // biome-ignore lint/suspicious/noDocumentCookie: test sets the stale CSRF cookie the client reads
+    document.cookie = "ampy3_csrf=stale-token";
+    fetchMock
+      .mockImplementationOnce(async () => {
+        // biome-ignore lint/suspicious/noDocumentCookie: test simulates the server minting a fresh token on the 403 response
+        document.cookie = "ampy3_csrf=fresh-token";
+        return jsonResponse({ detail: "CSRF token missing or invalid" }, 403, "Forbidden");
+      })
+      .mockResolvedValueOnce(
+        jsonResponse({ detail: "CSRF token missing or invalid" }, 403, "Forbidden"),
+      );
+
+    const error = await apiPost("/write", { value: 1 }).catch((e: unknown) => e);
+
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    const retryInit = fetchMock.mock.calls[1][1] as RequestInit;
+    expect(new Headers(retryInit.headers).get("X-CSRF-Token")).toBe("fresh-token");
+    expect((error as { status: number }).status).toBe(403);
+    expect((error as Error).message).toBe("CSRF token missing or invalid");
+
+    // biome-ignore lint/suspicious/noDocumentCookie: test clears the cookie set above
+    document.cookie = "ampy3_csrf=; expires=Thu, 01 Jan 1970 00:00:00 GMT";
+  });
+
+  it("does not retry a genuine authorization 403", async () => {
+    // biome-ignore lint/suspicious/noDocumentCookie: test sets the CSRF cookie the client reads
+    document.cookie = "ampy3_csrf=token-123";
+    fetchMock.mockResolvedValue(
+      jsonResponse({ detail: "You do not have permission to edit this rule" }, 403, "Forbidden"),
+    );
+
+    const error = await apiPost("/write", { value: 1 }).catch((e: unknown) => e);
+
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect((error as { status: number }).status).toBe(403);
+    expect((error as Error).message).toBe("You do not have permission to edit this rule");
+
+    // biome-ignore lint/suspicious/noDocumentCookie: test clears the cookie set above
+    document.cookie = "ampy3_csrf=; expires=Thu, 01 Jan 1970 00:00:00 GMT";
+  });
+
   it("does not emit unauthorized when suppressed, and still surfaces a 401 ApiError", async () => {
     const events: UnauthorizedDetail[] = [];
     const listener = (event: Event) =>

@@ -30,7 +30,7 @@
       },
       "correctness": {
         "useExhaustiveDependencies": "warn",
-        "noUnusedVariables": "warn",
+        "noUnusedVariables": "error",
         "noUnusedFunctionParameters": "warn",
         "noInvalidUseBeforeDeclaration": "warn"
       }

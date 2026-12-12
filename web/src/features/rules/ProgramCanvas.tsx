@@ -286,7 +286,7 @@ export function ProgramCanvasInner({
     [onEdgesChange, markDirty],
   );
 
-  const nodeTypes = useMemo(() => NODE_COMPONENTS as unknown as NodeTypes, []);
+  const nodeTypes = useMemo<NodeTypes>(() => NODE_COMPONENTS, []);
 
   // No minimap DOM mutation: styling comes from shared graph tokens.
 

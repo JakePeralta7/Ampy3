@@ -1,5 +1,5 @@
 import { graphColor } from "@ui";
-import { Handle, type NodeProps, Position } from "@xyflow/react";
+import { Handle, type Node, type NodeProps, Position } from "@xyflow/react";
 import { memo } from "react";
 import { getNodeDef, type PortType } from "./nodeTypes";
 
@@ -27,13 +27,17 @@ function tokenOr(record: Record<string, string>, key: string, fallback: string):
   return Object.hasOwn(record, key) ? record[key] : fallback;
 }
 
-interface NodeData {
+type NodeData = {
   label: string;
   nodeType: string;
   config: Record<string, unknown>;
   onConfigChange?: (config: Record<string, unknown>) => void;
   isSelected?: boolean;
-}
+};
+
+// reactflow v13 parameterizes node props by the node type; these nodes'
+// data payload is NodeData (ProgramCanvas builds nodes with exactly it).
+type RuleNodeProps = NodeProps<Node<NodeData>>;
 
 function BaseNode({ data, selected }: { data: NodeData; selected: boolean }) {
   const def = getNodeDef(data.nodeType);
@@ -174,8 +178,7 @@ function OutputHandle({ id, label, type }: { id: string; label: string; type: Po
 }
 
 // ─── Track Source ────────────────────────
-export const TrackSourceNode = memo(({ data, selected }: NodeProps) => {
-  const _d = data as unknown as NodeData;
+export const TrackSourceNode = memo(({ selected }: RuleNodeProps) => {
   return (
     <div
       className={`min-w-36 rounded-lg border-2 bg-bg-surface shadow-sm ${selected ? "border-accent-500 ring-2 ring-accent-500" : "border-border"}`}
@@ -190,9 +193,8 @@ export const TrackSourceNode = memo(({ data, selected }: NodeProps) => {
 });
 
 // ─── Constant ────────────────────────────
-export const ConstantNode = memo(({ data, selected }: NodeProps) => {
-  const d = data as unknown as NodeData;
-  const value = (d.config?.value as string) || "";
+export const ConstantNode = memo(({ data, selected }: RuleNodeProps) => {
+  const value = (data.config?.value as string) || "";
   return (
     <div
       className={`min-w-36 rounded-lg border-2 bg-bg-surface shadow-sm ${selected ? "border-accent-500 ring-2 ring-accent-500" : "border-border"}`}
@@ -209,7 +211,7 @@ export const ConstantNode = memo(({ data, selected }: NodeProps) => {
 });
 
 // ─── Match Output ─────────────────────────
-export const MatchOutputNode = memo(({ data: _data, selected }: NodeProps) => {
+export const MatchOutputNode = memo(({ selected }: RuleNodeProps) => {
   return (
     <div
       className={`min-w-36 rounded-lg border-2 bg-bg-surface shadow-sm ${selected ? "border-success-500 ring-2 ring-success-500" : "border-border"}`}
@@ -224,14 +226,13 @@ export const MatchOutputNode = memo(({ data: _data, selected }: NodeProps) => {
 });
 
 // ─── Generic Node ────────────────────────
-function GenericNodeComponent({ data, selected }: NodeProps) {
-  const d = data as unknown as NodeData;
-  const def = getNodeDef(d.nodeType);
-  if (!def) return <div className={nodeStyle}>Unknown: {d.nodeType}</div>;
+function GenericNodeComponent({ data, selected }: RuleNodeProps) {
+  const def = getNodeDef(data.nodeType);
+  if (!def) return <div className={nodeStyle}>Unknown: {data.nodeType}</div>;
 
   return (
     <div>
-      <BaseNode data={d} selected={selected} />
+      <BaseNode data={data} selected={selected} />
       <div className="flex flex-col gap-1 mt-1">
         {def.inputs.map((port) => (
           <div key={port.id} className={nodeStyle}>

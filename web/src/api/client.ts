@@ -56,6 +56,17 @@ function readCookie(name: string): string | null {
 }
 
 /**
+ * True when a 403 body indicates the CSRF check rejected the request
+ * (the server's detail is "CSRF token missing or invalid", src/main.py),
+ * as opposed to a genuine authorization 403, which must not be retried.
+ * The server mints a fresh token cookie on the rejected response, so a
+ * single retry with the re-read cookie succeeds.
+ */
+function isCsrfRejection(detail: unknown): boolean {
+  return typeof detail === "string" && detail.toLowerCase().includes("csrf");
+}
+
+/**
  * Error raised for a non-2xx response, carrying the HTTP status so callers can
  * branch on 404/409/422 instead of matching message strings.
  */
@@ -103,7 +114,7 @@ export async function apiRequest<T = unknown>(
   const { timeout = 30000, suppressUnauthorized = false, ...fetchOptions } = options;
   // Double-submit CSRF: echo the token cookie on state-changing requests.
   const method = (fetchOptions.method ?? "GET").toUpperCase();
-  const csrfToken = method === "GET" || method === "HEAD" ? null : readCookie(CSRF_COOKIE);
+  const isMutating = method !== "GET" && method !== "HEAD";
   const externalSignal = fetchOptions.signal;
   const url = `${API_BASE_URL}${endpoint}`;
   const controller = new AbortController();
@@ -121,30 +132,43 @@ export async function apiRequest<T = unknown>(
   }, timeout);
 
   try {
-    const response = await fetch(url, {
-      ...fetchOptions,
-      signal: controller.signal,
-      credentials: "include",
-      headers: {
-        "Content-Type": "application/json",
-        ...(csrfToken ? { "X-CSRF-Token": csrfToken } : {}),
-        ...fetchOptions.headers,
-      },
-    });
+    // The loop runs at most twice: a CSRF 403 carries a freshly minted
+    // token cookie, so re-reading the cookie and retrying exactly once
+    // recovers from secret rotation / partial cookie clearing. Any other
+    // failure — including a second CSRF 403 — surfaces as an ApiError.
+    for (let attempt = 0; ; attempt++) {
+      const csrfToken = isMutating ? readCookie(CSRF_COOKIE) : null;
+      const response = await fetch(url, {
+        ...fetchOptions,
+        signal: controller.signal,
+        credentials: "include",
+        headers: {
+          "Content-Type": "application/json",
+          ...(csrfToken ? { "X-CSRF-Token": csrfToken } : {}),
+          ...fetchOptions.headers,
+        },
+      });
 
-    if (!response.ok) {
-      if (response.status === 401) {
-        if (!suppressUnauthorized) emitUnauthorized();
-        throw new ApiError("unauthenticated", 401);
+      if (!response.ok) {
+        if (response.status === 401) {
+          if (!suppressUnauthorized) emitUnauthorized();
+          throw new ApiError("unauthenticated", 401);
+        }
+        const errorData = await response.json().catch(() => ({}));
+        const message = formatApiError(errorData.detail, response.status, response.statusText);
+        if (
+          response.status === 403 &&
+          attempt === 0 &&
+          isMutating &&
+          isCsrfRejection(errorData.detail)
+        ) {
+          continue;
+        }
+        throw new ApiError(message, response.status);
       }
-      const errorData = await response.json().catch(() => ({}));
-      throw new ApiError(
-        formatApiError(errorData.detail, response.status, response.statusText),
-        response.status,
-      );
-    }
 
-    return await response.json();
+      return await response.json();
+    }
   } catch (error) {
     if (isAbortError(error)) {
       throw new Error(
