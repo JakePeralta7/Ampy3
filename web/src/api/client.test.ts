@@ -120,6 +120,7 @@ describe("apiRequest", () => {
   });
 
   it("echoes the CSRF cookie on mutating requests only", async () => {
+    // biome-ignore lint/suspicious/noDocumentCookie: test sets the CSRF cookie the client reads
     document.cookie = "ampy3_csrf=token-123";
     fetchMock.mockResolvedValue(jsonResponse({ ok: true }));
 
@@ -131,6 +132,7 @@ describe("apiRequest", () => {
     const writeInit = fetchMock.mock.calls[1][1] as RequestInit;
     expect(new Headers(writeInit.headers).get("X-CSRF-Token")).toBe("token-123");
 
+    // biome-ignore lint/suspicious/noDocumentCookie: test clears the cookie set above
     document.cookie = "ampy3_csrf=; expires=Thu, 01 Jan 1970 00:00:00 GMT";
   });
 
