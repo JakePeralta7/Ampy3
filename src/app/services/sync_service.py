@@ -210,16 +210,23 @@ class SyncService:
                 select(PlaylistTrack)
                 .where(PlaylistTrack.sync_id == sync_id)
                 .options(selectinload(PlaylistTrack.targets))
-                .order_by(PlaylistTrack.position)
+                # id tiebreak keeps page boundaries stable if positions
+                # ever tie (the (sync_id, position) unique constraint
+                # makes ties impossible today, but ordering must not
+                # depend on that alone).
+                .order_by(PlaylistTrack.position, PlaylistTrack.id)
                 .offset(offset)
                 .limit(limit)
             )
             page_rows = list((await session.execute(page_stmt)).scalars().unique().all())
-            sync_record.tracks = page_rows
+            # Pass the page explicitly: never assign it onto
+            # ``sync_record.tracks`` (delete-orphan collection — a subset
+            # assignment would delete the non-page tracks on flush).
             return self.build_track_response(
                 sync_record,
                 playlist_id=playlist_id,
                 totals=(int(total_count), int(matched_count)),
+                rows=page_rows,
             )
 
     async def get_sync_open_url(

@@ -178,10 +178,18 @@ export const syncsAPI = {
       method: "GET",
     }),
 
-  getSyncHistory: (syncId: number): Promise<SyncRun[]> =>
-    apiRequest<SyncRun[]>(`/v1/syncs/${syncId}/history`, {
+  getSyncHistory: (
+    syncId: number,
+    options?: { limit?: number; offset?: number },
+  ): Promise<SyncRun[]> => {
+    const params = new URLSearchParams();
+    if (options?.limit !== undefined) params.set("limit", String(options.limit));
+    if (options?.offset !== undefined) params.set("offset", String(options.offset));
+    const qs = params.toString() ? `?${params.toString()}` : "";
+    return apiRequest<SyncRun[]>(`/v1/syncs/${syncId}/history${qs}`, {
       method: "GET",
-    }),
+    });
+  },
 
   getSyncDiff: (syncId: number, fromRun: number, toRun: number): Promise<SyncDiffResponse> =>
     apiRequest<SyncDiffResponse>(`/v1/syncs/${syncId}/diff?from_run=${fromRun}&to_run=${toRun}`, {

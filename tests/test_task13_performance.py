@@ -24,7 +24,7 @@ from types import SimpleNamespace
 import httpx
 import pytest
 import yaml
-from sqlalchemy import create_engine, inspect, text
+from sqlalchemy import create_engine, inspect, select, text
 from sqlalchemy.dialects import postgresql
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
@@ -1007,3 +1007,261 @@ def test_008_latest_index_guard_sqlite(tmp_path, monkeypatch):
 
     command.upgrade(cfg, "head")
     assert "ix_sync_runs_sync_target_created" in index_names()
+
+
+# ── Paginated tracks: no delete-orphan side effect (real DB) ─────
+
+
+async def test_paginated_tracks_commit_does_not_delete_offpage_tracks():
+    """Regression (fix round 1, Finding A): the paginated read must not
+    assign its page subset onto the delete-orphan ``sync.tracks``
+    collection. Committing the request session afterwards (any flush
+    would do) must leave every track row in place."""
+    from sqlalchemy import event, func
+
+    from src.app.services.sync_service import SyncService
+
+    engine = create_async_engine("sqlite+aiosqlite:///:memory:")
+    statements: list[str] = []
+
+    @event.listens_for(engine.sync_engine, "before_cursor_execute")
+    def _capture(conn, cursor, statement, parameters, context, executemany):  # noqa: ANN001, ANN202
+        statements.append(statement)
+
+    async with engine.begin() as conn:
+        await conn.run_sync(Base.metadata.create_all)
+    # Production-parity expiry: commit expires instances.
+    factory = async_sessionmaker(engine, class_=AsyncSession, expire_on_commit=True)
+    try:
+        async with factory() as db:
+            sync = ScheduledPlaylistSync(
+                user_id="u1",
+                source="youtube_music",
+                source_url="https://music.youtube.com/playlist?list=PL1",
+                target_playlist_name="Mix",
+                schedule_interval="daily",
+                next_sync_at=datetime(2026, 1, 1, tzinfo=UTC),
+            )
+            db.add(sync)
+            await db.flush()
+            sync_id = sync.id
+            for pos in range(5):
+                track = PlaylistTrack(
+                    sync_id=sync_id,
+                    position=pos,
+                    source_title=f"Track {pos}",
+                    source_artist="Artist",
+                    item_id=f"src-{pos}",
+                )
+                db.add(track)
+                await db.flush()
+                if pos in (0, 3):
+                    db.add(
+                        PlaylistTrackTarget(
+                            playlist_track_id=track.id,
+                            target_id="Plex",
+                            item_id=f"matched-{pos}",
+                            title=f"Track {pos}",
+                        )
+                    )
+            await db.commit()
+
+            statements.clear()
+            response = await SyncService().get_sync_tracks(
+                sync_id, "u1", limit=2, offset=1, session=db
+            )
+
+            # Page contents + whole-playlist aggregates.
+            assert [d.source.title for d in response.track_details] == ["Track 1", "Track 2"]
+            assert response.total_count == 5
+            assert response.matched_count == 2
+            assert response.failed_count == 3
+
+            page_sql = [
+                " ".join(stmt.lower().split())
+                for stmt in statements
+                if "limit" in stmt.lower() and "playlist_tracks" in stmt.lower()
+            ]
+            assert page_sql, statements
+            assert any(
+                "order by playlist_tracks.position, playlist_tracks.id" in stmt for stmt in page_sql
+            ), page_sql
+
+            # The hazard: committing/flushing in this session must not
+            # delete the off-page tracks as orphans.
+            await db.commit()
+            remaining = (
+                await db.execute(
+                    select(func.count())
+                    .select_from(PlaylistTrack)
+                    .where(PlaylistTrack.sync_id == sync_id)
+                )
+            ).scalar_one()
+            assert remaining == 5
+    finally:
+        await engine.dispose()
+
+
+# ── PG-gated: window latest-per-target parity + retention cascade ──
+#
+# Runs only when AMPY3_TEST_DATABASE_URL is set (CI migration job, or a
+# throwaway local postgres:18-alpine); skipped with a reason otherwise,
+# following tests/test_migrations.py. Window functions and FK cascade
+# deletes are dialect behaviour the sqlite/fake tests cannot prove.
+
+
+def _pg_sync_url() -> str:
+    import os
+
+    raw = os.environ.get("AMPY3_TEST_DATABASE_URL") or os.environ.get("TEST_DATABASE_URL")
+    if not raw:
+        pytest.skip(
+            "AMPY3_TEST_DATABASE_URL not set: PostgreSQL semantics tests run "
+            "in the CI migration job"
+        )
+    url = raw.replace("postgresql://", "postgresql+psycopg://", 1)
+    return url.replace("postgres://", "postgresql+psycopg://", 1)
+
+
+def test_pg_window_latest_per_target_parity_and_retention_cascade():
+    from sqlalchemy.orm import sessionmaker
+
+    from src.app.models import SyncRunTrack, SyncRunTrackTarget, UserSession
+    from src.app.services.retention import run_retention_sweep
+    from src.app.worker.phases import FinalizePhase
+
+    engine = create_engine(_pg_sync_url())
+    factory = sessionmaker(bind=engine)
+    t0 = datetime(2020, 1, 1, tzinfo=UTC)
+    t1 = datetime(2020, 2, 1, tzinfo=UTC)
+    t2 = datetime(2020, 3, 1, tzinfo=UTC)
+    try:
+        Base.metadata.drop_all(engine)
+        Base.metadata.create_all(engine)
+        with factory() as session:
+            session.add(
+                UserSession(
+                    id="sess-pg13",
+                    plex_user_id="u-pg13",
+                    username="u",
+                    plex_token="tok",
+                    expires_at=datetime(2099, 1, 1, tzinfo=UTC),
+                )
+            )
+            session.flush()
+            sync = ScheduledPlaylistSync(
+                user_id="u-pg13",
+                source="youtube_music",
+                source_url="https://music.youtube.com/playlist?list=PL1",
+                target_playlist_name="Mix",
+                schedule_interval="daily",
+                next_sync_at=datetime(2026, 1, 1, tzinfo=UTC),
+                error_message="seeded error",
+            )
+            session.add(sync)
+            session.flush()
+            sync_id = sync.id
+
+            def add_run(target, status, matched, failed, exec_id, created_at):  # noqa: ANN001, ANN202
+                run = SyncRun(
+                    sync_id=sync_id,
+                    target_id=target,
+                    status=status,
+                    matched_count=matched,
+                    failed_count=failed,
+                    execution_id=exec_id,
+                    created_at=created_at,
+                )
+                session.add(run)
+                session.flush()
+                return run
+
+            plex_old = add_run("Plex", "completed", 99, 99, "e-plex-old", t0)
+            add_run("Plex", "failed", 7, 3, "e-plex-mid", t1)
+            # Same timestamp as e-plex-mid: higher id wins the tie.
+            plex_latest = add_run("Plex", "completed", 3, 2, "e-plex-latest", t1)
+            add_run("Jellyfin", "completed", 11, 0, "e-jelly-old", t0)
+            add_run("Jellyfin", "completed", 13, 1, "e-jelly-latest", t2)
+            add_run("Navidrome", "running", 50, 50, "e-navi-running", t2)
+
+            # Children on the prunable run and on the kept latest run.
+            for run, item in ((plex_old, "m-old"), (plex_latest, "m-latest")):
+                run_track = SyncRunTrack(
+                    run_id=run.id, position=0, source_title="Song", item_id=item
+                )
+                session.add(run_track)
+                session.flush()
+                session.add(
+                    SyncRunTrackTarget(
+                        sync_run_track_id=run_track.id,
+                        target_id=run.target_id,
+                        item_id=f"matched-{item}",
+                    )
+                )
+            session.add(
+                AuditLog(
+                    event_type="sync.started",
+                    summary="ancient",
+                    created_at=t0,
+                )
+            )
+            session.commit()
+
+            # (a) Window latest-per-target parity vs the Python reduction
+            # _update_stats replaced: latest per target by (created_at, id),
+            # terminal runs only (status != running) contribute to sums.
+            all_runs = (
+                session.execute(select(SyncRun).where(SyncRun.sync_id == sync_id)).scalars().all()
+            )
+            latest: dict[str, SyncRun] = {}
+            for run in all_runs:
+                prev = latest.get(run.target_id)
+                if prev is None or (run.created_at, run.id) > (prev.created_at, prev.id):
+                    latest[run.target_id] = run
+            terminal = [r for r in latest.values() if r.status != "running"]
+            expected_matched = sum(r.matched_count or 0 for r in terminal)
+            expected_failed = sum(r.failed_count or 0 for r in terminal)
+            assert {r.execution_id for r in latest.values()} == {
+                "e-plex-latest",
+                "e-jelly-latest",
+                "e-navi-running",
+            }
+            assert (expected_matched, expected_failed) == (16, 3)
+
+            FinalizePhase()._update_stats(
+                session, SimpleNamespace(sync_id=sync_id, target_id="Plex")
+            )
+            session.commit()
+            record = session.get(ScheduledPlaylistSync, sync_id)
+            assert (record.matched_count, record.failed_count) == (16, 3)
+            # Navidrome's latest run is still running -> error stays visible.
+            assert record.error_message == "seeded error"
+            assert record.next_sync_at > datetime(2026, 1, 1, tzinfo=UTC)
+
+            # (b) Retention on PG: non-latest terminal runs older than the
+            # cutoff are deleted with their children (FK cascade); the
+            # newest run per target and the running run survive.
+            counts = run_retention_sweep(
+                session_factory=factory,
+                now=datetime(2026, 6, 1, tzinfo=UTC),
+                sync_run_days=365,
+                audit_log_days=365,
+                batch_size=2,
+            )
+            assert counts["sync_runs"] == 3
+            assert counts["audit_log"] == 1
+
+            remaining_execs = set(
+                session.execute(
+                    select(SyncRun.execution_id).where(SyncRun.sync_id == sync_id)
+                ).scalars()
+            )
+            assert remaining_execs == {"e-plex-latest", "e-jelly-latest", "e-navi-running"}
+
+            remaining_tracks = session.execute(select(SyncRunTrack)).scalars().all()
+            assert [t.run_id for t in remaining_tracks] == [plex_latest.id]
+            remaining_targets = session.execute(select(SyncRunTrackTarget)).scalars().all()
+            assert [t.item_id for t in remaining_targets] == ["matched-m-latest"]
+    finally:
+        Base.metadata.drop_all(engine)
+        engine.dispose()

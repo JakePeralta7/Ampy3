@@ -22,6 +22,10 @@ export function SyncHistory({ syncId }: SyncHistoryProps) {
     livePipeline,
     pipelineActive,
     selectRun,
+    hasMoreRuns,
+    loadingOlderRuns,
+    olderRunsError,
+    loadOlderRuns,
   } = useSyncHistory(syncId);
 
   if (loading) {
@@ -151,6 +155,20 @@ export function SyncHistory({ syncId }: SyncHistoryProps) {
           );
         })}
       </div>
+
+      {hasMoreRuns && (
+        <div className="pt-1">
+          <button
+            type="button"
+            onClick={() => void loadOlderRuns()}
+            disabled={loadingOlderRuns}
+            className="w-full rounded-lg border border-border bg-bg-surface px-3 py-2 text-xs font-medium text-fg-muted hover:bg-bg-muted transition-colors duration-fast disabled:cursor-default disabled:hover:bg-transparent"
+          >
+            {loadingOlderRuns ? "Loading older runs…" : "Load older runs"}
+          </button>
+          {olderRunsError && <p className="text-xs text-danger-500 mt-1">{olderRunsError}</p>}
+        </div>
+      )}
     </div>
   );
 }
