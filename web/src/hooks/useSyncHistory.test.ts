@@ -153,4 +153,94 @@ describe("useSyncHistory pagination", () => {
     // The main history error stays unset so the view is not blanked.
     expect(result.current.error).toBeNull();
   });
+
+  // The real backend rejects limit > 1000 (FastAPI le=1000); this mock
+  // enforces the same cap by throwing like apiRequest does on non-OK.
+  function mockCappedHistory(dataset: SyncRun[], shouldFail?: (offset: number) => boolean) {
+    const calls: { limit?: number; offset?: number }[] = [];
+    getSyncHistory.mockImplementation(async (_syncId, options) => {
+      const limit = options?.limit ?? 200;
+      const offset = options?.offset ?? 0;
+      calls.push({ limit, offset });
+      if (limit > 1000) throw new Error("422: limit too large");
+      if (shouldFail?.(offset)) throw new Error("chunk boom");
+      return dataset.slice(offset, offset + limit);
+    });
+    return calls;
+  }
+
+  it("polls a >1000 loaded window in capped chunks and retains all runs", async () => {
+    const calls = mockCappedHistory(makeDataset(1250));
+
+    const { result } = renderHook(() => useSyncHistory(1));
+    await flushMicrotasks();
+    for (let i = 0; i < 5; i++) {
+      await act(async () => {
+        await result.current.loadOlderRuns();
+      });
+    }
+    expect(result.current.runs).toHaveLength(1200);
+    expect(calls.every((call) => (call.limit ?? 0) <= 1000)).toBe(true);
+
+    calls.length = 0;
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(10_000);
+    });
+    await flushMicrotasks();
+
+    // No request exceeded the backend cap; the 1200-run window was
+    // refetched as 1000 + 200 chunks and every run was retained.
+    expect(calls).toEqual([
+      { limit: 1000, offset: 0 },
+      { limit: 200, offset: 1000 },
+    ]);
+    expect(result.current.error).toBeNull();
+    expect(result.current.runs).toHaveLength(1200);
+    expect(result.current.runs[0]?.id).toBe(1250);
+    expect(result.current.runs[result.current.runs.length - 1]?.id).toBe(51);
+    expect(new Set(result.current.runs.map((run) => run.id)).size).toBe(1200);
+    expect(result.current.hasMoreRuns).toBe(true);
+  });
+
+  it("mid-chunk poller failure keeps the loaded view intact and recovers", async () => {
+    let failLateChunks = false;
+    const calls = mockCappedHistory(makeDataset(1200), (offset) =>
+      failLateChunks ? offset >= 1000 : false,
+    );
+
+    const { result } = renderHook(() => useSyncHistory(1));
+    await flushMicrotasks();
+    for (let i = 0; i < 5; i++) {
+      await act(async () => {
+        await result.current.loadOlderRuns();
+      });
+    }
+    expect(result.current.runs).toHaveLength(1200);
+
+    // The second chunk of the next poll fails: the partial refetch is
+    // discarded, loaded runs stay on screen, no error blanks the view.
+    failLateChunks = true;
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(10_000);
+    });
+    await flushMicrotasks();
+    expect(result.current.runs).toHaveLength(1200);
+    expect(result.current.error).toBeNull();
+    expect(result.current.olderRunsError).toBeNull();
+    expect(result.current.hasMoreRuns).toBe(true);
+
+    // Once the failure clears the next tick succeeds (not wedged).
+    failLateChunks = false;
+    calls.length = 0;
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(10_000);
+    });
+    await flushMicrotasks();
+    expect(result.current.error).toBeNull();
+    expect(result.current.runs).toHaveLength(1200);
+    expect(calls).toEqual([
+      { limit: 1000, offset: 0 },
+      { limit: 200, offset: 1000 },
+    ]);
+  });
 });
