@@ -24,10 +24,14 @@ import { UnifiedSetupPage } from "./pages/UnifiedSetup";
 
 // RequireServer (a context stub that always reported `configured: true`
 // with no consumers) was removed in Task 10; CheckSetup is the real gate.
+// CheckSetup wraps OUTSIDE ProtectedRoute: on a fresh (unconfigured)
+// install there is no session, so ProtectedRoute would bounce to /login
+// before the setup verdict could ever redirect to /setup. The public
+// setup-status probe decides first; ProtectedRoute owns auth afterwards.
 const protectedServer = (element: React.ReactNode) => (
-  <ProtectedRoute>
-    <CheckSetup>{element}</CheckSetup>
-  </ProtectedRoute>
+  <CheckSetup>
+    <ProtectedRoute>{element}</ProtectedRoute>
+  </CheckSetup>
 );
 
 export const routes: RouteObject[] = [
@@ -63,11 +67,11 @@ export const routes: RouteObject[] = [
   {
     path: "/settings",
     element: (
-      <ProtectedRoute>
-        <CheckSetup>
+      <CheckSetup>
+        <ProtectedRoute>
           <SettingsLayout />
-        </CheckSetup>
-      </ProtectedRoute>
+        </ProtectedRoute>
+      </CheckSetup>
     ),
     children: [
       { index: true, element: <Navigate to="sources" replace /> },

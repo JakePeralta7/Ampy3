@@ -222,6 +222,53 @@ def _retry_countdown(completed_retries: int) -> int:
     return base + random.randint(0, 10)
 
 
+def _parent_effective_sync_id(
+    sync_id: int | None, requested_sync_id: int | None, schedule_id: int | None
+) -> int | None:
+    """The ScheduledPlaylistSync id this execution's SyncRuns are filed under.
+
+    After a successful fetch ``sync_id`` was reassigned from the fetch result;
+    before it (or on a retry whose fetch fails before returning a result) the
+    pre-created/requested id or the schedule id identifies the same record —
+    FetchPhase resolves ``sync_id or schedule_id`` to that one row.
+    """
+    if sync_id is not None:
+        return sync_id
+    if requested_sync_id is not None:
+        return requested_sync_id
+    return schedule_id
+
+
+def _db_has_dispatched_child(sync_id: int | None, execution_id: str | None) -> bool:
+    """DB-derived "a child for this execution is already dispatched" check.
+
+    Per-attempt spawn progress is not authoritative at parent exits: a retry
+    attempt that exits before its spawn loop (fetch permanently failing,
+    dropped, validation error, empty tracks) starts with fresh progress that
+    knows nothing of a child an earlier attempt dispatched. The SyncRun rows
+    for ``(sync_id, execution_id)`` do (``running`` == dispatched, per the
+    claim model). Fail-safe on lookup failure: assume a child *is* in flight
+    so the dispatch lock is kept (its TTL backstops a leaked lock) rather
+    than released under a running child, which would let the next tick
+    dispatch an overlapping run.
+    """
+    if sync_id is None or not execution_id:
+        return False
+    try:
+        from src.app.worker.pipeline import has_dispatched_child
+
+        return bool(has_dispatched_child(sync_id, execution_id))
+    except Exception:
+        logger.warning(
+            "Could not check DB for dispatched children (sync_id=%s execution_id=%s); "
+            "assuming dispatched so the dispatch lock is kept",
+            sync_id,
+            execution_id,
+            exc_info=True,
+        )
+        return True
+
+
 def _spawn_target_children(  # noqa: PLR0913
     *,
     sync_id: int,
@@ -468,6 +515,10 @@ def sync_playlists_task(
                     sync_id,
                     time.monotonic() - t0,
                 )
+                # A retry attempt can reach this exit with fresh spawn
+                # progress while an earlier attempt's child is still in
+                # flight; only the DB knows. Keep the lock in that case.
+                self.spawned_targets = _db_has_dispatched_child(sync_id, execution_id)
                 if registry_id is not None:
                     unregister_sync_task(registry_id, self.request.id)
                 return {"status": "SUCCESS", "stats": {"matched": 0, "failed": 0}}
@@ -500,6 +551,9 @@ def sync_playlists_task(
             )
             return {"status": "DISPATCHED", "sync_id": sync_id, "execution_id": execution_id}
         except SyncScheduleMissingError as e:
+            self.spawned_targets = _db_has_dispatched_child(
+                _parent_effective_sync_id(sync_id, requested_sync_id, schedule_id), execution_id
+            )
             if registry_id is not None:
                 unregister_sync_task(registry_id, self.request.id)
             set_fetch_phase(
@@ -522,6 +576,9 @@ def sync_playlists_task(
                 actor_user_id=user_id,
             )
             logger.error("Sync validation error (non-retryable): %s — %s", e, playlist_url)
+            self.spawned_targets = _db_has_dispatched_child(
+                _parent_effective_sync_id(sync_id, requested_sync_id, schedule_id), execution_id
+            )
             if registry_id is not None:
                 unregister_sync_task(registry_id, self.request.id)
             set_fetch_phase(
@@ -562,17 +619,60 @@ def sync_playlists_task(
                 # drains as they finish; with none dispatched (or
                 # outstanding) the postrun releases it outright.
                 from src.app.services.scheduler import decrement_dispatch_counter
-                from src.app.worker.pipeline import fail_pending_runs, fail_unspawned_target_runs
+                from src.app.worker.pipeline import (
+                    fail_pending_runs,
+                    fail_pending_runs_for_execution,
+                    fail_unspawned_target_runs,
+                )
 
+                effective_sync_id = _parent_effective_sync_id(
+                    sync_id, requested_sync_id, schedule_id
+                )
+                # DB-derived dispatched state first: on a retry attempt that
+                # exits before the spawn loop, per-attempt progress knows
+                # nothing of children an earlier attempt dispatched, but the
+                # SyncRun rows for this execution do. Assign BEFORE the
+                # fail helpers below so a helper failure cannot skip the
+                # assignment (the postrun would otherwise release the lock
+                # under an in-flight child) or mask the original error.
+                self.spawned_targets = bool(spawn_progress.get("spawned_any")) or (
+                    _db_has_dispatched_child(effective_sync_id, execution_id)
+                )
                 compensable_run_ids: list[int] = []
-                has_dispatched = False
-                if spawn_progress.get("started") and sync_id is not None:
-                    compensable_run_ids, has_dispatched = fail_unspawned_target_runs(
-                        sync_id, target_ids, execution_id, str(e)
+                try:
+                    if effective_sync_id is not None and (
+                        spawn_progress.get("started") or self.spawned_targets
+                    ):
+                        # (Re)claims per target DB-scoped by execution: fails
+                        # earlier attempts' pending claims and never-claimed
+                        # targets alike, each with exactly one compensating
+                        # decrement below, gated by pending→failed.
+                        compensable_run_ids, has_dispatched = fail_unspawned_target_runs(
+                            effective_sync_id, target_ids, execution_id, str(e)
+                        )
+                        if has_dispatched:
+                            self.spawned_targets = True
+                    elif effective_sync_id is not None:
+                        # No child dispatched by any attempt (nothing keeps
+                        # the lock after this postrun), but earlier attempts
+                        # may still have left pending claims behind: fail
+                        # those DB-scoped rather than leaving them pending.
+                        compensable_run_ids = fail_pending_runs_for_execution(
+                            effective_sync_id, execution_id, str(e)
+                        )
+                    else:
+                        fail_pending_runs(list(spawn_progress.get("pending_run_ids") or []), str(e))
+                except Exception:
+                    # The original failure is the one that must propagate;
+                    # terminal-failure bookkeeping is best-effort on top of
+                    # it (unretired slots fall back to the lock TTL).
+                    logger.warning(
+                        "Failed to terminally fail unspawned target runs for sync %s execution %s",
+                        effective_sync_id,
+                        execution_id,
+                        exc_info=True,
                     )
-                else:
-                    fail_pending_runs(list(spawn_progress.get("pending_run_ids") or []), str(e))
-                self.spawned_targets = bool(spawn_progress.get("spawned_any") or has_dispatched)
+                    compensable_run_ids = []
                 if schedule_id is not None and dispatch_token:
                     for _run_id in compensable_run_ids:
                         decrement_dispatch_counter(int(schedule_id), str(dispatch_token))
@@ -627,6 +727,13 @@ def _release_dispatch_lock_on_postrun(sender=None, kwargs=None, state=None, **_)
     or permanent failure). A ``RETRY`` state keeps the lock held while a
     retry attempt is still pending. Tasks queued without a token no-op, and a
     worker that dies mid-run falls back to the lock TTL.
+
+    Backstop: parents set ``spawned_targets`` from the DB at every exit, but
+    an exit that bypasses those assignments (e.g. the fail-closed config
+    refresh raising before the try block on a retry attempt) would reset the
+    flag to False while an earlier attempt's child is still in flight. So
+    before releasing outright, re-derive dispatched state from the DB rows
+    for this execution whenever the enqueue carried an ``execution_id``.
     """
     from src.app.services.scheduler import (
         _child_finished_dispatch_lock,
@@ -643,6 +750,12 @@ def _release_dispatch_lock_on_postrun(sender=None, kwargs=None, state=None, **_)
     if "target_id" in task_kwargs:
         _child_finished_dispatch_lock(int(schedule_id), str(token))
     elif not getattr(sender, "spawned_targets", False):
+        execution_id = task_kwargs.get("execution_id")
+        effective_sync_id = task_kwargs.get("sync_id")
+        if effective_sync_id is None:
+            effective_sync_id = schedule_id
+        if execution_id and _db_has_dispatched_child(effective_sync_id, str(execution_id)):
+            return
         release_dispatch_lock(int(schedule_id), str(token))
 
 

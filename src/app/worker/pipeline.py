@@ -440,6 +440,80 @@ def rollback_run_dispatched(run_id: int | None, *, session_factory=None) -> bool
         return (result.rowcount or 0) > 0
 
 
+def has_dispatched_child(
+    sync_id: int | None,
+    execution_id: str | None,
+    *,
+    session_factory=None,  # noqa: ANN001
+) -> bool:
+    """Whether any child for this execution was already dispatched (DB-derived).
+
+    A dispatched child is exactly a ``running`` SyncRun for the execution
+    (the claim flip happens before ``.delay()``; see :func:`mark_run_dispatched`),
+    so this is authoritative across parent attempts — unlike per-attempt
+    spawn progress, which a retried parent that exits before its spawn loop
+    knows nothing about. Used at every parent exit to decide whether the
+    dispatch lock still has a child in flight.
+    """
+    if sync_id is None or not execution_id:
+        return False
+    factory = _sync_session_factory(session_factory)
+    with factory() as db:
+        run_id = (
+            db.execute(
+                select(SyncRun.id)
+                .where(
+                    SyncRun.sync_id == sync_id,
+                    SyncRun.execution_id == execution_id,
+                    SyncRun.status == "running",
+                )
+                .limit(1)
+            )
+            .scalars()
+            .first()
+        )
+        return run_id is not None
+
+
+def fail_pending_runs_for_execution(
+    sync_id: int | None,
+    execution_id: str | None,
+    error: str,
+    *,
+    session_factory=None,  # noqa: ANN001
+) -> list[int]:
+    """Terminally fail this execution's still-pending claims, DB-scoped.
+
+    Counterpart to :func:`has_dispatched_child` for the permanent-failure
+    path: claims an *earlier* parent attempt made (and rolled back after a
+    broker refusal) are ``pending`` rows for ``(sync_id, execution_id)`` —
+    per-attempt spawn progress cannot see them on a retry that exits before
+    spawning. Returns the run ids this call transitioned pending→failed;
+    each owns exactly one compensating counter decrement by the caller, and
+    the transition itself is the exactly-once gate against redelivery.
+    """
+    if sync_id is None or not execution_id:
+        return []
+    factory = _sync_session_factory(session_factory)
+    with factory() as db:
+        pending_ids = (
+            db.execute(
+                select(SyncRun.id).where(
+                    SyncRun.sync_id == sync_id,
+                    SyncRun.execution_id == execution_id,
+                    SyncRun.status == "pending",
+                )
+            )
+            .scalars()
+            .all()
+        )
+    compensable: list[int] = []
+    for run_id in pending_ids:
+        if fail_pending_runs([run_id], error, session_factory=session_factory) == 1:
+            compensable.append(run_id)
+    return compensable
+
+
 def fail_pending_runs(
     run_ids: list[int],
     error: str,

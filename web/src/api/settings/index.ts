@@ -50,6 +50,10 @@ export interface SetupResponse {
   message: string;
 }
 
+export interface SetupStatus {
+  secret_key_set: boolean;
+}
+
 export interface SecretKeyRotateResponse {
   success: boolean;
   message: string;
@@ -94,9 +98,26 @@ export interface PlexResourcesResponse {
 // for a synchronous snapshot) while failures are never cached, so a retry
 // re-requests. The wizard invalidates/primes this cache when setup completes
 // so the guards do not act on the pre-setup answer.
+//
+// The public setup-status probe (``GET /v1/settings/setup-status``) shares
+// this lifecycle: it is the only setup verdict CheckSetup may act on, since
+// the settings GET is denied (401) while unconfigured and without a session.
+// Invalidating the settings cache also invalidates the setup-status cache
+// (setup completion changes both answers), and priming settings from a
+// post-setup response primes the status from its ``secret_key_set``.
 let cachedSettingsPromise: Promise<AppSettings> | null = null;
 let cachedSettingsValue: AppSettings | null = null;
 let cacheGeneration = 0;
+
+let cachedSetupStatusPromise: Promise<SetupStatus> | null = null;
+let cachedSetupStatusValue: SetupStatus | null = null;
+let setupStatusGeneration = 0;
+
+function invalidateSetupStatusCache(): void {
+  setupStatusGeneration += 1;
+  cachedSetupStatusPromise = null;
+  cachedSetupStatusValue = null;
+}
 
 export const settingsAPI = {
   getSettings: () => apiGet<AppSettings>("/v1/settings/"),
@@ -131,16 +152,55 @@ export const settingsAPI = {
   /** Synchronous snapshot of the last successful probe, if any. */
   getCachedSettingsSnapshot: (): AppSettings | null => cachedSettingsValue,
 
+  /**
+   * Public setup-state probe driving CheckSetup: deduped + cached on
+   * success (with a synchronous snapshot), suppressed from the global
+   * unauthorized redirect, failures never cached so a retry re-requests.
+   * Answers without a session in every instance state, unlike the
+   * settings GET above.
+   */
+  getCachedSetupStatus: (): Promise<SetupStatus> => {
+    if (!cachedSetupStatusPromise) {
+      const generation = setupStatusGeneration;
+      cachedSetupStatusPromise = apiGet<SetupStatus>("/v1/settings/setup-status", {
+        suppressUnauthorized: true,
+      }).then(
+        (status) => {
+          if (generation === setupStatusGeneration) cachedSetupStatusValue = status;
+          return status;
+        },
+        (error: unknown) => {
+          if (generation === setupStatusGeneration) invalidateSetupStatusCache();
+          throw error;
+        },
+      );
+    }
+    return cachedSetupStatusPromise;
+  },
+
+  /** Synchronous snapshot of the last successful setup-status probe, if any. */
+  getCachedSetupStatusSnapshot: (): SetupStatus | null => cachedSetupStatusValue,
+
+  invalidateCachedSetupStatus: (): void => {
+    invalidateSetupStatusCache();
+  },
+
   invalidateCachedSettings: (): void => {
     cacheGeneration += 1;
     cachedSettingsPromise = null;
     cachedSettingsValue = null;
+    // Setup completion changes the setup-status answer too; drop it so the
+    // guard never acts on the pre-setup verdict.
+    invalidateSetupStatusCache();
   },
 
   primeCachedSettings: (settings: AppSettings): void => {
     cacheGeneration += 1;
     cachedSettingsValue = settings;
     cachedSettingsPromise = Promise.resolve(settings);
+    setupStatusGeneration += 1;
+    cachedSetupStatusValue = { secret_key_set: settings.secret_key_set };
+    cachedSetupStatusPromise = Promise.resolve(cachedSetupStatusValue);
   },
 
   updateSettings: (input: SettingsUpdate) => apiPut<AppSettings>("/v1/settings/", input),

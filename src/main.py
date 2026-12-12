@@ -49,6 +49,9 @@ PUBLIC_PATHS = {
     # First-boot setup is public; the endpoint itself rejects calls once a
     # secret_key row exists (409), so this is safe to expose pre-auth.
     "/api/v1/settings/setup",
+    # Public setup-state probe (existence only, no secret material): the SPA
+    # guard needs it before a session exists, in both auth modes.
+    "/api/v1/settings/setup-status",
 }
 
 SESSION_COOKIE = "ampy3_session"
@@ -73,9 +76,16 @@ def _is_configured(request: Request) -> bool:
 
 
 def _unconfigured_allows(request: Request) -> bool:
-    """The only /api route served while unconfigured: the setup POST itself."""
+    """The only /api routes served while unconfigured.
+
+    The setup POST itself, plus the public setup-status probe the SPA needs
+    to learn that setup is incomplete (and redirect to the wizard) instead
+    of bouncing an unauthenticated fresh install to the login page.
+    """
     path = request.url.path.rstrip("/") or "/"
-    return request.method == "POST" and path == "/api/v1/settings/setup"
+    return (request.method == "POST" and path == "/api/v1/settings/setup") or (
+        request.method == "GET" and path == "/api/v1/settings/setup-status"
+    )
 
 
 # ── Lifespan (replaces deprecated on_event) ─────────────────────────────
@@ -126,9 +136,10 @@ async def lifespan(app: FastAPI):
         # supplies AMPY3_SETUP_TOKEN in the environment instead.
         get_or_create_setup_token()
         logger.warning(
-            "Ampy3 is not configured yet: only the setup endpoint, health "
-            "checks, and static assets are served. Complete setup in the "
-            "wizard using the setup token above (or AMPY3_SETUP_TOKEN)."
+            "Ampy3 is not configured yet: only the setup endpoint (plus its "
+            "public setup-status probe), health checks, and static assets are "
+            "served. Complete setup in the wizard using the setup token above "
+            "(or AMPY3_SETUP_TOKEN)."
         )
 
     # Align the local stub session row with the persisted auth choice:
@@ -282,10 +293,10 @@ async def session_middleware(request: Request, call_next):
         )
 
     # Unconfigured-state gate: until setup persists a secret_key row, every
-    # /api/* route except the setup POST itself is denied -- including when
-    # require_auth is off (auth-off is only reachable as a persisted
-    # post-setup choice). Health, static SPA/assets, and CSRF-cookie
-    # issuance (needed by the wizard) stay available.
+    # /api/* route except the setup POST and the setup-status probe is denied
+    # -- including when require_auth is off (auth-off is only reachable as a
+    # persisted post-setup choice). Health, static SPA/assets, and
+    # CSRF-cookie issuance (needed by the wizard) stay available.
     if (
         path.startswith("/api/")
         and not _is_configured(request)

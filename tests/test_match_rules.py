@@ -247,3 +247,28 @@ async def test_update_default_rule_rejects_yaml_change(monkeypatch):
         await service.update_rule(1, yaml_content=VALID_YAML)
 
     assert "immutable" in str(exc.value)
+
+
+async def test_clone_generated_name_truncates_to_fit_column(session, monkeypatch):
+    """A 100-char source name clones to a ≤100-char generated name (String(100))."""
+    from unittest.mock import AsyncMock
+
+    from src.app.models import MatchRule
+
+    monkeypatch.setattr("src.app.services.match_rules.log_event", AsyncMock())
+
+    source = MatchRule(name="x" * 100, priority=0, yaml_content=VALID_YAML)
+    session.add(source)
+    await session.commit()
+    await session.refresh(source)
+
+    service = MatchRuleService()
+    clone = await service.clone_rule(source.id, session=session)
+    assert len(clone["name"]) == 100
+    assert clone["name"].endswith(" (copy)")
+
+    # Collision path: the numbered suffix is longer, so the base truncates
+    # further to keep the total at exactly 100.
+    clone2 = await service.clone_rule(source.id, session=session)
+    assert len(clone2["name"]) == 100
+    assert clone2["name"].endswith(" (copy 2)")

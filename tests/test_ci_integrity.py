@@ -57,8 +57,14 @@ def test_compose_worker_healthcheck_pings_celery():
     healthcheck = compose["services"]["worker"]["healthcheck"]
     test_cmd = " ".join(healthcheck["test"])
     assert "inspect ping" in test_cmd
-    # Long start_period so a first boot still in the entrypoint's
-    # wait-for-setup loop is not reported unhealthy.
+    # Entrypoint-aware branch: while the instance is unconfigured the
+    # entrypoint waits for setup before exec'ing Celery, so PID 1 is not
+    # celery yet — the probe must succeed (`exit 0`) in that state rather
+    # than flapping unhealthy on every fresh install. The start_period
+    # alone cannot provide this: it expires while the wait can still be
+    # ongoing, after which a bare ping would report unhealthy.
+    assert "/proc/1/cmdline" in test_cmd
+    assert "exit 0" in test_cmd
     assert healthcheck["start_period"] in ("120s", "180s", "300s")
 
 

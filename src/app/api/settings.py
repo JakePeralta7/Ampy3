@@ -10,7 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.app.auth.dependencies import get_current_user
 from src.app.core.errors import BadRequestError
-from src.app.core.startup import verify_setup_token
+from src.app.core.startup import resolve_configured, verify_setup_token
 from src.app.db import get_async_session
 from src.app.schemas.settings import SettingsOut, SettingsUpdate
 from src.app.services import get_settings_service
@@ -19,6 +19,7 @@ from src.app.services.rate_limit import check_rate_limit, request_client_ip
 from src.app.services.target import TargetService
 from src.app.services.websocket_manager import get_websocket_manager
 from src.app.services.ytauth import invalidate_ytmusic_auth_cache
+from src.app.settings import settings as app_settings
 
 logger = logging.getLogger(__name__)
 
@@ -43,6 +44,30 @@ class SetupResponse(BaseModel):
 
     success: bool
     message: str
+
+
+class SetupStatusResponse(BaseModel):
+    """Minimal public setup-state probe (row existence only, no secret material)."""
+
+    secret_key_set: bool
+
+
+@router.get("/setup-status", response_model=SetupStatusResponse)
+async def get_setup_status(request: Request):
+    """Report whether initial setup has completed, to unauthenticated callers.
+
+    This is the one settings fact the SPA needs before it has a session:
+    while unconfigured every other ``/api`` route (including the full
+    settings GET) is denied, so the fresh-boot redirect to ``/setup`` cannot
+    be driven from it. ``resolve_configured`` reads the verdict the lifespan
+    recorded on ``app.state`` from secret_key *row existence* (never the
+    stored value), and the setup POST flips it in-process, so the answer
+    tracks setup completion without ever returning secret material. The
+    route is public in every state (see ``PUBLIC_PATHS``/the unconfigured
+    allowlist in ``main.py``).
+    """
+    app_state = getattr(getattr(request, "app", None), "state", None)
+    return SetupStatusResponse(secret_key_set=resolve_configured(app_state, app_settings))
 
 
 @router.post("/setup", response_model=SetupResponse)

@@ -117,9 +117,19 @@ describe("useUnsavedChangesGuard (real memory router)", () => {
     expect(cleanEvent.defaultPrevented).toBe(false);
 
     fireEvent.click(screen.getByRole("button", { name: /make dirty/i }));
-    const dirtyEvent = new Event("beforeunload", { cancelable: true });
+    const dirtyEvent = new Event("beforeunload", { cancelable: true }) as BeforeUnloadEvent;
+    // jsdom models Event.returnValue as a boolean accessor tied to the
+    // canceled flag (assigning "" is a no-op there), so shadow it with a
+    // data property to observe the handler's assignment directly.
+    Object.defineProperty(dirtyEvent, "returnValue", {
+      value: undefined,
+      writable: true,
+      configurable: true,
+    });
     window.dispatchEvent(dirtyEvent);
     expect(dirtyEvent.defaultPrevented).toBe(true);
+    // Legacy browsers only prompt when returnValue is set alongside.
+    expect(dirtyEvent.returnValue).toBe("");
   });
 });
 

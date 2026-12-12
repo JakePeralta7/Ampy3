@@ -134,6 +134,16 @@ class _ClaimStore:
                     count += 1
         return count
 
+    def has_dispatched(self, sync_id, execution_id, **_kwargs):
+        return any(run["status"] == "running" for run in self.by_target.values())
+
+    def fail_pending_for_execution(self, sync_id, execution_id, error, **_kwargs):
+        compensable = []
+        for run in sorted(self.by_target.values(), key=lambda r: r["id"]):
+            if run["status"] == "pending" and self.fail_pending([run["id"]], error) == 1:
+                compensable.append(run["id"])
+        return compensable
+
 
 def test_spawn_retry_after_mid_loop_broker_failure_does_not_duplicate(monkeypatch):
     from src.app.services import scheduler as scheduler_module
@@ -469,6 +479,222 @@ def test_permanent_parent_failure_decrements_once_per_unspawned_slot(monkeypatch
     assert worker_tasks.sync_playlists_task.spawned_targets is True
 
 
+# ─── Retried parent must not release the lock under an in-flight child ────
+
+
+def test_retry_fetch_permanent_failure_keeps_lock_until_dispatched_child_finishes(monkeypatch):
+    """Attempt 2 exits before spawning; attempt 1's child still owns its slot.
+
+    The DB says Plex was dispatched (running) and Jellyfin is a pending
+    claim from the earlier attempt. The permanent failure must fail
+    Jellyfin's claim DB-scoped with one compensating decrement, leave
+    Plex's slot to its child, and keep lock+counter intact until the
+    child finishes.
+    """
+    from src.app.services import scheduler as scheduler_module
+    from src.app.worker import pipeline as pipeline_module
+
+    fake = _MiniFakeValkey()
+
+    class FakeService:
+        @classmethod
+        def get_sync_instance(cls):
+            return fake
+
+    monkeypatch.setattr(scheduler_module, "ValkeyService", FakeService)
+    token = scheduler_module.acquire_dispatch_lock(7, child_count=2)
+    assert token
+
+    _patch_parent(
+        monkeypatch,
+        {"sync_id": 55, "track_items": ["t1"], "playlist_title": "Mix"},
+    )
+
+    store = _ClaimStore()
+    plex_id, _ = store.claim(55, "Plex", "exec-1")
+    store.mark_dispatched(plex_id)  # attempt 1 dispatched Plex; child running
+    jellyfin_id, _ = store.claim(55, "Jellyfin", "exec-1")  # claimed, rolled back
+    monkeypatch.setattr(pipeline_module, "claim_target_run", store.claim)
+    monkeypatch.setattr(pipeline_module, "mark_run_dispatched", store.mark_dispatched)
+    monkeypatch.setattr(pipeline_module, "rollback_run_dispatched", store.rollback_dispatched)
+    monkeypatch.setattr(pipeline_module, "fail_pending_runs", store.fail_pending)
+    monkeypatch.setattr(pipeline_module, "has_dispatched_child", store.has_dispatched)
+    monkeypatch.setattr(
+        pipeline_module, "fail_pending_runs_for_execution", store.fail_pending_for_execution
+    )
+
+    def fetch_boom(*a, **k):
+        raise RuntimeError("fetch permanently down")
+
+    monkeypatch.setattr(worker_tasks.SyncPipeline, "fetch_source", staticmethod(fetch_boom))
+    monkeypatch.setattr(worker_tasks.sync_playlists_task, "max_retries", 0)
+
+    released = []
+    monkeypatch.setattr(
+        scheduler_module, "release_dispatch_lock", lambda sid, tok: released.append((sid, tok))
+    )
+
+    with pytest.raises(RuntimeError, match="fetch permanently down"):
+        worker_tasks.sync_playlists_task.run(
+            playlist_url="https://www.deezer.com/playlist/1",
+            source="deezer",
+            target_ids=["Plex", "Jellyfin"],
+            schedule_id=7,
+            dispatch_token=token,
+            sync_id=55,
+            execution_id="exec-1",
+        )
+
+    # Parent postrun must not release outright while Plex's child runs.
+    assert worker_tasks.sync_playlists_task.spawned_targets is True
+    worker_tasks._release_dispatch_lock_on_postrun(
+        sender=worker_tasks.sync_playlists_task,
+        kwargs={
+            "schedule_id": 7,
+            "dispatch_token": token,
+            "target_ids": ["Plex", "Jellyfin"],
+            "sync_id": 55,
+            "execution_id": "exec-1",
+        },
+        state="FAILURE",
+    )
+    assert released == []
+
+    # Jellyfin's earlier pending claim was failed terminally (one
+    # compensating decrement: counter 2 -> 1); Plex's dispatched run and
+    # its slot are untouched, so lock + counter stay intact.
+    assert store.by_target["Plex"]["status"] == "running"
+    assert store.by_target["Jellyfin"]["status"] == "failed"
+    assert fake.store["ampy3:dispatch_counter:7"] == f"{token}:1"
+    assert fake.store["ampy3:dispatch_lock:7"] == token
+
+    # The child finishing retires the last slot and releases the lock.
+    scheduler_module._child_finished_dispatch_lock(7, token)
+    assert "ampy3:dispatch_lock:7" not in fake.store
+    assert "ampy3:dispatch_counter:7" not in fake.store
+
+
+def test_permanent_failure_helper_raising_preserves_original_and_spawned_state(monkeypatch):
+    """fail_unspawned_target_runs raising must not mask the original error.
+
+    spawned_targets is assigned BEFORE the helper runs (from DB-dispatched
+    state), so the helper failure still leaves the postrun lock-safe.
+    """
+    from src.app.services import scheduler as scheduler_module
+    from src.app.worker import pipeline as pipeline_module
+
+    _patch_parent(
+        monkeypatch,
+        {"sync_id": 55, "track_items": ["t1"], "playlist_title": "Mix"},
+    )
+    monkeypatch.setattr(worker_tasks.sync_playlists_task, "max_retries", 0)
+    # An earlier attempt dispatched a child (DB truth); this attempt's own
+    # spawn progress knows nothing of it.
+    monkeypatch.setattr(pipeline_module, "has_dispatched_child", lambda *a, **k: True)
+
+    def fake_spawn(**kwargs):
+        kwargs["progress"]["started"] = True
+        kwargs["progress"]["spawned_any"] = False
+        kwargs["progress"]["pending_run_ids"] = [101]
+        raise RuntimeError("broker down mid-loop")
+
+    monkeypatch.setattr(worker_tasks, "_spawn_target_children", fake_spawn)
+
+    def exploding_fail_unspawned(sync_id, target_ids, execution_id, error):
+        raise RuntimeError("db exploded in helper")
+
+    monkeypatch.setattr(pipeline_module, "fail_unspawned_target_runs", exploding_fail_unspawned)
+
+    decrements: list[tuple[int, str]] = []
+    monkeypatch.setattr(
+        scheduler_module,
+        "decrement_dispatch_counter",
+        lambda sid, tok: decrements.append((sid, tok)) or True,
+    )
+
+    with pytest.raises(RuntimeError) as excinfo:
+        worker_tasks.sync_playlists_task.run(
+            playlist_url="https://www.deezer.com/playlist/1",
+            source="deezer",
+            target_ids=["Plex", "Jellyfin"],
+            schedule_id=7,
+            dispatch_token="token-1",
+            sync_id=55,
+            execution_id="exec-1",
+        )
+
+    # The original broker error propagates; the helper's error is logged,
+    # not substituted. No compensable ids are known, so nothing decrements.
+    assert "broker down mid-loop" in str(excinfo.value)
+    assert "db exploded" not in str(excinfo.value)
+    assert decrements == []
+    assert worker_tasks.sync_playlists_task.spawned_targets is True
+
+
+def test_early_parent_exits_derive_spawned_from_db(monkeypatch):
+    """Empty/DROPPED/VALIDATION retry exits keep the lock under a live child."""
+    from src.app.worker import pipeline as pipeline_module
+    from src.app.worker.errors import SyncScheduleMissingError, SyncValidationError
+
+    _patch_parent(
+        monkeypatch,
+        {"sync_id": 55, "track_items": [], "playlist_title": "Mix"},
+    )
+
+    store = _ClaimStore()
+    plex_id, _ = store.claim(55, "Plex", "exec-1")
+    store.mark_dispatched(plex_id)
+    monkeypatch.setattr(pipeline_module, "has_dispatched_child", store.has_dispatched)
+
+    def run_parent():
+        return worker_tasks.sync_playlists_task.run(
+            playlist_url="https://www.deezer.com/playlist/1",
+            source="deezer",
+            target_ids=["Plex"],
+            schedule_id=7,
+            dispatch_token="token-1",
+            sync_id=55,
+            execution_id="exec-1",
+        )
+
+    def empty_fetch(*a, **k):
+        return {"sync_id": 55, "track_items": [], "playlist_title": "Mix"}
+
+    def dropped_fetch(*a, **k):
+        raise SyncScheduleMissingError(55)
+
+    def validation_fetch(*a, **k):
+        raise SyncValidationError("bad source")
+
+    for fetch, expected_status in [
+        (empty_fetch, "SUCCESS"),
+        (dropped_fetch, "DROPPED"),
+        (validation_fetch, "VALIDATION_ERROR"),
+    ]:
+        monkeypatch.setattr(worker_tasks.SyncPipeline, "fetch_source", staticmethod(fetch))
+        result = run_parent()
+        assert result["status"] == expected_status
+        assert worker_tasks.sync_playlists_task.spawned_targets is True
+
+    # Once the DB no longer shows a running child, the same exits release.
+    store.by_target["Plex"]["status"] = "completed"
+    monkeypatch.setattr(worker_tasks.SyncPipeline, "fetch_source", staticmethod(empty_fetch))
+    assert run_parent()["status"] == "SUCCESS"
+    assert worker_tasks.sync_playlists_task.spawned_targets is False
+
+
+def test_db_dispatched_check_fails_safe_on_lookup_error(monkeypatch):
+    """A DB lookup failure assumes dispatched (keeps the lock) rather than releasing."""
+    from src.app.worker import pipeline as pipeline_module
+
+    def boom(*a, **k):
+        raise RuntimeError("db down")
+
+    monkeypatch.setattr(pipeline_module, "has_dispatched_child", boom)
+    assert worker_tasks._db_has_dispatched_child(55, "exec-1") is True
+    assert worker_tasks._db_has_dispatched_child(None, "exec-1") is False
+
+
 # ─── Worker-lost retry adoption (bounded, per-task) ───────────────────────
 
 
@@ -513,11 +739,18 @@ def test_dispatch_mints_stable_execution_id_when_omitted(monkeypatch):
 
 
 def _patch_parent(monkeypatch, fetch_result):
+    from src.app.worker import pipeline as pipeline_module
+
     monkeypatch.setattr(worker_tasks, "_refresh_config_if_changed", lambda: None)
     monkeypatch.setattr(worker_tasks, "register_sync_task", lambda *a: None)
     monkeypatch.setattr(worker_tasks, "unregister_sync_task", lambda *a: None)
     monkeypatch.setattr(worker_tasks, "log_event_sync", lambda **k: None)
     monkeypatch.setattr(worker_tasks, "task_scope", lambda **k: nullcontext())
+    # Hermetic DB-dispatched defaults for the retried-parent checks; tests
+    # for those paths override these with store-backed implementations.
+    monkeypatch.setattr(pipeline_module, "has_dispatched_child", lambda *a, **k: False)
+    monkeypatch.setattr(pipeline_module, "fail_pending_runs_for_execution", lambda *a, **k: [])
+    monkeypatch.setattr(worker_tasks, "set_fetch_phase", lambda *a, **k: None)
     monkeypatch.setattr(
         worker_tasks.SyncPipeline, "fetch_source", staticmethod(lambda *a, **k: fetch_result)
     )
@@ -525,12 +758,12 @@ def _patch_parent(monkeypatch, fetch_result):
 
 def test_ad_hoc_fetch_phase_keyed_by_sync_id(monkeypatch):
     phases: list[tuple] = []
-    monkeypatch.setattr(
-        worker_tasks, "set_fetch_phase", lambda sid, status, **k: phases.append((sid, status))
-    )
     _patch_parent(
         monkeypatch,
         {"sync_id": 55, "track_items": [], "playlist_title": "Mix"},
+    )
+    monkeypatch.setattr(
+        worker_tasks, "set_fetch_phase", lambda sid, status, **k: phases.append((sid, status))
     )
 
     result = worker_tasks.sync_playlists_task.run(
@@ -930,5 +1163,57 @@ def test_rollback_and_fail_unspawned_exactly_once_postgres():
         )
         assert compensable2 == []
         assert has_dispatched2 is True
+    finally:
+        engine.dispose()
+
+
+def test_has_dispatched_and_fail_pending_for_execution_postgres():
+    from src.app.worker.pipeline import (
+        claim_target_run,
+        fail_pending_runs_for_execution,
+        has_dispatched_child,
+        mark_run_dispatched,
+    )
+
+    engine = _pg_engine()
+    try:
+        with _committing_session(engine) as db:
+            sync_id = _seed_sync(db)
+            db.add(
+                PlaylistTrack(sync_id=sync_id, position=0, item_id="src1", source_title="Song 1")
+            )
+            db.flush()
+        factory = lambda: Session(engine)  # noqa: E731
+
+        plex_id, _ = claim_target_run(sync_id, "Plex", "exec-1", session_factory=factory)
+        assert mark_run_dispatched(plex_id, session_factory=factory) is True
+        jellyfin_id, _ = claim_target_run(sync_id, "Jellyfin", "exec-1", session_factory=factory)
+
+        # DB-derived dispatched state is execution-scoped.
+        assert has_dispatched_child(sync_id, "exec-1", session_factory=factory) is True
+        assert has_dispatched_child(sync_id, "exec-other", session_factory=factory) is False
+        assert has_dispatched_child(sync_id, None, session_factory=factory) is False
+
+        # Earlier attempts' pending claims fail terminally, exactly once;
+        # the dispatched run is untouched.
+        assert fail_pending_runs_for_execution(
+            sync_id, "exec-1", "fetch down", session_factory=factory
+        ) == [jellyfin_id]
+        assert (
+            fail_pending_runs_for_execution(
+                sync_id, "exec-1", "fetch down", session_factory=factory
+            )
+            == []
+        )
+        with engine.connect() as conn:
+            statuses = {
+                r.target_id: r.status
+                for r in conn.execute(
+                    select(SyncRun.target_id, SyncRun.status).where(
+                        SyncRun.execution_id == "exec-1"
+                    )
+                )
+            }
+        assert statuses == {"Plex": "running", "Jellyfin": "failed"}
     finally:
         engine.dispose()

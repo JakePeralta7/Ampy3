@@ -426,6 +426,46 @@ def test_dispatch_targets_releases_lock_when_broker_refuses(monkeypatch):
     assert released == [(21, "token-1")]
 
 
+def test_dispatch_targets_register_failure_after_broker_accept_keeps_lock(monkeypatch, caplog):
+    """Broker accepted the task: a register failure must not release the lock.
+
+    The enqueued run owns the lock from broker-accept onward; releasing it
+    here would lose the counter the child's terminal decrement targets and
+    let the next tick dispatch an overlapping run.
+    """
+    import logging
+
+    released = []
+    monkeypatch.setattr(scheduler_service, "acquire_dispatch_lock", lambda *a, **k: "token-1")
+    monkeypatch.setattr(
+        scheduler_service, "release_dispatch_lock", lambda sid, tok: released.append((sid, tok))
+    )
+    monkeypatch.setattr(
+        scheduler_service,
+        "dispatch_sync_task",
+        lambda **kwargs: SimpleNamespace(id="task-accepted"),
+    )
+
+    def register_boom(sync_id, task_id):
+        raise RuntimeError("valkey down")
+
+    monkeypatch.setattr(scheduler_service, "register_sync_task", register_boom)
+
+    with caplog.at_level(logging.ERROR):
+        # Must not raise: dispatch succeeded; registration is best-effort
+        # (the worker re-registers when it picks the task up).
+        scheduler_service._dispatch_targets(
+            sync_id=21,
+            source_url="https://www.deezer.com/playlist/1",
+            source="deezer",
+            target_ids=["Plex"],
+            target_playlist_name="Mix",
+            user_id="user-1",
+        )
+    assert released == []
+    assert "task-accepted" in caplog.text
+
+
 async def test_trigger_sync_now_releases_lock_when_broker_refuses(monkeypatch):
     released = []
     monkeypatch.setattr(
@@ -492,6 +532,43 @@ def test_postrun_parent_keeps_lock_when_children_spawned(monkeypatch):
     kwargs = {"schedule_id": 7, "dispatch_token": "token-1", "target_ids": ["Plex"]}
 
     worker_tasks._release_dispatch_lock_on_postrun(sender=sender, kwargs=kwargs, state="SUCCESS")
+
+
+def test_postrun_parent_db_backstop_keeps_lock_under_dispatched_child(monkeypatch):
+    """spawned_targets=False on a retry exit still must not release the lock.
+
+    The sender flag is per-attempt state (reset on task entry); the DB
+    re-derivation in the postrun is the backstop for exits that never got
+    to set it from an earlier attempt's dispatch.
+    """
+    from src.app.worker import pipeline as pipeline_module
+
+    released = []
+    monkeypatch.setattr(
+        scheduler_service, "release_dispatch_lock", lambda sid, tok: released.append((sid, tok))
+    )
+
+    def fail_child_release(sid, tok):
+        raise AssertionError("child release must not fire")
+
+    monkeypatch.setattr(scheduler_service, "_child_finished_dispatch_lock", fail_child_release)
+
+    sender = SimpleNamespace(spawned_targets=False)
+    kwargs = {
+        "schedule_id": 7,
+        "dispatch_token": "token-1",
+        "target_ids": ["Plex"],
+        "sync_id": 55,
+        "execution_id": "exec-1",
+    }
+
+    monkeypatch.setattr(pipeline_module, "has_dispatched_child", lambda *a, **k: True)
+    worker_tasks._release_dispatch_lock_on_postrun(sender=sender, kwargs=kwargs, state="FAILURE")
+    assert released == []
+
+    monkeypatch.setattr(pipeline_module, "has_dispatched_child", lambda *a, **k: False)
+    worker_tasks._release_dispatch_lock_on_postrun(sender=sender, kwargs=kwargs, state="FAILURE")
+    assert released == [(7, "token-1")]
 
 
 def test_postrun_child_releases_via_counter(monkeypatch):

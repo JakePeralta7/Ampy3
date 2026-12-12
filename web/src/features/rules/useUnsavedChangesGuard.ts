@@ -31,6 +31,8 @@ export function useUnsavedChangesGuard(isDirty: boolean) {
     if (!isDirty) return;
     const handleBeforeUnload = (event: BeforeUnloadEvent) => {
       event.preventDefault();
+      // Legacy browsers only prompt when returnValue is set.
+      event.returnValue = "";
     };
     window.addEventListener("beforeunload", handleBeforeUnload);
     return () => window.removeEventListener("beforeunload", handleBeforeUnload);

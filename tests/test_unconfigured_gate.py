@@ -154,6 +154,52 @@ def test_fresh_boot_testclient_matrix(monkeypatch):
     assert denied.status_code == 401
     assert denied.json()["detail"] == "not configured"
 
+    # The public setup-status probe answers while unconfigured (it is what
+    # lets the SPA redirect a fresh install to /setup instead of /login),
+    # even though the settings GET above stays denied.
+    probe = client.get("/api/v1/settings/setup-status")
+    assert probe.status_code == 200
+    assert probe.json() == {"secret_key_set": False}
+
+
+def test_setup_status_probe_reports_both_states_without_a_session(monkeypatch):
+    """Probe answers pre-auth in every state; configured+auth-on included."""
+    monkeypatch.setattr(settings, "secret_key", "")
+    client = TestClient(main.app, raise_server_exceptions=False)
+
+    # Unconfigured with auth required by the environment: probe still 200.
+    monkeypatch.setattr(settings, "require_auth", True)
+    monkeypatch.setattr(main.app.state, "configured", False, raising=False)
+    probe = client.get("/api/v1/settings/setup-status")
+    assert probe.status_code == 200
+    assert probe.json() == {"secret_key_set": False}
+    assert client.get("/api/v1/settings/").status_code == 401
+
+    # Configured with auth on and no session: probe is public (PUBLIC_PATHS)
+    # while the settings GET stays 401.
+    monkeypatch.setattr(main.app.state, "configured", True, raising=False)
+    probe = client.get("/api/v1/settings/setup-status")
+    assert probe.status_code == 200
+    assert probe.json() == {"secret_key_set": True}
+    assert client.get("/api/v1/settings/").status_code == 401
+
+
+async def test_unconfigured_allows_setup_status_probe_get(monkeypatch):
+    monkeypatch.setattr(settings, "require_auth", True)
+    monkeypatch.setattr(settings, "secret_key", "")
+    probe_req = _request(method="GET", path="/api/v1/settings/setup-status", configured=False)
+    assert (await main.session_middleware(probe_req, _call_next)).status_code == 200
+
+    # The probe is GET-only: other methods stay denied while unconfigured.
+    post_req = _request(
+        method="POST",
+        path="/api/v1/settings/setup-status",
+        cookies={CSRF_COOKIE: "tok123"},
+        headers={CSRF_HEADER: "tok123"},
+        configured=False,
+    )
+    assert (await main.session_middleware(post_req, _call_next)).status_code == 401
+
 
 # ── Configured detection by row existence ────────────────────────────────
 

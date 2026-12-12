@@ -259,12 +259,18 @@ class MatchRuleService:
                 if existing.scalars().first() is not None:
                     raise ConflictError(f"A rule named '{new_name}' already exists.")
             else:
-                new_name = f"{source.name} (copy)"
+                # Generated names must fit the String(100) column even when
+                # the source name is already at the limit: truncate the base
+                # so base + suffix never exceeds 100 chars.
+                def _generated_name(suffix_text: str) -> str:
+                    return f"{source.name[: 100 - len(suffix_text)]}{suffix_text}"
+
+                new_name = _generated_name(" (copy)")
                 suffix = 2
                 while (
                     await session.execute(select(MatchRule.name).where(MatchRule.name == new_name))
                 ).scalars().first() is not None:
-                    new_name = f"{source.name} (copy {suffix})"
+                    new_name = _generated_name(f" (copy {suffix})")
                     suffix += 1
 
             priority = await self._get_next_priority(session)

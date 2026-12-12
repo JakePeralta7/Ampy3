@@ -3,29 +3,34 @@ import { useCallback, useEffect, useState } from "react";
 import { Navigate } from "react-router-dom";
 import { isUnauthorizedError } from "../../api/client";
 import { settingsAPI } from "../../api/settings";
-import { useAuth } from "../../contexts/AuthContext";
 import { getErrorMessage } from "../../lib/utils";
 
 type SetupState = "loading" | "complete" | "incomplete" | "error";
 
 /**
- * Gate for configured instances: probe settings (cached across navigations
- * via settingsAPI.getCachedSettings) and redirect to /setup only on a
- * definitive `secret_key_set === false`.
+ * Gate for configured instances: probe the public setup-status endpoint
+ * (cached across navigations via settingsAPI.getCachedSetupStatus) and
+ * redirect to /setup only on a definitive `secret_key_set === false`.
+ *
+ * This probe is the single setup verdict source. The full settings GET
+ * cannot drive it: while unconfigured (or without a session) that route is
+ * denied, so a settings-based verdict could never reach "incomplete" on a
+ * fresh install. The setup-status probe answers in every state and carries
+ * no secret material. CheckSetup mounts OUTSIDE ProtectedRoute so this
+ * verdict runs before the auth verdict; ProtectedRoute then owns login.
  *
  * Failure semantics (consistent, deliberately not conflated):
  * - 401 = no session: not a setup verdict at all. Defer to ProtectedRoute,
  *   which owns the login redirect.
  * - Network error / 5xx / other failures = retryable error state rendered
  *   inline. They are neither "setup complete" nor a redirect to /setup.
- * - Only an authoritative settings payload decides complete vs incomplete.
+ * - Only an authoritative setup-status payload decides complete vs incomplete.
  */
 export function CheckSetup({ children }: { children: React.ReactNode }) {
-  const { user, requireAuth, loading } = useAuth();
   const [state, setState] = useState<SetupState>(() => {
     // Synchronous snapshot avoids a spinner flash on every navigation once
     // the probe has resolved.
-    const snapshot = settingsAPI.getCachedSettingsSnapshot();
+    const snapshot = settingsAPI.getCachedSetupStatusSnapshot();
     if (!snapshot) return "loading";
     return snapshot.secret_key_set === true ? "complete" : "incomplete";
   });
@@ -34,11 +39,11 @@ export function CheckSetup({ children }: { children: React.ReactNode }) {
   const probeOnce = useCallback(
     async (force: boolean, isCancelled: () => boolean = () => false) => {
       if (force) {
-        settingsAPI.invalidateCachedSettings();
+        settingsAPI.invalidateCachedSetupStatus();
         setState("loading");
       }
       try {
-        const data = await settingsAPI.getCachedSettings();
+        const data = await settingsAPI.getCachedSetupStatus();
         if (isCancelled()) return;
         setErrorMessage(null);
         setState(data.secret_key_set === true ? "complete" : "incomplete");
@@ -58,21 +63,14 @@ export function CheckSetup({ children }: { children: React.ReactNode }) {
   );
 
   useEffect(() => {
-    if (loading) return;
-    if (requireAuth && !user) {
-      // ProtectedRoute owns the unauthenticated case; settings cannot be
-      // read without a session, so don't misreport that as incomplete setup.
-      setState("complete");
-      return;
-    }
     let cancelled = false;
     void probeOnce(false, () => cancelled);
     return () => {
       cancelled = true;
     };
-  }, [loading, requireAuth, user, probeOnce]);
+  }, [probeOnce]);
 
-  if (loading || state === "loading") {
+  if (state === "loading") {
     return <LoadingSpinner />;
   }
 

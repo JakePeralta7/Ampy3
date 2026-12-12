@@ -353,8 +353,8 @@ def _dispatch_targets(
         return
 
     # Ownership transfers to the enqueued parent (and then its children) only
-    # once the broker accepts the task; any failure before that must release
-    # the token-bound lock instead of leaking it until the TTL.
+    # once the broker accepts the task; a broker refusal must release the
+    # token-bound lock instead of leaking it until the TTL.
     try:
         task = dispatch_sync_task(
             playlist_url=source_url,
@@ -365,14 +365,30 @@ def _dispatch_targets(
             dispatch_token=token,
             user_id=user_id,
         )
-
-        # Register task → sync now. The worker registers the mapping too, but only
-        # once it picks the task up; a client that polls the task status right
-        # after the dispatch would otherwise get a 404.
-        register_sync_task(sync_id, task.id)
     except Exception:
         release_dispatch_lock(sync_id, token)
         raise
+
+    # The broker accepted the task, so the enqueued run owns the lock now:
+    # its children retire it via the counter (and the TTL backstops a dead
+    # run). Register task → sync now — the worker registers the mapping too,
+    # but only once it picks the task up; a client that polls the task status
+    # right after the dispatch would otherwise get a 404. A register failure
+    # here must NOT release the lock: the child is already in flight and its
+    # terminal decrement would no-op against a deleted counter, letting the
+    # next tick dispatch an overlapping run. Log loudly and continue; the
+    # worker-side registration closes the gap when it picks the task up.
+    try:
+        register_sync_task(sync_id, task.id)
+    except Exception:
+        logger.error(
+            "Broker accepted sync task %s for schedule %d but registering the "
+            "task->sync mapping failed; the dispatch lock stays with the "
+            "enqueued run (released by its children / lock TTL)",
+            task.id,
+            sync_id,
+            exc_info=True,
+        )
 
 
 class SchedulerService(ServiceBase):
