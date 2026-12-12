@@ -123,34 +123,219 @@ class TestAuthTokens:
         assert verify_session_id(f"{session_id}.{'b' * 64}", secret) is None
 
 
+CRUD_SECRET = b"test-secret-key-32-bytes-long!!"
+
+
+async def _seed_user_session(
+    factory, session_id, plex_user_id, *, expires_at, token="plain-token", with_schedule=False
+):
+    from datetime import UTC, datetime
+
+    from src.app.models import ScheduledPlaylistSync, UserSession
+
+    stored_token = token if token in ("", "not-a-fernet-token") else encrypt_token(token)
+    async with factory() as db:
+        db.add(
+            UserSession(
+                id=session_id,
+                plex_user_id=plex_user_id,
+                username=plex_user_id,
+                plex_token=stored_token,
+                expires_at=expires_at,
+            )
+        )
+        await db.flush()
+        if with_schedule:
+            db.add(
+                ScheduledPlaylistSync(
+                    user_id=plex_user_id,
+                    source="youtube_music",
+                    source_url="https://music.youtube.com/playlist?list=PL1",
+                    target_playlist_name="Owned Mix",
+                    schedule_interval="daily",
+                    next_sync_at=datetime(2026, 1, 1, tzinfo=UTC),
+                )
+            )
+        await db.commit()
+
+
+def _cookie(session_id):
+    return f"{session_id}.{_sign(session_id, CRUD_SECRET)}"
+
+
 @pytest.mark.asyncio
 class TestSessionCRUD:
-    """Tests for session create/verify/destroy/purge (requires DB)."""
+    """Session create/verify/destroy/purge against a real (aiosqlite) DB.
 
-    async def test_create_session(self, monkeypatch):
-        """create_session persists session and returns signed cookie."""
-        # This test needs a real DB - skip in unit tests
-        pytest.skip("Requires database - integration test")
+    Uses the conftest ``session_factory`` fixture, which enforces FKs and
+    points ``auth.tokens.AsyncSessionLocal`` at the test engine, so the
+    production token functions run unchanged — including the Task 6
+    revoke-in-place semantics for sessions that own schedules.
+    """
 
-    async def test_verify_session_valid(self, monkeypatch):
-        """verify_session loads valid session and decrypts token."""
-        pytest.skip("Requires database - integration test")
+    async def test_create_session_persists_and_verifies(self, session_factory):
+        """create_session persists the session; verify_session decrypts it."""
+        from src.app.auth.tokens import verify_session
 
-    async def test_verify_session_expired_returns_none(self, monkeypatch):
-        """verify_session returns None for expired session."""
-        pytest.skip("Requires database - integration test")
+        cookie = await create_session(
+            user_data={
+                "plex_user_id": "user-1",
+                "username": "alice",
+                "email": "alice@example.com",
+                "thumb": None,
+            },
+            plex_token="plex-secret",
+            secret=CRUD_SECRET,
+        )
 
-    async def test_verify_session_bad_token_returns_none(self, monkeypatch):
-        """verify_session returns None when token decryption fails."""
-        pytest.skip("Requires database - integration test")
+        user = await verify_session(cookie, CRUD_SECRET)
+        assert user is not None
+        assert user["plex_user_id"] == "user-1"
+        assert user["plex_token"] == "plex-secret"
 
-    async def test_destroy_session(self, monkeypatch):
-        """destroy_session deletes session from DB."""
-        pytest.skip("Requires database - integration test")
+    async def test_create_session_relogin_upserts_in_place(self, session_factory):
+        """A second create_session for the same user updates the one row."""
+        from sqlalchemy import select
 
-    async def test_purge_expired_sessions(self, monkeypatch):
-        """purge_expired_sessions removes expired rows."""
-        pytest.skip("Requires database - integration test")
+        from src.app.models import UserSession
+
+        user_data = {"plex_user_id": "user-1", "username": "alice", "email": None, "thumb": None}
+        first = await create_session(user_data=user_data, plex_token="tok-1", secret=CRUD_SECRET)
+        second = await create_session(user_data=user_data, plex_token="tok-2", secret=CRUD_SECRET)
+
+        async with session_factory() as db:
+            rows = (
+                (await db.execute(select(UserSession).where(UserSession.plex_user_id == "user-1")))
+                .scalars()
+                .all()
+            )
+        assert len(rows) == 1
+        assert verify_session_id(second, CRUD_SECRET) is not None
+        assert verify_session_id(first, CRUD_SECRET) != verify_session_id(second, CRUD_SECRET)
+
+    async def test_verify_session_expired_returns_none_and_cleans_up(self, session_factory):
+        """Expired schedule-free sessions are deleted on verify."""
+        from datetime import UTC, datetime, timedelta
+
+        from sqlalchemy import select
+
+        from src.app.auth.tokens import verify_session
+        from src.app.models import UserSession
+
+        await _seed_user_session(
+            session_factory,
+            "sess-expired",
+            "user-1",
+            expires_at=datetime.now(UTC) - timedelta(hours=1),
+        )
+        assert await verify_session(_cookie("sess-expired"), CRUD_SECRET) is None
+        async with session_factory() as db:
+            row = (
+                await db.execute(select(UserSession).where(UserSession.id == "sess-expired"))
+            ).scalar_one_or_none()
+        assert row is None
+
+    async def test_verify_session_bad_token_returns_none(self, session_factory):
+        """Decrypt failure is a rejection (None), not a 500 or a fallthrough."""
+        from datetime import UTC, datetime, timedelta
+
+        from src.app.auth.tokens import verify_session
+
+        await _seed_user_session(
+            session_factory,
+            "sess-bad",
+            "user-1",
+            expires_at=datetime.now(UTC) + timedelta(hours=24),
+            token="not-a-fernet-token",
+        )
+        assert await verify_session(_cookie("sess-bad"), CRUD_SECRET) is None
+
+    async def test_destroy_session_deletes_schedule_free_row(self, session_factory):
+        """Logout deletes the row when no schedule references it."""
+        from datetime import UTC, datetime, timedelta
+
+        from sqlalchemy import select
+
+        from src.app.auth.tokens import destroy_session, verify_session
+        from src.app.models import UserSession
+
+        await _seed_user_session(
+            session_factory,
+            "sess-1",
+            "user-1",
+            expires_at=datetime.now(UTC) + timedelta(hours=24),
+        )
+        await destroy_session("sess-1")
+
+        async with session_factory() as db:
+            row = (
+                await db.execute(select(UserSession).where(UserSession.id == "sess-1"))
+            ).scalar_one_or_none()
+        assert row is None
+        assert await verify_session(_cookie("sess-1"), CRUD_SECRET) is None
+
+    async def test_destroy_session_revokes_in_place_when_schedules_exist(self, session_factory):
+        """Task 6 semantics: schedule owners are revoked, never deleted."""
+        from datetime import UTC, datetime, timedelta
+
+        from sqlalchemy import select
+
+        from src.app.auth.tokens import destroy_session, verify_session
+        from src.app.models import ScheduledPlaylistSync, UserSession
+
+        await _seed_user_session(
+            session_factory,
+            "sess-owner",
+            "owner",
+            expires_at=datetime.now(UTC) + timedelta(hours=24),
+            with_schedule=True,
+        )
+        await destroy_session("sess-owner")
+
+        async with session_factory() as db:
+            row = await db.get(UserSession, "sess-owner")
+            assert row is not None
+            assert row.plex_token == ""
+            schedules = (
+                (
+                    await db.execute(
+                        select(ScheduledPlaylistSync).where(
+                            ScheduledPlaylistSync.user_id == "owner"
+                        )
+                    )
+                )
+                .scalars()
+                .all()
+            )
+        assert len(schedules) == 1
+        assert await verify_session(_cookie("sess-owner"), CRUD_SECRET) is None
+
+    async def test_purge_expired_sessions(self, session_factory):
+        """Purge deletes expired schedule-free rows, revokes owners, keeps active."""
+        from datetime import UTC, datetime, timedelta
+
+        from src.app.auth.tokens import purge_expired_sessions
+        from src.app.models import UserSession
+
+        past = datetime.now(UTC) - timedelta(hours=1)
+        future = datetime.now(UTC) + timedelta(hours=24)
+        await _seed_user_session(
+            session_factory, "sess-owner", "owner", expires_at=past, with_schedule=True
+        )
+        await _seed_user_session(session_factory, "sess-loner", "loner", expires_at=past)
+        await _seed_user_session(
+            session_factory, "sess-active", "active", expires_at=future, with_schedule=True
+        )
+
+        await purge_expired_sessions()
+
+        async with session_factory() as db:
+            owner = await db.get(UserSession, "sess-owner")
+            loner = await db.get(UserSession, "sess-loner")
+            active = await db.get(UserSession, "sess-active")
+        assert owner is not None and owner.plex_token == ""
+        assert loner is None
+        assert active is not None and active.plex_token != ""
 
 
 class TestCreateSessionUpsert:

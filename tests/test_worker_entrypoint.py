@@ -52,6 +52,49 @@ def test_worker_entrypoint_does_not_duplicate_the_image_command():
     assert 'if [ "${1:-}" = "celery" ]; then' in script
 
 
+def _load_web_entrypoint(monkeypatch, username: str, password: str):
+    """Import docker/entrypoint.py with the given DB credentials in env."""
+    import importlib.util
+
+    monkeypatch.setenv("DATABASE_USERNAME", username)
+    monkeypatch.setenv("DATABASE_PASSWORD", password)
+    spec = importlib.util.spec_from_file_location(
+        "ampy3_web_entrypoint", ROOT / "docker" / "entrypoint.py"
+    )
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def test_entrypoint_url_quoting_round_trips_reserved_characters(monkeypatch):
+    """Credentials with URL-reserved characters survive build -> parse.
+
+    The entrypoint percent-encodes with ``quote`` (not ``quote_plus``) so a
+    literal ``+`` stays a plus and reserved characters (@ : / ? # %) cannot
+    be reparsed as URL structure.
+    """
+    username = "user+tag@example.com"
+    password = "p@ss:w/rd?#%+ üñï"
+    entrypoint = _load_web_entrypoint(monkeypatch, username, password)
+
+    url = entrypoint.build_database_url()
+    parsed_user, parsed_password, host, port, db = entrypoint.parse_database_url(url)
+
+    assert parsed_user == username
+    assert parsed_password == password
+    assert (host, port, db) == ("postgres", 5432, "ampy3")
+    # quote_plus would have turned the literal plus into %2B-safe confusion
+    # the other way (space <-> +); assert the raw URL carries %2B, not +.
+    assert "%2B" in url
+    assert "p%40ss" in url
+
+
+def test_entrypoint_url_round_trip_plain_credentials(monkeypatch):
+    entrypoint = _load_web_entrypoint(monkeypatch, "ampy3", "s3cret")
+    url = entrypoint.build_database_url()
+    assert entrypoint.parse_database_url(url) == ("ampy3", "s3cret", "postgres", 5432, "ampy3")
+
+
 def test_api_persists_configured_flag_before_publishing():
     main_source = (ROOT / "src" / "main.py").read_text(encoding="utf-8")
     service_source = (ROOT / "src" / "app" / "services" / "settings_service.py").read_text(

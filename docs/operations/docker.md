@@ -24,12 +24,12 @@ flowchart LR
 
 ## Healthchecks
 
-Each service except the worker has a Docker-level healthcheck:
+Every service has a Docker-level healthcheck:
 
-- **`postgres`**: `pg_isready -U ampy3` every 10s
+- **`postgres`**: `pg_isready -U ${DATABASE_USERNAME}` every 10s
 - **`valkey`**: `redis-cli ping` every 10s
 - **`web`**: `curl -f http://localhost:8000/health/ready` every 30s with a 15s start period
-- **`worker`** does not have a Docker-level healthcheck — monitor via Celery logs or the `celery inspect` commands shown in [Monitoring](monitoring.md).
+- **`worker`**: `celery -A app.worker.app inspect ping` (grepping for `pong`) every 30s with a long 120s start period, via an entrypoint-aware probe: while the instance is unconfigured the worker entrypoint waits for setup to complete before starting Celery, and that wait can last indefinitely on first boot — so the probe reports healthy until Celery is actually PID 1, then requires a pong. A running-but-dead worker therefore still goes unhealthy without fresh installs flapping.
 
 `web` and `worker` both wait for `postgres` and `valkey` to be `service_healthy` before starting.
 
@@ -79,7 +79,7 @@ AMPY3_IMAGE_TAG=0.1.35 \
     docker compose up --build -d
 ```
 
-`DATABASE_USERNAME` and `DATABASE_PASSWORD` are required; Compose fails fast when either is unset. Third-party images are pinned by manifest digest — update the digest in `docker-compose.yml` deliberately when upgrading Postgres or Valkey. `POSTGRES_INITDB_ARGS` applies only when `postgres_data` is empty; recreate the volume if you change connection settings on an existing deployment.
+`DATABASE_USERNAME` and `DATABASE_PASSWORD` are required; Compose fails fast when either is unset. The deployment-only env vars documented in [Configuration](../getting-started/configuration.md) (`APP_ENV`, `SECRET_KEY`, `REQUIRE_AUTH`, `TRUSTED_PROXIES`, `CELERY_BROKER_URL`, `CELERY_RESULT_BACKEND`, `CELERY_WORKER_CONCURRENCY`, the DB pool and retention knobs, `AMPY3_SETUP_TOKEN`, `AMPY3_SECRET_WRAP_KEY`) are forwarded from the host environment to both `web` and `worker`, defaulting to the `Settings` defaults in `src/app/settings.py` when unset. Third-party images are pinned by manifest digest — update the digest in `docker-compose.yml` deliberately when upgrading Postgres or Valkey. `POSTGRES_INITDB_ARGS` applies only when `postgres_data` is empty; recreate the volume if you change connection settings on an existing deployment.
 
 Security configuration is handled by the setup wizard on first boot and stored in the database.
 

@@ -9,23 +9,13 @@ from types import SimpleNamespace
 
 import pytest
 from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.app.core.errors import BadRequestError, ConflictError, NotFoundError
-from src.app.db import Base
 from src.app.models import ScheduledPlaylistSync, ScheduleTarget
 from src.app.services import schedule_service
 
-
-@pytest.fixture
-async def session():
-    engine = create_async_engine("sqlite+aiosqlite:///:memory:")
-    async with engine.begin() as conn:
-        await conn.run_sync(Base.metadata.create_all)
-    factory = async_sessionmaker(engine, class_=AsyncSession, expire_on_commit=False)
-    async with factory() as db:
-        yield db
-    await engine.dispose()
+# The `session` fixture comes from tests/conftest.py (hoisted pattern).
 
 
 @pytest.fixture(autouse=True)

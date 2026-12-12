@@ -1,6 +1,11 @@
 version: 2
 updates:
-  - package-ecosystem: pip
+  # uv is the source of truth (uv.lock). Dependabot's uv ecosystem updates
+  # uv.lock, but it does not regenerate the exported lockfiles
+  # (requirements.lock / requirements-dev.lock) — after merging a uv PR,
+  # re-export them locally (see AGENTS.md "Commands") or the lockfile CI
+  # job will fail.
+  - package-ecosystem: uv
     directory: "/"
     schedule:
       interval: weekly

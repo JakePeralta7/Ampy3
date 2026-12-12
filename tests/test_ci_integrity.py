@@ -1,0 +1,79 @@
+"""CI/compose integrity guards.
+
+The mypy --strict ratchet list lives in pyproject.toml
+(``tool.ampy3.mypy_ratchet``); the CI type-check job must run mypy on at
+least that baseline. These tests fail if someone shrinks the CI list below
+the baseline, drops the top-level ``permissions`` restriction or a job
+timeout, or removes the worker healthcheck / deployment-env forwarding
+from docker-compose.yml.
+"""
+
+import re
+import tomllib
+from pathlib import Path
+
+import yaml
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+
+
+def _ci() -> dict:
+    return yaml.safe_load((REPO_ROOT / ".github" / "workflows" / "ci.yml").read_text())
+
+
+def _mypy_ci_modules() -> set[str]:
+    ci_text = (REPO_ROOT / ".github" / "workflows" / "ci.yml").read_text()
+    type_check = ci_text.split("type-check:")[1]
+    return set(re.findall(r"src/[\w/]+\.py", type_check))
+
+
+def test_mypy_ratchet_baseline_exists_on_disk():
+    pyproject = tomllib.loads((REPO_ROOT / "pyproject.toml").read_text())
+    ratchet = pyproject["tool"]["ampy3"]["mypy_ratchet"]
+    assert ratchet, "mypy ratchet baseline must not be empty"
+    for module in ratchet:
+        assert (REPO_ROOT / module).is_file(), f"ratchet module missing: {module}"
+
+
+def test_ci_mypy_list_covers_the_ratchet_baseline():
+    pyproject = tomllib.loads((REPO_ROOT / "pyproject.toml").read_text())
+    baseline = set(pyproject["tool"]["ampy3"]["mypy_ratchet"])
+    ci_modules = _mypy_ci_modules()
+    missing = baseline - ci_modules
+    assert not missing, f"CI mypy list dropped ratchet modules: {sorted(missing)}"
+
+
+def test_ci_top_level_permissions_are_read_only():
+    assert _ci()["permissions"] == {"contents": "read"}
+
+
+def test_ci_every_job_has_a_timeout():
+    for name, job in _ci()["jobs"].items():
+        assert "timeout-minutes" in job, f"job {name} has no timeout-minutes"
+
+
+def test_compose_worker_healthcheck_pings_celery():
+    compose = yaml.safe_load((REPO_ROOT / "docker-compose.yml").read_text())
+    healthcheck = compose["services"]["worker"]["healthcheck"]
+    test_cmd = " ".join(healthcheck["test"])
+    assert "inspect ping" in test_cmd
+    # Long start_period so a first boot still in the entrypoint's
+    # wait-for-setup loop is not reported unhealthy.
+    assert healthcheck["start_period"] in ("120s", "180s", "300s")
+
+
+def test_compose_forwards_deployment_env_to_web_and_worker():
+    compose = yaml.safe_load((REPO_ROOT / "docker-compose.yml").read_text())
+    required = {
+        "CELERY_BROKER_URL",
+        "CELERY_WORKER_CONCURRENCY",
+        "APP_ENV",
+        "SECRET_KEY",
+        "AMPY3_SECRET_WRAP_KEY",
+        "HISTORY_RETENTION_ENABLED",
+    }
+    for service in ("web", "worker"):
+        env = compose["services"][service]["environment"]
+        keys = {entry.split("=")[0] for entry in env}
+        missing = required - keys
+        assert not missing, f"{service} does not forward deployment env: {sorted(missing)}"

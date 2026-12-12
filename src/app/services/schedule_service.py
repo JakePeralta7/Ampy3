@@ -91,7 +91,7 @@ def _schedule_query(
     user_id: str | None = None,
     with_targets: bool = True,
     with_runs: bool = True,
-) -> Select[tuple[ScheduledPlaylistSync]]:
+) -> Select[ScheduledPlaylistSync]:
     """Build a schedule select, optionally scoped to a user and eager-loaded."""
     query = select(ScheduledPlaylistSync)
     if user_id is not None:

@@ -14,12 +14,9 @@ factory pointed at the test engine.
 from datetime import UTC, datetime, timedelta
 
 import pytest
-from sqlalchemy import event, select, text
-from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
+from sqlalchemy import select, text
 
-from src.app.auth import tokens
 from src.app.auth.tokens import _sign, destroy_session, purge_expired_sessions, verify_session
-from src.app.db import Base
 from src.app.models import ScheduledPlaylistSync, UserSession
 from src.app.services.crypto import encrypt_token
 
@@ -28,23 +25,8 @@ _PAST = datetime.now(UTC) - timedelta(hours=1)
 _FUTURE = datetime.now(UTC) + timedelta(hours=24)
 
 
-@pytest.fixture
-async def session_factory(tmp_path, monkeypatch):
-    url = f"sqlite+aiosqlite:///{(tmp_path / 'sessions.db').as_posix()}"
-    engine = create_async_engine(url)
-
-    @event.listens_for(engine.sync_engine, "connect")
-    def _enable_fk(dbapi_connection, _record):
-        cursor = dbapi_connection.cursor()
-        cursor.execute("PRAGMA foreign_keys=ON")
-        cursor.close()
-
-    async with engine.begin() as conn:
-        await conn.run_sync(Base.metadata.create_all)
-    factory = async_sessionmaker(engine, class_=AsyncSession, expire_on_commit=True)
-    monkeypatch.setattr(tokens, "AsyncSessionLocal", factory)
-    yield factory
-    await engine.dispose()
+# The `session_factory` fixture (FK-enforcing, tokens.AsyncSessionLocal
+# pointed at it) comes from tests/conftest.py (hoisted pattern).
 
 
 async def _seed(factory, plex_user_id: str, *, expires_at, with_schedule: bool):
