@@ -119,7 +119,7 @@ The app will then read `X-Forwarded-For` headers only from requests originating 
 **Docker Compose with a local nginx proxy:**
 
 ```bash
-# Add to .env or docker-compose.yml environment
+# Add to .env or compose.yaml environment
 APP_BIND=0.0.0.0
 ```
 

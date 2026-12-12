@@ -24,7 +24,7 @@ docker compose exec -T postgres pg_restore -U "${DATABASE_USERNAME:-ampy3}" -d a
 
 ## Continuous WAL archiving (advanced)
 
-For point-in-time recovery, enable Postgres WAL archiving in a custom override of `docker-compose.yml`:
+For point-in-time recovery, enable Postgres WAL archiving in a custom override of `compose.yaml`:
 
 ```yaml
 services:

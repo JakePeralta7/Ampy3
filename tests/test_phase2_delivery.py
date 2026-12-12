@@ -184,7 +184,7 @@ def test_celery_uses_split_acks_settings():
 
 
 def test_compose_requires_credentials_and_pins_images():
-    compose = (ROOT / "docker-compose.yml").read_text(encoding="utf-8")
+    compose = (ROOT / "compose.yaml").read_text(encoding="utf-8")
     assert "DATABASE_USERNAME:?Set DATABASE_USERNAME" in compose
     assert "DATABASE_PASSWORD:?Set DATABASE_PASSWORD" in compose
     assert "APP_URL=${APP_URL:-http://localhost:8000}" in compose

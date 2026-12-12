@@ -82,7 +82,7 @@ pnpm run dev         # Vite dev server on :5173 (proxies /api to :8000)
 ```bash
 docker compose up --build                # Full stack: web, worker, valkey, postgres
 # Dev overlay: hot-reload backend + Vite on :5173, sets APP_ENV=development
-docker compose -f docker-compose.yml -f docker-compose.dev.yml up
+docker compose -f compose.yaml -f docker-compose.dev.yml up
 ```
 
 Motd: the overlay builds `web` from the `base` target with uvicorn `--reload` and adds a `frontend` service that runs Vite inside the container.

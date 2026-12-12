@@ -5,7 +5,7 @@ The mypy --strict ratchet list lives in pyproject.toml
 least that baseline. These tests fail if someone shrinks the CI list below
 the baseline, drops the top-level ``permissions`` restriction or a job
 timeout, or removes the worker healthcheck / deployment-env forwarding
-from docker-compose.yml.
+from compose.yaml.
 """
 
 import re
@@ -86,7 +86,7 @@ def test_workflow_concurrency_groups_cannot_deadlock():  # regression guard
 
 
 def test_compose_worker_healthcheck_pings_celery():
-    compose = yaml.safe_load((REPO_ROOT / "docker-compose.yml").read_text())
+    compose = yaml.safe_load((REPO_ROOT / "compose.yaml").read_text())
     healthcheck = compose["services"]["worker"]["healthcheck"]
     test_cmd = " ".join(healthcheck["test"])
     assert "inspect ping" in test_cmd
@@ -102,7 +102,7 @@ def test_compose_worker_healthcheck_pings_celery():
 
 
 def test_compose_forwards_deployment_env_to_web_and_worker():
-    compose = yaml.safe_load((REPO_ROOT / "docker-compose.yml").read_text())
+    compose = yaml.safe_load((REPO_ROOT / "compose.yaml").read_text())
     required = {
         "CELERY_BROKER_URL",
         "CELERY_WORKER_CONCURRENCY",

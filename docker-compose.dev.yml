@@ -1,7 +1,7 @@
 name: ampy3-dev
 
-# Dev overlay for docker-compose.yml. Run with:
-#   docker compose -f docker-compose.yml -f docker-compose.dev.yml up
+# Dev overlay for compose.yaml. Run with:
+#   docker compose -f compose.yaml -f docker-compose.dev.yml up
 #
 # Adds hot reload for the backend (uvicorn --reload) and runs the Vite dev
 # server on http://localhost:5173, proxying /api to the web service.

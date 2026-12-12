@@ -158,7 +158,7 @@ LIMIT 10;
 
 ## Database connection budget
 
-Postgres is provisioned with `max_connections=200` (`POSTGRES_INITDB_ARGS` in `docker-compose.yml`). Each process owns explicit SQLAlchemy pools sized in `src/app/db.py` / `src/app/services/scheduler.py`:
+Postgres is provisioned with `max_connections=200` (`POSTGRES_INITDB_ARGS` in `compose.yaml`). Each process owns explicit SQLAlchemy pools sized in `src/app/db.py` / `src/app/services/scheduler.py`:
 
 | Process | Pool | Max connections |
 |---------|------|-----------------|
@@ -175,7 +175,7 @@ All pools set `pool_timeout` (`DB_POOL_TIMEOUT_SECONDS`, default 30s): borrowers
 
 `sync_runs` history (with track snapshots) and `audit_log` grow monotonically. An opt-in, bounded sweep prunes them:
 
-- Enable with `HISTORY_RETENTION_ENABLED=true` (deployment env var, forwarded by `docker-compose.yml` to web/worker; **off by default** and unscheduled — nothing runs it automatically). Ages/batch size: `SYNC_RUN_RETENTION_DAYS` (180), `AUDIT_LOG_RETENTION_DAYS` (365), `RETENTION_BATCH_SIZE` (500).
+- Enable with `HISTORY_RETENTION_ENABLED=true` (deployment env var, forwarded by `compose.yaml` to web/worker; **off by default** and unscheduled — nothing runs it automatically). Ages/batch size: `SYNC_RUN_RETENTION_DAYS` (180), `AUDIT_LOG_RETENTION_DAYS` (365), `RETENTION_BATCH_SIZE` (500).
 - Run it via the Celery maintenance task `prune_history_task` (dispatch manually, e.g. `celery -A app.worker.app call prune_history_task`, or from your own scheduler — the default compose topology has no Celery beat), or call `run_retention_sweep()` from `app.services.retention` in a worker shell.
 - Safety rails: only terminal (`completed`/`failed`/…) runs are deleted — never `running`/`pending`; the newest run per `(sync, target)` is always kept even when older than the cutoff; deletes run in committed batches of `RETENTION_BATCH_SIZE` with child rows removed by the `ON DELETE CASCADE` foreign keys.
 
