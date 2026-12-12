@@ -83,7 +83,20 @@ async def _get_client_id() -> str:
 
         new_id = str(uuid.uuid4())
         session.add(Config(key="plex_client_id", value=new_id))
-        await session.commit()
+        try:
+            await session.commit()
+        except IntegrityError:
+            # A concurrent first login inserted the row first (mirrors
+            # _try_register_owner): roll back and cache the winning id
+            # instead of failing with a 500.
+            await session.rollback()
+            row = (
+                await session.execute(select(Config).where(Config.key == "plex_client_id"))
+            ).scalar_one_or_none()
+            if row is None:
+                raise
+            _client_id_cache = row.value
+            return _client_id_cache
         _client_id_cache = new_id
         return new_id
 

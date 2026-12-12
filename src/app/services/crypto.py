@@ -174,8 +174,13 @@ def _get_multifernet() -> MultiFernet:
     For key rotation, this would return MultiFernet([new_key, old_key, ...]).
     Currently returns a single-key MultiFernet; rotation support can be
     added by maintaining a list of historical keys in the config table.
+
+    An empty SECRET_KEY is a hard error, as for the sibling key
+    derivations below: deriving from an empty secret would produce a
+    well-known Fernet key anyone can reproduce.
     """
     global _MULTIFERNET
+    _require_secret("token encryption")
     if _MULTIFERNET is None:
         fernet = _fernet_for(settings.secret_key)
         _MULTIFERNET = MultiFernet([fernet])

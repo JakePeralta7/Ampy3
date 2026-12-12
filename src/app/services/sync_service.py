@@ -524,8 +524,13 @@ class SyncService:
             old_run = runs[from_run]
             new_run = runs[to_run]
 
-            def track_key(t: SyncRunTrack) -> str | None:
-                return t.item_id
+            def track_key(t: SyncRunTrack) -> tuple[int | None, str | None]:
+                # Mirror worker/phases.py: position is the playlist-track
+                # identity (rows are written per position), so duplicate
+                # tracks share an item_id but never a (position, item_id)
+                # key. Rows without a position fall back to item_id alone,
+                # like phases.py's by-item fallback map.
+                return (getattr(t, "position", None), t.item_id)
 
             old_keys = {track_key(t): t for t in old_run.tracks}
             new_keys = {track_key(t): t for t in new_run.tracks}

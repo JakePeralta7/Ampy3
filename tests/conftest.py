@@ -33,6 +33,15 @@ from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
 from src.app.db import Base
+from src.app.settings import settings as _settings
+
+# Dummy master secret on the shared settings singleton, like the dummy
+# DATABASE_* env defaults above: token encryption refuses to derive a
+# key from an empty secret, and the suite exercises encrypt/decrypt
+# flows that assume a configured instance. Fresh Settings() instances
+# still default to "" (tests for the empty-secret paths monkeypatch
+# the singleton explicitly).
+_settings.secret_key = "ampy3-test-secret-key-for-tests-only"
 
 
 @pytest.fixture

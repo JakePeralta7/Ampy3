@@ -273,6 +273,16 @@ async def test_pin_binding_fails_closed_without_secret(monkeypatch):
         auth_router._pin_binding_digest("client-id", 123, "ABCD")
 
 
+async def test_multifernet_fails_closed_without_secret(monkeypatch):
+    """Token encryption must not derive a Fernet key from an empty secret."""
+    from src.app.services import crypto
+
+    monkeypatch.setattr(settings, "secret_key", "")
+    monkeypatch.setattr(crypto, "_MULTIFERNET", None)
+    with pytest.raises(RuntimeError, match="SECRET_KEY is not set"):
+        crypto.encrypt_token("some-token")
+
+
 # ── WebSocket origin / lifecycle ──────────────────────────────────────────
 
 

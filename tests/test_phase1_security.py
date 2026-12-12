@@ -263,6 +263,56 @@ async def test_owner_registration_rolls_back_when_another_user_wins(monkeypatch)
     assert session.rolled_back
 
 
+async def test_get_client_id_rolls_back_and_rereads_when_insert_races(monkeypatch):
+    """A concurrent first login wins the ``plex_client_id`` insert.
+
+    Mirrors ``_try_register_owner``: the loser must catch the
+    IntegrityError on the PK, roll back, and re-select the winning row
+    instead of propagating a 500.
+    """
+
+    class _Result:
+        def __init__(self, scalar):
+            self._scalar = scalar
+
+        def scalar_one_or_none(self):
+            return self._scalar
+
+    class FakeSession:
+        def __init__(self):
+            # First select: no row yet. Re-select after rollback: winner.
+            self._results = [_Result(None), _Result(SimpleNamespace(value="winner-id"))]
+            self.added = []
+            self.rolled_back = False
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            return False
+
+        async def execute(self, stmt):
+            return self._results.pop(0)
+
+        def add(self, row):
+            self.added.append(row)
+
+        async def commit(self):
+            raise IntegrityError("INSERT", None, Exception("duplicate key"))
+
+        async def rollback(self):
+            self.rolled_back = True
+
+    session = FakeSession()
+    monkeypatch.setattr(auth_router, "AsyncSessionLocal", lambda: session)
+    monkeypatch.setattr(auth_router, "_client_id_cache", None)
+
+    assert await auth_router._get_client_id() == "winner-id"
+    assert auth_router._client_id_cache == "winner-id"
+    assert session.rolled_back
+    assert len(session.added) == 1
+
+
 async def test_sync_status_ignores_ownership_fields_in_celery_result(monkeypatch):
     monkeypatch.setattr(
         sync_task_status_module, "get_sync_id_for_task_async", AsyncMock(return_value=None)
