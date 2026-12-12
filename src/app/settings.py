@@ -111,7 +111,11 @@ class Settings(BaseSettings):
 
     # Network / Reverse proxy (editable via UI, stored in config table)
     behind_proxy: bool = False
-    trusted_proxies: list[str] = Field(default_factory=list)
+    # NoDecode: pydantic-settings would otherwise JSON-decode the env value
+    # before validators run, so the empty string compose forwards by default
+    # (and any comma-separated value) would crash startup. The raw string is
+    # handed to _parse_trusted_proxies instead.
+    trusted_proxies: Annotated[list[str], NoDecode] = Field(default_factory=list)
 
     # Populated by load_overrides(); startup validators use it to fail closed
     # when a configured instance has ciphertext under the wrong key.
