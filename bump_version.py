@@ -16,9 +16,12 @@ Usage:
 No git commit or tag is created.
 """
 
+import os
 import re
 import sys
+import tempfile
 import tomllib
+from contextlib import suppress
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent
@@ -47,14 +50,48 @@ def read_current(name: str) -> str | None:
     return match.group("version") if match else None
 
 
-def write_version(name: str, version: str) -> None:
+def atomic_write(path: Path, text: str) -> None:
+    """Write *text* to *path* atomically (temp file in the same directory +
+    ``os.replace``), preserving the file's previous permission bits.
+
+    A crash or I/O error mid-write can then never leave a truncated version
+    file behind: readers see either the complete old contents or the
+    complete new contents.
+    """
+    try:
+        mode = path.stat().st_mode
+    except OSError:
+        mode = None
+    fd, tmp_name = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.", suffix=".tmp")
+    tmp = Path(tmp_name)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            handle.write(text)
+            handle.flush()
+            os.fsync(handle.fileno())
+        if mode is not None:
+            os.chmod(tmp, mode)
+        os.replace(tmp, path)
+    except BaseException:
+        with suppress(OSError):
+            tmp.unlink(missing_ok=True)
+        raise
+
+
+def _render_version(name: str, version: str) -> tuple[str, str]:
+    """Return ``(current_text, new_text)`` for *name* with *version* applied."""
     path = VERSION_PATHS[name]
     text = path.read_text(encoding="utf-8")
     match = re.search(VERSION_PATTERNS[name], text, re.MULTILINE)
     if match is None:
         raise RuntimeError(f"Could not locate the version field in {path}")
     start, end = match.span("version")
-    path.write_text(f"{text[:start]}{version}{text[end:]}", encoding="utf-8")
+    return text, f"{text[:start]}{version}{text[end:]}"
+
+
+def write_version(name: str, version: str) -> None:
+    _, rendered = _render_version(name, version)
+    atomic_write(VERSION_PATHS[name], rendered)
 
 
 def increment(current: str, part: str) -> str:
@@ -108,10 +145,23 @@ def bump(raw: str) -> None:
         return
 
     print(f"Bumping version {current} -> {new}")
-    for name in VERSION_PATHS:
-        previous = read_current(name)
-        write_version(name, new)
-        print(f"  {name:<18} {previous} -> {new}")
+    # Render every file first, then write each atomically. If a write fails
+    # part-way, roll the already-written files back to their previous
+    # contents so a crashed bump never leaves the three locations split
+    # between the old and new versions.
+    rendered = {name: _render_version(name, new) for name in VERSION_PATHS}
+    previous_by_name = {name: read_current(name) for name in VERSION_PATHS}
+    written: list[str] = []
+    try:
+        for name in VERSION_PATHS:
+            atomic_write(VERSION_PATHS[name], rendered[name][1])
+            written.append(name)
+            print(f"  {name:<18} {previous_by_name[name]} -> {new}")
+    except BaseException:
+        for name in written:
+            with suppress(OSError):
+                atomic_write(VERSION_PATHS[name], rendered[name][0])
+        raise
 
     print("Verifying...")
     if not verify(new):

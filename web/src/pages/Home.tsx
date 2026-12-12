@@ -10,12 +10,13 @@ import {
   RefreshCw,
 } from "lucide-react";
 import { useMemo } from "react";
+import { ErrorBanner } from "../components/ui/ErrorBanner";
 import { useScheduledSyncs } from "../hooks/useScheduledSyncs";
 import { getSourceLabel } from "../lib/constants";
 import { formatNextSync, formatRelativeTime } from "../lib/utils";
 
 export function HomePage() {
-  const { syncs, loading } = useScheduledSyncs();
+  const { syncs, loading, error, refetch } = useScheduledSyncs();
 
   const stats = useMemo(() => {
     const active = syncs.filter((s) => s.is_active).length;
@@ -35,7 +36,9 @@ export function HomePage() {
     const sources = syncs.reduce(
       (acc, s) => {
         const label = getSourceLabel(s.source);
-        acc[label] = (acc[label] || 0) + 1;
+        // Prototype-safe count: a raw label like "toString" must start at 0,
+        // not inherit Object.prototype members.
+        acc[label] = (Object.hasOwn(acc, label) ? acc[label] : 0) + 1;
         return acc;
       },
       {} as Record<string, number>,
@@ -54,6 +57,11 @@ export function HomePage() {
 
   return (
     <PageLayout title="Dashboard" icon={<LayoutDashboard size={28} className="text-fg-muted" />}>
+      {error && (
+        <div className="mb-6">
+          <ErrorBanner error={error} onRetry={() => void refetch(true)} />
+        </div>
+      )}
       {loading && syncs.length === 0 ? (
         <div className="text-fg-muted py-12 text-center">Loading...</div>
       ) : (

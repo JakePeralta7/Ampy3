@@ -28,9 +28,9 @@ This repo doesn't enforce a convention. Recommended:
 
 These are baked into the existing code — please follow them.
 
-- **Python 3.14**, line length 100, Ruff (lint + format) + mypy strict.
+- **Python 3.14**, line length 100, Ruff (lint + format); mypy `--strict` is CI-enforced on a ratchet list of modules (see [Lint, format & test](lint-format-test.md)) — when you fix a module to pass, add it to the list.
 - **Async in FastAPI routes**, **sync in Celery tasks**. Don't mix.
-- **Type hints everywhere** — `mypy --strict` is on.
+- **Type hints everywhere** — `pyproject.toml` sets mypy `strict = true`; CI enforces it on the ratchet-listed modules.
 - **Pydantic** for all request/response shapes — see `src/app/schemas/`.
 - **SQLAlchemy 2.0** `mapped_column` / `Mapped[...]` style — see `src/app/models.py`.
 - **Registry pattern** for sources, targets, nodes, and explore providers — see [Sources and targets](../guides/sources-and-targets.md).
@@ -66,7 +66,7 @@ PR description should answer:
 
 - Add or update tests for any behavioural change
 - Don't add tests for cosmetic refactors
-- Use the existing fixtures in `tests/` and `tests/__pycache__/`
+- Shared fixtures live in `tests/conftest.py` (async `session`/`session_factory`, sync `sync_db_factory`); a bare `pytest` from the repo root works in a clean environment — conftest `setdefault`s the required `DATABASE_*` env vars and `pyproject.toml` sets pytest's `pythonpath`
 - Async tests don't need `@pytest.mark.asyncio` — `asyncio_mode = "auto"`
 
 ## Adding a registry plugin
@@ -75,8 +75,12 @@ If you're adding a new source, target, explore provider, or node:
 
 1. Subclass the corresponding ABC.
 2. Decorate with the appropriate `@register_*` decorator.
-3. Import the module from a place that runs at startup (see how existing modules do it).
+3. Drop the module (or a package) into the domain directory (`app/core/targets/`, `app/core/sources/`, …) — the package `__init__` runs `autoload()`, which recursively imports every submodule at startup, so no manual import wiring is needed.
 4. Document the new plugin in the relevant guide page.
+
+## Dependency updates (Dependabot)
+
+`.github/dependabot.yml` watches the **uv** ecosystem (plus npm, docker, and GitHub Actions) weekly. Dependabot updates `uv.lock`, but it does **not** regenerate the exported hashed lockfiles — after merging a uv PR, re-export them (see the `uv export` commands in `AGENTS.md`) and commit `requirements.lock`/`requirements-dev.lock` in the same change, or the lockfile CI job will fail.
 
 ## Documentation
 

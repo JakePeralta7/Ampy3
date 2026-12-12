@@ -48,6 +48,17 @@ describe("emitUnauthorized", () => {
     unsubscribe();
   });
 
+  it("does not emit on the setup page", () => {
+    window.history.replaceState({}, "", "/setup");
+    const handler = vi.fn();
+    const unsubscribe = onUnauthorized(handler);
+
+    emitUnauthorized();
+
+    expect(handler).not.toHaveBeenCalled();
+    unsubscribe();
+  });
+
   it("unsubscribes listeners", () => {
     const handler = vi.fn();
     const unsubscribe = onUnauthorized(handler);

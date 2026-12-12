@@ -19,6 +19,7 @@ from typing import Any
 import httpx
 
 from src.app.core.clients import get_deezer_client
+from src.app.core.clients.deezer import DeezerAPIError
 from src.app.core.explore.base import ExploreProvider
 from src.app.core.explore.models import (
     ChartsBundle,
@@ -80,10 +81,16 @@ class DeezerExploreProvider(ExploreProvider):
     anonymous = True
 
     async def _list(self, method: str, *args, force: bool = False) -> list[dict]:
-        """Fetch a list-backed endpoint, returning [] on failure."""
+        """Fetch a list-backed endpoint, returning [] on failure.
+
+        ``DeezerAPIError`` (HTTP-200 error payloads) is caught explicitly:
+        it is a ``RuntimeError``, not an ``httpx`` error, and previously
+        escaped ``_list``/``get_mood_playlists`` as a raw 502 instead of
+        degrading that rail to empty.
+        """
         try:
             payload: Any = await getattr(get_deezer_client(), method)(*args, force=force)
-        except (httpx.HTTPError, ValueError) as exc:
+        except (DeezerAPIError, httpx.HTTPError, ValueError) as exc:
             logger.warning("Deezer API request failed: %s", exc)
             return []
         if not isinstance(payload, dict):
@@ -152,7 +159,7 @@ class DeezerExploreProvider(ExploreProvider):
     async def get_mood_playlists(self, mood_id: str, force: bool = False) -> list[ExploreItem]:
         try:
             playlists = await get_deezer_client().get_editorial_playlists(mood_id, force=force)
-        except (httpx.HTTPError, ValueError) as exc:
+        except (DeezerAPIError, httpx.HTTPError, ValueError) as exc:
             logger.warning("Deezer editorial request failed: %s", exc)
             return []
         return [_playlist_item(p) for p in playlists if isinstance(p, dict)]

@@ -3,35 +3,16 @@ import { AlertCircle, CheckCircle, Loader2, Server, Wifi, WifiOff } from "lucide
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Navigate, useNavigate, useSearchParams } from "react-router-dom";
 import { toast } from "sonner";
-import { settingsAPI } from "../api/settings";
+import { type PlexResource, settingsAPI } from "../api/settings";
 import { Ampy3Icon } from "../components/ui/Ampy3Icon";
 import { getErrorMessage } from "../lib/utils";
-
-interface PlexResourceConnection {
-  uri: string;
-  local: boolean;
-  relay: boolean;
-  status: number;
-}
-
-interface PlexResource {
-  name: string;
-  client_identifier: string;
-  connections: PlexResourceConnection[];
-  owned: boolean;
-  product: string;
-  product_version: string;
-}
-
-interface PlexResourcesResponse {
-  servers: PlexResource[];
-}
 
 type SetupStep = "system" | "target" | "complete";
 
 interface SystemConfig {
   secret_key: string;
   require_auth: boolean;
+  setup_token: string;
 }
 
 export function UnifiedSetupPage() {
@@ -49,6 +30,7 @@ export function UnifiedSetupPage() {
   const [systemConfig, setSystemConfig] = useState<SystemConfig>({
     secret_key: "",
     require_auth: false,
+    setup_token: "",
   });
   const [errors, setErrors] = useState<Record<string, string>>({});
 
@@ -73,11 +55,7 @@ export function UnifiedSetupPage() {
     setFetchingServers(true);
     setServersError(null);
     try {
-      const response = await fetch("/api/auth/plex/resources");
-      if (!response.ok) {
-        throw new Error("Failed to fetch Plex servers");
-      }
-      const data: PlexResourcesResponse = await response.json();
+      const data = await settingsAPI.getPlexResources();
       setServers(data.servers);
       if (data.servers.length === 0) {
         setServersError(
@@ -91,31 +69,31 @@ export function UnifiedSetupPage() {
     }
   }, []);
 
-  // Check if setup is already complete
+  // Check if setup is already complete. Goes through the cached settings
+  // probe (suppressed 401 -> plain rejection here): any failure simply
+  // leaves the user on the wizard — a probe error is never treated as
+  // "setup complete" and never bounces them away from /setup.
   useEffect(() => {
     const checkSetupStatus = async () => {
       try {
-        const response = await fetch("/api/v1/settings/");
-        if (response.status === 200) {
-          const data = await response.json();
-          if (data.secret_key_set) {
-            // Restore auth mode across the full-page OAuth redirect so the
-            // target step knows to show the Plex server picker.
-            setSystemConfig((prev) => ({ ...prev, require_auth: data.require_auth }));
+        const data = await settingsAPI.getCachedSettings();
+        if (data.secret_key_set) {
+          // Restore auth mode across the full-page OAuth redirect so the
+          // target step knows to show the Plex server picker.
+          setSystemConfig((prev) => ({ ...prev, require_auth: data.require_auth }));
 
-            if (step === "complete") {
-              // Setup finished — go to the app.
-              setSetupComplete(true);
-              navigate("/", { replace: true });
-            } else if (step === "system" && searchParams.get("step") !== "target") {
-              // Setup was already started in a previous visit and we are not
-              // returning from the OAuth callback — leave the wizard.
-              setSetupComplete(true);
-            }
+          if (step === "complete") {
+            // Setup finished — go to the app.
+            setSetupComplete(true);
+            navigate("/", { replace: true });
+          } else if (step === "system" && searchParams.get("step") !== "target") {
+            // Setup was already started in a previous visit and we are not
+            // returning from the OAuth callback — leave the wizard.
+            setSetupComplete(true);
           }
         }
       } catch {
-        // Not set up yet
+        // Not set up yet (or probe failed): stay on the wizard.
       }
     };
     checkSetupStatus();
@@ -144,6 +122,10 @@ export function UnifiedSetupPage() {
   const validateSystemConfig = (): boolean => {
     const newErrors: Record<string, string> = {};
 
+    if (!systemConfig.setup_token.trim()) {
+      newErrors.setup_token = "Setup token is required (see the server log)";
+    }
+
     if (!systemConfig.secret_key.trim()) {
       newErrors.secret_key = "Secret key is required";
     } else if (systemConfig.secret_key.length < 32) {
@@ -162,6 +144,9 @@ export function UnifiedSetupPage() {
     setSubmittingSystem(true);
     try {
       await settingsAPI.setup(systemConfig);
+      // The cached probe still holds the pre-setup answer; drop it so the
+      // next CheckSetup/UnifiedSetup probe sees secret_key_set=true.
+      settingsAPI.invalidateCachedSettings();
 
       if (systemConfig.require_auth) {
         // Redirect to Plex OAuth with setup mode
@@ -190,6 +175,7 @@ export function UnifiedSetupPage() {
         const conn = server.connections[selectedTarget.connIdx];
 
         await settingsAPI.setupPlexTarget(conn.uri, server.client_identifier);
+        settingsAPI.invalidateCachedSettings();
 
         toast.success("Plex server configured successfully!");
         setStep("complete");
@@ -211,10 +197,11 @@ export function UnifiedSetupPage() {
 
         setSavingTarget(true);
         try {
-          await settingsAPI.updateSettings({
+          const updated = await settingsAPI.updateSettings({
             plex_host: manualConfig.plex_host,
             plex_token: manualConfig.plex_token,
           });
+          settingsAPI.primeCachedSettings(updated);
 
           toast.success("Plex server configured successfully!");
           setStep("complete");
@@ -235,11 +222,12 @@ export function UnifiedSetupPage() {
 
         setSavingTarget(true);
         try {
-          await settingsAPI.updateSettings({
+          const updated = await settingsAPI.updateSettings({
             jellyfin_server_url: manualConfig.jellyfin_server_url,
             jellyfin_api_key: manualConfig.jellyfin_api_key,
             jellyfin_user_id: manualConfig.jellyfin_user_id,
           });
+          settingsAPI.primeCachedSettings(updated);
 
           toast.success("Jellyfin server configured successfully!");
           setStep("complete");
@@ -297,6 +285,33 @@ export function UnifiedSetupPage() {
         {/* Step 1: System Configuration */}
         {step === "system" && (
           <Card className="p-6 space-y-4">
+            <Field
+              id="setup-token"
+              label={
+                <>
+                  Setup Token <span className="text-danger-500">*</span>
+                </>
+              }
+              error={errors.setup_token}
+            >
+              <Input
+                id="setup-token"
+                type="password"
+                placeholder="Token printed in the server log at startup"
+                value={systemConfig.setup_token}
+                onChange={(e) => {
+                  setSystemConfig({ ...systemConfig, setup_token: e.target.value });
+                  if (errors.setup_token) {
+                    setErrors({ ...errors, setup_token: "" });
+                  }
+                }}
+              />
+              <p className="text-sm text-fg-muted">
+                One-time token from the server log (or the AMPY3_SETUP_TOKEN environment value). It
+                proves you control this deployment before setup is claimed.
+              </p>
+            </Field>
+
             <Field
               id="secret-key"
               label={

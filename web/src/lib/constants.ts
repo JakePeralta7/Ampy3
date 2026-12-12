@@ -25,5 +25,11 @@ export const SOURCE_LABELS: Record<string, string> = {
 };
 
 export function getSourceLabel(source: string): string {
-  return SOURCE_LABELS[source] || source;
+  // Object.hasOwn: inherited keys ("toString", "constructor", ...) must
+  // fall back to the raw id instead of resolving through the prototype.
+  return Object.hasOwn(SOURCE_LABELS, source) ? SOURCE_LABELS[source] : source;
+}
+
+export function getTargetLabel(target: string): string {
+  return Object.hasOwn(TARGET_LABELS, target) ? TARGET_LABELS[target] : target;
 }

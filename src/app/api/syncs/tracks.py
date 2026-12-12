@@ -22,10 +22,25 @@ async def get_sync_tracks(
     sync_id: int,
     db: AsyncSession = Depends(get_async_session),  # noqa: B008
     user: dict[str, Any] = Depends(get_current_user),  # noqa: B008
+    limit: int | None = Query(
+        default=None,
+        ge=1,
+        le=5000,
+        description="Page size by track position; omit for the full listing",
+    ),
+    offset: int = Query(default=0, ge=0, description="Tracks to skip (pagination)"),
 ):
-    """Get all tracks for a sync record by sync ID."""
+    """Get tracks for a sync record by sync ID.
+
+    Without ``limit`` the full listing is returned (the shape the UI
+    consumes). With ``limit``/``offset`` only that page (by position,
+    SQL LIMIT/OFFSET) is loaded; the aggregate counts still describe
+    the whole playlist.
+    """
     service = get_sync_service()
-    return await service.get_sync_tracks(sync_id, user["plex_user_id"], session=db)
+    return await service.get_sync_tracks(
+        sync_id, user["plex_user_id"], limit=limit, offset=offset, session=db
+    )
 
 
 @router.get("/{sync_id}/open-url", response_model=TargetOpenUrlResponse)

@@ -1,5 +1,6 @@
 from pathlib import Path
 
+import src.app.db as dbmod
 from src.app import db
 
 
@@ -29,96 +30,131 @@ class FakeAsyncEngine:
         return FakeBeginContext(self.connection)
 
 
+def _patch_state(monkeypatch, *, stamped, app_tables, known=None):
+    """Stub the database-state probes init_db branches on."""
+
+    async def _state():
+        has_table = stamped is not None
+        return has_table, list(stamped or [])
+
+    async def _app_tables():
+        return list(app_tables)
+
+    monkeypatch.setattr(dbmod, "_alembic_state", _state)
+    monkeypatch.setattr(dbmod, "_existing_app_tables", _app_tables)
+    monkeypatch.setattr(
+        dbmod,
+        "_known_revisions",
+        lambda cfg: (
+            known or {"001_orm_schema_baseline", "002_sync_row_uniqueness", "003_match_confidence"}
+        ),
+    )
+
+
+async def _seed_rules():
+    return None
+
+
+def _record_commands(monkeypatch, events):
+    monkeypatch.setattr(
+        db.command, "stamp", lambda config, revision: events.append(("stamp", revision))
+    )
+    monkeypatch.setattr(
+        db.command, "upgrade", lambda config, revision: events.append(("upgrade", revision))
+    )
+    monkeypatch.setattr("src.app.match_rules.loader.seed_default_rules", _seed_rules)
+
+
 async def test_init_db_bootstraps_and_stamps_a_fresh_database(monkeypatch):
     engine = FakeAsyncEngine()
-    stamped = []
-
-    async def is_unmanaged():
-        return False
-
-    async def seed_rules():
-        return None
-
-    class FakeAsyncSessionLocal:
-        async def __aenter__(self):
-            return self
-
-        async def __aexit__(self, exc_type, exc, traceback):
-            pass
-
-        async def execute(self, query):
-            class FakeResult:
-                def scalar(self):
-                    return None
-
-            return FakeResult()
-
-        def add(self, obj):
-            pass
-
-        async def commit(self):
-            pass
-
-        def __call__(self):
-            return self
+    events: list[tuple[str, str]] = []
 
     monkeypatch.setattr(db, "async_engine", engine)
-    monkeypatch.setattr(db, "AsyncSessionLocal", FakeAsyncSessionLocal())
-    monkeypatch.setattr(db, "_is_alembic_managed", is_unmanaged)
-    monkeypatch.setattr(db.command, "stamp", lambda config, revision: stamped.append(revision))
-    monkeypatch.setattr("src.app.match_rules.loader.seed_default_rules", seed_rules)
+    _patch_state(monkeypatch, stamped=None, app_tables=[])
+    _record_commands(monkeypatch, events)
 
     await db.init_db()
 
     assert engine.begin_called
     assert engine.connection.function.__self__ is db.Base.metadata
     assert engine.connection.function.__name__ == "create_all"
-    assert stamped == ["head"]
+    assert events == [("stamp", "head")]
 
 
 async def test_init_db_upgrades_a_managed_database_without_creating_tables(monkeypatch):
     engine = FakeAsyncEngine()
-    upgraded = []
-
-    async def is_managed():
-        return True
-
-    async def seed_rules():
-        return None
-
-    class FakeAsyncSessionLocal:
-        async def __aenter__(self):
-            return self
-
-        async def __aexit__(self, exc_type, exc, traceback):
-            pass
-
-        async def execute(self, query):
-            class FakeResult:
-                def scalar(self):
-                    return None
-
-            return FakeResult()
-
-        def add(self, obj):
-            pass
-
-        async def commit(self):
-            pass
-
-        def __call__(self):
-            return self
+    events: list[tuple[str, str]] = []
 
     monkeypatch.setattr(db, "async_engine", engine)
-    monkeypatch.setattr(db, "AsyncSessionLocal", FakeAsyncSessionLocal())
-    monkeypatch.setattr(db, "_is_alembic_managed", is_managed)
-    monkeypatch.setattr(db.command, "upgrade", lambda config, revision: upgraded.append(revision))
-    monkeypatch.setattr("src.app.match_rules.loader.seed_default_rules", seed_rules)
+    _patch_state(monkeypatch, stamped=["001_orm_schema_baseline"], app_tables=["config"])
+    _record_commands(monkeypatch, events)
 
     await db.init_db()
 
-    assert upgraded == ["head"]
+    assert events == [("upgrade", "head")]
     assert not engine.begin_called
+
+
+async def test_init_db_restamps_an_unknown_revision_to_baseline_then_upgrades(monkeypatch):
+    engine = FakeAsyncEngine()
+    events: list[tuple[str, str]] = []
+
+    monkeypatch.setattr(db, "async_engine", engine)
+    _patch_state(monkeypatch, stamped=["002_sync_run_execution_id"], app_tables=["config"])
+    _record_commands(monkeypatch, events)
+
+    async def _restamp():
+        events.append(("restamp", "001_orm_schema_baseline"))
+
+    monkeypatch.setattr(dbmod, "_restamp_to_baseline", _restamp)
+
+    await db.init_db()
+
+    assert events == [("restamp", "001_orm_schema_baseline"), ("upgrade", "head")]
+    assert not engine.begin_called
+
+
+async def test_init_db_stamps_baseline_for_unmanaged_app_tables(monkeypatch):
+    """App tables without any version stamp must not be silently stamped head."""
+    engine = FakeAsyncEngine()
+    events: list[tuple[str, str]] = []
+
+    monkeypatch.setattr(db, "async_engine", engine)
+    _patch_state(monkeypatch, stamped=None, app_tables=["config", "user_sessions"])
+    _record_commands(monkeypatch, events)
+
+    await db.init_db()
+
+    assert events == [("stamp", "001_orm_schema_baseline"), ("upgrade", "head")]
+    assert not engine.begin_called
+
+
+async def test_init_db_treats_an_empty_version_table_as_unmanaged(monkeypatch):
+    engine = FakeAsyncEngine()
+    events: list[tuple[str, str]] = []
+
+    monkeypatch.setattr(db, "async_engine", engine)
+    _patch_state(monkeypatch, stamped=[], app_tables=["config"])
+    _record_commands(monkeypatch, events)
+
+    await db.init_db()
+
+    assert events == [("stamp", "001_orm_schema_baseline"), ("upgrade", "head")]
+    assert not engine.begin_called
+
+
+async def test_init_db_bootstraps_when_version_table_empty_and_no_app_tables(monkeypatch):
+    engine = FakeAsyncEngine()
+    events: list[tuple[str, str]] = []
+
+    monkeypatch.setattr(db, "async_engine", engine)
+    _patch_state(monkeypatch, stamped=[], app_tables=[])
+    _record_commands(monkeypatch, events)
+
+    await db.init_db()
+
+    assert engine.begin_called
+    assert events == [("stamp", "head")]
 
 
 def test_alembic_has_orm_baseline_revision():

@@ -19,6 +19,39 @@ class SearchCriteria:
     artist: str = ""
     album: str = ""
     genre: str = ""
+    # Source duration, when known: lets duration-aware targets (Plex)
+    # avoid duration-blind pre-selection among same-title candidates.
+    duration_ms: int | None = None
+    # Source recording identifiers, when known (same precedent as
+    # duration_ms): lets pre-selecting targets (Plex) run the matcher's
+    # exact-ID fast path during pre-selection instead of discarding a
+    # Guid/ISRC-identical candidate that loses fuzzy scoring. Targets
+    # that return full candidate lists (Jellyfin) may ignore these —
+    # their candidates carry the identifiers to the match strategy.
+    provider_ids: dict[str, str] | None = None
+    isrc: str | None = None
+
+
+def _to_candidate(result: dict) -> TrackCandidate:  # noqa: ANN001
+    """Build a TrackCandidate from a raw target search result dict.
+
+    Exact-recording identifiers (``provider_ids`` / ``isrc`` / ``guids``)
+    are promoted to typed fields so the matcher's exact-ID fast path can
+    see them without digging through ``raw_data``.
+    """
+    from src.app.core.matching.candidate import TrackCandidate
+
+    return TrackCandidate(
+        item_id=result.get("item_id") or result.get("id", ""),
+        title=result.get("title", ""),
+        artist_name=result.get("artist_name", ""),
+        album_name=result.get("album_name", ""),
+        duration_ms=result.get("duration_ms"),
+        provider_ids=result.get("provider_ids") or {},
+        isrc=result.get("isrc"),
+        guids=result.get("guids") or {},
+        raw_data=result,
+    )
 
 
 class SearchStrategy(ABC):
@@ -51,20 +84,36 @@ class UnifiedSearchStrategy(SearchStrategy):
     """
 
     async def search(self, target: BaseTarget, criteria: SearchCriteria) -> list[TrackCandidate]:
-        from src.app.core.matching.candidate import TrackCandidate
-
         results = await target._do_search(criteria)
-        return [
-            TrackCandidate(
-                item_id=r.get("item_id") or r.get("id", ""),
-                title=r.get("title", ""),
-                artist_name=r.get("artist_name", ""),
-                album_name=r.get("album_name", ""),
-                duration_ms=r.get("duration_ms"),
-                raw_data=r,
-            )
-            for r in results
-        ]
+        return [_to_candidate(r) for r in results]
+
+
+async def _search_title_artist_album(target, criteria: SearchCriteria) -> list[dict]:  # noqa: ANN001
+    """Call ``_search_by_title_artist_album`` with duration/ids when supported.
+
+    Targets that grew a ``duration_ms`` (or ``provider_ids``/``isrc``)
+    parameter receive it; third-party targets implementing the older
+    signature keep working unchanged (signature guard, the established
+    pattern for ``duration_ms``).
+    """
+    import inspect
+
+    kwargs: dict = {
+        "title": criteria.title,
+        "artist": criteria.artist,
+        "album": criteria.album,
+        "genre": criteria.genre,
+    }
+    params = inspect.signature(target._search_by_title_artist_album).parameters
+    has_var_kw = any(p.kind is inspect.Parameter.VAR_KEYWORD for p in params.values())
+    for name, value in (
+        ("duration_ms", criteria.duration_ms),
+        ("provider_ids", criteria.provider_ids),
+        ("isrc", criteria.isrc),
+    ):
+        if name in params or has_var_kw:
+            kwargs[name] = value
+    return await target._search_by_title_artist_album(**kwargs)
 
 
 class TitleArtistAlbumSearch(SearchStrategy):
@@ -75,72 +124,25 @@ class TitleArtistAlbumSearch(SearchStrategy):
     """
 
     async def search(self, target: BaseTarget, criteria: SearchCriteria) -> list[TrackCandidate]:
-        from src.app.core.matching.candidate import TrackCandidate
-
         if criteria.title and criteria.artist:
-            results = await target._search_by_title_artist_album(
-                title=criteria.title,
-                artist=criteria.artist,
-                album=criteria.album,
-                genre=criteria.genre,
-            )
+            results = await _search_title_artist_album(target, criteria)
             if results:
-                return [
-                    TrackCandidate(
-                        item_id=r.get("item_id") or r.get("id", ""),
-                        title=r.get("title", ""),
-                        artist_name=r.get("artist_name", ""),
-                        album_name=r.get("album_name", ""),
-                        duration_ms=r.get("duration_ms"),
-                        raw_data=r,
-                    )
-                    for r in results
-                ]
+                return [_to_candidate(r) for r in results]
 
         if criteria.artist and not criteria.title:
             results = await target.search_artist_tracks(criteria.artist, criteria.genre)
             if results:
-                return [
-                    TrackCandidate(
-                        item_id=r.get("item_id") or r.get("id", ""),
-                        title=r.get("title", ""),
-                        artist_name=r.get("artist_name", ""),
-                        album_name=r.get("album_name", ""),
-                        duration_ms=r.get("duration_ms"),
-                        raw_data=r,
-                    )
-                    for r in results
-                ]
+                return [_to_candidate(r) for r in results]
 
         if criteria.title and not criteria.artist:
             results = await target.search_title_only(criteria.title)
             if results:
-                return [
-                    TrackCandidate(
-                        item_id=r.get("item_id") or r.get("id", ""),
-                        title=r.get("title", ""),
-                        artist_name=r.get("artist_name", ""),
-                        album_name=r.get("album_name", ""),
-                        duration_ms=r.get("duration_ms"),
-                        raw_data=r,
-                    )
-                    for r in results
-                ]
+                return [_to_candidate(r) for r in results]
 
         if criteria.genre and not criteria.title and not criteria.artist:
             results = await target._search_by_genre(criteria.genre)
             if results:
-                return [
-                    TrackCandidate(
-                        item_id=r.get("item_id") or r.get("id", ""),
-                        title=r.get("title", ""),
-                        artist_name=r.get("artist_name", ""),
-                        album_name=r.get("album_name", ""),
-                        duration_ms=r.get("duration_ms"),
-                        raw_data=r,
-                    )
-                    for r in results
-                ]
+                return [_to_candidate(r) for r in results]
 
         return []
 
@@ -153,43 +155,19 @@ class ArtistTracksSearch(SearchStrategy):
     """
 
     async def search(self, target: BaseTarget, criteria: SearchCriteria) -> list[TrackCandidate]:
-        from src.app.core.matching.candidate import TrackCandidate
-
         if not criteria.artist:
             return []
 
         results = await target.search_artist_tracks(criteria.artist, criteria.genre)
-        return [
-            TrackCandidate(
-                item_id=r.get("item_id") or r.get("id", ""),
-                title=r.get("title", ""),
-                artist_name=r.get("artist_name", ""),
-                album_name=r.get("album_name", ""),
-                duration_ms=r.get("duration_ms"),
-                raw_data=r,
-            )
-            for r in results
-        ]
+        return [_to_candidate(r) for r in results]
 
 
 class TitleOnlySearch(SearchStrategy):
     """Title-only fallback search strategy."""
 
     async def search(self, target: BaseTarget, criteria: SearchCriteria) -> list[TrackCandidate]:
-        from src.app.core.matching.candidate import TrackCandidate
-
         if not criteria.title:
             return []
 
         results = await target.search_title_only(criteria.title)
-        return [
-            TrackCandidate(
-                item_id=r.get("item_id") or r.get("id", ""),
-                title=r.get("title", ""),
-                artist_name=r.get("artist_name", ""),
-                album_name=r.get("album_name", ""),
-                duration_ms=r.get("duration_ms"),
-                raw_data=r,
-            )
-            for r in results
-        ]
+        return [_to_candidate(r) for r in results]

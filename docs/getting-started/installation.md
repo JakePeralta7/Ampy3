@@ -51,7 +51,7 @@ celery -A app.worker.app worker --loglevel=info --concurrency=1
 ```
 
 !!! warning "PYTHONPATH must include `src/`"
-    The package layout is `src/app/...`, not `app/...`. Forgetting `PYTHONPATH=$PWD/src` is the most common cause of `ModuleNotFoundError: No module named 'app'` on local installs.
+    The package layout is `src/app/...`, not `app/...`. Forgetting `PYTHONPATH=$PWD/src` is the most common cause of `ModuleNotFoundError: No module named 'app'` on local installs. (Pytest is exempt: `pyproject.toml` sets `pythonpath` and `tests/conftest.py` defaults the required `DATABASE_*` env vars, so bare `pytest` works from the repo root.)
 
 ### Frontend
 

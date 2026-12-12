@@ -17,6 +17,7 @@ export function SyncsPage() {
     loading,
     error,
     refreshing,
+    refetch,
     createSync,
     updateSync,
     deleteSync,
@@ -72,9 +73,9 @@ export function SyncsPage() {
     }
   }, [selectedSync, clearPlaylistDetails]);
 
-  useEffect(() => {
-    if (error) toast.error(error);
-  }, [error]);
+  // Load errors are owned by SchedulesList's inline banner + retry. The
+  // mutation handlers below own their toasts (the hook no longer sets
+  // `error` for mutations), so each failure is reported exactly once.
 
   const handleFormSubmit = async (input: CreateScheduledSyncInput): Promise<boolean> => {
     setFormLoading(true);
@@ -242,6 +243,7 @@ export function SyncsPage() {
         syncs={syncs}
         loading={loading}
         error={error}
+        onRetry={() => void refetch(true)}
         refreshing={refreshing}
         onEdit={handleEdit}
         onDelete={handleDelete}
@@ -269,6 +271,7 @@ export function SyncsPage() {
         playlistDetails={playlistDetails}
         loading={detailsLoading}
         error={detailsError}
+        onRetryDetails={selectedSyncId ? () => void fetchPlaylistTracks(selectedSyncId) : undefined}
         onMatchTrack={matchTrack}
         matchingTracks={matchingTracks}
         selectedTrackIndex={trackIndex}

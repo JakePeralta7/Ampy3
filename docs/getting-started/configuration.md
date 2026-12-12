@@ -16,7 +16,12 @@ On first boot, the setup wizard walks you through initial security configuration
 | `APP_URL` | **Yes** | Public URL used for OAuth redirects and CORS. |
 | `APP_BIND` | No | Host bind for the API (`127.0.0.1` by default; use `0.0.0.0` for LAN access). |
 | `APP_PORT` | No | Container port (default `8000`). |
-| `APP_ENV` | No | Environment label (`production` or `development`). Default: `production`. |
+| `APP_ENV` | No | Environment label (`production` or `development`). Default: `production` (the Docker image sets it; local runs default to `development`). |
+| `SECRET_KEY` | **Yes** (once configured) | Master key for session signing and at-rest token encryption, ≥32 chars. The DB-stored `secret_key` row takes precedence over this env value once setup has completed; the env value is the fallback that lets a configured instance boot. |
+| `AMPY3_SETUP_TOKEN` | No | One-time setup bootstrap token (replaces the per-boot token printed to the log while unconfigured). |
+| `AMPY3_SECRET_WRAP_KEY` | No | Optional deployment-only key that wraps the DB-stored `secret_key` at rest (`wrapped:v1:`). With it set, a database backup alone cannot recover the master key. |
+
+Docker Compose forwards all of the above (plus the Celery, pool, and retention variables below) from the host environment to the `web` and `worker` services, defaulting to the values in `src/app/settings.py` when unset.
 
 ## Quick reference: Celery / Valkey (override if using external broker)
 
@@ -33,12 +38,12 @@ On first boot, the setup wizard walks you through initial security configuration
 
 ## Section: Database
 
-In Docker, the PostgreSQL DSN is built automatically from `POSTGRES_PASSWORD` — no extra configuration needed. Two SQLAlchemy engines are created from it:
+There is no DSN env var. `src/app/settings.py` builds both database URLs from `DATABASE_USERNAME` and `DATABASE_PASSWORD` (host `postgres`, port `5432`, and database `ampy3` are hardcoded) using SQLAlchemy's `URL.create`, so passwords containing `@`, `:`, `/`, or `#` are percent-encoded correctly. `DATABASE_USERNAME` and `DATABASE_PASSWORD` are required in every environment — there is no default DSN. Two SQLAlchemy engines are created from the built URLs:
 
 - **Async** (`asyncpg`) — used by FastAPI request handlers
 - **Sync** (`psycopg` v3) — used by Celery workers
 
-When running locally (no Docker), the default DSN `postgresql://ampy3:ampy3@localhost:5432/ampy3` applies; see [Local setup](../development/local-setup.md).
+When running locally (no Docker), set `DATABASE_USERNAME`/`DATABASE_PASSWORD` to your local Postgres credentials; the host is still hardcoded to `postgres`, so add a `postgres` entry to your hosts file pointing at `127.0.0.1` (or run Postgres in Docker, as in [Local setup](../development/local-setup.md)).
 
 !!! danger "Don't mix session factories"
     FastAPI routes get an `AsyncSession` via the `get_async_session()` dependency in [`src/app/db.py`][app.db]. Celery tasks get a `Session` via [`session_scope`][app.worker.session.session_scope] (or `get_sync_session()`). Using an async session inside a Celery task will deadlock; using a sync session inside an async route will block the event loop.
@@ -73,6 +78,9 @@ YT_DLP_TIMEOUT=600
 
 Plex SSO is configured via the setup wizard on first boot. When authentication is enabled, CORS is restricted to `APP_URL` and the web UI redirects unauthenticated users to a Plex SSO flow. Sessions are signed with a key stored in the database.
 
+!!! note "Release note: `app_url` is normalized to an origin"
+    `app_url` (the DB-backed twin of `APP_URL`) is validated and normalized to `scheme://host[:port]` at load: any path (sub-path deployments) is dropped, and a stored value carrying embedded credentials, a query string, or a fragment now **fails validation at startup** instead of being silently accepted. If Ampy3 refuses to start after upgrading with such a value in the `config` table, fix `app_url` to a bare origin (e.g. `https://ampy3.example.com`).
+
 To change authentication settings after setup, use the **Settings → Config** page in the web UI.
 
 See [Auth](../guides/auth.md) for the full flow.
@@ -85,6 +93,10 @@ DEBUG=false
 ```
 
 `DEBUG=true` enables verbose error responses from FastAPI — useful in development, **never** in production.
+
+### Security headers
+
+Responses carry `Content-Security-Policy-Report-Only`, `X-Content-Type-Options: nosniff`, and `Referrer-Policy: no-referrer` (plus HSTS on HTTPS/production). The CSP is deliberately **Report-Only**: it describes the intended enforcement policy but blocks nothing yet (and, with no report endpoint configured, violations currently surface only in the browser console). Enforcement is a pending one-flag follow-up — renaming the header to `Content-Security-Policy` in `src/app/core/http_middleware.py` — once Report-Only violations from real deployments have been reviewed. See [Monitoring](../operations/monitoring.md#security-headers).
 
 ## Section: Reverse proxy
 
@@ -135,7 +147,7 @@ Enable proxy mode and add Cloudflare's IP ranges:
 
 ## Local development overrides
 
-There is no `tests/conftest.py` in this repo — each test sets the env vars it needs directly (see [`tests/test_db_initialization.py`](https://github.com/JakePeralta7/Ampy3/blob/main/tests/test_db_initialization.py) for the pattern). When running locally without Docker, export at least these before launching Uvicorn / Celery:
+`tests/conftest.py` `setdefault`s dummy `DATABASE_USERNAME`/`DATABASE_PASSWORD` values before any test module imports, and `pyproject.toml` sets pytest's `pythonpath`, so a bare `pytest` from the repo root works in a clean environment (real CI values are never overridden). Shared real-DB fixtures (`session`, `session_factory`, `sync_db_factory`) also live there. When running locally without Docker, export at least these before launching Uvicorn / Celery:
 
 ```bash
 export CELERY_BROKER_URL=redis://localhost:6379/0

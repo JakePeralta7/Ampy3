@@ -13,7 +13,7 @@ dependencies = [
     "celery[redis]>=5.7.0",
     "pydantic-settings>=2.16.2",
     "ytmusicapi>=1.12.3",
-    "apscheduler>=4.0.0a6,<5.0.0",
+    "apscheduler==4.0.0a6",
     "httpx>=0.28.1",
     "cryptography>=50.0.2",
     "sniffio>=1.3",
@@ -69,3 +69,22 @@ ignore_missing_imports = true
 
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
+# Bare `pytest` from the repo root works without PYTHONPATH: "src" mirrors
+# the Docker image (PYTHONPATH=/app/src) and "." makes the `src.app.*`
+# imports used throughout the codebase resolvable.
+pythonpath = ["src", "."]
+
+# mypy --strict ratchet baseline: modules fixed to pass --strict. The CI
+# type-check job must run mypy on at least this list (enforced by
+# tests/test_ci_integrity.py). Add a module only after fixing it; never
+# remove one.
+[tool.ampy3]
+mypy_ratchet = [
+    "src/app/api/error_handlers.py",
+    "src/app/core/errors.py",
+    "src/app/core/urls.py",
+    "src/app/services/__init__.py",
+    "src/app/services/schedule_service.py",
+    "src/app/services/sync_errors.py",
+    "src/app/services/sync_presenters.py",
+]

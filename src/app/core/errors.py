@@ -54,6 +54,20 @@ class UnknownTargetError(ValidationFailedError):
     default_message = "Unknown target"
 
 
+class RateLimitedError(AppError):
+    """The caller exceeded a rate-limit bucket."""
+
+    status_code = 429
+    default_message = "Too many requests. Try again shortly."
+
+
+class ServiceUnavailableError(AppError):
+    """A required dependency (e.g. the rate limiter's Valkey) is unavailable."""
+
+    status_code = 503
+    default_message = "Service unavailable. Try again shortly."
+
+
 class ConflictError(AppError):
     """The request conflicts with the current state."""
 
@@ -72,3 +86,27 @@ class UpstreamUnavailableError(AppError):
 
     status_code = 502
     default_message = "Upstream service unavailable"
+
+
+class RuleConfigError(AppError):
+    """A persisted match rule is invalid and can never succeed as-is.
+
+    Recorded with the offending rule's identity so the sync failure points at
+    the rule the user must fix.  Non-retryable: re-running the same sync
+    against the same broken rule cannot succeed.
+    """
+
+    status_code = 422
+    default_message = "Match rule configuration is invalid"
+
+    def __init__(
+        self,
+        message: str | None = None,
+        *,
+        details: list[Any] | dict[str, Any] | None = None,
+        rule_id: int | None = None,
+        rule_name: str | None = None,
+    ) -> None:
+        super().__init__(message, details=details)
+        self.rule_id = rule_id
+        self.rule_name = rule_name

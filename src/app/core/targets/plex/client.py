@@ -1,15 +1,48 @@
 """Plex HTTP client management and connection handling."""
 
 import logging
+import uuid
 import xml.etree.ElementTree as ET
 from typing import Any
 
 import httpx
 
+from src.app import __version__
 from src.app.core.targets.plex_errors import PlexErrorInfo, categorize_plex_error
+from src.app.core.targets.retry import call_with_retry, to_upstream_error
 from src.app.core.urls import InvalidServerUrlError, validate_server_url
 
 logger = logging.getLogger(__name__)
+
+# Transport note: the Plex XML API is kept deliberately. The endpoints used
+# here (hubs/search, library sections/allLeaves, playlists) are XML-first
+# on Plex Media Server, and a JSON migration was explicitly out of scope
+# for the integration-modernization pass — the XML parsers already handle
+# pagination, Guid elements, and error shapes exercised by the test suite.
+
+
+def parse_track_guids(track: ET.Element) -> dict[str, str]:
+    """Parse a Track element's ``<Guid id="scheme://value"/>`` children.
+
+    Returns ``{scheme: value}`` (e.g. ``{"mbid": "…", "local": "…"}``),
+    keeping the first value per scheme. Guids are opportunistic metadata:
+    many libraries have none (or only ``local://``), and matching must
+    never depend on a MusicBrainz GUID existing.
+    """
+    guids: dict[str, str] = {}
+    for guid_el in track.findall("Guid"):
+        raw = (guid_el.get("id") or "").strip()
+        if not raw:
+            continue
+        if "://" in raw:
+            scheme, value = raw.split("://", 1)
+            scheme = scheme.strip().lower()
+            value = value.strip()
+            if scheme and value and scheme not in guids:
+                guids[scheme] = value
+        elif "plex" not in guids:
+            guids["plex"] = raw
+    return guids
 
 
 class PlexClient:
@@ -24,6 +57,14 @@ class PlexClient:
         self._base_url = base_url.rstrip("/")
         self._client: httpx.AsyncClient | None = None
         self._machine_identifier: str | None = None
+        # Stable per-credential client identifier: derived deterministically
+        # (UUIDv5) from the server URL + token, so every Ampy3 instance
+        # talking to the same server presents the same identifier across
+        # restarts without persisting anything new. The token itself is
+        # never sent — only its one-way hash as a UUID.
+        self._client_identifier = str(
+            uuid.uuid5(uuid.NAMESPACE_URL, f"ampy3-plex:{self._base_url}:{token}")
+        )
 
     @property
     def client(self) -> httpx.AsyncClient:
@@ -38,6 +79,9 @@ class PlexClient:
             self._client.headers.update(
                 {
                     "X-Plex-Token": self._token,
+                    "X-Plex-Client-Identifier": self._client_identifier,
+                    "X-Plex-Product": "Ampy3",
+                    "X-Plex-Version": __version__,
                     "Content-Type": "application/json",
                 }
             )
@@ -53,12 +97,30 @@ class PlexClient:
         """Return cached machine identifier."""
         return self._machine_identifier
 
+    @property
+    def client_identifier(self) -> str:
+        """Return the stable X-Plex-Client-Identifier for this client."""
+        return self._client_identifier
+
+    @staticmethod
+    def _is_transient(error: Exception) -> bool:
+        return categorize_plex_error(error).is_transient
+
     async def _ensure_machine_id(self) -> str:
         """Lazily fetches and caches the Plex server machine identifier."""
         if self._machine_identifier:
             return self._machine_identifier
-        response = await self.client.get("/")
-        response.raise_for_status()
+
+        async def _fetch_root():
+            resp = await self.client.get("/")
+            resp.raise_for_status()
+            return resp
+
+        try:
+            response = await call_with_retry(_fetch_root, is_transient=self._is_transient)
+        except (httpx.HTTPStatusError, httpx.RequestError) as e:
+            self._log_plex_error("ensure_machine_id", e)
+            raise to_upstream_error("Plex machine-id lookup", e) from e
         root = ET.fromstring(response.text)
         self._machine_identifier = root.get("machineIdentifier", "")
         if not self._machine_identifier:
@@ -83,9 +145,14 @@ class PlexClient:
         the user running the connection test) sees *why* the call failed —
         a rejected token reads very differently from an unreachable server.
         """
-        try:
+
+        async def _fetch_sections():
             resp = await self.client.get("/library/sections")
             resp.raise_for_status()
+            return resp
+
+        try:
+            await call_with_retry(_fetch_sections, is_transient=self._is_transient)
         except (httpx.HTTPStatusError, httpx.RequestError) as e:
             info = categorize_plex_error(e)
             raise RuntimeError(f"Plex connection failed ({info.error_type}): {info.message}") from e

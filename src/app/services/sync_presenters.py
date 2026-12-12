@@ -17,7 +17,7 @@ from src.app.constants import (
     SOURCE_YOUTUBE_MUSIC,
     SOURCE_YOUTUBE_MUSIC_DISPLAY,
 )
-from src.app.models import ScheduledPlaylistSync, SyncRun
+from src.app.models import PlaylistTrack, ScheduledPlaylistSync, SyncRun
 from src.app.schemas.playlists import TrackDetail, TrackSource, TrackTarget
 from src.app.schemas.syncs import SyncDiffItem, SyncTracksResponse
 
@@ -83,13 +83,34 @@ def sync_diff_item(track: _TrackLike) -> SyncDiffItem:
 
 
 def build_track_response(
-    sync_record: ScheduledPlaylistSync, playlist_id: str
+    sync_record: ScheduledPlaylistSync,
+    playlist_id: str,
+    *,
+    totals: tuple[int, int] | None = None,
+    rows: Sequence[PlaylistTrack] | None = None,
 ) -> SyncTracksResponse:
-    all_rows = list(sync_record.tracks)
+    """Build the tracks response from the loaded rows.
+
+    ``totals=(total, matched)`` overrides the counts when only one page
+    of tracks was loaded (paginated read): the per-track lists then hold
+    just the page, while counts/rate describe the whole playlist.
+
+    ``rows`` supplies the track rows explicitly for the paginated read.
+    Callers must pass rows this way instead of assigning a page subset
+    onto ``sync_record.tracks``: that collection is
+    ``cascade="all, delete-orphan"``, so assigning a subset would mark
+    every non-page track for deletion on the next flush — a GET must
+    never mutate the persistent collection.
+    """
+    all_rows = list(rows) if rows is not None else list(sync_record.tracks)
     matched_rows = [r for r in all_rows if r.targets]
     unmatched_rows = [r for r in all_rows if not r.targets]
-    matched_count = len(matched_rows)
-    failed_count = len(unmatched_rows)
+    if totals is None:
+        matched_count = len(matched_rows)
+        failed_count = len(unmatched_rows)
+    else:
+        _total_override, matched_count = totals
+        failed_count = max(0, _total_override - matched_count)
 
     track_details: list[TrackDetail] = []
     formatted_all: list[dict[str, Any]] = []
@@ -141,7 +162,7 @@ def build_track_response(
     formatted_matched = [t for t in formatted_all if t["status"] == "matched"]
     formatted_unmatched = [t for t in formatted_all if t["status"] == "unmatched"]
 
-    total_tracks = matched_count + failed_count
+    total_tracks = totals[0] if totals is not None else matched_count + failed_count
     match_rate = f"{matched_count}/{total_tracks}" if total_tracks > 0 else "0/0"
     match_percentage = int(matched_count / total_tracks * 100) if total_tracks > 0 else 0
 

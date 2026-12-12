@@ -51,7 +51,7 @@ Fetching is **cached inside the platform's shared client** (`src/app/core/client
 
 ## Target registry
 
-[`TargetRegistry`][app.core.targets.registry.TargetRegistry] follows the same pattern but additionally accepts an **async factory** that builds a fully-initialised target from DB config. Factories subclass [`TargetFactory`][app.core.targets.factory.TargetFactory], which owns config loading, decryption, and validation; `@target_factory` registers the target class and its factory in one step. The bundled Plex target, from `app/core/targets/plex/__init__.py`:
+[`TargetRegistry`][app.core.targets.registry.TargetRegistry] follows the same pattern but additionally accepts an **async factory** that builds a fully-initialised target from DB config. Factories subclass `TargetFactory`, which owns config loading, decryption, and validation; `@target_factory` registers the target class and its factory in one step. The bundled Plex target, from `app/core/targets/plex/__init__.py`:
 
 ```python
 from src.app.constants import TARGET_PLEX
@@ -91,7 +91,7 @@ class PlexTargetFactory(TargetFactory):
 
 1. Subclass [`BaseTarget`][app.core.targets.base.BaseTarget].
 2. Implement `search_library(...)`, `get_playlist_details(...)`, `create_playlist(...)`, etc. See the `plex/` package for the full set of methods to override.
-3. Subclass [`TargetFactory`][app.core.targets.factory.TargetFactory] and declare `REQUIRED_KEYS`, `SENSITIVE_KEYS`, and `target_class`.
+3. Subclass `TargetFactory` and declare `REQUIRED_KEYS`, `SENSITIVE_KEYS`, and `target_class`.
 4. Decorate the factory with `@target_factory(TARGET_ID, "Your Media Server")` — that registers the target class and its factory together. A target with no factory can use `@register_target(TARGET_ID)` instead; both wrap `TargetRegistry.register(...)`.
 5. Put the module (or package) under `app/core/targets/`; it is auto-imported on startup.
 6. Add a "Connect" UI flow (or expose a settings API endpoint) that writes the target's config to the `config` table.
@@ -100,7 +100,7 @@ The new target shows up in the **Setup wizard** immediately.
 
 ## URL detection
 
-Playlist ids are extracted by [`source_id_from_url`][app.core.urls.source_id_from_url], which understands both the query shape (`/playlist?list=PLabc`) and the path shape (`/playlist/123456`). Platform detection is explicit: the sync request carries the source id.
+Playlist ids are extracted by `source_id_from_url`, which understands both the query shape (`/playlist?list=PLabc`) and the path shape (`/playlist/123456`). Platform detection is explicit: the sync request carries the source id.
 
 ## Single source of truth
 

@@ -50,6 +50,9 @@ class TrackColumns:
     source_album: Mapped[str | None] = mapped_column(String(255), nullable=True)
     source_duration_ms: Mapped[int | None] = mapped_column(Integer, nullable=True)
     item_id: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    # Recording ISRC when the source provides one (e.g. Deezer tracks);
+    # feeds the matcher's exact-ID fast path. Null for sources without one.
+    source_isrc: Mapped[str | None] = mapped_column(String(32), nullable=True)
 
 
 class MatchRule(TimestampMixin, Base):
@@ -291,6 +294,17 @@ class SyncRun(CreatedAtMixin, Base):
             unique=True,
             postgresql_where=text("status IN ('running', 'pending') AND execution_id IS NOT NULL"),
         ),
+        # Latest-run-per-target lookups (history stats, pipeline status,
+        # retention guard) order by (created_at DESC, id DESC) within
+        # (sync_id, target_id); this index serves them without a sort and
+        # without loading the sync's whole run history (migration 008).
+        Index(
+            "ix_sync_runs_sync_target_created",
+            "sync_id",
+            "target_id",
+            text("created_at DESC"),
+            text("id DESC"),
+        ),
     )
 
     def __repr__(self) -> str:
@@ -369,6 +383,11 @@ class SyncRunTrackTarget(Base):
     album_name: Mapped[str | None] = mapped_column(String(255), nullable=True)
     duration: Mapped[int | None] = mapped_column(Integer, nullable=True)
     rule_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    # Confidence of the winning strategy (0..1), snapshotted alongside the
+    # match so history/diff views have score parity with the live
+    # ``playlist_track_targets`` rows (migration 006).  Nullable: older
+    # rows and MBID-exact matches have no score.
+    match_score: Mapped[float | None] = mapped_column(Float, nullable=True)
 
     sync_run_track: Mapped[SyncRunTrack] = relationship(back_populates="targets")
 

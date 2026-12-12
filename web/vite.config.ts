@@ -9,9 +9,11 @@ const uiSource = fileURLToPath(new URL("./ui-components/src", import.meta.url));
 const iconsDir = fileURLToPath(new URL("./icons", import.meta.url));
 
 /**
- * Serves and emits only the SVGs from the shared icons submodule. Using the
- * built-in `publicDir` would copy the submodule's `.git` directory and docs
- * into `dist`, which is both slow and unsafe on Windows.
+ * Serves and emits only the SVGs from the shared icons submodule. The
+ * built-in `publicDir` is therefore pointed at our own `public/` folder
+ * (which contains only theme.js, the pre-paint theme script) instead of
+ * the default: copying the submodule root would drag its `.git`
+ * directory and docs into `dist`, which is both slow and unsafe on Windows.
  */
 function sharedIcons(dir: string): Plugin {
   const svgFiles = () => readdirSync(dir).filter((file) => file.endsWith(".svg"));
@@ -51,7 +53,7 @@ export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, process.cwd(), "");
   return {
     plugins: [sharedIcons(iconsDir), tailwindcss(), react()],
-    publicDir: false,
+    publicDir: "public",
     resolve: {
       alias: [
         { find: /^@ui$/, replacement: `${uiSource}/index.ts` },

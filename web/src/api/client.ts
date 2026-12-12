@@ -11,6 +11,13 @@ const API_BASE_URL = "/api";
 
 export interface FetchOptions extends RequestInit {
   timeout?: number;
+  /**
+   * When true, a 401 response does not emit the global unauthorized event.
+   * Used by probes that run before/without a session (the initial
+   * ``/auth/me`` check, the setup-state probe) where ProtectedRoute — not a
+   * hijacking redirect to /login — owns the unauthenticated case.
+   */
+  suppressUnauthorized?: boolean;
 }
 
 interface ValidationIssue {
@@ -62,6 +69,12 @@ export class ApiError extends Error {
   }
 }
 
+/** True when an error from this client represents a 401 response. */
+export function isUnauthorizedError(error: unknown): boolean {
+  if (error instanceof ApiError) return error.status === 401;
+  return error instanceof Error && error.message === "unauthenticated";
+}
+
 /**
  * True for the DOMException browsers throw when an AbortController fires.
  *
@@ -87,7 +100,7 @@ export async function apiRequest<T = unknown>(
   endpoint: string,
   options: FetchOptions = {},
 ): Promise<T> {
-  const { timeout = 30000, ...fetchOptions } = options;
+  const { timeout = 30000, suppressUnauthorized = false, ...fetchOptions } = options;
   // Double-submit CSRF: echo the token cookie on state-changing requests.
   const method = (fetchOptions.method ?? "GET").toUpperCase();
   const csrfToken = method === "GET" || method === "HEAD" ? null : readCookie(CSRF_COOKIE);
@@ -121,8 +134,8 @@ export async function apiRequest<T = unknown>(
 
     if (!response.ok) {
       if (response.status === 401) {
-        emitUnauthorized();
-        throw new Error("unauthenticated");
+        if (!suppressUnauthorized) emitUnauthorized();
+        throw new ApiError("unauthenticated", 401);
       }
       const errorData = await response.json().catch(() => ({}));
       throw new ApiError(

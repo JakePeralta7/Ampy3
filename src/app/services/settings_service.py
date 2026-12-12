@@ -12,24 +12,74 @@ from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 
+from pydantic import ValidationError
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.app.constants import SENSITIVE_CONFIG_KEYS
 from src.app.core.errors import BadRequestError
-from src.app.db import AsyncSessionLocal
-from src.app.models import Config
+from src.app.core.startup import invalidate_setup_token
+from src.app.core.urls import InvalidServerUrlError, validate_app_url
+from src.app.db import AsyncSessionLocal, ensure_local_stub_session, revoke_local_stub_session
+from src.app.models import Config, UserSession
 from src.app.schemas.settings import SettingsOut
 from src.app.services.crypto import (
     DecryptionError,
     decrypt_token,
     encrypt_token,
     encrypt_token_with_key,
+    is_wrapped_secret_key,
     reset_crypto_caches,
+    unwrap_secret_key,
+    wrap_secret_key,
 )
 from src.app.settings import settings
 
 logger = logging.getLogger(__name__)
+
+
+def _wrap_key() -> str:
+    """The deployment wrap key from the environment-backed settings field."""
+    return getattr(settings, "ampy3_secret_wrap_key", "") or ""
+
+
+def _stored_secret_value(secret_key: str) -> str:
+    """Stored form of the master key: wrapped when a wrap key is configured,
+    legacy plaintext otherwise (``wrap_secret_key`` handles both)."""
+    return wrap_secret_key(secret_key, _wrap_key())
+
+
+def _truthy(value: Any) -> bool:
+    """Parse a persisted/API boolean that may arrive as a string."""
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, str):
+        return value.strip().lower() in ("true", "1", "yes")
+    return bool(value)
+
+
+async def _align_local_stub(require_auth: bool) -> None:
+    """Ensure/revoke the local stub session for the given auth mode.
+
+    Best-effort: the settings change is already committed, so a stub sync
+    failure is logged rather than failing the request.
+    """
+    try:
+        if require_auth:
+            await revoke_local_stub_session()
+        else:
+            await ensure_local_stub_session()
+    except Exception:
+        logger.warning("Failed to sync local stub session after auth change", exc_info=True)
+
+
+async def _sync_local_stub_after_auth_change(
+    was_require_auth: bool, now_require_auth: bool
+) -> None:
+    """Align the local stub session row only when the auth mode changed."""
+    if was_require_auth != now_require_auth:
+        await _align_local_stub(now_require_auth)
 
 
 @asynccontextmanager
@@ -93,6 +143,35 @@ RUNTIME_CONFIG_KEYS = [
 # Keys whose values must never be sent to the frontend. Derived from the
 # canonical sensitive-key set so the two lists can never drift apart.
 _SENSITIVE_KEYS = SENSITIVE_CONFIG_KEYS.intersection(USER_CONFIG_KEYS)
+
+
+def _validate_updates_before_commit(incoming: dict[str, Any]) -> None:
+    """Validate *incoming* against a throwaway Settings copy (no DB writes).
+
+    Mutates ``incoming["app_url"]`` to its origin-normalized form when
+    present. Raises ``BadRequestError`` for unknown keys or any value the
+    live ``Settings`` model would reject on assignment (invalid app_url,
+    out-of-range ints, bad enum values, ...), so a rejected update can
+    never partially commit.
+    """
+    unknown = [k for k in incoming if k not in USER_CONFIG_KEYS]
+    if unknown:
+        raise BadRequestError(f"Unknown setting: {unknown[0]}")
+
+    if "app_url" in incoming:
+        try:
+            incoming["app_url"] = validate_app_url(str(incoming["app_url"]))
+        except InvalidServerUrlError as exc:
+            raise BadRequestError(str(exc)) from exc
+
+    candidate = settings.model_copy(deep=True)
+    try:
+        for key, value in incoming.items():
+            setattr(candidate, key, value)
+    except ValidationError as exc:
+        errors = exc.errors()
+        detail = errors[0].get("msg", "Invalid settings value") if errors else str(exc)
+        raise BadRequestError(f"Invalid settings value: {detail}") from exc
 
 
 class SettingsService:
@@ -166,6 +245,18 @@ class SettingsService:
 
     # ── Public API ────────────────────────────────────────────────
 
+    async def is_configured(self, *, session: AsyncSession | None = None) -> bool:
+        """Whether a secret_key config row already exists (setup completed).
+
+        Row-presence detection only -- the stored value is not decrypted or
+        format-checked, so wrapping stored secrets later cannot break this.
+        """
+        async with _session_scope(session) as session:
+            stmt = select(Config).where(Config.key == "secret_key")
+            result = await session.execute(stmt)
+            existing = result.scalar_one_or_none()
+            return bool(existing and existing.value)
+
     async def setup_initial_config(
         self, secret_key: str, require_auth: bool, *, session: AsyncSession | None = None
     ) -> tuple[bool, str]:
@@ -186,9 +277,11 @@ class SettingsService:
             if existing and existing.value:
                 return False, "Setup already completed"
 
-            # Store initial config. secret_key is stored plaintext (it IS the master key).
+            # Store initial config. The master key is stored wrapped
+            # (wrapped:v1) when AMPY3_SECRET_WRAP_KEY is configured, and as
+            # legacy plaintext otherwise.
             config_keys = {
-                "secret_key": secret_key,
+                "secret_key": _stored_secret_value(secret_key),
                 "require_auth": str(require_auth).lower(),
             }
 
@@ -203,12 +296,22 @@ class SettingsService:
                 else:
                     session.add(Config(key=key, value=value, updated_at=datetime.now(UTC)))
 
-            await session.commit()
+            try:
+                await session.commit()
+            except IntegrityError:
+                # A concurrent setup POST won the race to the secret_key row.
+                await session.rollback()
+                return False, "Setup already completed"
 
         # Update in-memory settings object so subsequent requests see the new values
         settings.secret_key = secret_key
         settings.require_auth = require_auth
         reset_crypto_caches()
+
+        # Setup completes the configured transition: burn the bootstrap token
+        # and align the local stub session with the persisted auth choice.
+        invalidate_setup_token()
+        await _align_local_stub(require_auth)
 
         # Persist the configured flag before publishing, so a worker starting
         # later doesn't miss the signal.
@@ -257,6 +360,16 @@ class SettingsService:
         if "secret_key" in incoming:
             raise BadRequestError("Use rotate_secret_key() to change the secret key")
 
+        # Enabling auth requires a usable secret key to sign sessions with;
+        # without one the app would derive a well-known signing key.
+        if _truthy(incoming.get("require_auth")) and len(settings.secret_key or "") < 32:
+            raise BadRequestError(
+                "Cannot enable require_auth without a usable secret key (at least "
+                "32 characters). Complete setup or rotate the secret key first."
+            )
+
+        was_require_auth = settings.require_auth
+
         # Skip sensitive keys when empty — preserves existing value.
         for key in _SENSITIVE_KEYS:
             if key in incoming and incoming[key] == "":
@@ -264,6 +377,9 @@ class SettingsService:
 
         if not incoming:
             raise BadRequestError("No settings provided")
+
+        # Validate the merged update BEFORE any DB write/commit.
+        _validate_updates_before_commit(incoming)
 
         # Encrypt sensitive tokens before storage
         async with _session_scope(session) as session:
@@ -301,6 +417,23 @@ class SettingsService:
                 else:
                     session.add(Config(key=key, value=str_value, updated_at=datetime.now(UTC)))
 
+            # Rewrap-on-next-write: a legacy plaintext master key is stored
+            # wrapped once a wrap key is configured. Compared on plaintext
+            # and skipped when already wrapped, so repeat settings writes
+            # do not churn the row (or the config fingerprint) -- Fernet
+            # ciphertext is non-deterministic and must never be compared
+            # directly. Only runs when a wrap key is present.
+            wrap_key = _wrap_key()
+            if wrap_key:
+                stmt = select(Config).where(Config.key == "secret_key")
+                secret_result = await session.execute(stmt)
+                secret_row = secret_result.scalar_one_or_none()
+                if secret_row and secret_row.value and not is_wrapped_secret_key(secret_row.value):
+                    plaintext = unwrap_secret_key(secret_row.value, wrap_key)
+                    if plaintext:
+                        secret_row.value = wrap_secret_key(plaintext, wrap_key)
+                        secret_row.updated_at = datetime.now(UTC)
+
             await session.commit()
 
             stmt = select(Config).where(Config.key.in_(USER_CONFIG_KEYS))
@@ -309,6 +442,8 @@ class SettingsService:
             overrides = {row.key: row.value for row in rows}
 
         settings.load_overrides(overrides)
+
+        await _sync_local_stub_after_auth_change(was_require_auth, settings.require_auth)
 
         return self._build_settings_out(overrides)
 
@@ -320,8 +455,10 @@ class SettingsService:
         Returns (success, message, new_secret_key_if_auto_generated).
 
         Every sensitive value must decrypt under the current key before anything
-        is changed. Values and the master key are committed in one transaction,
-        and only then does the working key switch. Old keys are not stored.
+        is changed. Values, ``user_sessions.plex_token`` rows, and the master
+        key (rewrapped under the current wrap key when one is configured) are
+        committed in one transaction, and only then does the working key
+        switch. Old keys are not stored.
         """
         # Generate or validate new secret key
         if new_secret_key is not None:
@@ -361,6 +498,36 @@ class SettingsService:
                     None,
                 )
 
+            # Session rows carry Plex tokens encrypted under the current
+            # master key too (user_sessions.plex_token). Decrypt every one
+            # up front -- like the config values above, a single
+            # undecryptable session token aborts the rotation rather than
+            # stranding live sessions -- then re-encrypt them under the new
+            # key in this same transaction, so existing logins survive
+            # rotation instead of being force-revoked.
+            stmt = select(UserSession)
+            session_result = await session.execute(stmt)
+            session_rows = session_result.scalars().all()
+            decrypted_session_tokens: dict[str, str] = {}
+            undecryptable_sessions = 0
+            for srow in session_rows:
+                stored_token = getattr(srow, "plex_token", "") or ""
+                if not stored_token:
+                    continue
+                try:
+                    decrypted_session_tokens[srow.id] = decrypt_token(stored_token)
+                except DecryptionError:
+                    undecryptable_sessions += 1
+
+            if undecryptable_sessions:
+                return (
+                    False,
+                    "Cannot rotate the secret key: failed to decrypt "
+                    "user_sessions.plex_token. Re-enter these credentials in "
+                    "Settings (or log in again) and retry.",
+                    None,
+                )
+
             # Encrypt with an explicit key so the working key stays unchanged
             # until the new ciphertext and the master key are committed together.
             for row in rows:
@@ -370,19 +537,27 @@ class SettingsService:
                 row.value = encrypt_token_with_key(plaintext, new_secret_key)
                 row.updated_at = datetime.now(UTC)
 
-            # Update the secret_key row itself (stored plaintext) in the same
-            # transaction as the re-encrypted values.
+            for srow in session_rows:
+                plaintext = decrypted_session_tokens.get(srow.id)
+                if plaintext is None:
+                    continue
+                srow.plex_token = encrypt_token_with_key(plaintext, new_secret_key)
+
+            # Update the secret_key row itself in the same transaction as
+            # the re-encrypted values, rewrapped under the current wrap key
+            # when one is configured (wrapped:v1 form).
             stmt = select(Config).where(Config.key == "secret_key")
             result = await session.execute(stmt)
             secret_row = result.scalar_one_or_none()
+            stored_new_secret = _stored_secret_value(new_secret_key)
             if secret_row:
-                secret_row.value = new_secret_key
+                secret_row.value = stored_new_secret
                 secret_row.updated_at = datetime.now(UTC)
             else:
                 session.add(
                     Config(
                         key="secret_key",
-                        value=new_secret_key,
+                        value=stored_new_secret,
                         updated_at=datetime.now(UTC),
                     )
                 )

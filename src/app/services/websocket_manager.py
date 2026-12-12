@@ -145,7 +145,7 @@ class WebSocketConnectionManager:
         """
         return len(self._subscriptions.get(subscription_type, set()))
 
-    async def close_all(self) -> None:
+    async def close_all(self, *, code: int = 1000, reason: str = "") -> None:
         """Close all active WebSocket connections gracefully."""
         async with self._lock:
             connections = [
@@ -153,13 +153,32 @@ class WebSocketConnectionManager:
             ]
         for websocket in connections:
             try:
-                await websocket.close()
+                await websocket.close(code=code, reason=reason)
             except Exception as e:
                 logger.warning(f"Error closing WebSocket: {e}")
         async with self._lock:
             self._subscriptions.clear()
             self._connection_subscriptions.clear()
             self._connection_user_id.clear()
+
+    async def close_user_connections(
+        self, user_id: str, *, code: int = 1000, reason: str = ""
+    ) -> None:
+        """Close every socket belonging to *user_id* (logout / revocation).
+
+        Other users' connections are untouched. Sockets are removed from
+        the registry even when the close frame itself fails.
+        """
+        async with self._lock:
+            targets = [ws for ws, uid in self._connection_user_id.items() if uid == user_id]
+        for websocket in targets:
+            try:
+                await websocket.close(code=code, reason=reason)
+            except Exception as e:
+                logger.warning(f"Error closing WebSocket for user {user_id}: {e}")
+            await self.disconnect(websocket)
+        if targets:
+            logger.info("Closed %d WebSocket connection(s) for user %s", len(targets), user_id)
 
 
 # Global singleton instance

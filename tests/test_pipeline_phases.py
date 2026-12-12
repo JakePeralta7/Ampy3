@@ -66,6 +66,12 @@ class _FakeDB:
             entity = None
         return _FakeResult(self.by_entity.get(entity, []))
 
+    def get(self, model, pk):
+        for row in self.by_entity.get(model, []):
+            if getattr(row, "id", None) == pk:
+                return row
+        return None
+
     def add(self, obj):
         if isinstance(obj, ScheduledPlaylistSync) and obj.id is None:
             obj.id = 42
@@ -91,9 +97,13 @@ def _compiled_insert(fake_db: _FakeDB) -> str:
 class _FakeCtx:
     """Minimal SyncContext stand-in for the session bridge."""
 
-    def __init__(self, sync_id: int, target_id: str, db: _FakeDB):
+    def __init__(
+        self, sync_id: int, target_id: str, db: _FakeDB, *, sync_run_id=None, execution_id=None
+    ):
         self.sync_id = sync_id
         self.target_id = target_id
+        self.sync_run_id = sync_run_id
+        self.execution_id = execution_id
         self.playlist_title = None
         self.source_url = "https://www.deezer.com/playlist/1"
         self.target = None
@@ -245,24 +255,6 @@ class TestFetchPhase:
         assert "'New Two'" in upsert_sql
         assert fake_db.deleted == []
 
-    def test_save_source_tracks_deletes_removed_positions(self):
-        fake_db = _FakeDB()
-        old_0 = _make_track(0, "Keep", "item-0")
-        old_1 = _make_track(1, "Keep", "item-1")
-        old_2 = _make_track(2, "Gone", "item-2")
-        fake_db.by_entity[PlaylistTrack] = [old_0, old_1, old_2]
-
-        track_rows = [
-            {"position": 0, "source_title": "Keep", "item_id": "item-0"},
-            {"position": 1, "source_title": "Keep", "item_id": "item-1"},
-        ]
-
-        FetchPhase()._save_source_tracks(
-            fake_db, None, "https://www.deezer.com/playlist/1", "deezer", "Pl", track_rows, []
-        )
-
-        assert fake_db.deleted == [old_2]
-
     def test_save_source_tracks_inserts_new(self):
         fake_db = _FakeDB()
         old_0 = _make_track(0, "Keep", "item-0")
@@ -361,7 +353,7 @@ class TestFinalizePhase:
         run.id = 5
         fake_db.by_entity[SyncRun] = [run]
 
-        FinalizePhase()._set_counts(fake_db, _FakeCtx(1, "jellyfin", fake_db), 3, 1)
+        FinalizePhase()._set_counts(fake_db, _FakeCtx(1, "jellyfin", fake_db, sync_run_id=5), 3, 1)
 
         assert run.matched_count == 3
         assert run.failed_count == 1
@@ -374,33 +366,9 @@ class TestFinalizePhase:
         run.id = 5
         fake_db.by_entity[SyncRun] = [run]
 
-        FinalizePhase()._mark_completed(fake_db, _FakeCtx(1, "jellyfin", fake_db))
+        FinalizePhase()._mark_completed(fake_db, _FakeCtx(1, "jellyfin", fake_db, sync_run_id=5))
 
         assert run.status == "completed"
-
-    def test_snapshot_history_builds_target_rows(self):
-        fake_db = _FakeDB()
-        run = SyncRun(sync_id=1, target_id="jellyfin", status="running", execution_id="e1")
-        run.id = 5
-        run_track = SyncRunTrack(run_id=5, position=0, item_id="src1", source_title="Song 1")
-        run_track.id = 100
-        track = _make_track(0, "Song 1", "src1")
-        target = PlaylistTrackTarget(
-            playlist_track_id=track.id, target_id="jellyfin", item_id="plex-1", title="Song 1"
-        )
-        track.targets.append(target)
-        fake_db.by_entity[SyncRun] = [run]
-        fake_db.by_entity[SyncRunTrack] = [run_track]
-        fake_db.by_entity[PlaylistTrack] = [track]
-
-        FinalizePhase()._snapshot_history(fake_db, _FakeCtx(1, "jellyfin", fake_db))
-
-        assert len(fake_db.added) == 1
-        row = fake_db.added[0]
-        assert isinstance(row, SyncRunTrackTarget)
-        assert row.sync_run_track_id == 100
-        assert row.item_id == "plex-1"
-        assert row.target_id == "jellyfin"
 
     def test_execute_wiring(self, monkeypatch):
         fake_db = _FakeDB()
@@ -419,7 +387,7 @@ class TestFinalizePhase:
         assert result.data["matched"] == 2
         assert result.data["failed"] == 1
         assert result.data["target_playlist_id"] == "plex-list-1"
-        phase._set_counts.assert_called_once_with(fake_db, ctx, 2, 1)
+        phase._set_counts.assert_called_once_with(fake_db, ctx, 2, 1, run_id=None)
         phase._mark_completed.assert_called_once()
 
     def test_execute_does_not_complete_when_target_write_fails(self, monkeypatch):
@@ -519,3 +487,182 @@ class TestFinalizePhase:
 
         assert record.matched_count == 5
         assert record.error_message is None
+
+
+# ─── Real-DB scoping tests ───────────────────────────────────────────────────
+# The fake-session tests above assert statement shapes and call wiring. The
+# scoping-critical paths — which rows a phase may touch — run here against a
+# real SQLite database (conftest `sync_db_factory`) so where-clauses are
+# actually executed. (_update_stats stays fake-only above: it takes a
+# Postgres advisory lock; the PG-gated Celery E2E covers it end to end.)
+
+
+def _seed_sync(db, sync_id: int) -> None:
+    from datetime import UTC, datetime
+
+    db.add(
+        ScheduledPlaylistSync(
+            id=sync_id,
+            user_id="local",
+            source="deezer",
+            source_url="https://www.deezer.com/playlist/1",
+            target_playlist_name="Pl",
+            schedule_interval="daily",
+            next_sync_at=datetime(2026, 1, 1, tzinfo=UTC),
+        )
+    )
+
+
+def _seed_run(db, sync_id: int, target_id: str, execution_id: str, **kwargs) -> SyncRun:
+    run = SyncRun(sync_id=sync_id, target_id=target_id, execution_id=execution_id, **kwargs)
+    db.add(run)
+    db.flush()
+    return run
+
+
+class TestPipelinePhasesRealDB:
+    """Filter-blind fakes removed for these paths: real where-clauses run."""
+
+    def test_set_counts_scopes_by_run_id_not_recency(self, sync_db_factory):
+        with sync_db_factory() as db:
+            _seed_sync(db, 1)
+            mine = _seed_run(db, 1, "jellyfin", "e1", status="running")
+            newer_sibling = _seed_run(
+                db, 1, "jellyfin", "e2", status="running", matched_count=0, failed_count=0
+            )
+            db.commit()
+            ctx = _FakeCtx(1, "jellyfin", db, sync_run_id=mine.id)
+            FinalizePhase()._set_counts(db, ctx, 7, 2)
+            db.commit()
+            assert (mine.matched_count, mine.failed_count) == (7, 2)
+            assert (newer_sibling.matched_count, newer_sibling.failed_count) == (0, 0)
+
+    def test_set_counts_falls_back_to_execution_scope(self, sync_db_factory):
+        with sync_db_factory() as db:
+            _seed_sync(db, 1)
+            mine = _seed_run(db, 1, "jellyfin", "e1", status="running")
+            sibling = _seed_run(db, 1, "jellyfin", "e2", status="running")
+            db.commit()
+            ctx = _FakeCtx(1, "jellyfin", db, execution_id="e1")
+            FinalizePhase()._set_counts(db, ctx, 3, 1)
+            db.commit()
+            assert (mine.matched_count, mine.failed_count) == (3, 1)
+            assert (sibling.matched_count, sibling.failed_count) == (0, 0)
+
+    def test_run_for_ctx_rejects_run_of_another_target(self, sync_db_factory):
+        with sync_db_factory() as db:
+            _seed_sync(db, 1)
+            other = _seed_run(db, 1, "plex", "e1", status="running")
+            db.commit()
+            ctx = _FakeCtx(1, "jellyfin", db, sync_run_id=other.id)
+            # No-op: the run belongs to a different target, counts untouched.
+            FinalizePhase()._set_counts(db, ctx, 9, 9)
+            db.commit()
+            assert (other.matched_count, other.failed_count) == (0, 0)
+
+    def test_mark_completed_only_completes_own_run(self, sync_db_factory):
+        with sync_db_factory() as db:
+            _seed_sync(db, 1)
+            mine = _seed_run(db, 1, "jellyfin", "e1", status="running")
+            sibling = _seed_run(db, 1, "jellyfin", "e2", status="running")
+            db.commit()
+            ctx = _FakeCtx(1, "jellyfin", db, sync_run_id=mine.id)
+            FinalizePhase()._mark_completed(db, ctx)
+            db.commit()
+            assert mine.status == "completed"
+            assert sibling.status == "running"
+
+    def test_save_source_tracks_deletes_only_own_removed_positions(self, sync_db_factory):
+        from sqlalchemy import select
+
+        with sync_db_factory() as db:
+            _seed_sync(db, 1)
+            _seed_sync(db, 2)
+            for pos in (0, 1, 2):
+                db.add(
+                    PlaylistTrack(
+                        sync_id=1, position=pos, source_title=f"Old {pos}", item_id=f"old-{pos}"
+                    )
+                )
+            db.add(PlaylistTrack(sync_id=2, position=5, source_title="Other", item_id="other-5"))
+            db.commit()
+
+            track_rows = [
+                {"position": 0, "source_title": "New 0", "item_id": "new-0"},
+                {"position": 1, "source_title": "New 1", "item_id": "new-1"},
+            ]
+            FetchPhase()._save_source_tracks(
+                db,
+                None,
+                "https://www.deezer.com/playlist/1",
+                "deezer",
+                "Pl",
+                track_rows,
+                [],
+                sync_id=1,
+            )
+            db.commit()
+
+            sync1 = (
+                db.execute(
+                    select(PlaylistTrack)
+                    .where(PlaylistTrack.sync_id == 1)
+                    .order_by(PlaylistTrack.position)
+                )
+                .scalars()
+                .all()
+            )
+            sync2 = (
+                db.execute(select(PlaylistTrack).where(PlaylistTrack.sync_id == 2)).scalars().all()
+            )
+        assert [(t.position, t.source_title) for t in sync1] == [(0, "New 0"), (1, "New 1")]
+        assert [(t.position, t.source_title) for t in sync2] == [(5, "Other")]
+
+    def test_preload_snapshots_scopes_to_owning_sync(self, sync_db_factory):
+        with sync_db_factory() as db:
+            _seed_sync(db, 1)
+            _seed_sync(db, 2)
+            db.add(PlaylistTrack(sync_id=1, position=0, source_title="A", item_id="a"))
+            db.add(PlaylistTrack(sync_id=1, position=1, source_title="B", item_id="b"))
+            db.add(PlaylistTrack(sync_id=2, position=0, source_title="X", item_id="x"))
+            db.commit()
+
+            ctx = _FakeCtx(1, "jellyfin", db)
+            snapshots = MatchPhase()._preload_track_snapshots(db, ctx)
+        assert [(s["position"], s["item_id"]) for s in snapshots] == [(0, "a"), (1, "b")]
+
+    def test_snapshot_history_scopes_to_own_run(self, sync_db_factory):
+        from sqlalchemy import select
+
+        with sync_db_factory() as db:
+            _seed_sync(db, 1)
+            mine = _seed_run(db, 1, "jellyfin", "e1", status="running")
+            sibling = _seed_run(db, 1, "jellyfin", "e2", status="running")
+            track = PlaylistTrack(sync_id=1, position=0, source_title="Song 1", item_id="src1")
+            db.add(track)
+            db.flush()
+            db.add(
+                PlaylistTrackTarget(
+                    playlist_track_id=track.id,
+                    target_id="jellyfin",
+                    item_id="plex-1",
+                    title="Song 1",
+                )
+            )
+            mine_track = SyncRunTrack(
+                run_id=mine.id, position=0, item_id="src1", source_title="Song 1"
+            )
+            sibling_track = SyncRunTrack(
+                run_id=sibling.id, position=0, item_id="src1", source_title="Song 1"
+            )
+            db.add_all([mine_track, sibling_track])
+            db.commit()
+
+            ctx = _FakeCtx(1, "jellyfin", db, sync_run_id=mine.id)
+            FinalizePhase()._snapshot_history(db, ctx, run_id=mine.id)
+            db.commit()
+
+            rows = db.execute(select(SyncRunTrackTarget)).scalars().all()
+            assert len(rows) == 1
+            assert rows[0].sync_run_track_id == mine_track.id
+            assert rows[0].item_id == "plex-1"

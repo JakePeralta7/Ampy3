@@ -18,7 +18,7 @@ from src.app.core.errors import (
     ValidationFailedError,
 )
 from src.app.core.models import TrackMetadata
-from src.app.core.services.matcher import MatchEngine
+from src.app.core.services.matcher import MatchEngine, compile_rule_yaml
 from src.app.db import AsyncSessionLocal
 from src.app.match_rules import ValidationError, validate_rule_yaml
 from src.app.models import MatchRule
@@ -121,9 +121,6 @@ class MatchRuleService:
     @staticmethod
     def _model_to_out(rule: MatchRule) -> dict[str, Any]:
         """Convert a MatchRule ORM model to output dict (like schema)."""
-        from src.app.match_rules.parser import yaml_to_canvas
-        from src.app.match_rules.validator import validate_rule_yaml
-
         created_at_str = ""
         updated_at_str = ""
 
@@ -146,8 +143,10 @@ class MatchRuleService:
         errors: list[str] = []
         if rule.yaml_content:
             try:
-                rule_def = validate_rule_yaml(rule.yaml_content)
-                canvas = yaml_to_canvas(rule_def)
+                # Shared compile cache (core.services.matcher): repeated
+                # list/get renders of an unchanged rule skip YAML
+                # parse/validate/layout entirely.
+                rule_def, canvas = compile_rule_yaml(rule.id, rule.yaml_content)
                 description = rule_def.description
             except Exception as e:
                 errors.append(str(e))
@@ -260,12 +259,18 @@ class MatchRuleService:
                 if existing.scalars().first() is not None:
                     raise ConflictError(f"A rule named '{new_name}' already exists.")
             else:
-                new_name = f"{source.name} (copy)"
+                # Generated names must fit the String(100) column even when
+                # the source name is already at the limit: truncate the base
+                # so base + suffix never exceeds 100 chars.
+                def _generated_name(suffix_text: str) -> str:
+                    return f"{source.name[: 100 - len(suffix_text)]}{suffix_text}"
+
+                new_name = _generated_name(" (copy)")
                 suffix = 2
                 while (
                     await session.execute(select(MatchRule.name).where(MatchRule.name == new_name))
                 ).scalars().first() is not None:
-                    new_name = f"{source.name} (copy {suffix})"
+                    new_name = _generated_name(f" (copy {suffix})")
                     suffix += 1
 
             priority = await self._get_next_priority(session)
@@ -346,6 +351,8 @@ class MatchRuleService:
             album_name=track_data.get("album_name", "") or "",
             duration_ms=track_data.get("duration_ms"),
             source_id=track_data.get("source_id"),
+            isrc=track_data.get("isrc"),
+            provider_ids=track_data.get("provider_ids") or {},
         )
 
         if rule_ids:

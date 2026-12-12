@@ -9,6 +9,7 @@ import httpx
 
 from src.app.constants import SOURCE_DEEZER, SOURCE_DEEZER_DISPLAY
 from src.app.core.clients import get_deezer_client
+from src.app.core.clients.deezer import DeezerAPIError
 from src.app.core.models import IPlatformSource, PlaylistMetadata, TrackMetadata
 from src.app.core.sources.registry import register_source
 
@@ -72,6 +73,11 @@ class DeezerSource(IPlatformSource):
         playlist_id = await self._resolve_playlist_id(playlist_url)
         try:
             data = await get_deezer_client().get_playlist(playlist_id)
+        except DeezerAPIError as exc:
+            # Wrap explicitly (it is a RuntimeError subclass that previously
+            # escaped unwrapped): a failed source fetch is a fetch failure,
+            # never an empty playlist the sync would happily "update" to.
+            raise RuntimeError(f"Deezer API request failed: {exc}") from exc
         except httpx.HTTPError as exc:
             raise RuntimeError(f"Deezer API request failed: {exc}") from exc
 
@@ -92,6 +98,10 @@ class DeezerSource(IPlatformSource):
             artist = entry.get("artist", {})
             album = entry.get("album", {})
             duration = entry.get("duration")
+            # The Deezer track payload carries an ``isrc`` field when the
+            # recording has one; retaining it lets the matcher use its
+            # exact-ID fast path against library ProviderIds/ISRCs.
+            raw_isrc = entry.get("isrc")
             tracks.append(
                 TrackMetadata(
                     title=entry.get("title", "") or None,
@@ -99,6 +109,7 @@ class DeezerSource(IPlatformSource):
                     album_name=album.get("title") if isinstance(album, dict) else None,
                     duration_ms=int(duration * 1000) if duration else None,
                     source_id=str(entry.get("id")) if entry.get("id") else None,
+                    isrc=str(raw_isrc) if raw_isrc else None,
                 )
             )
 

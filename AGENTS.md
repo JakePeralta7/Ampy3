@@ -23,6 +23,7 @@ src/                  # Python backend (FastAPI + Celery)
     constants.py      # Platform IDs, SENSITIVE_CONFIG_KEYS, interval mapping
 web/                  # React SPA (Vite + Tailwind + Biome)
   ui-components/        # Git submodule: shared UI source, tokens, and layouts (import via @ui)
+  icons/                # Git submodule (second): SVG icon set copied into the frontend build
   src/
     features/<domain>/  # Feature components grouped by domain: explore/, playlists/, rules/
     hooks/              # Custom hooks, one per API domain (usePlaylistDetails, useSyncHistory, ...)
@@ -43,12 +44,13 @@ docs/                 # MkDocs site (Material + mkdocstrings), published on Read
 ### Backend (Python)
 
 ```bash
-# Lint/format from repo root (CI lints src/ and tests/)
-ruff check src/ tests/
-ruff format --check src/ tests/
-ruff format src/ tests/
+# Lint/format from repo root (CI lints src/ tests/ bump_version.py migrate.py docker/)
+ruff check src/ tests/ bump_version.py migrate.py docker/
+ruff format --check src/ tests/ bump_version.py migrate.py docker/
+ruff format src/ tests/ bump_version.py migrate.py docker/
 
-# Run all tests (PYTHONPATH=src is required)
+# Run all tests (bare `pytest` works in a clean env: pyproject sets
+# pythonpath=["src", "."] and tests/conftest.py setdefaults DATABASE_*)
 PYTHONPATH=src pytest
 
 # Python dependency lockfiles (uv.lock is the source of truth; the exported
@@ -110,7 +112,7 @@ Alembic migrations run automatically at API startup via `src/app/db.py:init_db()
 
 ## Key architecture notes
 
-- **PYTHONPATH must include `src/`**. The Dockerfile sets `PYTHONPATH=/app/src`. Locally, always prefix commands with `PYTHONPATH=src` when running from repo root.
+- **PYTHONPATH must include `src/`** (for running the app locally). The Dockerfile sets `PYTHONPATH=/app/src`. Locally, always prefix app commands with `PYTHONPATH=src` when running from repo root. Pytest is the exception: `pyproject.toml` sets `pythonpath=["src", "."]` and `tests/conftest.py` setdefaults `DATABASE_USERNAME`/`DATABASE_PASSWORD`, so bare `pytest` works in a clean env.
 - **Dual database engines**: Async (`asyncpg`) for FastAPI routes, sync (`psycopg` v3, selected via `settings.sync_database_url`) for Celery workers. Both in `src/app/db.py`. Never mix session factories.
 - **Service container**: `src/app/services/__init__.py` provides lazy singletons via `get_celery_app()`, `get_valkey_client()`, `get_ytmusic_client()`, `get_deezer_client()`, `get_sync_target()`, plus `reset_services()` (call in tests). Use these instead of creating clients directly.
 - **Plugin registries**: `src/app/core/registry.py` holds the shared `TypeRegistry` base (per-subclass id→class storage), `bind_id` (id assignment that rejects a mismatched class-body declaration), and `autoload` (recursive submodule import that fires the registration decorators). Four domains subclass it: targets (`@register_target` / `@target_factory`), sources (`@register_source`), Explore providers (`@register_explore_provider`), and match-rule nodes (`@register_node`). Each domain package's `__init__.py` calls `autoload(__path__, __name__)`, so dropping a module or package into that directory registers it on startup — no manual import list to maintain.
@@ -124,32 +126,32 @@ Alembic migrations run automatically at API startup via `src/app/db.py:init_db()
 - **SPA serving**: `src/main.py` mounts `web/dist/` as static and serves `index.html` for non-API routes. Build the frontend before running the API if you want the UI.
 - **Frontend dev server**: Vite on `:5173` proxies `/api` to `:8000`. No API key or auth needed in dev. App redirects to setup wizard if not configured.
 - **pnpm only**: The frontend uses pnpm (`packageManager` pinned in `web/package.json`, consumed by Corepack/CI). Do not add `package-lock.json` — it is git-ignored; install with `pnpm install --frozen-lockfile`.
-- **Shared UI components**: `web/ui-components` is a Git submodule of `JakePeralta7/ui-components`. Import shared primitives/layouts from `@ui`; app-specific icons and wiring stay in `web/src/components`. `web/src/globals.css` imports the shared tokens/theme and registers `@source '../ui-components/src'`. Biome excludes the submodule; Docker copies it and CI checks it out with `submodules: true`. Update deliberately: `cd web/ui-components && git fetch origin && git checkout origin/main`.
+- **Shared UI components**: `web/ui-components` is a Git submodule of `JakePeralta7/ui-components` (`web/icons` is a second submodule holding the SVG icon set; Docker copies both, Biome excludes both). Import shared primitives/layouts from `@ui`; app-specific icons and wiring stay in `web/src/components`. `web/src/globals.css` imports the shared tokens/theme and registers `@source '../ui-components/src'`. Biome excludes the submodule; Docker copies it and CI checks it out with `submodules: true`. Update deliberately: `cd web/ui-components && git fetch origin && git checkout origin/main`.
 - **pytest asyncio_mode**: Set to `"auto"` in `pyproject.toml` — no need for `@pytest.mark.asyncio`.
-- **No conftest.py**: Tests rely on individual monkeypatching; there's no shared test fixture file.
+- **conftest.py exists** (`tests/conftest.py`): it setdefaults the required `DATABASE_USERNAME`/`DATABASE_PASSWORD` env vars before test-module import (so bare `pytest` works clean-env) and provides shared real-DB fixtures hoisted from the modules that defined them locally — `session` (async SQLite, from `test_schedule_service.py`), `session_factory` (FK-enforcing async, from `test_session_revocation.py`, also points `auth.tokens` at the test engine), and `sync_db_factory` (sync SQLite for worker paths). PostgreSQL-gated tests (migrations, Celery E2E) key off `AMPY3_TEST_DATABASE_URL`.
 
 ## Lint / format config
 
 - **Python**: Ruff (`pyproject.toml`). Line length 100. Target py314. Ruff selects: E, F, I, N, W, UP, B, SIM. Ignores `F401`.
-- **Frontend**: Biome (`web/biome.json`). Space indent, line width 100. Recommended preset with several a11y rules disabled.
+- **Frontend**: Biome (`web/biome.json`). Space indent, line width 100. Recommended preset; four a11y rules are set to `error` and none are disabled (several non-a11y rules are downgraded to `warn`).
 - **TypeScript type check**: `npx tsc --noEmit` in `web/` (CI runs this separately from Biome; `pnpm run build` runs it first).
-- **mypy**: Strict config exists (`pyproject.toml`). CI runs `mypy --strict` on a ratchet list of modules that already pass (see the `type-check` job); add a module to that list only after fixing it, never remove one.
+- **mypy**: Strict config exists (`pyproject.toml`). CI runs `mypy --strict` on a ratchet list of modules that already pass (7 modules; baseline in `pyproject.toml` `[tool.ampy3] mypy_ratchet`, mirrored in the CI `type-check` job and guarded by `tests/test_ci_integrity.py`); add a module to both lists only after fixing it, never remove one.
 - **No pre-commit hooks** in this repo.
 
 ## Gotchas
 
-- **CSRF (double-submit)**: every mutating `/api` request must echo the `ampy3_csrf` cookie in the `X-CSRF-Token` header; the middleware issues the cookie on the first response. The SPA does this in `web/src/api/client.ts`. Non-browser clients must copy the cookie into the header themselves. Login/callback/PIN/setup endpoints are exempt because they run before a token can exist.
+- **CSRF (signed double-submit)**: every mutating `/api` request must echo the `ampy3_csrf` cookie in the `X-CSRF-Token` header; the token is an HMAC-signed nonce bound to the session id (the `local` stub id when auth is off, `anonymous` pre-session), verified with a domain-separated key derived from the master secret (`src/app/auth/csrf.py`). The middleware re-issues the cookie whenever the presented token fails verification for the current binding, and login/logout/secret-rotation rotate it explicitly; cookie max-age equals the session TTL. While unconfigured (no secret to sign with) it falls back to plain double-submit equality — every non-setup route is still denied 401 by the gate. The SPA treats the token as opaque (`web/src/api/client.ts`). Login/callback/setup endpoints are exempt because they run before a token can exist. Security headers (CSP Report-Only, nosniff, Referrer-Policy, HSTS on https/production) and the 2 MB request-body cap are applied by the outermost ASGI middlewares in `src/app/core/http_middleware.py`; flipping CSP to enforced is a one-header change there once Report-Only violations are reviewed (the pre-paint theme script is the external same-origin `/theme.js`, not inline).
 
-- **Fail-closed startup**: the app refuses to start when `APP_ENV=production` without a `SECRET_KEY` of ≥32 chars, or when `REQUIRE_AUTH=true` without one. `SECRET_KEY` keys both session signing and at-rest token encryption. In development (`APP_ENV=development`), the app starts without `SECRET_KEY` and redirects to the setup wizard on first request.
+- **Fail-closed startup**: a configured instance (a `secret_key` config row exists) refuses to start without a usable `SECRET_KEY` of ≥32 chars, in any `APP_ENV` (`production`/`development`, case-insensitive). `SECRET_KEY` keys both session signing and at-rest token encryption, and an empty secret is a hard error for session signing. A fresh install (no `secret_key` row) boots only into the setup wizard: while unconfigured every `/api/*` route except the setup POST is denied (401), and setup requires the one-time bootstrap token printed to the server log at startup (or the `AMPY3_SETUP_TOKEN` env var), rotated per restart and burned once setup completes. `require_auth=false` is reachable only as a persisted post-setup choice.
 - **No .env file**: All configuration is database-backed. Only two deployment env vars are required: `DATABASE_USERNAME` and `DATABASE_PASSWORD` (read at startup to construct the database URL). All other config (secret_key, plex_host, require_auth, etc.) is set via the setup wizard and stored encrypted in the `config` table.
-- **Audit attribution**: `AuditLog.actor_user_id` is set from the session middleware (the `local` stub when `REQUIRE_AUTH=false`) and explicitly by the worker (`actor_user_id=user_id`, the sync owner). The audit list shows the caller's own entries plus rows without an actor (legacy rows written before attribution existed).
+- **Audit attribution**: `AuditLog.actor_user_id` is set from the session middleware (the `local` stub when `REQUIRE_AUTH=false`) and explicitly by the worker (`actor_user_id=user_id`, the sync owner); `log_event(actor_user_id=None)` writes a genuinely unattributed row (the parameter defaults to a sentinel meaning "use context"). The audit list shows the caller's own entries plus NULL-actor rows only for `SYSTEM_EVENT_TYPES` in `services/audit.py` (setup completion, owner claim, rejected logins, sampled security rejections); middleware 401/CSRF 403 and WebSocket rejections are audited via the sampled `log_security_event` (max 10 rows/event-type/minute in-process) so attackers cannot flood the audit table.
 - **Task → sync lookup**: `src/app/services/sync_tasks.py` keeps the reverse key `task_id → sync_id` after a task finishes (it only expires) so `/api/v1/syncs/status/{task_id}` keeps working; the revocation set entry is removed. FastAPI handlers use the async Valkey client (`get_sync_id_for_task_async`) — never the blocking one.
 - **Database connection**: `DATABASE_USERNAME` and `DATABASE_PASSWORD` env vars are required; they are read at startup to construct the database URL. Host (`postgres`) and port (`5432`) are hardcoded in Python. To use different credentials, set these env vars when running compose or in your shell environment. The `alembic.ini` placeholder URL is overridden at runtime — never edit it directly.
 - **Token decryption fails loudly**: `decrypt_token` raises `DecryptionError` for non-Fernet or foreign-key material — e.g. after rotating `SECRET_KEY` or running with config written by a different key. Never migrate stored values to plaintext; re-encrypt them under the current key instead.
-- **`put_settings` no-churn**: Fernet is non-deterministic, so `api/settings.py` skips re-encrypting an unchanged plaintext token. Writing any config row changes the **config fingerprint** (`config_fingerprint.py` — SHA-256 over the whole `config` table), which invalidates cached target instances; gratuitous writes churn targets.
+- **`put_settings` no-churn**: Fernet is non-deterministic, so `api/settings.py` skips re-encrypting an unchanged plaintext token. Writing a target-relevant config row (`plex_host`/`plex_token`/`jellyfin_*`/`secret_key` — see `TARGET_FINGERPRINT_KEYS`) changes the **config fingerprint** (`config_fingerprint.py` — length-prefixed SHA-256 over those keys only), which invalidates cached target instances (`TargetService.get_target_async` also self-checks it); writes to unrelated keys no longer churn targets.
 - **YouTube Music authentication** is configured entirely through the **Sources** settings page. The pasted ytmusicapi browser/auth JSON is stored encrypted in the `config` table under `ytmusic_auth` (never returned to the UI — only `ytmusic_auth_set` is). No `cookies/` mount or `YT_DLP_COOKIES` env is used anymore; the YouTube Music source and Explore provider both consume it via `src/app/services/ytauth.py`, which normalises it into the flat headers dict `ytmusicapi` expects (no temp file on disk).
 - Containers run as the non-root `appuser` (see `Dockerfile`). The dev overlay (`docker-compose.dev.yml`) overrides `user: "0:0"` so hot-reload can write bytecode.
 - Python 3.14 (PEP 758) allows `except A, B:` without parens; ruff targets py314 so it strips the "redundant" parens — don't re-add them or `ruff format --check` fails.
 - Celery workers use the **sync** SQLAlchemy engine; the API uses async. Do not mix session factories.
 - `F401` (unused imports) is intentionally ignored in Ruff config.
-- CI runs `ruff format --check` (not just `ruff check`) — ensure code is formatted before pushing. CI tests use `|| test $? -eq 5` to tolerate pytest exit code 5 (no tests collected).
+- CI runs `ruff format --check` (not just `ruff check`) over `src/ tests/ bump_version.py migrate.py docker/` — ensure code is formatted before pushing. There is no pytest exit-5 tolerance: an empty collection fails CI. Backend coverage floor is `--cov-fail-under=55` in the `test` job; the frontend gate lives in `web/vitest.config.ts` thresholds (measured baseline: lines 36.26%).

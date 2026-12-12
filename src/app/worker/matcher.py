@@ -2,6 +2,11 @@
 
 Uses SyncContext for DB access and target resolution. Persists
 PlaylistTrackTarget on success.
+
+Manual/bulk parity: this shares the bulk MatchPhase semantics — the
+engine's infrastructure and rule-config errors propagate (never disguised
+as "no match"), and a successful match persists ``match_score`` exactly
+like the bulk upsert does.
 """
 
 import logging
@@ -45,6 +50,7 @@ class TrackMatcher:
                 album_name=db_row.source_album,
                 duration_ms=db_row.source_duration_ms,
                 source_id=db_row.item_id,
+                isrc=getattr(db_row, "source_isrc", None),
             )
 
             match = self._match_with_rules(track)
@@ -77,6 +83,7 @@ class TrackMatcher:
                     album_name=match.get("album_name"),
                     duration=duration,
                     rule_id=match.get("_rule_id"),
+                    match_score=match.get("score"),
                 )
                 .on_conflict_do_update(
                     constraint="uq_playlist_track_target",
@@ -87,6 +94,7 @@ class TrackMatcher:
                         "album_name": match.get("album_name"),
                         "duration": duration,
                         "rule_id": match.get("_rule_id"),
+                        "match_score": match.get("score"),
                     },
                 )
             )
@@ -122,24 +130,23 @@ class TrackMatcher:
                 album_name=match.get("album_name"),
                 duration=duration,
                 rule_id=match.get("_rule_id"),
+                score=match.get("score"),
             )
 
     def _match_with_rules(self, track: TrackMetadata) -> dict[str, Any] | None:
-        """Try MatchEngine with active rules."""
+        """Try MatchEngine with active rules (bulk semantics).
+
+        Infrastructure failures (target unreachable/5xx/timeout, rule
+        config errors) propagate to the caller — a manual re-match that
+        could not reach the target must fail visibly, not report a bogus
+        "no match".  Only a genuine empty engine result returns ``None``.
+        """
         from src.app.worker.session import run_async
 
-        try:
-            rules = get_active_rules_sync()
-            if rules:
-                engine = MatchEngine(self.ctx.target)
-                matches = run_async(engine.run(track, rules=rules))
-                if matches:
-                    return matches[0]
-        except Exception as e:
-            logger.warning(
-                "MatchEngine failed for track '%s': %s",
-                track.title,
-                e,
-                exc_info=True,
-            )
+        rules = get_active_rules_sync()
+        if rules:
+            engine = MatchEngine(self.ctx.target)
+            matches = run_async(engine.run(track, rules=rules))
+            if matches:
+                return matches[0]
         return None

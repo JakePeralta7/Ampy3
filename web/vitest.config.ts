@@ -17,5 +17,22 @@ export default defineConfig({
     globals: true,
     setupFiles: ["./src/test/setup.ts"],
     include: ["src/**/*.test.{ts,tsx}"],
+    coverage: {
+      provider: "v8",
+      // App sources only: the shared UI submodule is covered by its own
+      // suite (run separately in CI), and test scaffolding is not product code.
+      include: ["src/**/*.{ts,tsx}"],
+      exclude: ["src/**/*.test.{ts,tsx}", "src/test/**"],
+      // Measured baseline (2026-12, app sources only): statements 35.25%,
+      // branches 29.05%, functions 28.98%, lines 36.26%. Floors sit just
+      // below measured so coverage can only ratchet up, mirroring the
+      // backend --cov-fail-under gate in CI.
+      thresholds: {
+        statements: 34,
+        branches: 28,
+        functions: 28,
+        lines: 35,
+      },
+    },
   },
 });

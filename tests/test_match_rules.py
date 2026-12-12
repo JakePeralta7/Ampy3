@@ -18,11 +18,20 @@ name: Test Rule
 nodes:
   source:
     type: track_source
+  search:
+    type: search
+    config:
+      fields:
+        - search_title
+      max_results: 10
   output:
     type: match_output
 edges:
   - from: source
+    to: search
+  - from: search
     to: output
+    target_handle: in
 """
 
 
@@ -31,9 +40,13 @@ def test_validate_rule_yaml_accepts_a_minimal_graph():
 
     assert rule.name == "Test Rule"
     canvas = yaml_to_canvas(rule)
-    assert [node["type"] for node in canvas["nodes"]] == ["track_source", "match_output"]
+    assert [node["type"] for node in canvas["nodes"]] == [
+        "track_source",
+        "search",
+        "match_output",
+    ]
     assert canvas["edges"][0]["source"] == "source"
-    assert canvas["edges"][0]["target"] == "output"
+    assert canvas["edges"][-1]["target"] == "output"
 
 
 def test_canvas_to_yaml_round_trips_without_positions():
@@ -44,8 +57,27 @@ def test_canvas_to_yaml_round_trips_without_positions():
 
     assert reparsed.name == "Round Trip"
     assert reparsed.description == "No positions"
-    assert set(reparsed.nodes) == {"source", "output"}
+    assert set(reparsed.nodes) == {"source", "search", "output"}
     assert "position:" not in serialized
+
+
+def test_node_label_round_trips_through_yaml_and_canvas():
+    """A canvas rename must survive validate -> canvas -> YAML -> validate."""
+    labeled = VALID_YAML.replace(
+        "  search:\n    type: search\n",
+        "  search:\n    type: search\n    label: Find candidates\n",
+    )
+
+    rule = validate_rule_yaml(labeled)
+    assert rule.nodes["search"].label == "Find candidates"
+
+    canvas = yaml_to_canvas(rule)
+    search_node = next(node for node in canvas["nodes"] if node["id"] == "search")
+    assert search_node["label"] == "Find candidates"
+
+    serialized = canvas_to_yaml(canvas, name="Labeled")
+    reparsed = validate_rule_yaml(serialized)
+    assert reparsed.nodes["search"].label == "Find candidates"
 
 
 def test_validate_rule_yaml_rejects_missing_output():
@@ -116,7 +148,9 @@ async def test_match_engine_reraises_infrastructure_errors():
         await engine.run(TrackMetadata(title="Song"), rules=[rule])
 
 
-async def test_match_engine_skips_broken_rules_but_runs_the_rest():
+async def test_match_engine_raises_config_error_for_broken_rule():
+    """Invalid persisted config is a non-retryable failure with rule identity."""
+    from src.app.core.errors import RuleConfigError
     from src.app.core.services import matcher
 
     class _Executor:
@@ -128,8 +162,15 @@ async def test_match_engine_skips_broken_rules_but_runs_the_rest():
     engine = matcher.MatchEngine(SimpleNamespace())
     engine._executor = _Executor()
 
-    matches = await engine.run(TrackMetadata(title="Song"), rules=[broken, good])
+    with pytest.raises(RuleConfigError) as exc:
+        await engine.run(TrackMetadata(title="Song"), rules=[broken, good])
 
+    assert exc.value.rule_id == 1
+    assert exc.value.rule_name == "Broken"
+    assert "1" in str(exc.value)
+
+    # The good rule on its own still executes normally.
+    matches = await engine.run(TrackMetadata(title="Song"), rules=[good])
     assert [m["item_id"] for m in matches] == ["x"]
     assert matches[0]["_rule_id"] == 2
 
@@ -206,3 +247,28 @@ async def test_update_default_rule_rejects_yaml_change(monkeypatch):
         await service.update_rule(1, yaml_content=VALID_YAML)
 
     assert "immutable" in str(exc.value)
+
+
+async def test_clone_generated_name_truncates_to_fit_column(session, monkeypatch):
+    """A 100-char source name clones to a ≤100-char generated name (String(100))."""
+    from unittest.mock import AsyncMock
+
+    from src.app.models import MatchRule
+
+    monkeypatch.setattr("src.app.services.match_rules.log_event", AsyncMock())
+
+    source = MatchRule(name="x" * 100, priority=0, yaml_content=VALID_YAML)
+    session.add(source)
+    await session.commit()
+    await session.refresh(source)
+
+    service = MatchRuleService()
+    clone = await service.clone_rule(source.id, session=session)
+    assert len(clone["name"]) == 100
+    assert clone["name"].endswith(" (copy)")
+
+    # Collision path: the numbered suffix is longer, so the base truncates
+    # further to keep the total at exactly 100.
+    clone2 = await service.clone_rule(source.id, session=session)
+    assert len(clone2["name"]) == 100
+    assert clone2["name"].endswith(" (copy 2)")

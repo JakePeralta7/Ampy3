@@ -22,10 +22,14 @@ async def get_sync_history(
     sync_id: int,
     db: AsyncSession = Depends(get_async_session),  # noqa: B008
     user: dict[str, Any] = Depends(get_current_user),  # noqa: B008
+    limit: int = Query(default=200, ge=1, le=1000, description="Max runs to return, newest first"),
+    offset: int = Query(default=0, ge=0, description="Runs to skip (pagination)"),
 ):
-    """Get sync run history for a scheduled sync."""
+    """Get sync run history for a scheduled sync (newest first, paginated)."""
     service = get_sync_service()
-    return await service.get_sync_history(sync_id, user["plex_user_id"], session=db)
+    return await service.get_sync_history(
+        sync_id, user["plex_user_id"], limit=limit, offset=offset, session=db
+    )
 
 
 @router.get("/{sync_id}/pipeline", response_model=PipelineStatusResponse)

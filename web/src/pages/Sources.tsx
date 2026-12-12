@@ -1,5 +1,6 @@
 import { Button, Card, FormField, PageLayout, Skeleton, StatusBadge } from "@ui";
 import { CheckCircle, Info, Plug, Radio, Save, XCircle } from "lucide-react";
+import { ErrorBanner } from "../components/ui/ErrorBanner";
 import { DeezerIcon, YouTubeMusicIcon } from "../components/ui/SourceIcon";
 import { useSources } from "../hooks/useSources";
 import { SOURCE_YOUTUBE_MUSIC } from "../lib/constants";
@@ -130,6 +131,8 @@ export function SourcesPage() {
     setField,
     testAuth,
     save,
+    error,
+    refresh,
   } = useSources();
 
   if (loading) {
@@ -148,6 +151,7 @@ export function SourcesPage() {
       maxWidth="md"
     >
       <div className="space-y-8">
+        <ErrorBanner error={error} onRetry={() => void refresh()} />
         <YouTubeMusicSection
           authSet={authSet}
           values={values}

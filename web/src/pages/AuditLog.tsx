@@ -2,6 +2,7 @@ import { Badge, Card, type Column, DataTable, PageLayout } from "@ui";
 import { ScrollText } from "lucide-react";
 import { useMemo } from "react";
 import type { AuditLogEntry } from "../api/audit";
+import { ErrorBanner } from "../components/ui/ErrorBanner";
 import { useAuditLogs } from "../hooks/useAuditLogs";
 import { formatTimestamp } from "../lib/utils";
 
@@ -41,8 +42,19 @@ interface AuditLogPageProps {
   limit?: number;
 }
 
+function eventInfo(eventType: string): {
+  label: string;
+  variant: "success" | "danger" | "neutral" | "warning";
+} {
+  // Prototype-safe: event types are server strings; inherited keys must not
+  // resolve through Object.prototype.
+  return Object.hasOwn(EVENT_LABELS, eventType)
+    ? EVENT_LABELS[eventType]
+    : { label: eventType, variant: "neutral" };
+}
+
 export function AuditLogPage({ limit = 100 }: AuditLogPageProps) {
-  const { logs, loading, total } = useAuditLogs(limit);
+  const { logs, loading, total, error, refresh } = useAuditLogs(limit);
 
   const columns: Column<AuditLogEntry>[] = useMemo(
     () => [
@@ -62,11 +74,11 @@ export function AuditLogPage({ limit = 100 }: AuditLogPageProps) {
         header: "Event",
         sortable: true,
         filterable: true,
-        filterValue: (r) => EVENT_LABELS[r.event_type]?.label || r.event_type,
-        sortValue: (r) => EVENT_LABELS[r.event_type]?.label || r.event_type,
+        filterValue: (r) => eventInfo(r.event_type).label,
+        sortValue: (r) => eventInfo(r.event_type).label,
         cell: (r) => {
-          const info = EVENT_LABELS[r.event_type];
-          return <Badge variant={info?.variant || "neutral"}>{info?.label || r.event_type}</Badge>;
+          const info = eventInfo(r.event_type);
+          return <Badge variant={info.variant}>{info.label}</Badge>;
         },
       },
       {
@@ -86,6 +98,11 @@ export function AuditLogPage({ limit = 100 }: AuditLogPageProps) {
       subtitle="Recent system and user activity"
       icon={<ScrollText size={28} className="text-fg-muted" />}
     >
+      {error && (
+        <div className="mb-4">
+          <ErrorBanner error={error} onRetry={() => void refresh()} />
+        </div>
+      )}
       <Card padding="none">
         <div className="p-4 pb-0">
           <DataTable columns={columns} data={logs} keyExtractor={(r) => r.id} loading={loading} />

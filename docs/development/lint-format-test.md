@@ -1,15 +1,15 @@
 # Lint, format & test
 
-The repo uses **Ruff (lint + format), mypy, and pytest** on the backend and **Biome** on the frontend. CI (`.github/workflows/ci.yml`) enforces `ruff check`, `ruff format --check`, Biome, `tsc --noEmit`, and pytest on PRs against `main`. `mypy` is configured `strict` in `pyproject.toml` but only run locally. There are no pre-commit hooks.
+The repo uses **Ruff (lint + format), mypy, and pytest** on the backend and **Biome** on the frontend. CI (`.github/workflows/ci.yml`) enforces `ruff check`, `ruff format --check`, Biome, `tsc --noEmit`, pytest (backend coverage floor 55; frontend coverage gate in `web/vitest.config.ts`), and mypy on PRs against `main`. For mypy, CI runs `--strict` on a **ratchet list** of modules that already pass (7 modules, baseline in `pyproject.toml` under `[tool.ampy3] mypy_ratchet`, guarded by `tests/test_ci_integrity.py`) — the rest of `src/` is not type-checked in CI yet. There are no pre-commit hooks.
 
 ## Python — Ruff format
 
 ```bash
-# Format the codebase
-ruff format src/ tests/
+# Format the codebase (CI covers the same paths)
+ruff format src/ tests/ bump_version.py migrate.py docker/
 
 # Verify (no changes) — useful in CI
-ruff format --check src/ tests/
+ruff format --check src/ tests/ bump_version.py migrate.py docker/
 ```
 
 Line length is **100**, target version is **py314** (see `pyproject.toml`). Ruff handles both linting and formatting.
@@ -17,30 +17,42 @@ Line length is **100**, target version is **py314** (see `pyproject.toml`). Ruff
 ## Python — Ruff
 
 ```bash
-ruff check src/ tests/
+ruff check src/ tests/ bump_version.py migrate.py docker/
 
 # Apply auto-fixes
-ruff check --fix src/ tests/
+ruff check --fix src/ tests/ bump_version.py migrate.py docker/
 ```
 
 Enabled rule sets: `E, F, I, N, W, UP, B, SIM`. `F401` (unused imports) is **intentionally ignored**.
 
 ## Python — mypy
 
+CI runs mypy `--strict` on the ratchet list only (see the intro). To preview exactly what CI checks:
+
 ```bash
-mypy src/
+python -m mypy --strict --follow-imports=silent \
+  src/app/api/error_handlers.py src/app/core/errors.py src/app/core/urls.py \
+  src/app/services/__init__.py src/app/services/schedule_service.py \
+  src/app/services/sync_errors.py src/app/services/sync_presenters.py
 ```
+
+When you fix a module to pass `--strict`, add it to the CI list **and** to `[tool.ampy3] mypy_ratchet` in `pyproject.toml`; never remove one. (Running `mypy src/` locally checks everything and will currently report errors in not-yet-ratcheted modules — that is expected, not a CI gate.)
 
 `strict = true` is on. A few third-party libs (`celery.*`, `apscheduler.*`, `celery.result`) are ignored via `[[tool.mypy.overrides]]` in `pyproject.toml`.
 
 ## Python — pytest
 
 ```bash
-pytest                       # all tests
+pytest                       # all tests (bare run works in a clean env:
+                             # tests/conftest.py setdefaults the required
+                             # DATABASE_* env vars and pyproject.toml sets
+                             # pytest's pythonpath=["src", "."])
 pytest tests/test_db_initialization.py
 pytest -k "match"            # by name pattern
 pytest --co                  # collect-only, no run
 ```
+
+PostgreSQL-gated tests (migrations, the Celery E2E) skip with a reason unless `AMPY3_TEST_DATABASE_URL` is set; CI's migration-tests job sets it.
 
 `asyncio_mode = "auto"` is set in `pyproject.toml` — async tests don't need `@pytest.mark.asyncio`.
 
@@ -55,7 +67,7 @@ pnpm run build               # tsc + vite build
 pnpm run dev                 # Vite dev server on :5173
 ```
 
-Biome config lives at `web/biome.json` — space indent, line width 100. Several accessibility rules are disabled; see the config for the exact list.
+Biome config lives at `web/biome.json` — space indent, line width 100. The recommended preset is on with a few rules downgraded to `warn`; the four listed a11y rules (`noStaticElementInteractions`, `useKeyWithClickEvents`, `useButtonType`, `noLabelWithoutControl`) are at `error` and **none are disabled**.
 
 ## Pre-commit checklist
 
@@ -63,13 +75,12 @@ Before opening a PR:
 
 ```bash
 # Python
-ruff format --check src/ tests/
-ruff check src/ tests/
-mypy src/
+ruff format --check src/ tests/ bump_version.py migrate.py docker/
+ruff check src/ tests/ bump_version.py migrate.py docker/
 pytest
 
 # Frontend
-cd web && pnpm run lint && pnpm run build
+cd web && pnpm run lint && pnpm run test:coverage && pnpm run build
 ```
 
 ## Where to look next

@@ -25,6 +25,7 @@ class MatchResult:
     album_name: str | None = None
     duration: int | None = None
     rule_id: int | None = None
+    score: float | None = None
 
 
 @dataclass
@@ -42,6 +43,10 @@ class SyncContext:
     execution_id: str | None = None
     user_id: str | None = None
     sync_id: int | None = None
+    # Concrete SyncRun row claimed for this target/execution (set by
+    # SyncPipeline._ensure_sync_run). Finalize and the generic failure
+    # handler scope by this id instead of rediscovering the newest run.
+    sync_run_id: int | None = None
 
     _target: BaseTarget | None = field(default=None, repr=False)
 

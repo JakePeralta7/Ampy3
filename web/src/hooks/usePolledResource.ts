@@ -12,6 +12,12 @@ export interface UsePolledResourceOptions<T> {
   enabled?: boolean;
   /** Apply a successful load (form state, derived flags, ...). */
   onLoad?: (data: T) => void;
+  /**
+   * Toast load failures (once per outage). Defaults to true; consumers that
+   * surface `error` inline as a banner pass false so the failure has exactly
+   * one owner instead of a toast *and* a banner.
+   */
+  notifyOnError?: boolean;
 }
 
 export interface UsePolledResourceReturn<T> {
@@ -36,6 +42,7 @@ export function usePolledResource<T>(
     intervalMs = POLLING_CONFIG.DEFAULT_INTERVAL,
     enabled = true,
     onLoad,
+    notifyOnError = true,
   }: UsePolledResourceOptions<T>,
 ): UsePolledResourceReturn<T> {
   const [data, setData] = useState<T | null>(null);
@@ -44,33 +51,46 @@ export function usePolledResource<T>(
 
   const mountedRef = useRef(true);
   const failingRef = useRef(false);
+  const inFlightRef = useRef<Promise<T | null> | null>(null);
   const loadRef = useRef(load);
   const onLoadRef = useRef(onLoad);
   loadRef.current = load;
   onLoadRef.current = onLoad;
 
-  const refresh = useCallback(async () => {
+  const refresh = useCallback(async (): Promise<T | null> => {
     if (!mountedRef.current) return null;
-    try {
-      const next = await loadRef.current();
-      if (!mountedRef.current) return null;
-      onLoadRef.current?.(next);
-      setData(next);
-      setError(null);
-      setLastUpdated(new Date());
-      failingRef.current = false;
-      return next;
-    } catch (err) {
-      if (!mountedRef.current) return null;
-      const message = getErrorMessage(err, errorMessage);
-      setError(message);
-      if (!failingRef.current) {
-        failingRef.current = true;
-        toast.error(message);
+    // In-flight dedup: a poll tick landing while a manual refresh (or the
+    // previous tick) is still running joins that request instead of
+    // issuing a second concurrent load.
+    if (inFlightRef.current) return inFlightRef.current;
+    const run = (async (): Promise<T | null> => {
+      try {
+        const next = await loadRef.current();
+        if (!mountedRef.current) return null;
+        onLoadRef.current?.(next);
+        setData(next);
+        setError(null);
+        setLastUpdated(new Date());
+        failingRef.current = false;
+        return next;
+      } catch (err) {
+        if (!mountedRef.current) return null;
+        const message = getErrorMessage(err, errorMessage);
+        setError(message);
+        if (!failingRef.current) {
+          failingRef.current = true;
+          if (notifyOnError) toast.error(message);
+        }
+        return null;
       }
-      return null;
+    })();
+    inFlightRef.current = run;
+    try {
+      return await run;
+    } finally {
+      if (inFlightRef.current === run) inFlightRef.current = null;
     }
-  }, [errorMessage]);
+  }, [errorMessage, notifyOnError]);
 
   useEffect(() => {
     if (!enabled) return;

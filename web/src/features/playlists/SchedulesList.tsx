@@ -1,7 +1,8 @@
-import { Alert, Badge, Button, Card, type Column, ConfirmDialog, CopyButton, DataTable } from "@ui";
+import { Badge, Button, Card, type Column, ConfirmDialog, CopyButton, DataTable } from "@ui";
 import { Pause, Pencil, Play, RotateCw, Trash2 } from "lucide-react";
 import { useCallback, useMemo, useState } from "react";
 import type { ScheduledSync } from "../../api/schedules";
+import { ErrorBanner } from "../../components/ui/ErrorBanner";
 import { getSourceLabel } from "../../lib/constants";
 import { formatTimestamp } from "../../lib/utils";
 
@@ -17,6 +18,7 @@ interface SchedulesListProps {
   onBulkSyncNow: (ids: number[]) => Promise<void>;
   onBulkToggleActive: (ids: number[], isActive: boolean) => Promise<void>;
   onBulkDelete: (ids: number[]) => Promise<void>;
+  onRetry?: () => void;
   refreshing?: boolean;
 }
 
@@ -27,6 +29,11 @@ const INTERVAL_LABELS: Record<string, string> = {
   daily: "Daily",
   weekly: "Weekly",
 };
+
+function intervalLabel(interval: string): string {
+  // Prototype-safe: server-supplied values like "toString" must render raw.
+  return Object.hasOwn(INTERVAL_LABELS, interval) ? INTERVAL_LABELS[interval] : interval;
+}
 
 export function SchedulesList({
   syncs,
@@ -40,6 +47,7 @@ export function SchedulesList({
   onBulkSyncNow,
   onBulkToggleActive,
   onBulkDelete,
+  onRetry,
   refreshing = false,
 }: SchedulesListProps) {
   const [selectedIds, setSelectedIds] = useState<Set<number>>(new Set());
@@ -70,10 +78,13 @@ export function SchedulesList({
     await onBulkSyncNow(ids);
   };
 
-  const handleBulkToggleActive = async () => {
+  // Explicit intent per button: a mixed selection shows both Pause and
+  // Resume, and each must request its own target state — deriving it from
+  // `anyActive` here made "Resume" pause everything when any sync was active.
+  const handleBulkToggleActive = async (isActive: boolean) => {
     const ids = Array.from(selectedIds);
     setSelectedIds(new Set());
-    await onBulkToggleActive(ids, !anyActive);
+    await onBulkToggleActive(ids, isActive);
   };
 
   const handleBulkDelete = async () => {
@@ -152,12 +163,9 @@ export function SchedulesList({
         header: "Schedule",
         sortable: true,
         filterable: true,
-        sortValue: (sync: ScheduledSync) =>
-          INTERVAL_LABELS[sync.schedule_interval] || sync.schedule_interval,
+        sortValue: (sync: ScheduledSync) => intervalLabel(sync.schedule_interval),
         cell: (sync: ScheduledSync) => (
-          <span className="text-fg-muted">
-            {INTERVAL_LABELS[sync.schedule_interval] || sync.schedule_interval}
-          </span>
+          <span className="text-fg-muted">{intervalLabel(sync.schedule_interval)}</span>
         ),
       },
       {
@@ -261,13 +269,18 @@ export function SchedulesList({
   if (error && syncs.length === 0) {
     return (
       <Card padding="md">
-        <Alert>{error}</Alert>
+        <ErrorBanner error={error} onRetry={onRetry} />
       </Card>
     );
   }
 
   return (
     <div className="relative">
+      {error && (
+        <div className="mb-4">
+          <ErrorBanner error={error} onRetry={onRetry} />
+        </div>
+      )}
       <Card padding="none">
         {refreshing && <div className="h-1 bg-accent-500/50 animate-pulse rounded-t" />}
 
@@ -288,7 +301,7 @@ export function SchedulesList({
                   variant="ghost"
                   size="xs"
                   icon={<Pause size={14} />}
-                  onClick={handleBulkToggleActive}
+                  onClick={() => handleBulkToggleActive(false)}
                 >
                   Pause
                 </Button>
@@ -298,7 +311,7 @@ export function SchedulesList({
                   variant="ghost"
                   size="xs"
                   icon={<Play size={14} />}
-                  onClick={handleBulkToggleActive}
+                  onClick={() => handleBulkToggleActive(true)}
                 >
                   Resume
                 </Button>

@@ -11,6 +11,11 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
+# Least privilege: CI only reads the repo (the release workflow grants
+# packages:write to its own publishing job).
+permissions:
+  contents: read
+
 env:
   PYTHON_VERSION: "3.14"
   NODE_VERSION: "26"
@@ -19,23 +24,24 @@ jobs:
   python-lint:
     name: Python lint
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           submodules: true
 
-      - uses: actions/setup-python@v7
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: ${{ env.PYTHON_VERSION }}
 
-      - name: Install ruff
-        run: pip install ruff
+      - name: Install ruff (from hashed dev lockfile)
+        run: pip install --require-hashes -r requirements-dev.lock
 
       - name: Ruff check
-        run: ruff check src/ tests/
+        run: ruff check src/ tests/ bump_version.py migrate.py docker/
 
       - name: Ruff format check
-        run: ruff format --check src/ tests/
+        run: ruff format --check src/ tests/ bump_version.py migrate.py docker/
 
       - name: Verify version files agree
         run: python bump_version.py check
@@ -70,19 +76,20 @@ jobs:
   frontend-lint:
     name: Frontend checks
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     defaults:
       run:
         working-directory: web
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           submodules: true
 
-      - uses: pnpm/action-setup@v6
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6
         with:
           version: "12.4.2"
 
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: ${{ env.NODE_VERSION }}
           cache: pnpm
@@ -103,18 +110,23 @@ jobs:
       - name: Type check
         run: npx tsc --noEmit
 
-      - name: App tests
-        run: pnpm run test
+      # Coverage gate: thresholds live in web/vitest.config.ts, set from
+      # the measured baseline (see the comment there).
+      - name: App tests (with coverage floor)
+        run: pnpm run test:coverage
 
+      # The shared-UI submodule is npm-managed (package-lock.json), so
+      # install reproducibly with npm ci rather than pnpm.
       - name: Shared UI tests
         working-directory: web/ui-components
         run: |
-          pnpm install --no-frozen-lockfile
-          pnpm run test
+          npm ci
+          npm run test
 
   test:
     name: Tests
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     services:
       postgres:
         image: postgres:18-alpine@sha256:0115267ab5a509022df9319c77be365cef335adb71556c75f60f5360ee247e71
@@ -131,11 +143,11 @@ jobs:
         ports:
           - 5432:5432
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           submodules: true
 
-      - uses: actions/setup-python@v7
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: ${{ env.PYTHON_VERSION }}
 
@@ -155,14 +167,73 @@ jobs:
           DATABASE_HOST: localhost
           DATABASE_PORT: 5432
           DATABASE_NAME: ampy3
+          # Enables the PG-gated Celery E2E (tests/test_celery_e2e.py)
+          # against this job's service database.
+          AMPY3_TEST_DATABASE_URL: postgresql+psycopg://ci_test:ci-test-only-password@localhost:5432/ampy3
+
+  migration-tests:
+    name: Migration tests (PostgreSQL)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:18-alpine@sha256:0115267ab5a509022df9319c77be365cef335adb71556c75f60f5360ee247e71
+        env:
+          POSTGRES_USER: ci_test
+          # Ephemeral CI-only credential; never use this value in a deployment.
+          POSTGRES_PASSWORD: ci-test-only-password
+          POSTGRES_DB: ampy3
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+        ports:
+          - 5432:5432
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          submodules: true
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+
+      - name: Install dependencies
+        run: |
+          pip install --require-hashes -r requirements-dev.lock
+          pip install --no-deps -e .
+
+      - name: Migration tests against PostgreSQL
+        # Covers alembic upgrade head from the populated baseline-era
+        # schema (002 dedupe survivors, 003-005, schema == ORM metadata),
+        # fresh-database boot, unmanaged tables, deleted-revision recovery
+        # and the bulk-toggle expire regression — all against real PG.
+        # Also runs the PG-gated Celery E2E (real pipeline phases).
+        run: >-
+          python -m pytest -q --tb=short
+          tests/test_migrations.py
+          tests/test_phase0_deleted_revision_probe.py
+          tests/test_phase0_bulk_expire_probe.py
+          tests/test_task7_dispatch.py
+          tests/test_celery_e2e.py
+        env:
+          PYTHONPATH: src
+          DATABASE_USERNAME: ci_test
+          DATABASE_PASSWORD: ci-test-only-password
+          DATABASE_HOST: localhost
+          DATABASE_PORT: 5432
+          DATABASE_NAME: ampy3
+          AMPY3_TEST_DATABASE_URL: postgresql+psycopg://ci_test:ci-test-only-password@localhost:5432/ampy3
 
   lockfile:
     name: Lockfile
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
-      - uses: astral-sh/setup-uv@v7
+      - uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78 # v7
         with:
           version: "0.11.32"
 
@@ -179,21 +250,43 @@ jobs:
             --hashes --output-file requirements-dev.lock
           git diff --exit-code -- requirements.lock requirements-dev.lock
 
+  docs:
+    name: Docs build
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78 # v7
+        with:
+          version: "0.11.32"
+
+      # Lockfile-based install: uv syncs the docs extra from uv.lock
+      # (--frozen fails if the lockfile is stale).
+      - name: Build docs (strict)
+        run: |
+          uv sync --frozen --extra docs
+          uv run --frozen --extra docs mkdocs build --strict
+
   type-check:
     name: Type check (ratchet)
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
-      - uses: actions/setup-python@v7
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: ${{ env.PYTHON_VERSION }}
 
       - name: Install dependencies
         run: pip install --require-hashes -r requirements-dev.lock
 
-      # Ratchet: modules listed here already pass --strict. Fix a module, add it
-      # to this list, and never remove one. The rest of src/ is not checked yet.
+      # Ratchet: modules listed here already pass --strict. The baseline
+      # list lives in pyproject.toml ([tool.ampy3] mypy_ratchet) and
+      # tests/test_ci_integrity.py fails if this list drops below it. Fix a
+      # module, add it to both lists, and never remove one. The rest of
+      # src/ is not checked yet.
       - name: mypy (strict baseline)
         run: |
           python -m mypy --strict --follow-imports=silent \
@@ -208,10 +301,11 @@ jobs:
   dependency-audit:
     name: Dependency audit
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
-      - uses: actions/setup-python@v7
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: ${{ env.PYTHON_VERSION }}
 
@@ -219,16 +313,18 @@ jobs:
         # PYSEC-2026-282 affects the only APScheduler 4.x release available
         # (4.0.0a6) and upstream has published no fixed version. Accepted and
         # tracked: revisit when APScheduler ships a patched 4.x build.
+        # pip-audit is exact-pinned: the audit tool itself must not drift.
         run: |
-          pip install "pip-audit>=2.9,<3"
+          pip install "pip-audit==2.10.1"
           pip-audit -r requirements.lock --strict --progress-spinner off \
             --ignore-vuln PYSEC-2026-282
 
   secret-scan:
     name: Secret scan
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           fetch-depth: 0
 
@@ -242,16 +338,17 @@ jobs:
   docker-build:
     name: Docker build
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           submodules: true
 
       - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v4
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4
 
       - name: Build web target
-        uses: docker/build-push-action@v7
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7
         with:
           context: .
           target: web
@@ -260,7 +357,7 @@ jobs:
           cache-to: type=gha,mode=max
 
       - name: Build worker target
-        uses: docker/build-push-action@v7
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7
         with:
           context: .
           target: worker
@@ -301,6 +398,11 @@ jobs:
           done
           docker compose exec -T worker python -c \
             "cmd=open('/proc/1/cmdline','rb').read().decode(errors='ignore'); assert 'celery' in cmd, cmd"
+
+          # The running worker must answer broker control pings (this is
+          # also what the worker healthcheck probes).
+          docker compose exec -T worker celery -A app.worker.app inspect ping --timeout=10 \
+            | grep -q pong
 
           # P0-1 regression: the worker image must load the psycopg v3 driver.
           docker compose exec -T worker python -c \

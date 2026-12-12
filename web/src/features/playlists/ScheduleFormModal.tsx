@@ -34,6 +34,7 @@ export function ScheduleFormModal({
         onSubmit={async (input) => {
           const success = await onSubmit(input);
           if (success) onClose();
+          return success;
         }}
         editingSync={editingSync}
         prefill={prefill}

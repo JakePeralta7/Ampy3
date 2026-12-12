@@ -1,4 +1,12 @@
-import { AppLayout, Button, type NavFooterLink, type NavItem, useIsDark, useTheme } from "@ui";
+import {
+  AppLayout,
+  Button,
+  ErrorBoundary,
+  type NavFooterLink,
+  type NavItem,
+  useIsDark,
+  useTheme,
+} from "@ui";
 import { ThemedToaster } from "@ui/adapters/themed-sonner";
 import {
   Cog,
@@ -10,17 +18,18 @@ import {
   Moon,
   Music2,
   Radio,
+  RefreshCw,
   ScrollText,
   Server,
   Settings,
   SlidersHorizontal,
   Sun,
 } from "lucide-react";
+import { Outlet, useLocation, useNavigate } from "react-router-dom";
 import { useAuth } from "../../contexts/AuthContext";
 import { useVersion } from "../../hooks/useVersion";
 import { ICONS } from "../../lib/icons";
 import { isSafeHttpUrl, safeImageUrl } from "../../lib/urls";
-import { AppRoutes } from "../../router";
 import { Ampy3Icon } from "../ui/Ampy3Icon";
 import { DeezerIcon, YouTubeMusicIcon } from "../ui/SourceIcon";
 
@@ -85,8 +94,35 @@ function GitHubIcon() {
   );
 }
 
+function RouteErrorFallback() {
+  const navigate = useNavigate();
+  return (
+    <div className="flex min-h-75 items-center justify-center p-8">
+      <div className="text-center max-w-md">
+        <h2 className="text-lg font-semibold text-fg mb-2">Couldn't load this page</h2>
+        <p className="text-sm text-fg-muted mb-4">
+          This page hit an unexpected error. Reload it, or head back to the dashboard.
+        </p>
+        <div className="flex items-center justify-center gap-2">
+          <Button
+            variant="primary"
+            icon={<RefreshCw size={14} />}
+            onClick={() => window.location.reload()}
+          >
+            Reload page
+          </Button>
+          <Button variant="secondary" onClick={() => navigate("/")}>
+            Go to dashboard
+          </Button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 export function Ampy3AppLayout() {
   const { user, logout, requireAuth } = useAuth();
+  const { pathname } = useLocation();
   const { version, repositoryUrl } = useVersion();
   const safeRepositoryUrl = isSafeHttpUrl(repositoryUrl) ? repositoryUrl : null;
   const userAvatar = safeImageUrl(user?.thumb ?? undefined);
@@ -121,7 +157,11 @@ export function Ampy3AppLayout() {
       }
       toaster={<ThemedToaster position="bottom-right" richColors closeButton duration={4000} />}
     >
-      <AppRoutes />
+      {/* Keyed by pathname: navigating away from a crashed page resets the
+          boundary instead of leaving the fallback stuck on screen. */}
+      <ErrorBoundary key={pathname} fallback={<RouteErrorFallback />}>
+        <Outlet />
+      </ErrorBoundary>
     </AppLayout>
   );
 }

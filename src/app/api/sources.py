@@ -11,7 +11,12 @@ from src.app.auth.dependencies import get_current_user
 from src.app.constants import SOURCE_DEEZER, SOURCE_YOUTUBE_MUSIC
 from src.app.core.sources.registry import SourceRegistry
 from src.app.schemas.sources import SourceTestRequest, SourceTestResponse
+from src.app.services.rate_limit import check_rate_limit
 from src.app.services.ytauth import get_ytmusic_auth, validate_ytmusic_auth
+
+# Generic client-facing failure for the connection-test endpoint: the
+# detailed upstream/validation error is logged server-side only.
+SOURCE_TEST_GENERIC_ERROR = "Source test failed. Check the credentials and try again."
 
 logger = logging.getLogger(__name__)
 
@@ -53,6 +58,14 @@ async def test_source(
     The payload is transient — used only for the test and never persisted.
     Anonymous sources trivially pass.
     """
+    # Authenticated abuse throttling (fail-open on limiter outage; see
+    # services/rate_limit.py): 10 tests/min per user.
+    await check_rate_limit(
+        f"ampy3:ratelimit:source-test:{_user.get('plex_user_id', 'unknown')}",
+        window_seconds=60,
+        max_attempts=10,
+        fail_closed=False,
+    )
     if body.source_id == SOURCE_YOUTUBE_MUSIC:
         try:
             raw_auth = (body.auth or "").strip()
@@ -67,9 +80,10 @@ async def test_source(
             return SourceTestResponse(ok=True)
         except Exception as exc:
             logger.warning("Source test failed for %s: %s", body.source_id, exc)
-            return SourceTestResponse(ok=False, error=str(exc))
+            return SourceTestResponse(ok=False, error=SOURCE_TEST_GENERIC_ERROR)
 
     if body.source_id in _ANONYMOUS_SOURCES:
         return SourceTestResponse(ok=True)
 
-    return SourceTestResponse(ok=False, error=f"Unknown source: {body.source_id}")
+    logger.warning("Source test requested for unknown source %s", body.source_id)
+    return SourceTestResponse(ok=False, error=SOURCE_TEST_GENERIC_ERROR)

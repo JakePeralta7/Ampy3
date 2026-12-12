@@ -127,9 +127,18 @@ class JellyfinTarget(BaseTarget):
         artist: str = "",
         genre: str = "",
         album: str = "",
+        duration_ms: int | None = None,
+        provider_ids: dict[str, str] | None = None,
+        isrc: str | None = None,
     ) -> list[dict[str, Any]]:
         return await self._search_manager.search_library(
-            title=title, artist=artist, genre=genre, album=album
+            title=title,
+            artist=artist,
+            genre=genre,
+            album=album,
+            duration_ms=duration_ms,
+            provider_ids=provider_ids,
+            isrc=isrc,
         )
 
     # Abstract methods required by BaseTarget
@@ -139,9 +148,18 @@ class JellyfinTarget(BaseTarget):
         artist: str,
         album: str = "",
         genre: str = "",
+        duration_ms: int | None = None,
+        provider_ids: dict[str, str] | None = None,
+        isrc: str | None = None,
     ) -> list[dict[str, Any]]:
         return await self._search_manager._search_by_title_artist_album(
-            title=title, artist=artist, album=album, genre=genre
+            title=title,
+            artist=artist,
+            album=album,
+            genre=genre,
+            duration_ms=duration_ms,
+            provider_ids=provider_ids,
+            isrc=isrc,
         )
 
     async def _search_by_genre(self, genre: str) -> list[dict[str, Any]]:

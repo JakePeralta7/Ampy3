@@ -58,7 +58,7 @@ Each section is a stream of [`ExploreItem`][app.core.explore.models.ExploreItem]
 
 ## Caching
 
-Both bundled providers fetch raw content through the **shared platform clients** in [`app.core.clients`][app.core.clients] — the same clients the sync sources use. This means a playlist you Explore and then a playlist you Sync share one Valkey cache entry per upstream request.
+Both bundled providers fetch raw content through the **shared platform clients** in `app.core.clients` — the same clients the sync sources use. This means a playlist you Explore and then a playlist you Sync share one Valkey cache entry per upstream request.
 
 - Every client method caches its raw response in Valkey under a `{source}:{method}:{...}` key. Playlist fetches use `SOURCE_PLAYLIST_CACHE_TTL_SECONDS` (default 300s); Explore content uses `EXPLORE_CACHE_TTL_SECONDS` (default 900s).
 - Caching is **fail-open**: if Valkey is unreachable the client just fetches upstream. Failed upstream fetches are never cached, so a broken API doesn't poison the cache.

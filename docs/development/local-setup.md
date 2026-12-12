@@ -94,10 +94,10 @@ celery -A app.worker.app inspect ping -d celery@$(hostname)
 
 | Task | Command |
 |------|---------|
-| Format code | `ruff format src/ tests/` |
-| Lint | `ruff check src/ tests/` |
-| Run tests | `pytest` |
-| Type-check | `mypy src/` |
+| Format code | `ruff format src/ tests/ bump_version.py migrate.py docker/` |
+| Lint | `ruff check src/ tests/ bump_version.py migrate.py docker/` |
+| Run tests | `pytest` (bare run works: `tests/conftest.py` defaults the required env vars; PG-gated tests need `AMPY3_TEST_DATABASE_URL`) |
+| Type-check | mypy `--strict` on the CI ratchet list (see [Lint, format & test](lint-format-test.md)) |
 | Frontend lint | `cd web && pnpm run lint` |
 | Frontend build | `cd web && pnpm run build` |
 | Build docs locally | `mkdocs serve` |
@@ -108,8 +108,8 @@ See [Lint, format & test](lint-format-test.md) for details.
 
 ```bash
 # Wipe and recreate
-docker exec ampy3-pg dropdb -U ampy3 ampy3 --if-exists
-docker exec ampy3-pg createdb -U ampy3 ampy3
+docker exec ampy3-pg dropdb -U "${DATABASE_USERNAME:-ampy3}" ampy3 --if-exists
+docker exec ampy3-pg createdb -U "${DATABASE_USERNAME:-ampy3}" ampy3
 python migrate.py bootstrap          # creates schema from ORM + seeds default match rules
 ```
 

@@ -1,6 +1,6 @@
 import { Alert, Button, Modal } from "@ui";
 import { ExternalLink, Music2 } from "lucide-react";
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { toast } from "sonner";
 import type { ExploreItemOut } from "../../api/explore";
 import { type CreateScheduledSyncInput, scheduledSyncsAPI } from "../../api/schedules";
@@ -45,10 +45,21 @@ export function SourcePlaylistModal({
     }
   };
 
-  if (!item) return null;
+  const thumbnail = safeImageUrl(item?.thumbnail_url);
+  const sourceUrl = item && isSafeHttpUrl(item.url) ? item.url : null;
+  // Stable identity while the same playlist is open: ScheduleForm keys its
+  // apply-once logic on these values, and an inline literal here used to
+  // re-trigger it on every parent render, snapping in-progress edits.
+  const prefill = useMemo(
+    () => ({
+      sourceUrl: sourceUrl ?? "",
+      playlistName: item?.title ?? "",
+      source: item?.source_id || SOURCE_YOUTUBE_MUSIC,
+    }),
+    [sourceUrl, item?.title, item?.source_id],
+  );
 
-  const thumbnail = safeImageUrl(item.thumbnail_url);
-  const sourceUrl = isSafeHttpUrl(item.url) ? item.url : null;
+  if (!item) return null;
   const sourceLabel = getSourceLabel(item.source_id);
   const subtitle = cleanSubtitle(item);
   const canSync = canCreateSync(item);
@@ -118,11 +129,7 @@ export function SourcePlaylistModal({
           isOpen={showScheduleForm}
           onClose={() => setShowScheduleForm(false)}
           onSubmit={handleCreateSync}
-          prefill={{
-            sourceUrl: sourceUrl ?? "",
-            playlistName: item.title,
-            source: item.source_id || SOURCE_YOUTUBE_MUSIC,
-          }}
+          prefill={prefill}
           isLoading={saving}
           error={error}
         />

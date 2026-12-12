@@ -45,6 +45,26 @@ def _dispatch_counter_key(schedule_id: int) -> str:
     return f"ampy3:dispatch_counter:{schedule_id}"
 
 
+# Atomically create the dispatch lock *and* its pending-child counter. The
+# previous two-step SET NX + SET left a crash window between the calls in
+# which the lock existed with no counter, so no child could ever release it
+# and it leaked until the TTL. The counter is initialised upfront to the
+# number of target slots in this dispatch (ARGV[3]): every slot is counted
+# before any child can finish, so a fast first child decrementing can never
+# transiently reach zero while the parent is still spawning the remaining
+# targets. Each slot is then retired exactly once — by its child's terminal
+# postrun, or by a compensating decrement on permanent parent failure for a
+# slot whose child was never enqueued (see ``decrement_dispatch_counter``).
+_ACQUIRE_LOCK_SCRIPT = """\
+if redis.call('exists', KEYS[1]) == 1 then
+  return 0
+end
+redis.call('set', KEYS[1], ARGV[1], 'EX', ARGV[2])
+redis.call('set', KEYS[2], ARGV[1] .. ':' .. ARGV[3], 'EX', ARGV[2])
+return 1
+"""
+
+
 # Compare-and-delete the dispatch lock plus its sibling counter key. Atomic on
 # the server, so an expired/replaced lock can never be clobbered by a stale
 # owner (the non-atomic get-then-delete it replaces).
@@ -58,9 +78,12 @@ return 1
 """
 
 
-# Decrement the run's pending-child counter; the child that reaches zero
-# deletes the counter and the dispatch lock. Ownership is bound to the lock
-# token, so a stale child from a superseded dispatch is inert, and the TTL is
+# Retire one counted slot from the run's pending-child counter; the slot
+# that reaches zero deletes the counter and the dispatch lock. Slots are
+# counted upfront at acquire (see ``_ACQUIRE_LOCK_SCRIPT``), so reaching zero
+# means every slot in the dispatch is terminal — never a transient zero
+# while the parent is still spawning. Ownership is bound to the lock token,
+# so a stale child from a superseded dispatch is inert, and the TTL is
 # refreshed on every decrement so a long run never dies under a live lock.
 _CHILD_FINISHED_SCRIPT = """\
 local val = redis.call('get', KEYS[2])
@@ -82,16 +105,25 @@ return 0
 """
 
 
+def _initial_child_count(child_count: int) -> str:
+    # The parent defaults an empty target list to a single default target
+    # before spawning, so a dispatch always owns at least one slot.
+    return str(max(1, int(child_count)))
+
+
 def acquire_dispatch_lock(schedule_id: int, child_count: int = 1) -> str | None:
     """Return an owner token when this schedule may dispatch a new run.
 
-    Valkey ``SET NX EX`` keyed per schedule prevents overlapping interval
-    dispatches: if a previous dispatch's run is still in flight, later
-    dispatches are skipped instead of enqueuing duplicate work. The token is
-    stored as the lock value so the worker can release the lock it owns when
-    the run finishes; *child_count* target tasks will share one decrement
-    budget stored alongside the lock (see ``_CHILD_FINISHED_SCRIPT``), and the
-    TTL only expires locks whose owner never released.
+    Lock and pending-child counter are created in one Lua script keyed per
+    schedule, preventing overlapping interval dispatches: if a previous
+    dispatch's run is still in flight, later dispatches are skipped instead
+    of enqueuing duplicate work. The token is stored as the lock value so
+    the worker can release the lock it owns when the run finishes. The
+    counter is initialised upfront to *child_count* — the number of target
+    slots this dispatch will spawn (every dispatch path knows it:
+    ``len(target_ids)``, or 1 for a single-target trigger) — so no child
+    finishing early can transiently zero the counter mid-spawn. The TTL
+    only expires locks whose owner never released.
 
     Returns ``None`` when a run is already in flight. Also fails closed on a
     Valkey outage: without the lock there is no protection against duplicate
@@ -100,24 +132,74 @@ def acquire_dispatch_lock(schedule_id: int, child_count: int = 1) -> str | None:
     token = uuid.uuid4().hex
     try:
         client = ValkeyService.get_sync_instance()
-        acquired = client.set(
+        acquired = client.eval(
+            _ACQUIRE_LOCK_SCRIPT,
+            2,
             _dispatch_lock_key(schedule_id),
-            token,
-            nx=True,
-            ex=_DISPATCH_LOCK_TTL_SECONDS,
-        )
-        if not acquired:
-            return None
-        client.set(
             _dispatch_counter_key(schedule_id),
-            f"{token}:{child_count}",
-            ex=_DISPATCH_LOCK_TTL_SECONDS,
+            token,
+            str(_DISPATCH_LOCK_TTL_SECONDS),
+            _initial_child_count(child_count),
         )
-        return token
+        return token if acquired else None
     except Exception as e:
         logger.error("Could not acquire dispatch lock for schedule %d: %s", schedule_id, e)
         # Fail closed: no lock means no duplicate-dispatch protection.
         return None
+
+
+async def acquire_dispatch_lock_async(schedule_id: int, child_count: int = 1) -> str | None:
+    """Async variant of :func:`acquire_dispatch_lock` for event-loop callers."""
+    token = uuid.uuid4().hex
+    try:
+        client = ValkeyService.get_instance()
+        acquired = await client.eval(
+            _ACQUIRE_LOCK_SCRIPT,
+            2,
+            _dispatch_lock_key(schedule_id),
+            _dispatch_counter_key(schedule_id),
+            token,
+            str(_DISPATCH_LOCK_TTL_SECONDS),
+            _initial_child_count(child_count),
+        )
+        return token if acquired else None
+    except Exception as e:
+        logger.error("Could not acquire dispatch lock for schedule %d: %s", schedule_id, e)
+        return None
+
+
+def decrement_dispatch_counter(schedule_id: int, token: str) -> bool:
+    """Retire one upfront-counted slot from the lock owner's counter.
+
+    Used for the two exactly-once slot retirements: a child's terminal
+    postrun (via :func:`_child_finished_dispatch_lock`) and the parent's
+    compensating decrement on permanent failure for a claimed target whose
+    child was never enqueued. Token-bound, so a stale owner is inert.
+
+    Returns True when the script ran (whether or not it was the last slot);
+    a Valkey outage is logged and reported False — the lock TTL remains the
+    backstop. There are no per-child increments to lose silently: slots are
+    counted atomically at acquire, so a failed decrement can only delay
+    release until the TTL, never inflate the count past a child that runs.
+    """
+    try:
+        client = ValkeyService.get_sync_instance()
+        client.eval(
+            _CHILD_FINISHED_SCRIPT,
+            2,
+            _dispatch_lock_key(schedule_id),
+            _dispatch_counter_key(schedule_id),
+            token,
+            str(_DISPATCH_LOCK_TTL_SECONDS),
+        )
+        return True
+    except Exception as e:
+        logger.warning(
+            "Could not decrement dispatch counter for schedule %d: %s",
+            schedule_id,
+            e,
+        )
+        return False
 
 
 def release_dispatch_lock(schedule_id: int, token: str | None) -> None:
@@ -143,6 +225,23 @@ def release_dispatch_lock(schedule_id: int, token: str | None) -> None:
         logger.warning("Could not release dispatch lock for schedule %d: %s", schedule_id, e)
 
 
+async def release_dispatch_lock_async(schedule_id: int, token: str | None) -> None:
+    """Async variant of :func:`release_dispatch_lock` for event-loop callers."""
+    if not token:
+        return
+    try:
+        client = ValkeyService.get_instance()
+        await client.eval(
+            _RELEASE_LOCK_SCRIPT,
+            2,
+            _dispatch_lock_key(schedule_id),
+            _dispatch_counter_key(schedule_id),
+            token,
+        )
+    except Exception as e:
+        logger.warning("Could not release dispatch lock for schedule %d: %s", schedule_id, e)
+
+
 def _child_finished_dispatch_lock(schedule_id: int, token: str) -> None:
     """Record that one per-target child finished; the last one drops the lock.
 
@@ -150,22 +249,7 @@ def _child_finished_dispatch_lock(schedule_id: int, token: str) -> None:
     held for the whole run — fetch, matching *and* every target update — not
     just the fetch phase. Dead children fall back to the lock TTL.
     """
-    try:
-        client = ValkeyService.get_sync_instance()
-        client.eval(
-            _CHILD_FINISHED_SCRIPT,
-            2,
-            _dispatch_lock_key(schedule_id),
-            _dispatch_counter_key(schedule_id),
-            token,
-            str(_DISPATCH_LOCK_TTL_SECONDS),
-        )
-    except Exception as e:
-        logger.warning(
-            "Could not record child completion for schedule %d: %s",
-            schedule_id,
-            e,
-        )
+    decrement_dispatch_counter(schedule_id, token)
 
 
 def _create_failed_run_sync(
@@ -216,7 +300,14 @@ def dispatch_sync_task(
     Every caller (APScheduler, "sync now" and ``POST /api/v1/syncs``) builds
     the same kwargs here, so a new task argument cannot be added to one path
     and forgotten in the others.
+
+    A missing ``execution_id`` is minted here, at enqueue time, so it is
+    carried in the broker message: a parent retry or worker-lost redelivery
+    reuses the same id and the per-target SyncRun claim dedupes respawns.
+    Minting it inside the task instead would change on every attempt.
     """
+    if execution_id is None:
+        execution_id = uuid.uuid4().hex
     return sync_playlists_task.delay(
         playlist_url=playlist_url,
         source=source,
@@ -245,7 +336,7 @@ def _dispatch_targets(
     ``user_id`` is the owner of the schedule. It is forwarded to the worker so
     audit events raised during the run are attributed to that user.
     """
-    token = acquire_dispatch_lock(sync_id, len(target_ids))
+    token = acquire_dispatch_lock(sync_id, child_count=len(target_ids))
     if token is None:
         logger.warning(
             "Scheduled dispatch for schedule %d failed: could not acquire lock",
@@ -261,20 +352,43 @@ def _dispatch_targets(
         )
         return
 
-    task = dispatch_sync_task(
-        playlist_url=source_url,
-        source=source,
-        target_ids=target_ids,
-        schedule_id=sync_id,
-        target_playlist_name=target_playlist_name,
-        dispatch_token=token,
-        user_id=user_id,
-    )
+    # Ownership transfers to the enqueued parent (and then its children) only
+    # once the broker accepts the task; a broker refusal must release the
+    # token-bound lock instead of leaking it until the TTL.
+    try:
+        task = dispatch_sync_task(
+            playlist_url=source_url,
+            source=source,
+            target_ids=target_ids,
+            schedule_id=sync_id,
+            target_playlist_name=target_playlist_name,
+            dispatch_token=token,
+            user_id=user_id,
+        )
+    except Exception:
+        release_dispatch_lock(sync_id, token)
+        raise
 
-    # Register task → sync now. The worker registers the mapping too, but only
-    # once it picks the task up; a client that polls the task status right
-    # after the dispatch would otherwise get a 404.
-    register_sync_task(sync_id, task.id)
+    # The broker accepted the task, so the enqueued run owns the lock now:
+    # its children retire it via the counter (and the TTL backstops a dead
+    # run). Register task → sync now — the worker registers the mapping too,
+    # but only once it picks the task up; a client that polls the task status
+    # right after the dispatch would otherwise get a 404. A register failure
+    # here must NOT release the lock: the child is already in flight and its
+    # terminal decrement would no-op against a deleted counter, letting the
+    # next tick dispatch an overlapping run. Log loudly and continue; the
+    # worker-side registration closes the gap when it picks the task up.
+    try:
+        register_sync_task(sync_id, task.id)
+    except Exception:
+        logger.error(
+            "Broker accepted sync task %s for schedule %d but registering the "
+            "task->sync mapping failed; the dispatch lock stays with the "
+            "enqueued run (released by its children / lock TTL)",
+            task.id,
+            sync_id,
+            exc_info=True,
+        )
 
 
 class SchedulerService(ServiceBase):
@@ -300,9 +414,26 @@ class SchedulerService(ServiceBase):
         if cls._instance is not None:
             return cls._instance
 
-        # Create async engine for the data store
+        # Create async engine for the data store. The pool is sized
+        # explicitly and small: the datastore only polls/writes schedule
+        # rows on the scheduler loop, and this engine lives in the web
+        # process alongside the main API pool (see the connection budget
+        # in docs/operations/monitoring.md).
         db_url = settings.database_url.replace("postgresql://", "postgresql+asyncpg://")
-        engine = create_async_engine(db_url, pool_pre_ping=True)
+        statement_timeout_ms = getattr(settings, "db_statement_timeout_ms", 60_000) or 0
+        engine = create_async_engine(
+            db_url,
+            pool_pre_ping=True,
+            pool_size=2,
+            max_overflow=3,
+            pool_recycle=3600,
+            pool_timeout=settings.db_pool_timeout_seconds,
+            connect_args=(
+                {"server_settings": {"statement_timeout": str(statement_timeout_ms)}}
+                if statement_timeout_ms > 0
+                else {}
+            ),
+        )
 
         cls._engine = engine
         cls._data_store = SQLAlchemyDataStore(engine)
@@ -431,7 +562,6 @@ class SchedulerService(ServiceBase):
             kwargs=schedule.kwargs,
             paused=schedule.paused,
             coalesce=schedule.coalesce,
-            job_executor=schedule.job_executor,
             misfire_grace_time=schedule.misfire_grace_time,
             max_jitter=schedule.max_jitter,
             job_result_expiration_time=schedule.job_result_expiration_time,
@@ -537,22 +667,30 @@ class SchedulerService(ServiceBase):
         real task id (usable with the status endpoint). Returns ``None`` if a
         run is already in flight for this schedule (overlap guard).
         """
-        token = acquire_dispatch_lock(sync.id, len(sync.target_ids))
+        token = await acquire_dispatch_lock_async(sync.id, child_count=len(sync.target_ids))
         if token is None:
             logger.info(
                 "Skipping manual sync for schedule %d: a run is already in progress",
                 sync.id,
             )
             return None
-        task = dispatch_sync_task(
-            playlist_url=sync.source_url,
-            source=sync.source,
-            target_ids=sync.target_ids,
-            schedule_id=sync.id,
-            target_playlist_name=sync.target_playlist_name,
-            dispatch_token=token,
-            user_id=sync.user_id,
-        )
+        # `.delay()` is blocking broker I/O: keep it off the event loop. The
+        # lock is only released when the enqueue itself failed — after a
+        # successful publish ownership belongs to the enqueued run.
+        try:
+            task = await asyncio.to_thread(
+                dispatch_sync_task,
+                playlist_url=sync.source_url,
+                source=sync.source,
+                target_ids=sync.target_ids,
+                schedule_id=sync.id,
+                target_playlist_name=sync.target_playlist_name,
+                dispatch_token=token,
+                user_id=sync.user_id,
+            )
+        except Exception:
+            await release_dispatch_lock_async(sync.id, token)
+            raise
         # Register task → sync now. The worker registers the mapping too, but
         # only once it picks the task up; a client that polls the task status
         # right away would otherwise get a 404.

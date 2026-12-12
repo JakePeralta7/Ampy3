@@ -1,6 +1,6 @@
 import { Alert, Button, Field, Input, Select } from "@ui";
 import type React from "react";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { CreateScheduledSyncInput, ScheduledSync } from "../../api/schedules";
 import { TargetSelectDropdown } from "../../components/ui/TargetSelectDropdown";
 import { SOURCE_DEEZER, SOURCE_YOUTUBE_MUSIC, TARGET_PLEX } from "../../lib/constants";
@@ -12,7 +12,12 @@ export interface ScheduleFormPrefill {
 }
 
 interface ScheduleFormProps {
-  onSubmit: (input: CreateScheduledSyncInput) => Promise<void>;
+  /**
+   * Boolean contract: resolve true only when the save succeeded. The form
+   * resets exclusively on true, so a failed save (false or a rejection)
+   * preserves everything the user typed.
+   */
+  onSubmit: (input: CreateScheduledSyncInput) => Promise<boolean>;
   editingSync?: ScheduledSync | null;
   prefill?: ScheduleFormPrefill;
   onCancel?: () => void;
@@ -57,7 +62,22 @@ export function ScheduleForm({
     setFormError(null);
   }, []);
 
+  // Apply editing/prefill state keyed by *values*, not object identity: the
+  // Explore modal builds a fresh prefill object on every render, and the
+  // syncs list hands us a fresh editingSync on every poll. Keying on the
+  // editing id / prefill fields means those new identities cannot snap-reset
+  // a form the user is mid-edit on; a genuinely new editing target or
+  // prefill (different key) still applies.
+  const appliedSourceKeyRef = useRef<string | null>(null);
+  const sourceKey = editingSync
+    ? `edit:${editingSync.id}`
+    : prefill
+      ? `prefill:${prefill.source ?? ""}|${prefill.sourceUrl}|${prefill.playlistName}`
+      : "empty";
+
   useEffect(() => {
+    if (appliedSourceKeyRef.current === sourceKey) return;
+    appliedSourceKeyRef.current = sourceKey;
     if (editingSync) {
       setSource(editingSync.source);
       setTargetIds(editingSync.target_ids || [TARGET_PLEX]);
@@ -74,7 +94,9 @@ export function ScheduleForm({
     } else {
       resetForm();
     }
-  }, [editingSync, prefill, resetForm]);
+    // editingSync/prefill are read only when sourceKey changes (keyed above);
+    // they stay in the deps so the early return above is the only guard.
+  }, [sourceKey, editingSync, prefill, resetForm]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -102,10 +124,12 @@ export function ScheduleForm({
         schedule_interval: scheduleInterval,
       };
 
-      await onSubmit(input);
-      resetForm();
+      const success = await onSubmit(input);
+      // Reset only on reported success: a false return (parent showed the
+      // error inline) or a rejection keeps the user's input intact.
+      if (success) resetForm();
     } catch {
-      // Error handled by parent component
+      // Error handled by parent component; preserve the entered values.
     }
   };
 

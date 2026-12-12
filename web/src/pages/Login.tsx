@@ -12,13 +12,19 @@ const ERROR_MESSAGES: Record<string, string> = {
   invalid_pin: "Session expired. Please try logging in again.",
 };
 
+function loginErrorMessage(errorKey: string | null): string | null {
+  if (!errorKey) return null;
+  // Object.hasOwn: hostile keys ("toString", "__proto__", ...) come from the
+  // query string and must not resolve inherited Object.prototype members.
+  return Object.hasOwn(ERROR_MESSAGES, errorKey) ? ERROR_MESSAGES[errorKey] : "An error occurred.";
+}
+
 export function LoginPage() {
   const { login, requireAuth, loading } = useAuth();
   const location = useLocation();
   const [searchParams] = useSearchParams();
   const from = (location.state as { from?: string } | null)?.from ?? "/";
-  const errorKey = searchParams.get("error");
-  const errorMessage = errorKey ? ERROR_MESSAGES[errorKey] || "An error occurred." : null;
+  const errorMessage = loginErrorMessage(searchParams.get("error"));
 
   if (!loading && !requireAuth) {
     return <Navigate to="/" replace />;

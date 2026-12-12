@@ -71,15 +71,17 @@ async def register_sync_task_async(sync_id: int | None, task_id: str) -> None:
     window in which the task is queued but not yet running, and the status
     endpoint would 404 for it.
 
-    The revocation set is only written by the worker (which owns the task
-    lifecycle), so this helper stores the reverse mapping alone.
+    Also writes the revocation set at enqueue time: a schedule deleted
+    while its task is still queued must be revocable before any worker
+    picks the task up and registers it.
     """
     if sync_id is None or not task_id:
         return
     try:
-        await ValkeyService.get_instance().set(
-            _reverse_key(task_id), str(sync_id), ex=REVERSE_KEY_TTL_SECONDS
-        )
+        client = ValkeyService.get_instance()
+        await client.sadd(_key(sync_id), task_id)
+        await client.expire(_key(sync_id), KEY_TTL_SECONDS)
+        await client.set(_reverse_key(task_id), str(sync_id), ex=REVERSE_KEY_TTL_SECONDS)
     except Exception as e:
         logger.warning("Failed to register task %s for sync %s: %s", task_id, sync_id, e)
 

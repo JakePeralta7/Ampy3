@@ -43,6 +43,29 @@ def _current_revision() -> str | None:
         engine.dispose()
 
 
+def _known_revisions() -> set[str]:
+    from alembic.script import ScriptDirectory
+
+    return {rev.revision for rev in ScriptDirectory.from_config(_alembic_cfg()).walk_revisions()}
+
+
+def _existing_app_tables() -> list[str]:
+    from sqlalchemy import inspect
+
+    import src.app.models  # noqa: F401
+    from src.app.db import Base
+
+    engine = create_engine(settings.sync_database_url)
+    try:
+        with engine.connect() as conn:
+            present = set(inspect(conn).get_table_names())
+            return sorted(name for name in Base.metadata.tables if name in present)
+    except Exception:
+        return []
+    finally:
+        engine.dispose()
+
+
 def upgrade() -> None:
     """Apply pending migrations to an Alembic-managed database."""
     print(f"Current revision: {_current_revision()}")
@@ -58,7 +81,24 @@ def bootstrap() -> None:
 
 
 def status() -> None:
-    print(f"Current revision: {_current_revision()}")
+    current = _current_revision()
+    print(f"Current revision: {current}")
+    if current is not None and current not in _known_revisions():
+        print(
+            f"WARNING: revision {current!r} is not present in alembic/versions/ "
+            "(deleted revision). init_db will log this loudly, restamp to "
+            "001_orm_schema_baseline and upgrade to head."
+        )
+    elif current is None:
+        app_tables = _existing_app_tables()
+        if app_tables:
+            print(
+                f"WARNING: no Alembic version stamp, but application tables exist: "
+                f"{app_tables}. init_db will stamp 001_orm_schema_baseline and "
+                "upgrade to head (not silently stamp head)."
+            )
+        else:
+            print("No version stamp and no application tables: init_db treats this as fresh.")
     command.history(_alembic_cfg())
 
 

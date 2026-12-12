@@ -127,8 +127,8 @@ def test_dispatch_lock_blocks_overlap_and_fails_closed(monkeypatch):
         def __init__(self, result):
             self.result = result
 
-        def set(self, name, value, nx=False, ex=None):
-            return self.result
+        def eval(self, script, numkeys, *args):
+            return 1 if self.result else 0
 
     class FakeService:
         client = None

@@ -45,6 +45,29 @@ services:
       # Public origin for OAuth redirects and CORS. Override when changing
       # APP_PORT or exposing the app through a reverse proxy.
       - APP_URL=${APP_URL:-http://localhost:8000}
+      # Optional one-time setup token (replaces the per-boot log token while
+      # unconfigured) and master-key wrap key (wraps the DB-stored secret_key
+      # at rest). Both are forwarded from the host environment when set.
+      - AMPY3_SETUP_TOKEN=${AMPY3_SETUP_TOKEN:-}
+      - AMPY3_SECRET_WRAP_KEY=${AMPY3_SECRET_WRAP_KEY:-}
+      # Deployment-only env vars (see ENV_ONLY_CONFIG_KEYS in
+      # src/app/constants.py and docs/getting-started/configuration.md).
+      # Forwarded from the host environment, defaulting to the Settings
+      # defaults; changing them requires recreating the containers.
+      - APP_ENV=${APP_ENV:-production}
+      - SECRET_KEY=${SECRET_KEY:-}
+      - REQUIRE_AUTH=${REQUIRE_AUTH:-false}
+      - TRUSTED_PROXIES=${TRUSTED_PROXIES:-}
+      - CELERY_BROKER_URL=${CELERY_BROKER_URL:-redis://valkey:6379/0}
+      - CELERY_RESULT_BACKEND=${CELERY_RESULT_BACKEND:-redis://valkey:6379/1}
+      - CELERY_WORKER_CONCURRENCY=${CELERY_WORKER_CONCURRENCY:-1}
+      - DB_POOL_TIMEOUT_SECONDS=${DB_POOL_TIMEOUT_SECONDS:-30}
+      - DB_STATEMENT_TIMEOUT_MS=${DB_STATEMENT_TIMEOUT_MS:-60000}
+      - HISTORY_RETENTION_ENABLED=${HISTORY_RETENTION_ENABLED:-false}
+      - SYNC_RUN_RETENTION_DAYS=${SYNC_RUN_RETENTION_DAYS:-180}
+      - AUDIT_LOG_RETENTION_DAYS=${AUDIT_LOG_RETENTION_DAYS:-365}
+      - RETENTION_BATCH_SIZE=${RETENTION_BATCH_SIZE:-500}
+      - YTMUSIC_EXPLORE_TIMEOUT_SECONDS=${YTMUSIC_EXPLORE_TIMEOUT_SECONDS:-30}
 
   worker:
     image: ghcr.io/jakeperalta7/ampy3-worker:${AMPY3_IMAGE_TAG:-latest}
@@ -53,6 +76,24 @@ services:
       target: worker
     entrypoint: ["docker/worker-entrypoint.sh"]
     restart: unless-stopped
+    # Entrypoint-aware probe: while the instance is unconfigured, the
+    # entrypoint waits for setup to complete before exec'ing Celery, so
+    # PID 1 is bash rather than celery. That wait can last indefinitely on
+    # first boot, so reporting unhealthy then would flap every fresh
+    # install (and `docker compose up --wait` consumers with it). The probe
+    # therefore succeeds until Celery has actually started, then requires a
+    # `celery inspect ping` pong. start_period covers slow first boots.
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - >-
+          if grep -aq celery /proc/1/cmdline; then
+          celery -A app.worker.app inspect ping --timeout=10 | grep -q pong;
+          else exit 0; fi
+      interval: 30s
+      timeout: 15s
+      retries: 3
+      start_period: 120s
     depends_on:
       valkey:
         condition: service_healthy
@@ -61,6 +102,26 @@ services:
     environment:
       - DATABASE_USERNAME=${DATABASE_USERNAME:?Set DATABASE_USERNAME before starting Ampy3}
       - DATABASE_PASSWORD=${DATABASE_PASSWORD:?Set DATABASE_PASSWORD before starting Ampy3}
+      # Must match the web service: setup token while unconfigured, and the
+      # wrap key needed to unwrap the stored master key after rotations.
+      - AMPY3_SETUP_TOKEN=${AMPY3_SETUP_TOKEN:-}
+      - AMPY3_SECRET_WRAP_KEY=${AMPY3_SECRET_WRAP_KEY:-}
+      # Must match the web service (see the web environment above): the
+      # Celery app and DB engines are constructed from these at import.
+      - APP_ENV=${APP_ENV:-production}
+      - SECRET_KEY=${SECRET_KEY:-}
+      - REQUIRE_AUTH=${REQUIRE_AUTH:-false}
+      - TRUSTED_PROXIES=${TRUSTED_PROXIES:-}
+      - CELERY_BROKER_URL=${CELERY_BROKER_URL:-redis://valkey:6379/0}
+      - CELERY_RESULT_BACKEND=${CELERY_RESULT_BACKEND:-redis://valkey:6379/1}
+      - CELERY_WORKER_CONCURRENCY=${CELERY_WORKER_CONCURRENCY:-1}
+      - DB_POOL_TIMEOUT_SECONDS=${DB_POOL_TIMEOUT_SECONDS:-30}
+      - DB_STATEMENT_TIMEOUT_MS=${DB_STATEMENT_TIMEOUT_MS:-60000}
+      - HISTORY_RETENTION_ENABLED=${HISTORY_RETENTION_ENABLED:-false}
+      - SYNC_RUN_RETENTION_DAYS=${SYNC_RUN_RETENTION_DAYS:-180}
+      - AUDIT_LOG_RETENTION_DAYS=${AUDIT_LOG_RETENTION_DAYS:-365}
+      - RETENTION_BATCH_SIZE=${RETENTION_BATCH_SIZE:-500}
+      - YTMUSIC_EXPLORE_TIMEOUT_SECONDS=${YTMUSIC_EXPLORE_TIMEOUT_SECONDS:-30}
       - VALKEY_HOST=valkey
       - VALKEY_PORT=6379
 

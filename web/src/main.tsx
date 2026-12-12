@@ -1,17 +1,17 @@
-import { ReactRouterUiProvider } from "@ui/adapters/react-router";
+import { ErrorBoundary } from "@ui";
 import ReactDOM from "react-dom/client";
-import { BrowserRouter } from "react-router-dom";
-import { Ampy3AppLayout } from "./components/layout/Ampy3AppLayout";
-import { AuthProvider } from "./contexts/AuthContext";
+import { RouterProvider } from "react-router-dom";
 import "./globals.css";
+import { createAppBrowserRouter } from "./router";
 
 const root = ReactDOM.createRoot(document.getElementById("root") as HTMLElement);
+// Data router (see router.tsx): required for useBlocker-based dirty guards.
+// The layout route element installs the @ui router adapter + auth providers.
+// The outer ErrorBoundary catches render errors in the root layout/providers
+// themselves (the per-route boundary in Ampy3AppLayout catches page errors
+// and offers reload/home recovery there).
 root.render(
-  <BrowserRouter>
-    <ReactRouterUiProvider>
-      <AuthProvider>
-        <Ampy3AppLayout />
-      </AuthProvider>
-    </ReactRouterUiProvider>
-  </BrowserRouter>,
+  <ErrorBoundary>
+    <RouterProvider router={createAppBrowserRouter()} />
+  </ErrorBoundary>,
 );

@@ -2,7 +2,14 @@
   "$schema": "https://biomejs.dev/schemas/2.6.8/schema.json",
   "assist": { "actions": { "source": { "organizeImports": "on" } } },
   "files": {
-    "includes": ["**", "!**/dist", "!**/node_modules", "!**/ui-components", "!**/icons"]
+    "includes": [
+      "**",
+      "!**/dist",
+      "!**/node_modules",
+      "!**/ui-components",
+      "!**/icons",
+      "!**/coverage"
+    ]
   },
   "linter": {
     "enabled": true,

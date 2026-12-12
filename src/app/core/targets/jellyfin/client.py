@@ -5,6 +5,7 @@ from typing import Any
 
 import httpx
 
+from src.app.core.targets.retry import call_with_retry
 from src.app.core.urls import InvalidServerUrlError, validate_server_url
 
 logger = logging.getLogger(__name__)
@@ -92,8 +93,13 @@ class JellyfinClient:
             page_params = dict(params)
             page_params["Limit"] = str(page_size)
             page_params["StartIndex"] = str(start_index)
-            resp = await self.client.get(path, params=page_params)
-            resp.raise_for_status()
+
+            async def _fetch_page(page_params: dict[str, Any] = page_params):
+                resp = await self.client.get(path, params=page_params)
+                resp.raise_for_status()
+                return resp
+
+            resp = await call_with_retry(_fetch_page)
             data = resp.json()
             items = data.get("Items", [])
             all_items.extend(items)
@@ -125,6 +131,20 @@ class JellyfinClient:
 
     def _track_out(self, item: dict[str, Any]) -> dict[str, Any]:
         item_id = str(item.get("Id", ""))
+        # Carry the recording's provider IDs through (the search request
+        # already asks for the ProviderIds field): dropping them here made
+        # the matcher's exact-ID fast path unreachable for Jellyfin
+        # candidates. The ISRC, when present, is also surfaced directly.
+        raw_provider_ids = item.get("ProviderIds")
+        provider_ids: dict[str, str] = {}
+        if isinstance(raw_provider_ids, dict):
+            provider_ids = {
+                str(k): str(v) for k, v in raw_provider_ids.items() if v not in (None, "")
+            }
+        isrc = next(
+            (value for key, value in provider_ids.items() if key.lower() == "isrc"),
+            None,
+        )
         return {
             "item_id": item_id,
             "title": item.get("Name", "") or "",
@@ -133,6 +153,8 @@ class JellyfinClient:
             "duration": self._to_duration_seconds(item.get("RunTimeTicks")),
             "duration_ms": int((item.get("RunTimeTicks") or 0) / 10_000),
             "playlist_item_id": item.get("PlaylistItemId"),
+            "provider_ids": provider_ids,
+            "isrc": isrc,
         }
 
     def _playlist_out(self, item: dict[str, Any]) -> dict[str, Any]:
@@ -149,8 +171,13 @@ class JellyfinClient:
 
     async def test_connection(self) -> None:
         """Verify connectivity with the Jellyfin server."""
-        resp = await self.client.get(f"/Users/{self._user_id}")
-        resp.raise_for_status()
+
+        async def _fetch_user():
+            resp = await self.client.get(f"/Users/{self._user_id}")
+            resp.raise_for_status()
+            return resp
+
+        await call_with_retry(_fetch_user)
 
     # ─── Lifecycle ────────────────────────────────────────────────
 

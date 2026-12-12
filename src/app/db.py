@@ -1,15 +1,53 @@
 """Database configuration and initialization."""
 
+import logging
+import secrets
 from collections.abc import AsyncGenerator, Generator
-from datetime import UTC
+from datetime import UTC, datetime
 
 from alembic.config import Config
-from sqlalchemy import create_engine, inspect, select
+from alembic.script import ScriptDirectory
+from sqlalchemy import create_engine, delete, inspect, select, text
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
 
 from alembic import command
 from src.app.settings import settings
+
+logger = logging.getLogger(__name__)
+
+# Pool budget (see docs/operations/monitoring.md for the connection math
+# against Postgres ``max_connections``): the web process owns the async pool
+# below plus the smaller APScheduler datastore pool; each worker process
+# owns one sync pool. ``pool_timeout`` bounds how long a borrower waits for
+# a free connection before failing instead of queueing unboundedly, and
+# ``statement_timeout`` (server-side, per connection) bounds a single query.
+_ASYNC_POOL_SIZE = 20
+_ASYNC_MAX_OVERFLOW = 10
+_SYNC_POOL_SIZE = 20
+_SYNC_MAX_OVERFLOW = 10
+
+
+def _statement_timeout_ms() -> int:
+    return getattr(settings, "db_statement_timeout_ms", 60_000) or 0
+
+
+def _async_connect_args() -> dict:
+    timeout_ms = _statement_timeout_ms()
+    if timeout_ms <= 0:
+        return {}
+    return {"server_settings": {"statement_timeout": str(timeout_ms)}}
+
+
+def _sync_connect_args() -> dict:
+    timeout_ms = _statement_timeout_ms()
+    if timeout_ms <= 0:
+        return {}
+    # psycopg v3 forwards libpq connection parameters, including ``options``
+    # carrying runtime GUC assignments.
+    return {"options": f"-c statement_timeout={timeout_ms}"}
+
 
 # Create async engine for PostgreSQL (used by FastAPI)
 async_engine = create_async_engine(
@@ -17,12 +55,19 @@ async_engine = create_async_engine(
     echo=False,
     future=True,
     pool_pre_ping=True,
-    pool_size=20,
-    max_overflow=10,
+    pool_size=_ASYNC_POOL_SIZE,
+    max_overflow=_ASYNC_MAX_OVERFLOW,
     pool_recycle=3600,
+    pool_timeout=settings.db_pool_timeout_seconds,
+    connect_args=_async_connect_args(),
 )
 
-# Async session factory for FastAPI endpoints
+# Async session factory for FastAPI endpoints.
+# ``expire_on_commit`` deliberately stays True (Task 13 audit): callers are
+# written around it — ids are captured before commit and rows are refetched
+# after — and a global flip to False would change deleted/detached-instance
+# semantics on paths that currently rely on expiry-or-refresh. See the
+# Task 13 report for the post-commit access audit.
 AsyncSessionLocal = async_sessionmaker(
     async_engine,
     class_=AsyncSession,
@@ -35,9 +80,11 @@ sync_engine = create_engine(
     settings.sync_database_url,
     pool_pre_ping=True,
     echo=False,
-    pool_size=20,
-    max_overflow=10,
+    pool_size=_SYNC_POOL_SIZE,
+    max_overflow=_SYNC_MAX_OVERFLOW,
     pool_recycle=3600,
+    pool_timeout=settings.db_pool_timeout_seconds,
+    connect_args=_sync_connect_args(),
 )
 
 # Synchronous session factory for Celery tasks
@@ -75,56 +122,203 @@ def _alembic_config() -> Config:
     return cfg
 
 
-async def _is_alembic_managed() -> bool:
-    """Return whether the database has already been stamped by Alembic."""
+# The ORM-baseline revision: restamping to it and replaying every later
+# migration is the recovery path for databases stamped at revisions that no
+# longer exist in ``alembic/versions/`` (pre-0.1.32 stamps) and for databases
+# that carry application tables but were never stamped at all.
+BASELINE_REVISION = "001_orm_schema_baseline"
+
+
+def _known_revisions(cfg: Config) -> set[str]:
+    """Return every revision ID present in ``alembic/versions/``."""
+    script = ScriptDirectory.from_config(cfg)
+    return {rev.revision for rev in script.walk_revisions()}
+
+
+async def _alembic_state() -> tuple[bool, list[str]]:
+    """Return ``(has_version_table, stamped_revisions)`` for this database."""
+
+    def _read(sync_conn) -> tuple[bool, list[str]]:  # noqa: ANN001
+        inspector = inspect(sync_conn)
+        if not inspector.has_table("alembic_version"):
+            return False, []
+        rows = sync_conn.execute(text("SELECT version_num FROM alembic_version")).fetchall()
+        return True, [row[0] for row in rows]
+
     async with async_engine.connect() as conn:
-        return await conn.run_sync(
-            lambda sync_conn: inspect(sync_conn).has_table("alembic_version")
+        return await conn.run_sync(_read)
+
+
+async def _existing_app_tables() -> list[str]:
+    """Return application tables (per current ORM metadata) already present."""
+
+    def _read(sync_conn) -> list[str]:  # noqa: ANN001
+        present = set(inspect(sync_conn).get_table_names())
+        return sorted(name for name in Base.metadata.tables if name in present)
+
+    async with async_engine.connect() as conn:
+        return await conn.run_sync(_read)
+
+
+async def _restamp_to_baseline() -> None:
+    """Rewrite the ``alembic_version`` row directly to the baseline revision.
+
+    ``command.stamp`` cannot do this: Alembic resolves the *current* heads
+    before stamping and raises ``ResolutionError`` for a deleted revision,
+    which is exactly the state being recovered from. Rewriting the row
+    (delete + insert, so stray duplicate rows cannot survive) leaves a
+    known revision for the subsequent ``upgrade`` to resolve.
+    """
+    async with async_engine.begin() as conn:
+        await conn.execute(text("DELETE FROM alembic_version"))
+        await conn.execute(
+            text("INSERT INTO alembic_version (version_num) VALUES (:rev)"),
+            {"rev": BASELINE_REVISION},
         )
+
+
+async def _is_alembic_managed() -> bool:
+    """Return whether the database has a non-empty Alembic version stamp."""
+    _has_table, versions = await _alembic_state()
+    return bool(versions)
 
 
 async def init_db() -> None:
     """Bootstrap fresh databases and upgrade Alembic-managed databases.
 
-    A fresh database is created from the current ORM metadata and stamped at
-    Alembic head. Once stamped, all later schema changes must be handled by
-    Alembic migrations; ``create_all`` is never run for an existing database.
+    A fresh database (no application tables, no version stamp) is created
+    from the current ORM metadata and stamped at Alembic head. Once stamped,
+    all later schema changes must be handled by Alembic migrations;
+    ``create_all`` is never run for an existing database.
+
+    Two drifted states are recovered loudly instead of failing obscurely:
+
+    * a stamp naming a revision deleted from ``alembic/versions/`` — logged
+      at ERROR, restamped to the ORM baseline, then upgraded to head;
+    * application tables with no (or an empty) version stamp — logged at
+      ERROR, stamped at the ORM baseline, then upgraded to head, so the
+      migrations actually run instead of drift being masked by a head stamp.
+      A schema that is already at head will fail those migrations loudly;
+      stamp it at head manually after verifying it.
     """
     import src.app.models  # noqa: F401
 
     cfg = _alembic_config()
-    if await _is_alembic_managed():
+    _has_version_table, versions = await _alembic_state()
+
+    if versions:
+        unknown = sorted(set(versions) - _known_revisions(cfg))
+        if unknown:
+            logger.error(
+                "Database is stamped at unknown Alembic revision(s) %s (not present in "
+                "alembic/versions/); restamping to %s and upgrading to head. Verify the "
+                "schema afterwards with `python migrate.py status`.",
+                unknown,
+                BASELINE_REVISION,
+            )
+            await _restamp_to_baseline()
         command.upgrade(cfg, "head")
     else:
-        async with async_engine.begin() as conn:
-            await conn.run_sync(Base.metadata.create_all, checkfirst=True)
-        command.stamp(cfg, "head")
+        app_tables = await _existing_app_tables()
+        if app_tables:
+            logger.error(
+                "Database has application tables %s but no Alembic version stamp; "
+                "stamping baseline %s and upgrading to head instead of silently "
+                "stamping head. If this schema is already at head, stamp it at "
+                "head manually (see `python migrate.py status`).",
+                app_tables,
+                BASELINE_REVISION,
+            )
+            command.stamp(cfg, BASELINE_REVISION)
+            command.upgrade(cfg, "head")
+        else:
+            async with async_engine.begin() as conn:
+                await conn.run_sync(Base.metadata.create_all, checkfirst=True)
+            command.stamp(cfg, "head")
 
     from src.app.match_rules.loader import seed_default_rules
 
     await seed_default_rules()
 
-    # Ensure "local" user session exists when REQUIRE_AUTH=false
-    if not settings.require_auth:
-        from datetime import datetime, timezone
 
-        from src.app.models import UserSession
+# The auth-off stub identity. Its user_sessions row is only an FK anchor for
+# scheduled syncs owned by "local"; the row's session id is a random secret
+# (never the literal "local") and is revoked/rotated whenever auth is on.
+LOCAL_STUB_USER_ID = "local"
 
-        async with AsyncSessionLocal() as session:
-            existing = await session.execute(
-                select(UserSession).where(UserSession.plex_user_id == "local")
+
+def _new_local_stub_id() -> str:
+    return secrets.token_hex(32)
+
+
+async def ensure_local_stub_session() -> None:
+    """Create the auth-off stub session row if needed, with a random id.
+
+    Called only for a configured instance with auth off (lifespan and
+    settings transitions) -- never at init_db time, before the persisted
+    require_auth choice has been loaded. A legacy row with the predictable
+    literal id is rotated to a random one.
+    """
+    from src.app.models import UserSession
+
+    async with AsyncSessionLocal() as session:
+        existing = (
+            await session.execute(
+                select(UserSession).where(UserSession.plex_user_id == LOCAL_STUB_USER_ID)
             )
-            if not existing.scalar():
-                session.add(
-                    UserSession(
-                        id="local",
-                        plex_user_id="local",
-                        username="local",
-                        plex_token="",
-                        expires_at=datetime(2099, 12, 31, 23, 59, 59, tzinfo=UTC),
-                    )
-                )
+        ).scalar_one_or_none()
+        if existing is not None:
+            if existing.id == LOCAL_STUB_USER_ID:
+                existing.id = _new_local_stub_id()
                 await session.commit()
+            return
+        session.add(
+            UserSession(
+                id=_new_local_stub_id(),
+                plex_user_id=LOCAL_STUB_USER_ID,
+                username=LOCAL_STUB_USER_ID,
+                plex_token="",
+                expires_at=datetime(2099, 12, 31, 23, 59, 59, tzinfo=UTC),
+            )
+        )
+        try:
+            await session.commit()
+        except IntegrityError:
+            # A concurrent boot created the row first; that is fine.
+            await session.rollback()
+
+
+async def revoke_local_stub_session() -> None:
+    """Revoke the auth-off stub session (configured + auth-on transitions).
+
+    Deletes the row outright. If existing schedules still reference it via
+    FK, the delete is refused; fall back to rotating the session id to a
+    fresh random value, which revokes any credential forged against the
+    old id while keeping the FK anchor the schedules point at.
+    """
+    from src.app.models import UserSession
+
+    async with AsyncSessionLocal() as session:
+        try:
+            await session.execute(
+                delete(UserSession).where(UserSession.plex_user_id == LOCAL_STUB_USER_ID)
+            )
+            await session.commit()
+            return
+        except IntegrityError:
+            await session.rollback()
+            logger.warning(
+                "Local stub session is referenced by existing schedules; "
+                "rotating its session id instead of deleting the row."
+            )
+        existing = (
+            await session.execute(
+                select(UserSession).where(UserSession.plex_user_id == LOCAL_STUB_USER_ID)
+            )
+        ).scalar_one_or_none()
+        if existing is not None:
+            existing.id = _new_local_stub_id()
+            await session.commit()
 
 
 async def close_db() -> None:

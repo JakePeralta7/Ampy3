@@ -13,19 +13,29 @@ from src.app.api import register_routers
 from src.app.api.error_handlers import register_exception_handlers
 from src.app.auth.csrf import (
     CSRF_COOKIE,
+    csrf_binding_id,
     csrf_token_matches,
     requires_csrf,
     set_csrf_cookie,
+    verify_csrf_token,
 )
 from src.app.auth.router import _cookie_secure
 from src.app.auth.tokens import purge_expired_sessions, verify_session
 from src.app.core.cors import DynamicCORSMiddleware, validate_cors_settings
+from src.app.core.http_middleware import RequestBodyLimitMiddleware, SecurityHeadersMiddleware
 from src.app.core.startup import enforce_startup_gate as _enforce_startup_gate
-from src.app.core.startup import load_settings_overrides_async, validate_worker_startup
-from src.app.db import close_db, init_db
+from src.app.core.startup import (
+    get_or_create_setup_token,
+    invalidate_setup_token,
+    load_settings_overrides_async,
+    overrides_indicate_configured,
+    resolve_configured,
+    validate_worker_startup,
+)
+from src.app.db import close_db, ensure_local_stub_session, init_db, revoke_local_stub_session
 from src.app.log_config import setup_logging
 from src.app.services import get_sync_target
-from src.app.services.audit import set_audit_actor
+from src.app.services.audit import log_security_event, set_audit_actor
 from src.app.services.crypto import get_session_signing_key
 from src.app.services.scheduler import SchedulerService
 from src.app.settings import settings
@@ -39,6 +49,9 @@ PUBLIC_PATHS = {
     # First-boot setup is public; the endpoint itself rejects calls once a
     # secret_key row exists (409), so this is safe to expose pre-auth.
     "/api/v1/settings/setup",
+    # Public setup-state probe (existence only, no secret material): the SPA
+    # guard needs it before a session exists, in both auth modes.
+    "/api/v1/settings/setup-status",
 }
 
 SESSION_COOKIE = "ampy3_session"
@@ -47,6 +60,32 @@ SESSION_COOKIE = "ampy3_session"
 def enforce_startup_gate(*, allow_unconfigured: bool = False) -> None:
     """Shared gate bound to the API's settings object (kept patchable in tests)."""
     _enforce_startup_gate(settings, allow_unconfigured=allow_unconfigured)
+
+
+def _is_configured(request: Request) -> bool:
+    """Whether the instance has completed setup (a secret_key config row exists).
+
+    The lifespan records the row-existence verdict on ``app.state`` and that
+    verdict is authoritative when present -- an explicit ``False`` stays
+    unconfigured even if a usable SECRET_KEY came from the environment.
+    The working-secret fallback applies only before the lifespan has
+    recorded any state (tests calling the app/middleware directly).
+    """
+    state = getattr(getattr(request, "app", None), "state", None)
+    return resolve_configured(state, settings)
+
+
+def _unconfigured_allows(request: Request) -> bool:
+    """The only /api routes served while unconfigured.
+
+    The setup POST itself, plus the public setup-status probe the SPA needs
+    to learn that setup is incomplete (and redirect to the wizard) instead
+    of bouncing an unauthenticated fresh install to the login page.
+    """
+    path = request.url.path.rstrip("/") or "/"
+    return (request.method == "POST" and path == "/api/v1/settings/setup") or (
+        request.method == "GET" and path == "/api/v1/settings/setup-status"
+    )
 
 
 # ── Lifespan (replaces deprecated on_event) ─────────────────────────────
@@ -65,11 +104,17 @@ async def lifespan(app: FastAPI):
     # the secret-key gate: the working key normally lives in the config table.
     try:
         overrides = await load_settings_overrides_async()
-        configured = "secret_key" in overrides
+        # Configured = a secret_key config row exists (row-existence check on
+        # the raw overrides; the stored value is never decrypted for this).
+        configured = overrides_indicate_configured(overrides)
     except Exception as e:
         # Unknown config state: fail closed rather than assume a fresh install.
         logger.warning("Could not load settings overrides: %s", e)
         configured = True
+
+    # Explicit unconfigured state for the session-middleware gate. Setup
+    # flips this to True in-process once the wizard completes.
+    app.state.configured = configured
 
     # Fail closed: production requires a SECRET_KEY so token encryption at
     # rest is never keyed from a fixed, well-known value. A fresh install
@@ -81,6 +126,33 @@ async def lifespan(app: FastAPI):
 
     # Validate CORS-related settings (require_auth + app_url) after DB overrides.
     validate_cors_settings()
+
+    if configured:
+        # A completed setup burns any bootstrap token minted while fresh.
+        invalidate_setup_token()
+    else:
+        # Generate (and log) the one-time setup token for this boot. It is
+        # never exposed via the API; the operator reads it from this log or
+        # supplies AMPY3_SETUP_TOKEN in the environment instead.
+        get_or_create_setup_token()
+        logger.warning(
+            "Ampy3 is not configured yet: only the setup endpoint (plus its "
+            "public setup-status probe), health checks, and static assets are "
+            "served. Complete setup in the wizard using the setup token above "
+            "(or AMPY3_SETUP_TOKEN)."
+        )
+
+    # Align the local stub session row with the persisted auth choice:
+    # created (random id) only when configured with auth off, revoked when
+    # configured with auth on. Never seeded before overrides load.
+    if configured:
+        try:
+            if settings.require_auth:
+                await revoke_local_stub_session()
+            else:
+                await ensure_local_stub_session()
+        except Exception as e:
+            logger.warning("Failed to sync local stub session: %s", e)
 
     # Persist the configured flag and publish it so the worker can start.
     # The flag also covers workers starting after the publish.
@@ -194,17 +266,52 @@ async def session_middleware(request: Request, call_next):
     cookie.  The decoded user dict is stored on ``request.state.user``.
 
     Mutating API requests must also echo the CSRF cookie in
-    ``X-CSRF-Token`` (double-submit); the check runs before any handler so a
-    forged request never reaches business logic.
+    ``X-CSRF-Token`` (signed double-submit, bound to the session; see
+    ``auth/csrf.py``); the check runs before any handler so a forged
+    request never reaches business logic. Rejections (401/403) are
+    written to the audit log sampled per event type -- see
+    ``services/audit.py:log_security_event``.
     """
     request.state.user = None
     path = request.url.path
 
     if requires_csrf(request) and not csrf_token_matches(request):
-        return JSONResponse(
-            status_code=403,
-            content={"detail": "CSRF token missing or invalid"},
+        await log_security_event(
+            "security.csrf_rejected",
+            "CSRF token missing or invalid",
+            resource_type="http",
+            resource_id=path,
+            details={"method": request.method, "path": path},
+            actor_user_id=None,
         )
+        return _ensure_csrf_cookie(
+            JSONResponse(
+                status_code=403,
+                content={"detail": "CSRF token missing or invalid"},
+            ),
+            request,
+        )
+
+    # Unconfigured-state gate: until setup persists a secret_key row, every
+    # /api/* route except the setup POST and the setup-status probe is denied
+    # -- including when require_auth is off (auth-off is only reachable as a
+    # persisted post-setup choice). Health, static SPA/assets, and
+    # CSRF-cookie issuance (needed by the wizard) stay available.
+    if (
+        path.startswith("/api/")
+        and not _is_configured(request)
+        and not _unconfigured_allows(request)
+    ):
+        await log_security_event(
+            "security.unauthenticated",
+            "Request denied while unconfigured",
+            resource_type="http",
+            resource_id=path,
+            details={"method": request.method, "path": path, "reason": "not_configured"},
+            actor_user_id=None,
+        )
+        response = JSONResponse(status_code=401, content={"detail": "not configured"})
+        return _ensure_csrf_cookie(response, request)
 
     if not settings.require_auth:
         # Mirror the stub user returned by ``get_current_user`` so audit
@@ -227,13 +334,32 @@ async def session_middleware(request: Request, call_next):
         set_audit_actor(None)
         return _ensure_csrf_cookie(await call_next(request), request)
 
+    async def _unauthenticated(reason: str):
+        await log_security_event(
+            "security.unauthenticated",
+            "Unauthenticated API request rejected",
+            resource_type="http",
+            resource_id=path,
+            details={"method": request.method, "path": path, "reason": reason},
+            actor_user_id=None,
+        )
+        return _ensure_csrf_cookie(
+            JSONResponse(status_code=401, content={"detail": "unauthenticated"}), request
+        )
+
     token = request.cookies.get(SESSION_COOKIE)
     if not token:
-        return JSONResponse(status_code=401, content={"detail": "unauthenticated"})
+        return await _unauthenticated("missing_session")
 
-    user = await verify_session(token, get_session_signing_key())
+    try:
+        signing_key = get_session_signing_key()
+    except RuntimeError:
+        # No usable secret: refuse rather than verify against a well-known key.
+        return await _unauthenticated("no_signing_key")
+
+    user = await verify_session(token, signing_key)
     if user is None:
-        return JSONResponse(status_code=401, content={"detail": "unauthenticated"})
+        return await _unauthenticated("invalid_session")
 
     request.state.user = user
     set_audit_actor(user)
@@ -245,15 +371,37 @@ async def session_middleware(request: Request, call_next):
 
 
 def _ensure_csrf_cookie(response, request: Request):  # noqa: ANN001, ANN202
-    """Give the client a CSRF token cookie if it does not have one yet."""
-    if CSRF_COOKIE not in request.cookies:
-        set_csrf_cookie(response, request, secure=_cookie_secure(request))
+    """Give the client a CSRF token cookie if it does not have a valid one.
+
+    A token is (re)issued when the client has none, when it fails
+    signature verification for the request's current binding (login,
+    logout, secret rotation, and auth-mode transitions all change the
+    binding or the signing key), or never when the handler already set
+    a fresh CSRF cookie on this response (login/logout/rotate handlers
+    rotate explicitly for their post-transition binding).
+    """
+    try:
+        raw_headers = response.headers.raw
+    except AttributeError:
+        raw_headers = []
+    for key, value in raw_headers:
+        if key.lower() == b"set-cookie" and value.startswith(f"{CSRF_COOKIE}=".encode()):
+            return response
+    token = request.cookies.get(CSRF_COOKIE)
+    if token and verify_csrf_token(token, csrf_binding_id(request)):
+        return response
+    set_csrf_cookie(response, request, secure=_cookie_secure(request))
     return response
 
 
-# CORS must be outermost so unauthenticated OPTIONS preflights get CORS headers
-# instead of a bare 401 from session_middleware.
+# CORS must wrap session_middleware so unauthenticated OPTIONS preflights
+# get CORS headers instead of a bare 401. The body-size cap sits outside
+# CORS (oversized bodies are rejected before any routing/auth work) and
+# the security-headers middleware is outermost of all (added last) so
+# even early 401/403/413 responses carry the security headers.
 app.add_middleware(DynamicCORSMiddleware)
+app.add_middleware(RequestBodyLimitMiddleware)
+app.add_middleware(SecurityHeadersMiddleware)
 
 # ── Routers ─────────────────────────────────────────────────────────────
 

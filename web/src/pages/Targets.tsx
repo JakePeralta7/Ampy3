@@ -1,5 +1,6 @@
 import { Button, Card, FormField, PageLayout, Skeleton, StatusBadge } from "@ui";
 import { CheckCircle, Plug, Save, Server, XCircle } from "lucide-react";
+import { ErrorBanner } from "../components/ui/ErrorBanner";
 import { useTargets } from "../hooks/useTargets";
 import { TARGET_JELLYFIN, TARGET_PLEX } from "../lib/constants";
 import { ICONS } from "../lib/icons";
@@ -118,6 +119,8 @@ export function TargetsPage() {
     setField,
     testConnection,
     save,
+    error,
+    refresh,
   } = useTargets();
 
   if (loading) {
@@ -136,6 +139,7 @@ export function TargetsPage() {
       maxWidth="md"
     >
       <div className="space-y-8">
+        <ErrorBanner error={error} onRetry={() => void refresh()} />
         <TargetSection
           title="Plex Media Server"
           icon={<PlexIcon />}

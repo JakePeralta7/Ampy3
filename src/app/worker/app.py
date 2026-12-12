@@ -61,7 +61,8 @@ celery_app.conf.update(
     task_track_started=True,
     result_expires=604800,  # 7 days — finished tasks must stay queryable, not flip back to PENDING
     task_acks_late=True,
-    task_acks_on_failure_or_timeout=True,
+    task_acks_on_failure=True,
+    task_acks_on_timeout=True,
     task_reject_on_worker_lost=True,
     task_time_limit=3600,
     task_soft_time_limit=3480,

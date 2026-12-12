@@ -8,11 +8,110 @@ environment/DB merge and SECRET_KEY gate.
 from __future__ import annotations
 
 import logging
+import secrets
 from typing import Any
 
 from src.app.settings import settings as default_settings
 
 logger = logging.getLogger(__name__)
+
+
+def overrides_indicate_configured(overrides: dict[str, str]) -> bool:
+    """Whether raw config rows say the instance is configured.
+
+    Detection is deliberately by row existence only: a secret_key row is
+    present, whatever its stored value looks like. The value is not
+    decrypted or inspected here, so this stays correct whatever wrapping
+    later applies to stored secrets.
+    """
+    return "secret_key" in overrides
+
+
+_UNSET = object()
+
+
+def resolve_configured(state: Any = None, settings_obj: Any | None = None) -> bool:
+    """Resolve configured-ness for a request, honoring recorded state.
+
+    ``app.state.configured`` -- recorded by the lifespan from row existence
+    (`overrides_indicate_configured`) -- is authoritative when present,
+    *even when False*: a usable ``SECRET_KEY`` supplied via the environment
+    must never override an explicit unconfigured verdict (no secret_key
+    config row means no persisted setup, whatever the working key holds).
+    The working-secret fallback applies only when no state was recorded
+    (pre-lifespan direct calls in tests).
+    """
+    explicit = getattr(state, "configured", _UNSET) if state is not None else _UNSET
+    if explicit is not _UNSET:
+        return bool(explicit)
+    s = settings_obj or default_settings
+    return bool(getattr(s, "secret_key", ""))
+
+
+# -- One-time setup bootstrap token --------------------------------------
+#
+# While unconfigured, the setup endpoint is the only writable API route and
+# anyone who can reach the port could claim the instance. A per-process
+# token generated at unconfigured startup (and printed to the server log
+# only -- never returned by any API response) gates that first POST. It
+# rotates on every process restart while unconfigured and is invalidated
+# once setup completes. Setting the deployment env var AMPY3_SETUP_TOKEN
+# replaces the generated token with a stable, operator-chosen one.
+
+_GENERATED_SETUP_TOKEN: str | None = None
+_SETUP_TOKEN_INVALIDATED = False
+
+
+def get_or_create_setup_token(settings_obj: Any | None = None) -> str | None:
+    """Return the active setup token, generating (and logging) one if needed.
+
+    Returns None once the token has been invalidated by a completed setup.
+    An AMPY3_SETUP_TOKEN env override takes precedence over the generated
+    token.
+    """
+    global _GENERATED_SETUP_TOKEN
+    if _SETUP_TOKEN_INVALIDATED:
+        return None
+    s = settings_obj or default_settings
+    env_token = getattr(s, "ampy3_setup_token", "") or ""
+    if env_token:
+        return env_token
+    if _GENERATED_SETUP_TOKEN is None:
+        _GENERATED_SETUP_TOKEN = secrets.token_urlsafe(32)
+        logger.warning(
+            "Ampy3 setup token for this boot: %s "
+            "(valid until setup completes or the process restarts; keep it secret)",
+            _GENERATED_SETUP_TOKEN,
+        )
+    return _GENERATED_SETUP_TOKEN
+
+
+def verify_setup_token(candidate: Any, settings_obj: Any | None = None) -> bool:
+    """Constant-time check of a presented setup token (header or body field)."""
+    if _SETUP_TOKEN_INVALIDATED or not candidate:
+        return False
+    expected = get_or_create_setup_token(settings_obj)
+    if not expected:
+        return False
+    try:
+        candidate_bytes = candidate if isinstance(candidate, bytes) else candidate.encode()
+        return secrets.compare_digest(candidate_bytes, expected.encode())
+    except AttributeError, TypeError, UnicodeEncodeError, ValueError:
+        return False
+
+
+def invalidate_setup_token() -> None:
+    """Burn the setup token once the instance is configured."""
+    global _GENERATED_SETUP_TOKEN, _SETUP_TOKEN_INVALIDATED
+    _GENERATED_SETUP_TOKEN = None
+    _SETUP_TOKEN_INVALIDATED = True
+
+
+def reset_setup_token_state() -> None:
+    """Restore a fresh token state (tests only)."""
+    global _GENERATED_SETUP_TOKEN, _SETUP_TOKEN_INVALIDATED
+    _GENERATED_SETUP_TOKEN = None
+    _SETUP_TOKEN_INVALIDATED = False
 
 
 async def load_settings_overrides_async(settings_obj: Any | None = None) -> dict[str, str]:
@@ -89,6 +188,18 @@ def enforce_startup_gate(
     configured instance with an unusable key still fails hard.
     """
     s = settings_obj or default_settings
+
+    # A stored secret_key that could not be unwrapped (wrapped:v1 with a
+    # missing/wrong AMPY3_SECRET_WRAP_KEY) fails closed even if an env
+    # SECRET_KEY happens to be usable: the DB master is authoritative and
+    # its ciphertext must never stand in for it.
+    if "secret_key" in (getattr(s, "failed_decryptions", set()) or set()):
+        raise RuntimeError(
+            "Stored secret_key could not be unwrapped (wrapped:v1). "
+            "AMPY3_SECRET_WRAP_KEY is missing or wrong for the stored value; "
+            "set the original AMPY3_SECRET_WRAP_KEY in the environment."
+        )
+
     has_key = bool(s.secret_key)
     has_usable_key = has_key and len(s.secret_key) >= 32
 
@@ -125,8 +236,10 @@ def validate_worker_startup(configured: bool | None, settings_obj: Any | None = 
     if "secret_key" in failed:
         raise RuntimeError(
             "Failed to decrypt the stored SECRET_KEY from the config table. "
-            "This usually means the deployment SECRET_KEY changed. Set the original "
-            "SECRET_KEY in the environment, or clear the 'secret_key' row from the "
+            "This usually means the deployment SECRET_KEY changed, or the stored "
+            "secret_key is wrapped (wrapped:v1) and AMPY3_SECRET_WRAP_KEY is "
+            "missing or wrong. Set the original SECRET_KEY / AMPY3_SECRET_WRAP_KEY "
+            "in the environment, or clear the 'secret_key' row from the "
             "config table and reconfigure via the setup wizard."
         )
 

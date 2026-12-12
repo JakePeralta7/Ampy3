@@ -5,9 +5,16 @@ Checks performed (in order):
   2. Exactly one ``track_source`` node exists.
   3. At least one ``match_output`` node exists.
   4. Edge endpoints reference existing nodes (enforced by schema).
-  5. No cycles (graph must be a DAG).
-  6. No orphaned nodes — every node is reachable from a ``track_source``
+  5. Per-node-type config semantics (threshold/weight ranges, strategy and
+     field enums, ``max_results`` bounds, compilable regexes).
+  6. Edge handle validity and no duplicate incoming target handles.
+  7. No cycles (graph must be a DAG) — iterative Kahn detection.
+  8. No orphaned nodes — every node is reachable from a ``track_source``
      AND every node can reach a ``match_output``.
+  9. No degenerate outputs — every ``match_output`` must have a
+     candidate-producing ancestor (search/match node), so a bare
+     ``track_source -> match_output`` graph (whose output has no
+     ``item_id``) is rejected.
 
 Rules that fail any check are rejected at the API boundary; they are never
 persisted to the database.
@@ -15,11 +22,19 @@ persisted to the database.
 
 from __future__ import annotations
 
+import re
 from collections import deque
 
 import yaml
+from pydantic import ValidationError as _PydanticValidationError
 
-from src.app.match_rules.schema import RuleDefinition
+from src.app.match_rules.schema import (
+    CANDIDATE_PRODUCING_TYPES,
+    NODE_CONFIG_MODELS,
+    NODE_IN_HANDLES,
+    NODE_OUT_HANDLES,
+    RuleDefinition,
+)
 
 
 class _UniqueKeyLoader(yaml.SafeLoader):
@@ -118,6 +133,62 @@ def validate_rule_yaml(yaml_content: str) -> RuleDefinition:
     if not outputs:
         errors.append("A rule must have at least one 'match_output' node.")
 
+    # ── 3b. Per-node config semantics ─────────────────────────────────────
+    for nid, ndef in rule.nodes.items():
+        model = NODE_CONFIG_MODELS.get(str(ndef.type))
+        if model is not None:
+            try:
+                model.model_validate(ndef.config or {})
+            except _PydanticValidationError as exc:
+                for err in exc.errors():
+                    loc = ".".join(str(p) for p in err["loc"])
+                    errors.append(
+                        f"Node '{nid}' ({ndef.type}) invalid config"
+                        + (f" '{loc}'" if loc else "")
+                        + f": {err['msg']}"
+                    )
+        if str(ndef.type) == "transform":
+            operation = (ndef.config or {}).get("operation")
+            if operation in ("regex_replace", "regex_match", "regex_extract"):
+                pattern = (ndef.config or {}).get("pattern")
+                if not pattern:
+                    errors.append(
+                        f"Node '{nid}' (transform) operation '{operation}' requires a pattern."
+                    )
+                else:
+                    try:
+                        re.compile(str(pattern))
+                    except re.error as exc:
+                        errors.append(f"Node '{nid}' (transform) pattern does not compile: {exc}")
+
+    # ── 3c. Handle validity + duplicate incoming target handles ──────────
+    incoming_handles: dict[str, list[str]] = {n: [] for n in node_ids}
+    for edge in rule.edges:
+        src_type = str(node_types[edge.from_node])
+        dst_type = str(node_types[edge.to_node])
+        valid_out = NODE_OUT_HANDLES.get(src_type)
+        if valid_out is not None and edge.source_handle not in valid_out:
+            errors.append(
+                f"Edge '{edge.from_node}' -> '{edge.to_node}' uses invalid source "
+                f"handle '{edge.source_handle}' for node type '{src_type}' "
+                f"(valid: {sorted(valid_out)})."
+            )
+        valid_in = NODE_IN_HANDLES.get(dst_type)
+        if valid_in is not None and edge.target_handle not in valid_in:
+            errors.append(
+                f"Edge '{edge.from_node}' -> '{edge.to_node}' uses invalid target "
+                f"handle '{edge.target_handle}' for node type '{dst_type}' "
+                f"(valid: {sorted(valid_in)})."
+            )
+        incoming_handles[edge.to_node].append(edge.target_handle)
+    for nid, handles in incoming_handles.items():
+        seen: set[str] = set()
+        dupes = [h for h in handles if h in seen or seen.add(h)]
+        if dupes:
+            errors.append(
+                f"Node '{nid}' has duplicate incoming target handle(s): {sorted(set(dupes))}."
+            )
+
     # ── 4. Build adjacency for graph checks ───────────────────────────────
     children: dict[str, list[str]] = {n: [] for n in node_ids}
     parents: dict[str, list[str]] = {n: [] for n in node_ids}
@@ -126,28 +197,21 @@ def validate_rule_yaml(yaml_content: str) -> RuleDefinition:
         children[edge.from_node].append(edge.to_node)
         parents[edge.to_node].append(edge.from_node)
 
-    # ── 5. Cycle detection (DFS) ───────────────────────────────────────────
-    visited: set[str] = set()
-    in_stack: set[str] = set()
-
-    def _has_cycle(node: str) -> bool:
-        visited.add(node)
-        in_stack.add(node)
-        for child in children.get(node, []):
-            if child not in visited:
-                if _has_cycle(child):
-                    return True
-            elif child in in_stack:
-                return True
-        in_stack.discard(node)
-        return False
-
-    for n in node_ids:
-        if n not in visited and _has_cycle(n):
-            errors.append(
-                "Rule contains a cycle. Match rules must be directed acyclic graphs (DAGs)."
-            )
-            break
+    # ── 5. Cycle detection (iterative Kahn) ───────────────────────────────
+    # Iterative on purpose: a recursive DFS raises RecursionError on deep
+    # legitimate graphs instead of validating them.
+    in_degree = {n: len(parents.get(n, [])) for n in node_ids}
+    queue = deque(n for n in node_ids if in_degree[n] == 0)
+    visited_count = 0
+    while queue:
+        cur = queue.popleft()
+        visited_count += 1
+        for child in children.get(cur, []):
+            in_degree[child] -= 1
+            if in_degree[child] == 0:
+                queue.append(child)
+    if visited_count != len(node_ids):
+        errors.append("Rule contains a cycle. Match rules must be directed acyclic graphs (DAGs).")
 
     # ── 6. Orphan detection ────────────────────────────────────────────────
     # Forward reachability: nodes reachable from any track_source
@@ -178,6 +242,25 @@ def validate_rule_yaml(yaml_content: str) -> RuleDefinition:
             f"Orphaned node(s) detected (not connected to both a source and an output): "
             f"{orphaned}. Remove them or wire them into the graph."
         )
+
+    # ── 7. Degenerate outputs: an output needs a candidate ancestor ───────
+    # ``track_source -> match_output`` echoes the source track, which has no
+    # target ``item_id``; such a graph can never produce a match.
+    for output_id in outputs:
+        ancestors: set[str] = set()
+        stack = list(parents.get(output_id, []))
+        while stack:
+            cur = stack.pop()
+            if cur in ancestors:
+                continue
+            ancestors.add(cur)
+            stack.extend(parents.get(cur, []))
+        if not any(str(node_types[a]) in CANDIDATE_PRODUCING_TYPES for a in ancestors):
+            errors.append(
+                f"Output node '{output_id}' cannot produce a candidate with an item_id: "
+                "wire a search or match node before it "
+                "(a direct track_source -> match_output edge only echoes the source track)."
+            )
 
     if errors:
         raise ValidationError(errors)

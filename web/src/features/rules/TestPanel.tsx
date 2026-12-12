@@ -10,6 +10,7 @@ import {
   ListTree,
   Music,
   Play,
+  RefreshCw,
   Search,
   X,
   XCircle,
@@ -19,6 +20,7 @@ import { matchRulesAPI, type TestResponse, type TrackTestInput } from "../../api
 import { syncsAPI, type UnmatchedTrack } from "../../api/syncs";
 import { TARGET_JELLYFIN, TARGET_PLEX } from "../../lib/constants";
 import { getErrorMessage } from "../../lib/utils";
+import { isMatchNodeType } from "./nodeTypes";
 
 interface TestPanelProps {
   ruleId: number | null;
@@ -39,6 +41,7 @@ export function TestPanel({ ruleId }: TestPanelProps) {
   const [pickerTracks, setPickerTracks] = useState<UnmatchedTrack[]>([]);
   const [pickerLoading, setPickerLoading] = useState(false);
   const [pickerSearch, setPickerSearch] = useState("");
+  const [pickerError, setPickerError] = useState<string | null>(null);
 
   const toggleStep = useCallback((stepKey: string) => {
     setExpandedSteps((prev) => {
@@ -91,21 +94,27 @@ export function TestPanel({ ruleId }: TestPanelProps) {
     setExpandedTraces(new Set());
   }, []);
 
+  // Always refetch: unmatched tracks change as syncs run, so a fetch-once
+  // guard would serve a stale picker for the life of the panel.
+  const fetchPickerTracks = useCallback(async () => {
+    setPickerLoading(true);
+    setPickerError(null);
+    try {
+      const tracks = await syncsAPI.getUnmatchedTracks(100);
+      setPickerTracks(tracks);
+    } catch (e) {
+      setPickerError(getErrorMessage(e, "Failed to load unmatched tracks"));
+      setPickerTracks([]);
+    } finally {
+      setPickerLoading(false);
+    }
+  }, []);
+
   const openPicker = useCallback(async () => {
     setPickerOpen(true);
     setPickerSearch("");
-    if (pickerTracks.length === 0) {
-      setPickerLoading(true);
-      try {
-        const tracks = await syncsAPI.getUnmatchedTracks(100);
-        setPickerTracks(tracks);
-      } catch {
-        setPickerTracks([]);
-      } finally {
-        setPickerLoading(false);
-      }
-    }
-  }, [pickerTracks.length]);
+    await fetchPickerTracks();
+  }, [fetchPickerTracks]);
 
   const selectFromPicker = useCallback((track: UnmatchedTrack) => {
     setTitle(track.source_title || "");
@@ -223,14 +232,35 @@ export function TestPanel({ ruleId }: TestPanelProps) {
           <div className="mt-2 border border-border rounded-lg bg-bg-surface overflow-hidden">
             <div className="flex items-center justify-between px-3 py-2 border-b border-border bg-bg-muted">
               <span className="text-xs font-medium text-fg-muted">Unmatched Tracks</span>
-              <button
-                type="button"
-                onClick={() => setPickerOpen(false)}
-                className="text-fg-subtle hover:text-fg-muted"
-              >
-                <X size={14} />
-              </button>
+              <div className="flex items-center gap-1">
+                <button
+                  type="button"
+                  aria-label="Refresh unmatched tracks"
+                  onClick={() => void fetchPickerTracks()}
+                  disabled={pickerLoading}
+                  className="text-fg-subtle hover:text-fg-muted disabled:opacity-50"
+                >
+                  <RefreshCw size={14} />
+                </button>
+                <button
+                  type="button"
+                  aria-label="Close picker"
+                  onClick={() => setPickerOpen(false)}
+                  className="text-fg-subtle hover:text-fg-muted"
+                >
+                  <X size={14} />
+                </button>
+              </div>
             </div>
+            {pickerError && (
+              <div className="flex items-center gap-2 px-3 py-2 border-b border-border bg-danger-500/10">
+                <AlertCircle size={12} className="shrink-0 text-danger-500" />
+                <span className="flex-1 text-xs text-danger-500">{pickerError}</span>
+                <Button variant="secondary" size="xs" onClick={() => void fetchPickerTracks()}>
+                  Retry
+                </Button>
+              </div>
+            )}
             <div className="px-3 py-2 border-b border-border">
               <div className="relative">
                 <Search
@@ -384,7 +414,7 @@ export function TestPanel({ ruleId }: TestPanelProps) {
                 {result.traces.map((trace) => {
                   const isExpanded = expandedTraces.has(trace.rule_id);
                   const hasMatch = trace.steps.some(
-                    (s) => s.node_type === "compare" && s.outputs?.out != null,
+                    (s) => isMatchNodeType(s.node_type) && s.outputs?.out != null,
                   );
                   return (
                     <div
@@ -427,7 +457,7 @@ export function TestPanel({ ruleId }: TestPanelProps) {
                             const stepOut = step.outputs?.out;
                             const hasStepData =
                               stepOut != null && !(Array.isArray(stepOut) && stepOut.length === 0);
-                            const isCompare = step.node_type === "compare";
+                            const isMatch = isMatchNodeType(step.node_type);
                             return (
                               <div key={step.node_id}>
                                 <button
@@ -438,31 +468,34 @@ export function TestPanel({ ruleId }: TestPanelProps) {
                                   <span className="text-fg-subtle w-4 text-right shrink-0">
                                     {i + 1}.
                                   </span>
-                                  {isCompare ? (
+                                  {isMatch ? (
                                     <GitCompare size={11} className="text-accent-500 shrink-0" />
-                                  ) : step.node_type === "search" ? (
+                                  ) : step.node_type === "search" ||
+                                    step.node_type === "plex_search" ? (
                                     <Search size={11} className="text-accent-500 shrink-0" />
                                   ) : null}
                                   <span
                                     className={`font-medium shrink-0 ${
-                                      isCompare ? "text-accent-500" : "text-fg-muted"
+                                      isMatch ? "text-accent-500" : "text-fg-muted"
                                     }`}
                                   >
                                     {step.node_type}
                                   </span>
-                                  {isCompare && hasStepData && (
+                                  {isMatch && hasStepData && (
                                     <span className="text-success-500 flex items-center gap-1">
                                       <CheckCircle2 size={10} /> Matched
                                     </span>
                                   )}
-                                  {isCompare && !hasStepData && (
+                                  {isMatch && !hasStepData && (
                                     <span className="text-danger-500">No data</span>
                                   )}
-                                  {!isCompare && step.node_type === "search" && (
-                                    <span className="text-fg-subtle">
-                                      {Array.isArray(stepOut) ? stepOut.length : 0} results
-                                    </span>
-                                  )}
+                                  {!isMatch &&
+                                    (step.node_type === "search" ||
+                                      step.node_type === "plex_search") && (
+                                      <span className="text-fg-subtle">
+                                        {Array.isArray(stepOut) ? stepOut.length : 0} results
+                                      </span>
+                                    )}
                                   <span className="ml-auto text-fg-subtle">
                                     {isStepExpanded ? <EyeOff size={11} /> : <Eye size={11} />}
                                   </span>

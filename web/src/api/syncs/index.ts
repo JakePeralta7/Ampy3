@@ -70,6 +70,15 @@ export interface MatchTrackResponse {
     album_name?: string;
   };
   task_id?: string;
+  /** Match confidence (0..1) when the matcher reported one. */
+  score?: number | null;
+}
+
+export interface TaskStatusResponse {
+  task_id: string;
+  status: string;
+  ready: boolean;
+  result: unknown;
 }
 
 export interface UnmatchedTrack {
@@ -140,9 +149,10 @@ export interface PipelineStatusResponse {
 }
 
 export const syncsAPI = {
-  getSyncTracks: (syncId: number): Promise<SyncTracksResponse> =>
+  getSyncTracks: (syncId: number, signal?: AbortSignal): Promise<SyncTracksResponse> =>
     apiRequest<SyncTracksResponse>(`/v1/syncs/${syncId}/tracks`, {
       method: "GET",
+      signal,
     }),
 
   matchTrack: (
@@ -150,12 +160,17 @@ export const syncsAPI = {
     input: MatchTrackInput,
     targetId?: string,
     itemId?: string,
+    signal?: AbortSignal,
   ): Promise<MatchTrackResponse> => {
     const params = new URLSearchParams();
     if (targetId) params.set("target_id", targetId);
     if (itemId) params.set("item_id", itemId);
     const qs = params.toString() ? `?${params.toString()}` : "";
-    return apiPost<MatchTrackResponse>(`/v1/syncs/${syncId}/match-track${qs}`, input);
+    return apiPost<MatchTrackResponse>(
+      `/v1/syncs/${syncId}/match-track${qs}`,
+      input,
+      signal ? { signal } : undefined,
+    );
   },
 
   getUnmatchedTracks: (limit: number = 50): Promise<UnmatchedTrack[]> =>
@@ -163,25 +178,39 @@ export const syncsAPI = {
       method: "GET",
     }),
 
-  getSyncHistory: (syncId: number): Promise<SyncRun[]> =>
-    apiRequest<SyncRun[]>(`/v1/syncs/${syncId}/history`, {
+  getSyncHistory: (
+    syncId: number,
+    options?: { limit?: number; offset?: number },
+  ): Promise<SyncRun[]> => {
+    const params = new URLSearchParams();
+    if (options?.limit !== undefined) params.set("limit", String(options.limit));
+    if (options?.offset !== undefined) params.set("offset", String(options.offset));
+    const qs = params.toString() ? `?${params.toString()}` : "";
+    return apiRequest<SyncRun[]>(`/v1/syncs/${syncId}/history${qs}`, {
       method: "GET",
-    }),
+    });
+  },
 
   getSyncDiff: (syncId: number, fromRun: number, toRun: number): Promise<SyncDiffResponse> =>
     apiRequest<SyncDiffResponse>(`/v1/syncs/${syncId}/diff?from_run=${fromRun}&to_run=${toRun}`, {
       method: "GET",
     }),
 
-  getTaskStatus: (
-    taskId: string,
-  ): Promise<{ task_id: string; status: string; ready: boolean; result: unknown }> =>
-    apiRequest(`/v1/syncs/status/${taskId}`, { method: "GET" }),
+  getTaskStatus: (taskId: string, signal?: AbortSignal): Promise<TaskStatusResponse> =>
+    apiRequest<TaskStatusResponse>(`/v1/syncs/status/${taskId}`, { method: "GET", signal }),
 
-  getSyncOpenUrl: (syncId: number, targetId: string): Promise<TargetOpenUrlResponse> =>
-    apiRequest<TargetOpenUrlResponse>(`/v1/syncs/${syncId}/open-url?target_id=${targetId}`, {
-      method: "GET",
-    }),
+  getSyncOpenUrl: (
+    syncId: number,
+    targetId: string,
+    signal?: AbortSignal,
+  ): Promise<TargetOpenUrlResponse> =>
+    apiRequest<TargetOpenUrlResponse>(
+      `/v1/syncs/${syncId}/open-url?target_id=${encodeURIComponent(targetId)}`,
+      {
+        method: "GET",
+        signal,
+      },
+    ),
 
   getSyncPipeline: (syncId: number, runId?: number): Promise<PipelineStatusResponse> =>
     apiRequest<PipelineStatusResponse>(

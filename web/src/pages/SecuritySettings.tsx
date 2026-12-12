@@ -1,6 +1,6 @@
-import { Alert, Button, Card, CheckboxField, FormActions, PageLayout } from "@ui";
+import { Alert, Button, Card, CheckboxField, ConfirmDialog, FormActions, PageLayout } from "@ui";
 import { AlertCircle, CheckCircle2, Key, Loader, Lock, RotateCcw } from "lucide-react";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { settingsAPI } from "../api/settings";
 import { SettingsAlerts } from "../features/settings/SettingsAlerts";
 import { useSettingsForm } from "../hooks/useSettingsForm";
@@ -25,9 +25,20 @@ export function SecuritySettingsPage() {
   });
 
   const [rotating, setRotating] = useState(false);
+  const [rotateConfirmOpen, setRotateConfirmOpen] = useState(false);
   const [rotateSuccess, setRotateSuccess] = useState<string | null>(null);
   const [copyError, setCopyError] = useState<string | null>(null);
   const secretKeyRef = useRef<HTMLElement>(null);
+
+  // The freshly generated key lives in the DOM only until it is copied or
+  // the page goes away: wipe the node text (and any selection of it) on
+  // unmount so it cannot linger in a detached/live DOM snapshot.
+  useEffect(() => {
+    return () => {
+      if (secretKeyRef.current) secretKeyRef.current.textContent = "";
+      window.getSelection()?.removeAllRanges();
+    };
+  }, []);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -35,6 +46,7 @@ export function SecuritySettingsPage() {
   };
 
   const handleRotateSecretKey = async () => {
+    setRotateConfirmOpen(false);
     setError(null);
     setRotateSuccess(null);
     setCopyError(null);
@@ -58,12 +70,20 @@ export function SecuritySettingsPage() {
     }
   };
 
+  const clearKeyFromDom = () => {
+    // Remove the key from the live DOM (node text + selection) before the
+    // state clear unmounts the alert.
+    if (secretKeyRef.current) secretKeyRef.current.textContent = "";
+    window.getSelection()?.removeAllRanges();
+    setRotateSuccess(null);
+  };
+
   const handleCopyNewKey = async () => {
     if (!rotateSuccess) return;
     const key = rotateSuccess;
     try {
       await navigator.clipboard.writeText(key);
-      setRotateSuccess(null);
+      clearKeyFromDom();
       setCopyError(null);
       setSuccess(true);
     } catch {
@@ -149,7 +169,7 @@ export function SecuritySettingsPage() {
           <div className="mt-4 pt-4 border-t border-border">
             <Button
               type="button"
-              onClick={handleRotateSecretKey}
+              onClick={() => setRotateConfirmOpen(true)}
               disabled={saving || rotating}
               variant="secondary"
               icon={<RotateCcw size={14} />}
@@ -202,6 +222,18 @@ export function SecuritySettingsPage() {
           <FormActions loading={saving} saveLabel="Save Changes" />
         </div>
       </form>
+
+      <ConfirmDialog
+        open={rotateConfirmOpen}
+        onCancel={() => setRotateConfirmOpen(false)}
+        onConfirm={() => void handleRotateSecretKey()}
+        title="Rotate Secret Key?"
+        message="Rotating the secret key re-encrypts all stored credentials under a new key and invalidates every existing session — all users, including you, will be signed out and must log in again. The new key is shown once; copy it immediately or it cannot be recovered."
+        confirmLabel="Rotate Secret Key"
+        cancelLabel="Cancel"
+        variant="danger"
+        loading={rotating}
+      />
     </PageLayout>
   );
 }

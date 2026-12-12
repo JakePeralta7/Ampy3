@@ -92,13 +92,22 @@ async def test_configured_targets_are_discovered_from_factory_metadata(monkeypat
     import src.app.core.targets  # noqa: F401 — trigger registrations
     import src.app.db as db_module
     from src.app.core.targets.registry import TargetRegistry
+    from src.app.services.crypto import encrypt_token
     from src.app.services.target import TargetService
 
     required: set[str] = set()
+    sensitive: set[str] = set()
     for target_id in TargetRegistry.ids():
-        required.update(TargetRegistry.get_factory_class(target_id).REQUIRED_KEYS)
+        factory_class = TargetRegistry.get_factory_class(target_id)
+        required.update(factory_class.REQUIRED_KEYS)
+        sensitive.update(factory_class.SENSITIVE_KEYS)
 
-    rows = [SimpleNamespace(key=key, value="stored") for key in required]
+    # Sensitive stored values are ciphertext at rest: the shared loader
+    # decrypts them, so the fixture must store real encrypted values.
+    rows = [
+        SimpleNamespace(key=key, value=encrypt_token("stored") if key in sensitive else "stored")
+        for key in required
+    ]
     monkeypatch.setattr(db_module, "AsyncSessionLocal", lambda: _Session(rows))
 
     configured = await TargetService.get_configured_targets()

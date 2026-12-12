@@ -148,26 +148,85 @@ class SyncService:
     # ── Tracks / open URL / unmatched ─────────────────────────────
 
     async def get_sync_tracks(
-        self, sync_id: int, user_id: str, *, session: AsyncSession | None = None
+        self,
+        sync_id: int,
+        user_id: str,
+        *,
+        limit: int | None = None,
+        offset: int = 0,
+        session: AsyncSession | None = None,
     ) -> SyncTracksResponse:
+        """Track listing for a sync, optionally paginated by position.
+
+        Backward-compatible shape: the response model is unchanged. With
+        no ``limit`` every track is returned (the historical behaviour
+        the UI consumes). With a ``limit``, only that page of tracks (by
+        ``position``, SQL LIMIT/OFFSET) is loaded, while
+        ``total_count``/``matched_count``/``failed_count`` and the match
+        rate still describe the whole playlist via SQL aggregates.
+        """
+        from src.app.models import PlaylistTrackTarget
+
         async with _session_scope(session) as session:
             stmt = (
                 select(ScheduledPlaylistSync)
                 .where(ScheduledPlaylistSync.id == sync_id)
-                .options(
-                    selectinload(ScheduledPlaylistSync.schedule_targets),
-                    selectinload(ScheduledPlaylistSync.tracks).selectinload(PlaylistTrack.targets),
-                )
+                .options(selectinload(ScheduledPlaylistSync.schedule_targets))
             )
+            if limit is None:
+                stmt = stmt.options(
+                    selectinload(ScheduledPlaylistSync.tracks).selectinload(PlaylistTrack.targets)
+                )
             result = await session.execute(stmt)
             sync_record = result.scalars().first()
 
             if not sync_record or sync_record.user_id != user_id:
                 raise SyncNotFoundError(f"Sync {sync_id} not found")
 
+            playlist_id = sync_record.target_playlist_id or str(sync_id)
+            if limit is None:
+                return self.build_track_response(sync_record, playlist_id=playlist_id)
+
+            total_count = (
+                await session.execute(
+                    select(func.count())
+                    .select_from(PlaylistTrack)
+                    .where(PlaylistTrack.sync_id == sync_id)
+                )
+            ).scalar_one()
+            matched_exists = (
+                select(PlaylistTrackTarget.id)
+                .where(PlaylistTrackTarget.playlist_track_id == PlaylistTrack.id)
+                .exists()
+            )
+            matched_count = (
+                await session.execute(
+                    select(func.count())
+                    .select_from(PlaylistTrack)
+                    .where(PlaylistTrack.sync_id == sync_id, matched_exists)
+                )
+            ).scalar_one()
+            page_stmt = (
+                select(PlaylistTrack)
+                .where(PlaylistTrack.sync_id == sync_id)
+                .options(selectinload(PlaylistTrack.targets))
+                # id tiebreak keeps page boundaries stable if positions
+                # ever tie (the (sync_id, position) unique constraint
+                # makes ties impossible today, but ordering must not
+                # depend on that alone).
+                .order_by(PlaylistTrack.position, PlaylistTrack.id)
+                .offset(offset)
+                .limit(limit)
+            )
+            page_rows = list((await session.execute(page_stmt)).scalars().unique().all())
+            # Pass the page explicitly: never assign it onto
+            # ``sync_record.tracks`` (delete-orphan collection — a subset
+            # assignment would delete the non-page tracks on flush).
             return self.build_track_response(
                 sync_record,
-                playlist_id=sync_record.target_playlist_id or str(sync_id),
+                playlist_id=playlist_id,
+                totals=(int(total_count), int(matched_count)),
+                rows=page_rows,
             )
 
     async def get_sync_open_url(
@@ -254,17 +313,62 @@ class SyncService:
 
     # ── History / pipeline / diff ─────────────────────────────────
 
+    @staticmethod
+    async def _latest_runs_for_execution(
+        session: AsyncSession, sync_id: int, execution_id: str
+    ) -> list[SyncRun]:
+        """Newest run per target within one execution, latest resolved in SQL.
+
+        Ordering of the result stays oldest-first (created_at, id), matching
+        the order ``select_execution`` produced from the full run list.
+        """
+        ranked = (
+            select(
+                SyncRun.id.label("run_id"),
+                func.row_number()
+                .over(
+                    partition_by=SyncRun.target_id,
+                    order_by=[SyncRun.created_at.desc(), SyncRun.id.desc()],
+                )
+                .label("rn"),
+            )
+            .where(SyncRun.sync_id == sync_id, SyncRun.execution_id == execution_id)
+            .subquery()
+        )
+        stmt = (
+            select(SyncRun)
+            .join(ranked, ranked.c.run_id == SyncRun.id)
+            .where(ranked.c.rn == 1)
+            .order_by(SyncRun.created_at.asc(), SyncRun.id.asc())
+        )
+        result = await session.execute(stmt)
+        return list(result.scalars().all())
+
     async def get_sync_history(
-        self, sync_id: int, user_id: str, *, session: AsyncSession | None = None
+        self,
+        sync_id: int,
+        user_id: str,
+        *,
+        limit: int = 200,
+        offset: int = 0,
+        session: AsyncSession | None = None,
     ) -> list[SyncRunOut]:
+        """Recent runs for a sync, newest first, SQL-paginated.
+
+        The response shape is unchanged (a bare list). ``SyncRun.tracks``
+        is deliberately not eager-loaded: the history payload never
+        includes per-run tracks, and loading them cost an extra
+        selectinload query plus one objects-per-track hydration per run.
+        """
         async with _session_scope(session) as session:
             await self._get_user_sync(session, sync_id, user_id)
 
             stmt = (
                 select(SyncRun)
                 .where(SyncRun.sync_id == sync_id)
-                .options(selectinload(SyncRun.tracks))
-                .order_by(SyncRun.created_at.desc())
+                .order_by(SyncRun.created_at.desc(), SyncRun.id.desc())
+                .offset(offset)
+                .limit(limit)
             )
             result = await session.execute(stmt)
             runs = result.scalars().all()
@@ -294,26 +398,49 @@ class SyncService:
         async with _session_scope(session) as session:
             sync_record = await self._get_user_sync(session, sync_id, user_id)
 
-            runs_stmt = (
-                select(SyncRun).where(SyncRun.sync_id == sync_id).order_by(SyncRun.created_at.asc())
-            )
-            runs_result = await session.execute(runs_stmt)
-            runs = list(runs_result.scalars().all())
-
             fetch_phase = await get_fetch_phase_async(sync_id)
             phase_exec_id = fetch_phase.get("execution_id") if fetch_phase else None
+            # Only the selected execution's runs are fetched (previously
+            # every run for the sync was loaded so Python could filter).
+            # With an explicit run_id, the newest run per target *within
+            # that execution* is resolved in SQL (window function, same
+            # (created_at, id) ordering select_execution applied).
             target_runs: list[SyncRun] = []
             selected_execution_id: str | None = None
             if run_id is not None:
-                for run in runs:
-                    if run.id == run_id:
-                        selected_execution_id = run.execution_id
-                        break
-                target_runs = self.select_execution(runs, run_id)
+                anchor = (
+                    await session.execute(
+                        select(SyncRun.execution_id).where(
+                            SyncRun.sync_id == sync_id, SyncRun.id == run_id
+                        )
+                    )
+                ).first()
+                if anchor is None:
+                    raise SyncNotFoundError(f"Run {run_id} not found for sync {sync_id}")
+                selected_execution_id = anchor[0]
+                if selected_execution_id:
+                    target_runs = await self._latest_runs_for_execution(
+                        session, sync_id, selected_execution_id
+                    )
+                else:
+                    anchor_run = (
+                        await session.execute(
+                            select(SyncRun).where(SyncRun.sync_id == sync_id, SyncRun.id == run_id)
+                        )
+                    ).scalar_one()
+                    target_runs = [anchor_run]
                 if not target_runs:
                     raise SyncNotFoundError(f"Run {run_id} not found for sync {sync_id}")
             elif phase_exec_id:
-                target_runs = [r for r in runs if r.execution_id == phase_exec_id]
+                phase_result = await session.execute(
+                    select(SyncRun)
+                    .where(
+                        SyncRun.sync_id == sync_id,
+                        SyncRun.execution_id == phase_exec_id,
+                    )
+                    .order_by(SyncRun.created_at.asc(), SyncRun.id.asc())
+                )
+                target_runs = list(phase_result.scalars().all())
 
             count_stmt = (
                 select(func.count())
@@ -455,7 +582,9 @@ class SyncService:
             if not sync_record or sync_record.user_id != user_id:
                 raise SyncNotFoundError(f"Sync {sync_id} not found")
 
-        task = match_track_task.delay(
+        # `.delay()` is blocking broker I/O: keep it off the event loop.
+        task = await asyncio.to_thread(
+            match_track_task.delay,
             sync_id=sync_id,
             item_id=item_id,
             target_id=target_id,
@@ -571,21 +700,20 @@ class SyncService:
 
         # Manual dispatch must take the same per-schedule lock as the
         # scheduler, otherwise "Sync now" racing an interval tick enqueues two
-        # runs for the same schedule and duplicates every track row. Acquire it
-        # before any row is written so a conflict leaves no phantom sync behind.
+        # runs for the same schedule and duplicates every track row. The lock
+        # is acquired *after* the existence/ownership and idempotency checks
+        # below: taking it earlier leaked it on the idempotent-hit and
+        # schedule-not-found exits, which returned/raised without releasing.
+        # From acquisition onwards every failure path releases the token
+        # (see the commit/enqueue guards); success transfers ownership to
+        # the enqueued run.
         from src.app.services.scheduler import (
-            acquire_dispatch_lock,
+            acquire_dispatch_lock_async,
             dispatch_sync_task,
-            release_dispatch_lock,
+            release_dispatch_lock_async,
         )
 
-        dispatch_token = None
-        if body.schedule_id is not None:
-            dispatch_token = acquire_dispatch_lock(body.schedule_id, 1)
-            if dispatch_token is None:
-                raise SyncConflictError(
-                    f"A sync for schedule {body.schedule_id} is already in progress"
-                )
+        dispatch_token: str | None = None
 
         async with _session_scope(session) as session:
             existing = await session.execute(existing_stmt)
@@ -630,15 +758,25 @@ class SyncService:
                 schedule_record = schedule.scalar_one_or_none()
                 if not schedule_record:
                     raise SyncNotFoundError("Schedule not found")
+                # Single-target trigger: exactly one upfront-counted slot.
+                dispatch_token = await acquire_dispatch_lock_async(body.schedule_id, child_count=1)
+                if dispatch_token is None:
+                    raise SyncConflictError(
+                        f"A sync for schedule {body.schedule_id} is already in progress"
+                    )
                 # Persist the idempotency key on the schedule so a retried
                 # request with the same execution_id resolves to this sync
                 # instead of triggering a second run. The id is read before the
                 # commit — expire_on_commit would otherwise turn the attribute
                 # access into an implicit (non-awaitable) IO in the async session.
-                sync_id = schedule_record.id
-                previous_execution_id = schedule_record.execution_id
-                schedule_record.execution_id = execution_id
-                await session.commit()
+                try:
+                    sync_id = schedule_record.id
+                    previous_execution_id = schedule_record.execution_id
+                    schedule_record.execution_id = execution_id
+                    await session.commit()
+                except Exception:
+                    await release_dispatch_lock_async(body.schedule_id, dispatch_token)
+                    raise
             else:
                 # Ad-hoc sync: create new sync record NOW (before enqueueing task)
                 # This ensures the unique constraint on (user_id, execution_id) is
@@ -711,9 +849,12 @@ class SyncService:
                     execution_id,
                 )
 
-        # Now enqueue the task with the sync_id
+        # Now enqueue the task with the sync_id. `.delay()` is blocking
+        # broker I/O, so it runs off the event loop; on failure the dispatch
+        # lock (when taken) is released before discarding the record.
         try:
-            task = dispatch_sync_task(
+            task = await asyncio.to_thread(
+                dispatch_sync_task,
                 playlist_url=body.playlist_url,
                 source=body.source,
                 target_ids=[body.target_id],
@@ -725,7 +866,8 @@ class SyncService:
                 dispatch_token=dispatch_token,
             )
         except Exception as exc:
-            release_dispatch_lock(body.schedule_id, dispatch_token)
+            if body.schedule_id is not None:
+                await release_dispatch_lock_async(body.schedule_id, dispatch_token)
             # The broker refused the task: undo the record created above so no
             # phantom sync is left behind.
             logger.error("Failed to enqueue sync task for sync %s: %s", sync_id, exc)

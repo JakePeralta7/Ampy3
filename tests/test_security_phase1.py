@@ -22,6 +22,14 @@ from src.app.services import sync_task_status as sync_task_status_module
 from src.app.services.sync_service import SyncNotFoundError
 from src.app.services.websocket_manager import WebSocketConnectionManager
 
+
+@pytest.fixture(autouse=True)
+def _no_ws_security_audit(monkeypatch):
+    # Task 11: WebSocket rejections write sampled audit rows; keep these
+    # hermetic (no DB connection attempts).
+    monkeypatch.setattr(ws_api, "log_security_event", AsyncMock())
+
+
 # ─────────────────────────────────────────────────────────────────────────────
 # Fakes
 # ─────────────────────────────────────────────────────────────────────────────
@@ -142,6 +150,7 @@ def compile_sql(stmt) -> str:
 async def test_ws_authenticate_allows_local_user_when_auth_disabled(monkeypatch):
     """With REQUIRE_AUTH=false the WebSocket endpoints accept the local stub user."""
     monkeypatch.setattr(ws_api.settings, "require_auth", False)
+    monkeypatch.setattr(ws_api.settings, "secret_key", "a" * 32)
 
     user = await ws_api._authenticate(FakeWebSocket())
 
@@ -202,6 +211,7 @@ async def test_ws_syncs_closes_unauthorized_connection(monkeypatch):
 async def test_ws_syncs_connects_without_auth_when_disabled(monkeypatch):
     """REQUIRE_AUTH=false keeps the realtime channel working."""
     monkeypatch.setattr(ws_api.settings, "require_auth", False)
+    monkeypatch.setattr(ws_api.settings, "secret_key", "a" * 32)
     manager = WebSocketConnectionManager()
     monkeypatch.setattr(ws_api, "get_websocket_manager", lambda: manager)
 
@@ -267,6 +277,7 @@ async def test_ws_syncs_sets_audit_actor(monkeypatch):
     actors: list[dict] = []
     monkeypatch.setattr(ws_api, "set_audit_actor", actors.append)
     monkeypatch.setattr(ws_api.settings, "require_auth", False)
+    monkeypatch.setattr(ws_api.settings, "secret_key", "a" * 32)
     manager = WebSocketConnectionManager()
     monkeypatch.setattr(ws_api, "get_websocket_manager", lambda: manager)
 
@@ -281,6 +292,7 @@ async def test_ws_pipeline_sets_audit_actor_for_authenticated_owner(monkeypatch)
     actors: list[dict] = []
     monkeypatch.setattr(ws_api, "set_audit_actor", actors.append)
     monkeypatch.setattr(ws_api.settings, "require_auth", True)
+    monkeypatch.setattr(ws_api.settings, "secret_key", "a" * 32)
     monkeypatch.setattr(
         ws_api, "verify_session", AsyncMock(return_value={"plex_user_id": "user-1"})
     )
@@ -573,6 +585,32 @@ class FakeAsyncValkey:
         self.counts = list(counts or [])
         self.fail = fail
         self.evals: list[tuple[str, int, str, int]] = []
+        self.store: dict[str, str] = {}
+        self.ttls: dict[str, int | None] = {}
+
+    async def set(self, key, value, ex=None):
+        if self.fail:
+            raise RuntimeError("valkey down")
+        self.store[key] = value
+        self.ttls[key] = ex
+        return True
+
+    async def get(self, key):
+        if self.fail:
+            raise RuntimeError("valkey down")
+        return self.store.get(key)
+
+    async def getdel(self, key):
+        if self.fail:
+            raise RuntimeError("valkey down")
+        return self.store.pop(key, None)
+
+    async def delete(self, *keys):
+        if self.fail:
+            raise RuntimeError("valkey down")
+        for key in keys:
+            self.store.pop(key, None)
+        return len(keys)
 
     async def incr(self, key):
         if self.fail:

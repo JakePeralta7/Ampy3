@@ -3,6 +3,7 @@ import { Beaker, Plus, SlidersHorizontal } from "lucide-react";
 import { useCallback, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { type MatchRule, matchRulesAPI } from "../api/rules";
+import { ErrorBanner } from "../components/ui/ErrorBanner";
 import { RuleList } from "../features/rules/RuleList";
 import { TestPanel } from "../features/rules/TestPanel";
 import { useMatchRules } from "../hooks/useMatchRules";
@@ -45,8 +46,17 @@ edges:
 
 export function MatchRulesPage() {
   const navigate = useNavigate();
-  const { rules, loading, createRule, cloneRule, updateRule, deleteRule, reorderRules } =
-    useMatchRules();
+  const {
+    rules,
+    loading,
+    createRule,
+    cloneRule,
+    updateRule,
+    deleteRule,
+    reorderRules,
+    error,
+    fetchRules,
+  } = useMatchRules();
   const [showTest, setShowTest] = useState(false);
   const [deleteConfirmRuleId, setDeleteConfirmRuleId] = useState<number | null>(null);
 
@@ -128,6 +138,11 @@ export function MatchRulesPage() {
         </>
       }
     >
+      {error && (
+        <div className="mb-4">
+          <ErrorBanner error={error} onRetry={() => void fetchRules()} />
+        </div>
+      )}
       <RuleList
         rules={rules}
         onRuleClick={handleRuleClick}

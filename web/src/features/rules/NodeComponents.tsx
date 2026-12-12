@@ -18,8 +18,14 @@ const CATEGORY_TOKENS: Record<string, string> = {
   string: "--graph-node-string",
   logic: "--graph-node-logic",
   plex: "--graph-node-plex",
-  compare: "--graph-node-compare",
+  match: "--graph-node-compare",
 };
+
+// Prototype-safe token lookup: registry-supplied keys like "toString" must
+// fall back instead of resolving inherited Object.prototype members.
+function tokenOr(record: Record<string, string>, key: string, fallback: string): string {
+  return Object.hasOwn(record, key) ? record[key] : fallback;
+}
 
 interface NodeData {
   label: string;
@@ -32,7 +38,7 @@ interface NodeData {
 function BaseNode({ data, selected }: { data: NodeData; selected: boolean }) {
   const def = getNodeDef(data.nodeType);
   const accentColor = graphColor(
-    def ? CATEGORY_TOKENS[def.category] || "--graph-node-default" : "--graph-node-default",
+    def ? tokenOr(CATEGORY_TOKENS, def.category, "--graph-node-default") : "--graph-node-default",
     "hsl(var(--accent-500))",
   );
   const showConfig = data.config && Object.keys(data.config).length > 0;
@@ -61,6 +67,18 @@ function BaseNode({ data, selected }: { data: NodeData; selected: boolean }) {
 
             if (Array.isArray(value)) {
               if (value.length === 0) return null;
+              // Object lists (match_composite strategies): summarise by type
+              // instead of rendering "[object Object]".
+              if (value[0] && typeof value[0] === "object") {
+                const kinds = value
+                  .map((v) => (v as { type?: string }).type ?? "strategy")
+                  .join(", ");
+                return (
+                  <div key={key} className="text-fg font-medium">
+                    {value.length} {key.replace(/_/g, " ")}: {kinds}
+                  </div>
+                );
+              }
               const items = value
                 .map((v) => {
                   if (typeof v === "string") {
@@ -127,7 +145,10 @@ function InputHandle({ id, label, type }: { id: string; label: string; type: Por
       title={`${label} (${type})`}
       className="h-2.5 w-2.5 border-2 border-bg-surface"
       style={{
-        backgroundColor: graphColor(PORT_TOKENS[type] || PORT_TOKENS.any, "hsl(var(--fg-subtle))"),
+        backgroundColor: graphColor(
+          tokenOr(PORT_TOKENS, type, PORT_TOKENS.any),
+          "hsl(var(--fg-subtle))",
+        ),
       }}
     />
   );
@@ -143,7 +164,10 @@ function OutputHandle({ id, label, type }: { id: string; label: string; type: Po
       title={`${label} (${type})`}
       className="h-2.5 w-2.5 border-2 border-bg-surface"
       style={{
-        backgroundColor: graphColor(PORT_TOKENS[type] || PORT_TOKENS.any, "hsl(var(--fg-subtle))"),
+        backgroundColor: graphColor(
+          tokenOr(PORT_TOKENS, type, PORT_TOKENS.any),
+          "hsl(var(--fg-subtle))",
+        ),
       }}
     />
   );
@@ -225,19 +249,22 @@ function GenericNodeComponent({ data, selected }: NodeProps) {
 }
 
 // ─── Node Types Map ──────────────────────
+// Keys are exactly the backend-registered types (nodeTypes.snapshot.json,
+// guarded by nodeTypes.test.ts). The old phantom entries (string_op,
+// compare, pick_best, sort_by_score) are gone; compare's role is covered by
+// the real match_fuzzy / match_album / match_composite types.
 export const NODE_COMPONENTS = {
   track_source: TrackSourceNode,
   constant: ConstantNode,
   match_output: MatchOutputNode,
   transform: GenericNodeComponent,
-  string_op: GenericNodeComponent,
   logic_op: GenericNodeComponent,
-  compare: GenericNodeComponent,
   search: GenericNodeComponent,
+  plex_search: GenericNodeComponent,
+  match_fuzzy: GenericNodeComponent,
+  match_album: GenericNodeComponent,
+  match_composite: GenericNodeComponent,
   similarity: GenericNodeComponent,
   threshold: GenericNodeComponent,
-  plex_search: GenericNodeComponent,
   filter: GenericNodeComponent,
-  pick_best: GenericNodeComponent,
-  sort_by_score: GenericNodeComponent,
 } as const;

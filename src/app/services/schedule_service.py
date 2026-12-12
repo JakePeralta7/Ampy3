@@ -12,7 +12,7 @@ import logging
 from datetime import UTC, datetime
 from typing import Any
 
-from sqlalchemy import Select, select
+from sqlalchemy import Select, exists, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -24,6 +24,7 @@ from src.app.models import (
     ScheduledPlaylistSync,
     ScheduleIntervalEnum,
     ScheduleTarget,
+    SyncRun,
 )
 from src.app.schemas.schedules import ScheduledSyncOut
 from src.app.services import list_sync_targets
@@ -90,7 +91,7 @@ def _schedule_query(
     user_id: str | None = None,
     with_targets: bool = True,
     with_runs: bool = True,
-) -> Select[tuple[ScheduledPlaylistSync]]:
+) -> Select[ScheduledPlaylistSync]:
     """Build a schedule select, optionally scoped to a user and eager-loaded."""
     query = select(ScheduledPlaylistSync)
     if user_id is not None:
@@ -143,13 +144,29 @@ async def list_schedules(
     user_id: str,
     active_only: bool = False,
 ) -> list[ScheduledPlaylistSync]:
-    """List a user's schedules, newest first, optionally active-only."""
-    query = _schedule_query(user_id=user_id)
+    """List a user's schedules, newest first, optionally active-only.
+
+    The "is a run in flight" flag is resolved with a SQL EXISTS instead
+    of eager-loading every run row for every schedule just to test
+    ``status == "running"`` in Python; the flag rides on each returned
+    instance as ``_running_exists`` for :func:`schedule_to_out`.
+    """
+    has_running = exists(
+        select(1).where(
+            SyncRun.sync_id == ScheduledPlaylistSync.id,
+            SyncRun.status == "running",
+        )
+    ).label("has_running_run")
+    query = _schedule_query(user_id=user_id, with_runs=False).add_columns(has_running)
     if active_only:
         query = query.where(ScheduledPlaylistSync.is_active)
     query = query.order_by(ScheduledPlaylistSync.created_at.desc())
     result = await db.execute(query)
-    return list(result.scalars().all())
+    schedules: list[ScheduledPlaylistSync] = []
+    for sync, running_flag in result.all():
+        sync._running_exists = bool(running_flag)  # noqa: SLF001 - transient read flag
+        schedules.append(sync)
+    return schedules
 
 
 async def replace_schedule_targets(db: AsyncSession, sync_id: int, target_ids: list[str]) -> None:
@@ -176,8 +193,16 @@ async def replace_schedule_targets(db: AsyncSession, sync_id: int, target_ids: l
 
 
 def schedule_to_out(model: ScheduledPlaylistSync) -> ScheduledSyncOut:
-    """Convert a schedule row (with runs loaded) to its API representation."""
-    running_run = next((r for r in model.runs if r.status == "running"), None)
+    """Convert a schedule row to its API representation.
+
+    The running flag comes from the ``_running_exists`` transient set by
+    :func:`list_schedules` (SQL EXISTS) when present; otherwise it is
+    derived from the already-loaded ``runs`` collection.
+    """
+    running_flag = getattr(model, "_running_exists", None)
+    if running_flag is None:
+        running_run = next((r for r in model.runs if r.status == "running"), None)
+        running_flag = running_run is not None
     return ScheduledSyncOut(
         id=model.id,
         source=model.source,
@@ -191,7 +216,7 @@ def schedule_to_out(model: ScheduledPlaylistSync) -> ScheduledSyncOut:
         created_at=model.created_at.isoformat() if model.created_at else None,
         updated_at=model.updated_at.isoformat() if model.updated_at else None,
         error_message=model.error_message,
-        status="running" if running_run else None,
+        status="running" if running_flag else None,
     )
 
 
@@ -344,12 +369,19 @@ async def bulk_toggle_active(
     if not syncs:
         raise NotFoundError("No matching schedules found for the provided IDs")
 
+    # Capture IDs before commit: the production session factory expires
+    # instances on commit, so reading ``sync.id`` afterwards would need IO
+    # on an expired async object (MissingGreenlet).
+    captured_ids = [sync.id for sync in syncs]
     for sync in syncs:
         sync.is_active = is_active
     await db.commit()
 
     await reload_scheduler()
-    return syncs
+    # Refetch after commit (the create/update paths do the same) so callers
+    # receive live objects whose attributes — e.g. the playlist names the
+    # router writes to the audit log — are safe to read.
+    return await fetch_schedules(db, captured_ids, user_id=user_id)
 
 
 async def bulk_delete(

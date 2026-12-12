@@ -49,7 +49,7 @@ The **first** user to log in is registered as the **owner**. Subsequent logins f
 If you need to reset ownership (lost account, etc.):
 
 ```bash
-docker compose exec postgres psql -U ampy3 ampy3 \
+docker compose exec postgres psql -U "${DATABASE_USERNAME:-ampy3}" ampy3 \
     -c "DELETE FROM config WHERE key IN ('owner_plex_user_id', 'owner_plex_token');"
 ```
 

@@ -4,7 +4,10 @@ Implements the PIN-based forwarding flow documented at
 https://forums.plex.tv/t/authenticating-with-plex/609370
 """
 
+import hashlib
+import hmac
 import logging
+import secrets
 import uuid
 import xml.etree.ElementTree as ET
 from datetime import UTC, datetime
@@ -14,18 +17,25 @@ from urllib.parse import urljoin, urlsplit
 import httpx
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import JSONResponse, RedirectResponse
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from sqlalchemy.exc import IntegrityError
 
+from src.app.auth.csrf import ANONYMOUS_BINDING, LOCAL_BINDING, set_csrf_cookie
 from src.app.auth.dependencies import SESSION_COOKIE, get_current_user
 from src.app.auth.tokens import create_session, destroy_session
-from src.app.core.trusted_proxies import forwarded_proto, is_trusted_proxy
+from src.app.core.trusted_proxies import forwarded_proto, resolve_client_ip
 from src.app.core.urls import InvalidServerUrlError, validate_server_url
 from src.app.db import AsyncSessionLocal
 from src.app.models import Config
 from src.app.services.audit import log_event
-from src.app.services.crypto import decrypt_token, encrypt_token, get_session_signing_key
+from src.app.services.crypto import (
+    decrypt_token,
+    encrypt_token,
+    get_pin_binding_key,
+    get_session_signing_key,
+)
 from src.app.services.valkey import RATE_LIMIT_SCRIPT, ValkeyService
+from src.app.services.websocket_manager import get_websocket_manager
 from src.app.settings import settings
 
 logger = logging.getLogger(__name__)
@@ -36,6 +46,22 @@ PLEX_TV_API = "https://plex.tv/api/v2"
 PLEX_AUTH_URL = "https://app.plex.tv/auth"
 
 _client_id_cache: str | None = None
+
+# Server-side PIN binding: an HMAC (domain-separated PIN-binding key, see
+# services/crypto.py) of (client_id, pin_id, pin_code) is kept in Valkey
+# for the lifetime of a Plex PIN (~15 minutes). The callback
+# consumes the entry on any attempt (single-use), so a wrong code burns the
+# PIN and no code guessing against plex.tv is possible without a binding
+# this instance created.
+PIN_BINDING_TTL_SECONDS = 15 * 60
+
+# Callback rate limits (separate buckets per IP and per pin_id), applied
+# before the binding is consumed or plex.tv is contacted. They mirror the
+# PIN-creation limit (10 per IP per 5 minutes); a single PIN should only
+# ever be presented once, so the per-pin bucket is tighter.
+PIN_CALLBACK_WINDOW_SECONDS = 300
+PIN_CALLBACK_IP_MAX_ATTEMPTS = 10
+PIN_CALLBACK_ID_MAX_ATTEMPTS = 5
 
 
 async def _get_client_id() -> str:
@@ -113,9 +139,106 @@ async def get_plex_server_url() -> str | None:
         return row.value if row else None
 
 
+def _client_ip(request: Request) -> str:
+    """Client IP for rate limiting, via trusted-proxy right-walk.
+
+    X-Forwarded-For is honoured only behind a proxy from a trusted peer;
+    the walk skips trusted hops from the right so entries appended (or
+    spoofed) by the untrusted client are ignored. Direct peers are used
+    as-is.
+    """
+    peer_ip = request.client.host if request.client else None
+    resolved = resolve_client_ip(
+        peer_ip,
+        request.headers.get("x-forwarded-for"),
+        behind_proxy=settings.behind_proxy,
+        trusted_proxies=settings.trusted_proxies,
+    )
+    return resolved or "unknown"
+
+
+async def _rate_limit_count(client: Any, key: str, window: int) -> int:
+    """Increment a fixed-window counter atomically (INCR+EXPIRE in Lua)."""
+    count = await client.eval(RATE_LIMIT_SCRIPT, 1, key, window)
+    return int(count)
+
+
+def _pin_binding_key(pin_id: int) -> str:
+    return f"ampy3:plex-pin:{pin_id}"
+
+
+def _pin_binding_digest(client_id: str, pin_id: int, pin_code: str) -> str:
+    """HMAC of (client_id, pin_id, pin_code) stored server-side for a PIN.
+
+    Keyed with the domain-separated PIN-binding key derived from the
+    master secret: the PIN code is low-entropy, so a bare SHA-256 could
+    be brute-forced offline from a leaked Valkey dump, while this HMAC
+    cannot. The plaintext code is never stored. Raises ``RuntimeError``
+    when no master secret is configured -- callers fail closed (503),
+    consistent with the existing binding-store failure handling.
+    """
+    material = f"{client_id}:{pin_id}:{pin_code}".encode("utf-8", "surrogatepass")
+    return hmac.new(get_pin_binding_key(), material, hashlib.sha256).hexdigest()
+
+
+async def _store_pin_binding(client: Any, client_id: str, pin_id: int, pin_code: str) -> None:
+    """Persist the PIN binding hash with the Plex PIN lifetime as TTL."""
+    await client.set(
+        _pin_binding_key(pin_id),
+        _pin_binding_digest(client_id, pin_id, pin_code),
+        ex=PIN_BINDING_TTL_SECONDS,
+    )
+
+
+async def _delete_pin_binding(client: Any, pin_id: int) -> None:
+    """Best-effort binding delete for attempts rejected before consume."""
+    try:
+        delete = getattr(client, "delete", None)
+        if callable(delete):
+            await delete(_pin_binding_key(pin_id))
+    except Exception:
+        logger.warning("Failed to delete PIN binding for pin_id=%s", pin_id)
+
+
+async def _consume_pin_binding(client: Any, client_id: str, pin_id: int, pin_code: str) -> bool:
+    """Consume the PIN binding (single-use) and verify the presented PIN.
+
+    GETDEL removes the entry atomically on *any* attempt -- including a
+    wrong code -- so a PIN can never be probed twice, and concurrent
+    callbacks cannot both pass. The digests are compared as encoded bytes:
+    compare_digest on str raises TypeError for non-ASCII input, and a forged
+    non-ASCII digest must be a rejection, not a 500.
+    """
+    key = _pin_binding_key(pin_id)
+    getdel = getattr(client, "getdel", None)
+    if callable(getdel):
+        stored = await getdel(key)
+    else:
+        stored = await client.get(key)
+        await client.delete(key)
+    if stored is None:
+        return False
+    if isinstance(stored, bytes):
+        stored = stored.decode("utf-8", "ignore")
+    presented = _pin_binding_digest(client_id, pin_id, pin_code)
+    try:
+        return secrets.compare_digest(str(stored).encode(), presented.encode())
+    except TypeError, UnicodeEncodeError, ValueError:
+        return False
+
+
 def _cookie_secure(request: Request | None = None) -> bool:
-    """Cookies must use the Secure flag in production or behind a trusted HTTPS proxy."""
-    if settings.app_env == "production":
+    """Cookies must use the Secure flag in production or behind a trusted HTTPS proxy.
+
+    Secure is also required whenever auth is on or the public app URL is
+    https, regardless of environment label casing (app_env is normalized
+    at settings load; the lower() here keeps monkeypatched values honest).
+    """
+    if str(settings.app_env).lower() == "production":
+        return True
+    if settings.require_auth:
+        return True
+    if str(settings.app_url or "").lower().startswith("https://"):
         return True
     if request:
         proto = forwarded_proto(
@@ -123,6 +246,7 @@ def _cookie_secure(request: Request | None = None) -> bool:
             request.headers.get("x-forwarded-proto"),
             behind_proxy=settings.behind_proxy,
             trusted_proxies=settings.trusted_proxies,
+            forwarded_for=request.headers.get("x-forwarded-for"),
         )
         return proto == "https"
     return False
@@ -237,33 +361,22 @@ async def plex_login(request: Request):
     # Check if this is a setup flow
     setup_mode = request.query_params.get("setup") == "true"
 
-    # Rate-limit PIN generation attempts per client IP
-    # Only trust X-Forwarded-For when behind a configured reverse proxy
-    # AND the request comes from a trusted proxy IP. Without BEHIND_PROXY
-    # every client behind the proxy shares the proxy's IP — and therefore
-    # one rate-limit bucket.
-    client_ip = request.client.host if request.client else "unknown"
-    if (
-        settings.behind_proxy
-        and request.client
-        and is_trusted_proxy(request.client.host, settings.trusted_proxies)
-    ):
-        forwarded_for = request.headers.get("X-Forwarded-For")
-        if forwarded_for:
-            # Take the first IP in the chain (original client)
-            client_ip = forwarded_for.split(",")[0].strip()
+    # Rate-limit PIN generation attempts per client IP. The client IP is
+    # resolved by right-walking X-Forwarded-For (see _client_ip): entries
+    # appended or spoofed by the untrusted client are ignored, and without
+    # a trusted proxy every client shares the proxy's rate-limit bucket.
+    client_ip = _client_ip(request)
     rate_limit_key = f"ampy3:pin-attempts:{client_ip}"
     rate_limit_window = 300  # 5 minutes
     max_attempts = 10
 
+    valkey_client = None
     try:
         # Async client: this runs in the event loop, a blocking call would
         # stall the whole worker. INCR + EXPIRE run as one Lua script so the
         # counter can never end up without a TTL.
         valkey_client = ValkeyService.get_instance()
-        attempt_count = await valkey_client.eval(
-            RATE_LIMIT_SCRIPT, 1, rate_limit_key, rate_limit_window
-        )
+        attempt_count = await _rate_limit_count(valkey_client, rate_limit_key, rate_limit_window)
 
         if attempt_count > max_attempts:
             logger.warning(
@@ -300,6 +413,21 @@ async def plex_login(request: Request):
     pin_id = pin["id"]
     pin_code = pin["code"]
 
+    # Bind the PIN server-side before redirecting: the callback must be able
+    # to verify the presented cookie PIN against a hash this instance stored,
+    # bound to our client_id. Fail closed if the binding cannot be stored --
+    # an unbound PIN must never be issued.
+    try:
+        if valkey_client is None:
+            valkey_client = ValkeyService.get_instance()
+        await _store_pin_binding(valkey_client, client_id, pin_id, pin_code)
+    except Exception as e:
+        logger.error(f"Failed to store PIN binding: {e}")
+        return JSONResponse(
+            status_code=503,
+            content={"detail": "Unable to start Plex login. Try again shortly."},
+        )
+
     base = settings.app_url.rstrip("/")
     forward_url = f"{base}/api/auth/plex/callback"
 
@@ -315,7 +443,7 @@ async def plex_login(request: Request):
     resp.set_cookie(
         "plex_pin_data",
         f"{pin_id}:{pin_code}",
-        max_age=300,
+        max_age=PIN_BINDING_TTL_SECONDS,
         httponly=True,
         secure=_cookie_secure(request),
         samesite="lax",
@@ -326,7 +454,7 @@ async def plex_login(request: Request):
         resp.set_cookie(
             "plex_setup_mode",
             "true",
-            max_age=300,
+            max_age=PIN_BINDING_TTL_SECONDS,
             httponly=True,
             secure=_cookie_secure(request),
             samesite="lax",
@@ -363,8 +491,64 @@ async def plex_callback(
     except ValueError, TypeError:
         return _fail("invalid_pin")
 
-    # ── 2. Exchange the PIN for the user's access token ───────────────
+    def _json_fail(status_code: int, detail: str) -> JSONResponse:
+        resp = JSONResponse(status_code=status_code, content={"detail": detail})
+        resp.delete_cookie("plex_pin_data", path="/")
+        resp.delete_cookie("plex_setup_mode", path="/")
+        return resp
+
+    # ── 2. Rate-limit callback attempts per IP and per pin_id ─────────
+    # Separate buckets, fail closed (503) on a Valkey outage, consistent
+    # with PIN creation. The limits run before the binding is consumed so
+    # every presented attempt is counted, including repeats of one pin_id.
+    client_ip = _client_ip(request)
+    try:
+        valkey_client = ValkeyService.get_instance()
+        ip_attempts = await _rate_limit_count(
+            valkey_client,
+            f"ampy3:pin-callback-ip:{client_ip}",
+            PIN_CALLBACK_WINDOW_SECONDS,
+        )
+        if ip_attempts > PIN_CALLBACK_IP_MAX_ATTEMPTS:
+            logger.warning(
+                "PIN callback rate limit exceeded for IP %s: %s attempts",
+                client_ip,
+                ip_attempts,
+            )
+            await _delete_pin_binding(valkey_client, pin_id)
+            return _json_fail(429, "Too many PIN callback attempts. Try again in 5 minutes.")
+        pin_attempts = await _rate_limit_count(
+            valkey_client,
+            f"ampy3:pin-callback-id:{pin_id}",
+            PIN_CALLBACK_WINDOW_SECONDS,
+        )
+        if pin_attempts > PIN_CALLBACK_ID_MAX_ATTEMPTS:
+            logger.warning(
+                "PIN callback rate limit exceeded for pin_id %s: %s attempts",
+                pin_id,
+                pin_attempts,
+            )
+            await _delete_pin_binding(valkey_client, pin_id)
+            return _json_fail(429, "Too many PIN callback attempts. Try again in 5 minutes.")
+    except Exception as e:
+        logger.error(f"Callback rate limit check failed: {e}")
+        return _json_fail(503, "Rate limiter unavailable. Try again shortly.")
+
+    # ── 3. Verify and consume the server-side PIN binding ─────────────
+    # Single-use: the entry is deleted on any attempt (wrong code included).
+    # Absent/mismatched bindings are rejected without contacting plex.tv, so
+    # a forged cookie PIN from another instance can never be exchanged.
     client_id = await _get_client_id()
+    try:
+        binding_ok = await _consume_pin_binding(valkey_client, client_id, pin_id, pin_code)
+    except Exception as e:
+        logger.error(f"PIN binding check failed: {e}")
+        return _json_fail(503, "Rate limiter unavailable. Try again shortly.")
+    if not binding_ok:
+        logger.warning("Rejected Plex callback with absent/mismatched PIN binding")
+        return _fail("invalid_pin")
+
+    # ── 4. Exchange the PIN for the user's access token ───────────────
     try:
         async with httpx.AsyncClient(timeout=10.0) as client:
             resp = await client.get(
@@ -395,7 +579,7 @@ async def plex_callback(
     if not auth_token:
         return _fail("auth_failed")
 
-    # ── 3. Fetch user profile ─────────────────────────────────────────
+    # ── 5. Fetch user profile ─────────────────────────────────────────
     try:
         async with httpx.AsyncClient(timeout=10.0) as client:
             resp = await client.get(
@@ -416,7 +600,7 @@ async def plex_callback(
     email = user_data.get("email")
     thumb = user_data.get("thumb")
 
-    # ── 4. Owner check (first user = owner) ───────────────────────────
+    # ── 6. Owner check (first user = owner) ───────────────────────────
     owner_id = await _get_owner_id()
 
     if owner_id is None:
@@ -444,7 +628,7 @@ async def plex_callback(
         )
         return _fail("not_authorized")
 
-    # ── 5. Create server-side session ─────────────────────────────────
+    # ── 7. Create server-side session ─────────────────────────────────
     user_profile = {
         "plex_user_id": plex_user_id,
         "username": username,
@@ -474,13 +658,25 @@ async def plex_callback(
     # Clear the temporary cookies
     resp.delete_cookie("plex_pin_data", path="/")
     resp.delete_cookie("plex_setup_mode", path="/")
+    # Rotate the CSRF token onto the new session binding: any pre-login
+    # (anonymous) token must not survive authentication.
+    set_csrf_cookie(
+        resp,
+        request,
+        secure=_cookie_secure(request),
+        binding_id=cookie_value.rpartition(".")[0],
+    )
 
     logger.info("User logged in: %s (%s)", username, plex_user_id)
+    # Attribute explicitly: this handler runs pre-session (public path),
+    # so the context actor is None and the row would otherwise be an
+    # unattributed NULL-actor row invisible under the audit NULL policy.
     await log_event(
         "login",
         f"Login: {username} (plex_user_id={plex_user_id})",
         resource_type="user",
         resource_id=plex_user_id,
+        actor_user_id=plex_user_id,
     )
     return resp
 
@@ -541,8 +737,8 @@ async def plex_resources(
 
 
 class PlexSetupRequest(BaseModel):
-    server_url: str
-    client_identifier: str
+    server_url: str = Field(max_length=2048)
+    client_identifier: str = Field(max_length=256)
 
 
 @router.post("/plex/setup")
@@ -683,11 +879,24 @@ async def auth_me(user: dict[str, Any] = Depends(get_current_user)):  # noqa: B0
 
 
 @router.post("/logout")
-async def auth_logout(user: dict[str, Any] = Depends(get_current_user)):  # noqa: B008
+async def auth_logout(
+    request: Request,
+    user: dict[str, Any] = Depends(get_current_user),  # noqa: B008
+):
     """Revoke the session server-side and clear the cookie."""
     session_id = user.get("session_id")
     if session_id:
         await destroy_session(session_id)
+
+    # Close every live socket for this user: the session they were
+    # opened under no longer exists. Best-effort -- the logout itself
+    # has already succeeded server-side.
+    try:
+        await get_websocket_manager().close_user_connections(
+            user.get("plex_user_id") or "", code=4001, reason="Logged out"
+        )
+    except Exception:
+        logger.warning("Failed to close WebSockets on logout", exc_info=True)
 
     await log_event(
         "logout",
@@ -697,4 +906,11 @@ async def auth_logout(user: dict[str, Any] = Depends(get_current_user)):  # noqa
     )
     resp = JSONResponse({"status": "ok"})
     resp.delete_cookie(SESSION_COOKIE, path="/")
+    # Rotate the CSRF token off the destroyed session's binding.
+    set_csrf_cookie(
+        resp,
+        request,
+        secure=_cookie_secure(request),
+        binding_id=LOCAL_BINDING if not settings.require_auth else ANONYMOUS_BINDING,
+    )
     return resp

@@ -3,18 +3,23 @@
 import logging
 from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel
+from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi.responses import JSONResponse
+from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.app.auth.dependencies import get_current_user
 from src.app.core.errors import BadRequestError
+from src.app.core.startup import resolve_configured, verify_setup_token
 from src.app.db import get_async_session
 from src.app.schemas.settings import SettingsOut, SettingsUpdate
 from src.app.services import get_settings_service
 from src.app.services.audit import log_event
+from src.app.services.rate_limit import check_rate_limit, request_client_ip
 from src.app.services.target import TargetService
+from src.app.services.websocket_manager import get_websocket_manager
 from src.app.services.ytauth import invalidate_ytmusic_auth_cache
+from src.app.settings import settings as app_settings
 
 logger = logging.getLogger(__name__)
 
@@ -27,8 +32,11 @@ router = APIRouter(prefix="/api/v1/settings", tags=["settings"])
 class SetupRequest(BaseModel):
     """Setup wizard initial configuration."""
 
-    secret_key: str  # Required, ≥32 chars
+    secret_key: str = Field(max_length=512)  # Required, ≥32 chars (checked in handler)
     require_auth: bool
+    # One-time bootstrap token (server log at unconfigured startup, or the
+    # AMPY3_SETUP_TOKEN env value). May also be sent as X-Setup-Token header.
+    setup_token: str | None = Field(default=None, max_length=512)
 
 
 class SetupResponse(BaseModel):
@@ -38,15 +46,44 @@ class SetupResponse(BaseModel):
     message: str
 
 
+class SetupStatusResponse(BaseModel):
+    """Minimal public setup-state probe (row existence only, no secret material)."""
+
+    secret_key_set: bool
+
+
+@router.get("/setup-status", response_model=SetupStatusResponse)
+async def get_setup_status(request: Request):
+    """Report whether initial setup has completed, to unauthenticated callers.
+
+    This is the one settings fact the SPA needs before it has a session:
+    while unconfigured every other ``/api`` route (including the full
+    settings GET) is denied, so the fresh-boot redirect to ``/setup`` cannot
+    be driven from it. ``resolve_configured`` reads the verdict the lifespan
+    recorded on ``app.state`` from secret_key *row existence* (never the
+    stored value), and the setup POST flips it in-process, so the answer
+    tracks setup completion without ever returning secret material. The
+    route is public in every state (see ``PUBLIC_PATHS``/the unconfigured
+    allowlist in ``main.py``).
+    """
+    app_state = getattr(getattr(request, "app", None), "state", None)
+    return SetupStatusResponse(secret_key_set=resolve_configured(app_state, app_settings))
+
+
 @router.post("/setup", response_model=SetupResponse)
 async def setup_initial_config(
     body: SetupRequest,
+    request: Request,
     db: AsyncSession = Depends(get_async_session),  # noqa: B008
 ):
     """Configure initial system settings (first boot only).
 
     This endpoint is public (no auth required) and only works if secret_key
-    is not yet configured. After setup, normal auth endpoints are enforced.
+    is not yet configured. While unconfigured it additionally requires the
+    one-time setup bootstrap token (X-Setup-Token header or setup_token
+    field; printed to the server log at startup, never returned here).
+    The already-configured check runs first so repeat setup stays a 409
+    and the token is effectively burned by a completed setup.
     """
     service = get_settings_service()
 
@@ -57,12 +94,51 @@ async def setup_initial_config(
             detail="Secret key must be at least 32 characters",
         )
 
+    if await service.is_configured(session=db):
+        raise HTTPException(status_code=409, detail="Setup already completed")
+
+    # Rate-limit bootstrap-token attempts per client IP, fail-closed: this
+    # is a pre-auth endpoint and the limiter is part of its brute-force
+    # defence (mirrors the Plex PIN creation limit: 10 per 5 minutes).
+    await check_rate_limit(
+        f"ampy3:ratelimit:setup:{request_client_ip(request)}",
+        window_seconds=300,
+        max_attempts=10,
+        fail_closed=True,
+    )
+
+    candidate_token = request.headers.get("x-setup-token") or body.setup_token
+    if not verify_setup_token(candidate_token):
+        raise HTTPException(
+            status_code=401,
+            detail=(
+                "Invalid or missing setup token. Provide the token printed "
+                "in the server log at startup (or the AMPY3_SETUP_TOKEN value)."
+            ),
+        )
+
     success, message = await service.setup_initial_config(
         body.secret_key, body.require_auth, session=db
     )
 
     if not success:
         raise HTTPException(status_code=409, detail=message)
+
+    # Flip the running app to configured so the unconfigured-state gate in
+    # the session middleware lets normal routes through without a restart.
+    app_state = getattr(getattr(request, "app", None), "state", None)
+    if app_state is not None:
+        app_state.configured = True
+
+    # Setup completion is a system event with no actor (it happens
+    # pre-auth); it stays visible in the audit list via SYSTEM_EVENT_TYPES.
+    await log_event(
+        "settings.setup_completed",
+        "Initial setup completed",
+        resource_type="settings",
+        details={"require_auth": body.require_auth},
+        actor_user_id=None,
+    )
 
     return SetupResponse(success=True, message=message)
 
@@ -73,7 +149,9 @@ async def setup_initial_config(
 class SecretKeyRotateRequest(BaseModel):
     """Request to rotate the secret key."""
 
-    new_secret_key: str | None = None  # If not provided, auto-generate
+    new_secret_key: str | None = Field(
+        default=None, max_length=512
+    )  # If not provided, auto-generate
 
 
 class SecretKeyRotateResponse(BaseModel):
@@ -87,6 +165,7 @@ class SecretKeyRotateResponse(BaseModel):
 @router.post("/rotate-secret-key", response_model=SecretKeyRotateResponse)
 async def rotate_secret_key(
     body: SecretKeyRotateRequest,
+    request: Request,
     db: AsyncSession = Depends(get_async_session),  # noqa: B008
     _user: dict[str, Any] = Depends(get_current_user),  # noqa: B008
 ):
@@ -113,11 +192,27 @@ async def rotate_secret_key(
         details={"auto_generated": new_key is not None},
     )
 
-    return SecretKeyRotateResponse(
+    # The signing key changed: every session cookie signature and CSRF
+    # token minted under the old key is now invalid. Close all live
+    # sockets (best-effort) and issue a fresh CSRF token signed under
+    # the new key on this response. The response also carries
+    # Cache-Control: no-store (it may contain a new secret key).
+    try:
+        await get_websocket_manager().close_all(code=4001, reason="Secret key rotated")
+    except Exception:
+        logger.warning("Failed to close WebSockets on secret rotation", exc_info=True)
+
+    from src.app.auth.csrf import set_csrf_cookie
+    from src.app.auth.router import _cookie_secure
+
+    payload = SecretKeyRotateResponse(
         success=True,
         message=message,
         new_secret_key=new_key,
-    )
+    ).model_dump()
+    resp = JSONResponse(content=payload, headers={"Cache-Control": "no-store"})
+    set_csrf_cookie(resp, request, secure=_cookie_secure(request))
+    return resp
 
 
 @router.get("/", response_model=SettingsOut)

@@ -17,6 +17,8 @@ export interface UseMatchRulesReturn {
   deleteRule: (id: number) => Promise<void>;
   reorderRules: (order: { id: number }[]) => Promise<void>;
   lastUpdated: Date | null;
+  /** Load failure for the rules poll; the page surfaces it inline. */
+  error: string | null;
 }
 
 export function useMatchRules(): UseMatchRulesReturn {
@@ -27,10 +29,13 @@ export function useMatchRules(): UseMatchRulesReturn {
   const {
     data,
     lastUpdated,
+    error,
     refresh: fetchRules,
   } = usePolledResource<MatchRule[]>(() => matchRulesAPI.list(), {
     errorMessage: "Failed to load rules",
     onLoad: () => setOverrides(null),
+    // The Match Rules page renders an inline banner + retry for this error.
+    notifyOnError: false,
   });
 
   const rules = overrides ?? data ?? [];
@@ -131,5 +136,6 @@ export function useMatchRules(): UseMatchRulesReturn {
     deleteRule,
     reorderRules,
     lastUpdated,
+    error,
   };
 }
