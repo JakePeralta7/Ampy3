@@ -408,7 +408,16 @@ jobs:
             "cmd=open('/proc/1/cmdline','rb').read().decode(errors='ignore'); assert 'celery' in cmd, cmd"
 
           # The running worker must answer broker control pings (this is
-          # also what the worker healthcheck probes).
+          # also what the worker healthcheck probes). Retry: a freshly
+          # restarted worker needs longer than a single 10s ping window to
+          # finish booting (imports + DB config load) on a loaded runner.
+          for attempt in $(seq 1 30); do
+            if docker compose exec -T worker celery -A app.worker.app inspect ping \
+              --timeout=5 2>/dev/null | grep -q pong; then
+              break
+            fi
+            sleep 2
+          done
           docker compose exec -T worker celery -A app.worker.app inspect ping --timeout=10 \
             | grep -q pong
 
