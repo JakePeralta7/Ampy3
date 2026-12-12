@@ -38,7 +38,7 @@ interface PlaylistDetailsProps {
     input: { title: string; artist_name?: string; album_name?: string },
     targetId?: string,
     sourceItemId?: string,
-  ) => Promise<{ matched: boolean; message: string }>;
+  ) => Promise<{ matched: boolean; message: string; superseded?: boolean }>;
   matchingTracks?: Set<string>;
   selectedTrackIndex: number | null;
   onTrackSelect: (index: number) => void;
@@ -154,6 +154,9 @@ export function PlaylistDetails({
     ) => {
       if (!sync) return;
       const result = await onMatchTrack(sync.id, trackKey, input, targetId, sourceItemId);
+      // Superseded (same-track re-match, sync switch, clear): the newer
+      // attempt/context owns reporting — never toast a cancellation for it.
+      if (result.superseded) return;
       if (result.matched) {
         toast.success(result.message);
       } else {

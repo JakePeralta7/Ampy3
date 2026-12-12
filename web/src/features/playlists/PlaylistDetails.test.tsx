@@ -1,4 +1,5 @@
-import { act, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { toast } from "sonner";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { ScheduledSync } from "../../api/schedules";
@@ -16,6 +17,8 @@ vi.mock("sonner", () => ({
 }));
 
 const getSyncOpenUrl = vi.mocked(syncsAPI.getSyncOpenUrl);
+const toastError = vi.mocked(toast.error);
+const toastSuccess = vi.mocked(toast.success);
 
 function deferred<T>() {
   let resolve!: (value: T) => void;
@@ -155,5 +158,44 @@ describe("PlaylistDetails open-in-target URL race", () => {
     const retry = screen.getByRole("button", { name: /retry/i });
     retry.click();
     expect(onRetryDetails).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not toast a superseded match outcome, but still toasts a real failure once", async () => {
+    getSyncOpenUrl.mockResolvedValue({ url: null });
+    const outcomes = [
+      { matched: false, message: "Match cancelled", superseded: true },
+      { matched: false, message: "boom" },
+    ];
+    const onMatchTrack = vi.fn(async () => outcomes.shift() ?? { matched: false, message: "x" });
+    render(
+      <PlaylistDetails
+        sync={sync(1)}
+        isOpen={true}
+        onClose={vi.fn()}
+        playlistDetails={tracks}
+        loading={false}
+        error={null}
+        onMatchTrack={onMatchTrack}
+        selectedTrackIndex={null}
+        onTrackSelect={vi.fn()}
+        onTrackClose={vi.fn()}
+        activeTab="Plex"
+        onTabChange={vi.fn()}
+      />,
+    );
+
+    fireEvent.click(screen.getByTitle("Match"));
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(toastError).not.toHaveBeenCalled();
+    expect(toastSuccess).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByTitle("Match"));
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(toastError).toHaveBeenCalledTimes(1);
+    expect(toastError).toHaveBeenCalledWith("boom");
   });
 });

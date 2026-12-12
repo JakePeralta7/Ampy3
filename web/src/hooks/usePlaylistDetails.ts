@@ -1,12 +1,17 @@
 /**
  * Hook for managing playlist tracks and details
  *
- * Race safety: a monotonic generation counter plus AbortControllers (the
- * pattern from useSyncHistory) guarantee a slow response for a previously
- * selected sync can never overwrite the current one. Manual-match polling
- * runs to a terminal state with a long deadline, retries transient polling
- * errors, and reports FAILURE / REVOKED / RULE_CONFIG_ERROR / timeout as
- * distinct outcomes — never as a generic "Match completed".
+ * Race safety: tracks fetches carry a monotonic generation counter plus an
+ * AbortController (the pattern from useSyncHistory) so a slow response for a
+ * previously selected sync can never overwrite the current one. Manual
+ * matches are tracked **per trackKey** (a Map of generation+controller), so
+ * matches for different tracks proceed independently — only a re-match of
+ * the same track supersedes itself. Switching syncs or clearing details
+ * invalidates all in-flight matches *silently* (`superseded: true`, no
+ * user-facing cancellation). Match polling runs to a terminal state with a
+ * long deadline, retries transient polling errors, and reports FAILURE /
+ * REVOKED / RULE_CONFIG_ERROR / timeout as distinct outcomes — never as a
+ * generic "Match completed".
  */
 
 import { useCallback, useRef, useState } from "react";
@@ -27,7 +32,19 @@ const CANCELLED_MESSAGE = "Match cancelled";
 
 type MatchOutcome = Pick<MatchTrackResponse, "matched" | "message"> & {
   score?: number | null;
+  /**
+   * True when this attempt was superseded (same-track re-match, sync switch,
+   * or clear) rather than reaching a terminal state. Callers must not surface
+   * it as a cancellation toast — the newer attempt/context owns reporting.
+   */
+  superseded?: boolean;
 };
+
+interface MatchRecord {
+  syncId: number;
+  controller: AbortController;
+  contextGeneration: number;
+}
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -54,38 +71,70 @@ export function usePlaylistDetails() {
   const [error, setError] = useState<string | null>(null);
   const [matchingTracks, setMatchingTracks] = useState<Set<string>>(new Set());
 
+  // Tracks-fetch generation (separate from matches: refetching tracks for
+  // the same sync must not cancel in-flight matches).
   const generationRef = useRef(0);
   const tracksAbortRef = useRef<AbortController | null>(null);
-  const matchAbortRef = useRef<AbortController | null>(null);
+  // Per-trackKey match records; a match is current only while its own record
+  // is still registered for its key, its context generation is unchanged,
+  // and its controller has not been aborted.
+  const matchRecordsRef = useRef(new Map<string, MatchRecord>());
+  const matchContextGenerationRef = useRef(0);
 
-  const fetchPlaylistTracks = useCallback(async (syncId: number) => {
-    const generation = ++generationRef.current;
-    tracksAbortRef.current?.abort();
-    const controller = new AbortController();
-    tracksAbortRef.current = controller;
-    setLoading(true);
-    setError(null);
-    try {
-      const details = await syncsAPI.getSyncTracks(syncId, controller.signal);
-      if (generation !== generationRef.current) return;
-      setPlaylistDetails(details);
-    } catch (err) {
-      if (generation !== generationRef.current || controller.signal.aborted) return;
-      setError(getErrorMessage(err, "Failed to load playlist tracks"));
-    } finally {
-      if (generation === generationRef.current) setLoading(false);
+  // Silently invalidate matches (optionally sparing one sync's). Invalidated
+  // attempts resolve with `superseded: true` and never toast a cancellation.
+  const invalidateMatches = useCallback((exceptSyncId: number | null) => {
+    let invalidatedAny = false;
+    for (const [trackKey, record] of matchRecordsRef.current) {
+      if (exceptSyncId !== null && record.syncId === exceptSyncId) continue;
+      record.controller.abort();
+      matchRecordsRef.current.delete(trackKey);
+      invalidatedAny = true;
+    }
+    if (invalidatedAny) {
+      setMatchingTracks(
+        (prev) => new Set([...prev].filter((key) => matchRecordsRef.current.has(key))),
+      );
     }
   }, []);
+
+  const fetchPlaylistTracks = useCallback(
+    async (syncId: number) => {
+      const generation = ++generationRef.current;
+      tracksAbortRef.current?.abort();
+      // Sync switch: matches belonging to another sync are stale — drop them
+      // silently. Same-sync refetches (e.g. a poll refresh) leave matches be.
+      invalidateMatches(syncId);
+      const controller = new AbortController();
+      tracksAbortRef.current = controller;
+      setLoading(true);
+      setError(null);
+      try {
+        const details = await syncsAPI.getSyncTracks(syncId, controller.signal);
+        if (generation !== generationRef.current) return;
+        setPlaylistDetails(details);
+      } catch (err) {
+        if (generation !== generationRef.current || controller.signal.aborted) return;
+        setError(getErrorMessage(err, "Failed to load playlist tracks"));
+      } finally {
+        if (generation === generationRef.current) setLoading(false);
+      }
+    },
+    [invalidateMatches],
+  );
 
   const pollTask = useCallback(
     async (
       taskId: string,
       syncId: number,
-      generation: number,
+      isCurrent: () => boolean,
       controller: AbortController,
     ): Promise<MatchOutcome> => {
-      const isCurrent = () => generation === generationRef.current && !controller.signal.aborted;
-      const cancelled: MatchOutcome = { matched: false, message: CANCELLED_MESSAGE };
+      const cancelled: MatchOutcome = {
+        matched: false,
+        message: CANCELLED_MESSAGE,
+        superseded: true,
+      };
       const refreshIfCurrent = async () => {
         if (isCurrent()) await fetchPlaylistTracks(syncId);
       };
@@ -210,15 +259,27 @@ export function usePlaylistDetails() {
       targetId?: string,
       sourceItemId?: string,
     ): Promise<MatchOutcome> => {
-      const generation = ++generationRef.current;
-      matchAbortRef.current?.abort();
-      const controller = new AbortController();
-      matchAbortRef.current = controller;
-      const isCurrent = () => generation === generationRef.current && !controller.signal.aborted;
+      // Per-trackKey record: re-matching the SAME track supersedes only this
+      // key's previous attempt; other tracks' matches are untouched.
+      const previous = matchRecordsRef.current.get(trackKey);
+      previous?.controller.abort();
+      const record: MatchRecord = {
+        syncId,
+        controller: new AbortController(),
+        contextGeneration: matchContextGenerationRef.current,
+      };
+      matchRecordsRef.current.set(trackKey, record);
+      const { controller } = record;
+      const isCurrent = () =>
+        matchRecordsRef.current.get(trackKey) === record &&
+        record.contextGeneration === matchContextGenerationRef.current &&
+        !controller.signal.aborted;
+      const superseded: MatchOutcome = {
+        matched: false,
+        message: CANCELLED_MESSAGE,
+        superseded: true,
+      };
 
-      // The in-flight tracks fetch this generation superseded will not clear
-      // `loading` itself (its finally-check sees a stale generation).
-      setLoading(false);
       setMatchingTracks((prev) => new Set(prev).add(trackKey));
       setError(null);
       try {
@@ -229,22 +290,28 @@ export function usePlaylistDetails() {
           sourceItemId,
           controller.signal,
         );
-        if (!isCurrent()) return { matched: false, message: CANCELLED_MESSAGE };
+        if (!isCurrent()) return superseded;
         if (result.task_id) {
-          return await pollTask(result.task_id, syncId, generation, controller);
+          return await pollTask(result.task_id, syncId, isCurrent, controller);
         }
         return result;
       } catch (err) {
-        if (!isCurrent()) return { matched: false, message: CANCELLED_MESSAGE };
+        if (!isCurrent()) return superseded;
         // Returned as the outcome message (the caller toasts it once)
         // instead of also setting hook `error`, which would double-toast.
         return { matched: false, message: getErrorMessage(err, "Failed to match track") };
       } finally {
-        setMatchingTracks((prev) => {
-          const next = new Set(prev);
-          next.delete(trackKey);
-          return next;
-        });
+        // Clean up only if no newer attempt for this key has taken over;
+        // after context invalidation the key is already gone (no-op delete).
+        const current = matchRecordsRef.current.get(trackKey);
+        if (!current || current === record) {
+          if (current === record) matchRecordsRef.current.delete(trackKey);
+          setMatchingTracks((prev) => {
+            const next = new Set(prev);
+            next.delete(trackKey);
+            return next;
+          });
+        }
       }
     },
     [pollTask],
@@ -253,11 +320,14 @@ export function usePlaylistDetails() {
   const clearPlaylistDetails = useCallback(() => {
     generationRef.current += 1;
     tracksAbortRef.current?.abort();
-    matchAbortRef.current?.abort();
+    // Drop every in-flight match silently: their attempts resolve as
+    // superseded and must not toast into the (now closed) context.
+    matchContextGenerationRef.current += 1;
+    invalidateMatches(null);
     setPlaylistDetails(null);
     setError(null);
     setLoading(false);
-  }, []);
+  }, [invalidateMatches]);
 
   return {
     playlistDetails,

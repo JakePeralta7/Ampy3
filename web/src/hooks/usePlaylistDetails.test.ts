@@ -299,4 +299,155 @@ describe("usePlaylistDetails", () => {
     expect(result.current.error).toBeNull();
     await flushMicrotasks();
   });
+
+  it("runs matches for different tracks concurrently without either aborting the other", async () => {
+    matchTrackApi.mockImplementation(async (_syncId, input) => ({
+      matched: false,
+      message: "queued",
+      task_id: input.title === "Song A" ? "task-a" : "task-b",
+    }));
+    getTaskStatus.mockImplementation(async (taskId) =>
+      taskId === "task-a"
+        ? {
+            task_id: "task-a",
+            status: "SUCCESS",
+            ready: true,
+            result: { matched: true, message: "A found", score: 0.8 },
+          }
+        : {
+            task_id: "task-b",
+            status: "SUCCESS",
+            ready: true,
+            result: { matched: false, message: "B no match" },
+          },
+    );
+    getSyncTracks.mockResolvedValue(details("1"));
+
+    const { result } = renderHook(() => usePlaylistDetails());
+    let outcomeA: Awaited<ReturnType<typeof result.current.matchTrack>> | undefined;
+    let outcomeB: Awaited<ReturnType<typeof result.current.matchTrack>> | undefined;
+    await act(async () => {
+      void result.current.matchTrack(1, "key-a", { title: "Song A" }).then((o) => {
+        outcomeA = o;
+      });
+      void result.current.matchTrack(1, "key-b", { title: "Song B" }).then((o) => {
+        outcomeB = o;
+      });
+      await vi.advanceTimersByTimeAsync(500);
+    });
+
+    expect(outcomeA).toEqual({ matched: true, message: "A found", score: 0.8 });
+    expect(outcomeB).toEqual({ matched: false, message: "B no match", score: null });
+    // Neither attempt's controller was aborted by the other.
+    const signalA = matchTrackApi.mock.calls[0][4] as AbortSignal;
+    const signalB = matchTrackApi.mock.calls[1][4] as AbortSignal;
+    expect(signalA.aborted).toBe(false);
+    expect(signalB.aborted).toBe(false);
+    expect(result.current.matchingTracks.size).toBe(0);
+  });
+
+  it("same-track re-match supersedes only itself, silently", async () => {
+    const firstDispatch = deferred<{ matched: boolean; message: string; task_id: string }>();
+    matchTrackApi
+      .mockImplementationOnce(() => firstDispatch.promise)
+      .mockResolvedValueOnce({ matched: false, message: "queued", task_id: "task-2" });
+    getTaskStatus.mockResolvedValue({
+      task_id: "task-2",
+      status: "SUCCESS",
+      ready: true,
+      result: { matched: true, message: "second attempt found it" },
+    });
+    getSyncTracks.mockResolvedValue(details("1"));
+
+    const { result } = renderHook(() => usePlaylistDetails());
+    let first: Awaited<ReturnType<typeof result.current.matchTrack>> | undefined;
+    let second: Awaited<ReturnType<typeof result.current.matchTrack>> | undefined;
+    await act(async () => {
+      void result.current.matchTrack(1, "key-a", { title: "Song A" }).then((o) => {
+        first = o;
+      });
+      void result.current.matchTrack(1, "key-a", { title: "Song A" }).then((o) => {
+        second = o;
+      });
+      await vi.advanceTimersByTimeAsync(500);
+    });
+
+    // The second attempt completed normally...
+    expect(second).toEqual({ matched: true, message: "second attempt found it", score: null });
+    // ...and the first dispatch's signal was the one aborted.
+    const signalFirst = matchTrackApi.mock.calls[0][4] as AbortSignal;
+    const signalSecond = matchTrackApi.mock.calls[1][4] as AbortSignal;
+    expect(signalFirst.aborted).toBe(true);
+    expect(signalSecond.aborted).toBe(false);
+
+    await act(async () => {
+      firstDispatch.resolve({ matched: false, message: "queued", task_id: "task-1" });
+      await firstDispatch.promise;
+      await Promise.resolve();
+    });
+    expect(first).toEqual({ matched: false, message: "Match cancelled", superseded: true });
+    expect(result.current.matchingTracks.size).toBe(0);
+  });
+
+  it("sync switch mid-match invalidates the match silently with no stale writes", async () => {
+    matchTrackApi.mockResolvedValue({ matched: false, message: "queued", task_id: "task-1" });
+    getTaskStatus.mockResolvedValue({
+      task_id: "task-1",
+      status: "STARTED",
+      ready: false,
+      result: null,
+    });
+    getSyncTracks.mockImplementation(async (syncId) => details(String(syncId)));
+
+    const { result } = renderHook(() => usePlaylistDetails());
+    let outcome: Awaited<ReturnType<typeof result.current.matchTrack>> | undefined;
+    await act(async () => {
+      void result.current.matchTrack(1, "key-a", { title: "Song A" }).then((o) => {
+        outcome = o;
+      });
+      await vi.advanceTimersByTimeAsync(500);
+    });
+    expect(outcome).toBeUndefined();
+
+    // Switch syncs: the old sync's match is dropped without a cancellation.
+    await act(async () => {
+      await result.current.fetchPlaylistTracks(2);
+      await vi.advanceTimersByTimeAsync(1000);
+    });
+
+    expect(outcome).toEqual({ matched: false, message: "Match cancelled", superseded: true });
+    expect(result.current.playlistDetails?.playlist_id).toBe("2");
+    expect(result.current.error).toBeNull();
+    expect(result.current.matchingTracks.size).toBe(0);
+    const matchSignal = matchTrackApi.mock.calls[0][4] as AbortSignal;
+    expect(matchSignal.aborted).toBe(true);
+  });
+
+  it("clearing details mid-match invalidates the match silently", async () => {
+    matchTrackApi.mockResolvedValue({ matched: false, message: "queued", task_id: "task-1" });
+    getTaskStatus.mockResolvedValue({
+      task_id: "task-1",
+      status: "STARTED",
+      ready: false,
+      result: null,
+    });
+
+    const { result } = renderHook(() => usePlaylistDetails());
+    let outcome: Awaited<ReturnType<typeof result.current.matchTrack>> | undefined;
+    await act(async () => {
+      void result.current.matchTrack(1, "key-a", { title: "Song A" }).then((o) => {
+        outcome = o;
+      });
+      await vi.advanceTimersByTimeAsync(500);
+    });
+
+    act(() => result.current.clearPlaylistDetails());
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1000);
+    });
+
+    expect(outcome).toEqual({ matched: false, message: "Match cancelled", superseded: true });
+    expect(result.current.playlistDetails).toBeNull();
+    expect(result.current.matchingTracks.size).toBe(0);
+  });
 });
