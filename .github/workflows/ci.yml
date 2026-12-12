@@ -7,13 +7,19 @@ on:
   pull_request:
     branches: [main]
 
-# Literal prefix, never ${{ github.workflow }}: when this workflow is called
-# from release.yml, github.workflow resolves to the caller ("Build and
-# Release"), which would make this group identical to the release run's own
-# group and deadlock (release waits for this job; this job waits for the
-# release concurrency slot). See tests/test_ci_integrity.py.
+# Three distinct groups must never collide (see test_ci_integrity.py):
+#   standalone CI        -> "CI-refs/heads/main"                  (this file)
+#   release gate (call)  -> "Build and Release-refs/heads/main"   (this file,
+#                           github.workflow resolves to the caller)
+#   release top level    -> "build-and-release-refs/heads/main"   (release.yml,
+#                           literal prefix)
+# release.yml deliberately uses a literal prefix: if it used
+# ${{ github.workflow }} like this file, the gate would evaluate to the same
+# group the release run already holds while waiting for it — a deadlock.
+# (${{ github.event_name }} cannot distinguish standalone from gate either:
+# it is "push" in both contexts, so the two runs would cancel each other.)
 concurrency:
-  group: ci-${{ github.event_name }}-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 # Least privilege: CI only reads the repo (the release workflow grants

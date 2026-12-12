@@ -53,20 +53,34 @@ def test_ci_every_job_has_a_timeout():
 
 
 def test_workflow_concurrency_groups_cannot_deadlock():  # regression guard
-    # release.yml calls ci.yml as its "Gate on CI" job. In that context
-    # ${{ github.workflow }} inside ci.yml resolves to the *caller* workflow
-    # name, so a "${workflow}-${ref}" group in both files evaluates to the
-    # same group — and GitHub cancels the release run with a concurrency
-    # deadlock (the release holds the slot while its gate job waits for it).
-    # Both files must use literal, distinct group prefixes instead.
+    # Three runs share a main push: standalone CI, the release top level, and
+    # release's reusable "Gate on CI" call into ci.yml. Their concurrency
+    # groups must all evaluate differently:
+    # - ci.yml uses ${{ github.workflow }}: standalone evaluates to
+    #   "CI-<ref>", but in the reusable call github.workflow resolves to the
+    #   caller, giving "Build and Release-<ref>". (github.event_name cannot
+    #   distinguish them: it is "push" in both contexts, so an event-based
+    #   group makes standalone CI and the gate cancel each other.)
+    # - release.yml uses a literal "build-and-release-" prefix: if it used
+    #   ${{ github.workflow }} like ci.yml, the gate would evaluate to the
+    #   same group the release run holds while waiting for it — a deadlock
+    #   that GitHub cancels with a concurrency-deadlock error.
     release = yaml.safe_load((REPO_ROOT / ".github" / "workflows" / "release.yml").read_text())
     ci_group = _ci()["concurrency"]["group"]
     release_group = release["concurrency"]["group"]
-    assert "github.workflow" not in ci_group
-    assert "github.workflow" not in release_group
-    assert ci_group != release_group
-    assert ci_group.startswith("ci-")
-    assert release_group.startswith("build-and-release-")
+    assert ci_group == "${{ github.workflow }}-${{ github.ref }}"
+    assert release_group == "build-and-release-${{ github.ref }}"
+    # The three evaluated groups on a main push, pairwise distinct:
+    evaluated = {
+        ci_group.replace("${{ github.workflow }}", "CI").replace(
+            "${{ github.ref }}", "refs/heads/main"
+        ),
+        ci_group.replace("${{ github.workflow }}", "Build and Release").replace(
+            "${{ github.ref }}", "refs/heads/main"
+        ),
+        release_group.replace("${{ github.ref }}", "refs/heads/main"),
+    }
+    assert len(evaluated) == 3
     assert _ci()["concurrency"]["cancel-in-progress"] is True
     assert release["concurrency"]["cancel-in-progress"] is False
 
