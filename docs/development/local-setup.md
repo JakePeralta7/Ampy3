@@ -4,6 +4,7 @@ This page walks through running Ampy3 end-to-end on your laptop, without Docker,
 
 ## Prerequisites
 
+- **uv** (the version pinned in CI) — creates `.venv` and installs the locked dependencies from `uv.lock`; no separate virtualenv or unpinned install step
 - **Python** 3.14 (the version pinned in `pyproject.toml`, CI and the Docker image)
 - **Node.js** 26 and **pnpm** 12.4.2 (the version pinned in `web/package.json`)
 - **Postgres** 18 reachable from your laptop (or run it in Docker: `docker run -d --name ampy3-pg -p 5432:5432 -e POSTGRES_USER=ampy3 -e POSTGRES_PASSWORD=ampy3 -e POSTGRES_DB=ampy3 postgres:18-alpine`)
@@ -15,12 +16,9 @@ This page walks through running Ampy3 end-to-end on your laptop, without Docker,
 git clone --recurse-submodules https://github.com/JakePeralta7/Ampy3
 cd Ampy3
 
-# Create a virtualenv (uv, poetry, or stdlib — pick your favourite)
-python -m venv .venv
-source .venv/bin/activate          # Windows: .venv\Scripts\Activate.ps1
-
-# Install with dev + docs extras
-pip install -e ".[dev,docs]"
+# Install with dev + docs extras from the lockfile
+# (uv sync creates .venv; --frozen fails if uv.lock is stale, matching CI)
+uv sync --frozen --extra dev --extra docs
 
 # Set PYTHONPATH — the package lives under src/, not at the repo root
 export PYTHONPATH=$PWD/src         # Windows PowerShell: $env:PYTHONPATH = "$PWD\src"
@@ -32,14 +30,14 @@ export CELERY_BROKER_URL=redis://localhost:6379/0
 export CELERY_RESULT_BACKEND=redis://localhost:6379/1
 
 # Apply migrations
-python migrate.py upgrade
+uv run --frozen --extra dev --extra docs python migrate.py upgrade
 
 # Run the API
-uvicorn main:app --host 0.0.0.0 --port 8000 --reload
+uv run --frozen --extra dev --extra docs uvicorn main:app --host 0.0.0.0 --port 8000 --reload
 
 # In a second terminal, run a Celery worker
 export PYTHONPATH=$PWD/src         # and the same CELERY_BROKER_URL
-celery -A app.worker.app worker --loglevel=info --concurrency=1
+uv run --frozen --extra dev --extra docs celery -A app.worker.app worker --loglevel=info --concurrency=1
 ```
 
 !!! danger "`PYTHONPATH` is required"
@@ -87,20 +85,20 @@ open http://localhost:8000/docs
 
 # Celery worker ping
 docker exec ampy3-valkey redis-cli ping
-celery -A app.worker.app inspect ping -d celery@$(hostname)
+uv run --frozen --extra dev --extra docs celery -A app.worker.app inspect ping -d celery@$(hostname)
 ```
 
 ## Common dev workflow
 
 | Task | Command |
 |------|---------|
-| Format code | `ruff format src/ tests/ bump_version.py migrate.py docker/` |
-| Lint | `ruff check src/ tests/ bump_version.py migrate.py docker/` |
-| Run tests | `pytest` (bare run works: `tests/conftest.py` defaults the required env vars; PG-gated tests need `AMPY3_TEST_DATABASE_URL`) |
+| Format code | `uv run --frozen --extra dev ruff format src/ tests/ bump_version.py migrate.py docker/` |
+| Lint | `uv run --frozen --extra dev ruff check src/ tests/ bump_version.py migrate.py docker/` |
+| Run tests | `uv run --frozen --extra dev pytest` (bare run works: `tests/conftest.py` defaults the required env vars; PG-gated tests need `AMPY3_TEST_DATABASE_URL`) |
 | Type-check | mypy `--strict` on the CI ratchet list (see [Lint, format & test](lint-format-test.md)) |
 | Frontend lint | `cd web && pnpm run lint` |
 | Frontend build | `cd web && pnpm run build` |
-| Build docs locally | `mkdocs serve` |
+| Build docs locally | `uv run --frozen --extra docs mkdocs serve` |
 
 See [Lint, format & test](lint-format-test.md) for details.
 
@@ -110,7 +108,7 @@ See [Lint, format & test](lint-format-test.md) for details.
 # Wipe and recreate
 docker exec ampy3-pg dropdb -U "${DATABASE_USERNAME:-ampy3}" ampy3 --if-exists
 docker exec ampy3-pg createdb -U "${DATABASE_USERNAME:-ampy3}" ampy3
-python migrate.py bootstrap          # creates schema from ORM + seeds default match rules
+uv run --frozen --extra dev --extra docs python migrate.py bootstrap          # creates schema from ORM + seeds default match rules
 ```
 
 ## IDE setup

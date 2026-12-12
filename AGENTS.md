@@ -44,14 +44,18 @@ docs/                 # MkDocs site (Material + mkdocstrings), published on Read
 ### Backend (Python)
 
 ```bash
+# Install the locked environment (uv sync creates .venv; --frozen fails
+# if uv.lock is stale, matching CI — do not use an unpinned install)
+uv sync --frozen --extra dev
+
 # Lint/format from repo root (CI lints src/ tests/ bump_version.py migrate.py docker/)
-ruff check src/ tests/ bump_version.py migrate.py docker/
-ruff format --check src/ tests/ bump_version.py migrate.py docker/
-ruff format src/ tests/ bump_version.py migrate.py docker/
+uv run --frozen --extra dev ruff check src/ tests/ bump_version.py migrate.py docker/
+uv run --frozen --extra dev ruff format --check src/ tests/ bump_version.py migrate.py docker/
+uv run --frozen --extra dev ruff format src/ tests/ bump_version.py migrate.py docker/
 
 # Run all tests (bare `pytest` works in a clean env: pyproject sets
 # pythonpath=["src", "."] and tests/conftest.py setdefaults DATABASE_*)
-PYTHONPATH=src pytest
+PYTHONPATH=src uv run --frozen --extra dev pytest
 
 # Python dependency lockfiles (uv.lock is the source of truth; the exported
 # files are hashed, committed, and used by CI and the Docker build)
@@ -63,7 +67,7 @@ uv export --frozen --extra dev --no-emit-project --format requirements-txt --has
 
 # Start locally without Docker. All config is database-backed via setup wizard.
 # First run: app redirects to /setup to configure system + targets.
-PYTHONPATH=src uvicorn main:app --host 0.0.0.0 --port 8000
+PYTHONPATH=src uv run --frozen uvicorn main:app --host 0.0.0.0 --port 8000
 ```
 
 ### Frontend (web/)
@@ -90,9 +94,9 @@ Motd: the overlay builds `web` from the `base` target with uvicorn `--reload` an
 ### Version bump & release
 
 ```bash
-python bump_version.py 0.2.0     # Set an explicit version (X.Y.Z)
-python bump_version.py patch     # Increment major | minor | patch
-python bump_version.py check     # Verify all locations agree; edit nothing
+uv run --frozen python bump_version.py 0.2.0     # Set an explicit version (X.Y.Z)
+uv run --frozen python bump_version.py patch     # Increment major | minor | patch
+uv run --frozen python bump_version.py check     # Verify all locations agree; edit nothing
 ```
 
 The app version is defined in exactly three places (`pyproject.toml`, `src/app/__init__.py`, `web/package.json`) and must stay in sync. `pyproject.toml` is the source of truth; always use this script instead of editing them by hand.
@@ -102,10 +106,10 @@ Releasing = commit the bump, tag `vX.Y.Z`, push both: pushing a `v*` tag trigger
 ### Database migrations
 
 ```bash
-python migrate.py bootstrap  # Create/stamp fresh DB, or upgrade existing
-python migrate.py upgrade    # Apply pending Alembic migrations
-python migrate.py autogen    # Generate migration from model changes
-python migrate.py status     # Show current revision
+uv run --frozen python migrate.py bootstrap  # Create/stamp fresh DB, or upgrade existing
+uv run --frozen python migrate.py upgrade    # Apply pending Alembic migrations
+uv run --frozen python migrate.py autogen    # Generate migration from model changes
+uv run --frozen python migrate.py status     # Show current revision
 ```
 
 Alembic migrations run automatically at API startup via `src/app/db.py:init_db()`: fresh databases are created from ORM metadata and stamped at head; existing (alembic-managed) databases run `upgrade`. Never run `create_all` against an existing database.
@@ -122,7 +126,7 @@ Alembic migrations run automatically at API startup via `src/app/db.py:init_db()
 - **Secrets at rest**: sensitive `config` keys (`plex_token`, `jellyfin_api_key`, `ytmusic_auth`, `owner_plex_token`) are Fernet-encrypted. Read them via `decrypt_token()` in `src/app/services/crypto.py`; never treat stored ciphertext as a token. Encrypted values are never returned to the UI — only `*_set` booleans.
 - **Settings**: Deployment-only env vars (`DATABASE_USERNAME`, `DATABASE_PASSWORD`, plus `APP_URL` as the public origin) are read at startup to construct the database URL and CORS origin. `CELERY_BROKER_URL` and `CELERY_WORKER_CONCURRENCY` are also env-only: the Celery app is constructed from them at import, so changing them requires a container restart. All other user-editable config (`secret_key`, `plex_host`, `ytmusic_auth`, etc.) is encrypted in the `config` table. Setup wizard is the only configuration mechanism for users.
 - **CORS**: When `REQUIRE_AUTH=true`, only `APP_URL` is allowed. Otherwise `*` (no credentials).
-- **Docs site**: MkDocs + Material + mkdocstrings under `docs/` (built to `site/`, wired via `.readthedocs.yaml`). `dev` building needs the `docs` extra (`pip install -e ".[docs]"` then `mkdocs serve`). `docs/development/architecture.md` has deeper backend context than this file.
+- **Docs site**: MkDocs + Material + mkdocstrings under `docs/` (built to `site/`, wired via `.readthedocs.yaml`). `dev` building needs the `docs` extra (`uv sync --frozen --extra docs` then `uv run --frozen --extra docs mkdocs serve`, matching CI). `docs/development/architecture.md` has deeper backend context than this file.
 - **SPA serving**: `src/main.py` mounts `web/dist/` as static and serves `index.html` for non-API routes. Build the frontend before running the API if you want the UI.
 - **Frontend dev server**: Vite on `:5173` proxies `/api` to `:8000`. No API key or auth needed in dev. App redirects to setup wizard if not configured.
 - **pnpm only**: The frontend uses pnpm (`packageManager` pinned in `web/package.json`, consumed by Corepack/CI). Do not add `package-lock.json` — it is git-ignored; install with `pnpm install --frozen-lockfile`.

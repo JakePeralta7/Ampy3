@@ -1,2 +1,8 @@
 # Auto detect text files and perform LF normalization
 * text=auto
+# Pin LF in the worktree: Biome's formatter expects LF, so CRLF files
+# checked out with core.autocrlf=true fail `pnpm run lint` locally
+# even though CI (LF checkout) is green.
+web/** text eol=lf
+# Shell scripts run under Linux (e.g. in Docker); CRLF would break them.
+*.sh text eol=lf
