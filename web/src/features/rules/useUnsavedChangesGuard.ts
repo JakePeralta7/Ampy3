@@ -48,14 +48,24 @@ export function useUnsavedChangesGuard(isDirty: boolean) {
 
 type DirtyChangeType = "add" | "remove" | "position" | "replace";
 
-/** Node mutations that alter the saved graph (selection/drag-glue excluded). */
-export function isDirtyingNodeChanges(changes: readonly { type: string }[]): boolean {
+/**
+ * Node mutations that alter the saved graph (selection/drag-glue excluded).
+ * Accepts any iterable of changes: plain arrays (unit tests) and xyflow v13
+ * `NodeChangeset`s (iterable, unlike the v12 change arrays) both work.
+ */
+export function isDirtyingNodeChanges(changes: Iterable<{ type: string }>): boolean {
   const dirtying: DirtyChangeType[] = ["add", "remove", "position", "replace"];
-  return changes.some((change) => dirtying.includes(change.type as DirtyChangeType));
+  for (const change of changes) {
+    if (dirtying.includes(change.type as DirtyChangeType)) return true;
+  }
+  return false;
 }
 
 /** Edge mutations that alter the saved graph (selection excluded). */
-export function isDirtyingEdgeChanges(changes: readonly { type: string }[]): boolean {
+export function isDirtyingEdgeChanges(changes: Iterable<{ type: string }>): boolean {
   const dirtying: DirtyChangeType[] = ["add", "remove", "replace"];
-  return changes.some((change) => dirtying.includes(change.type as DirtyChangeType));
+  for (const change of changes) {
+    if (dirtying.includes(change.type as DirtyChangeType)) return true;
+  }
+  return false;
 }
