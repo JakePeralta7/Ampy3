@@ -126,13 +126,13 @@ jobs:
       - name: App tests (with coverage floor)
         run: pnpm run test:coverage
 
-      # The shared-UI submodule is npm-managed (package-lock.json), so
-      # install reproducibly with npm ci rather than pnpm.
+      # The shared-UI submodule is pnpm-managed (pnpm-lock.yaml; no
+      # package-lock.json). Its packageManager pin selects the pnpm version.
       - name: Shared UI tests
         working-directory: web/ui-components
         run: |
-          npm ci
-          npm run test
+          pnpm install --frozen-lockfile
+          pnpm run test
 
   test:
     name: Tests
