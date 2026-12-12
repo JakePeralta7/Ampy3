@@ -98,6 +98,10 @@ class DeezerSource(IPlatformSource):
             artist = entry.get("artist", {})
             album = entry.get("album", {})
             duration = entry.get("duration")
+            # The Deezer track payload carries an ``isrc`` field when the
+            # recording has one; retaining it lets the matcher use its
+            # exact-ID fast path against library ProviderIds/ISRCs.
+            raw_isrc = entry.get("isrc")
             tracks.append(
                 TrackMetadata(
                     title=entry.get("title", "") or None,
@@ -105,6 +109,7 @@ class DeezerSource(IPlatformSource):
                     album_name=album.get("title") if isinstance(album, dict) else None,
                     duration_ms=int(duration * 1000) if duration else None,
                     source_id=str(entry.get("id")) if entry.get("id") else None,
+                    isrc=str(raw_isrc) if raw_isrc else None,
                 )
             )
 

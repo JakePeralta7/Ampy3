@@ -50,6 +50,9 @@ class TrackColumns:
     source_album: Mapped[str | None] = mapped_column(String(255), nullable=True)
     source_duration_ms: Mapped[int | None] = mapped_column(Integer, nullable=True)
     item_id: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    # Recording ISRC when the source provides one (e.g. Deezer tracks);
+    # feeds the matcher's exact-ID fast path. Null for sources without one.
+    source_isrc: Mapped[str | None] = mapped_column(String(32), nullable=True)
 
 
 class MatchRule(TimestampMixin, Base):

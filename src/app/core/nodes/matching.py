@@ -43,6 +43,16 @@ def _with_reference(track: TrackMetadata, inputs: NodeInputs) -> TrackMetadata:
     duration = reference.get("duration_ms")
     if isinstance(duration, int) and duration > 0:
         overrides["duration_ms"] = duration
+    # Exact-recording identifiers ride along with the reference so the
+    # matcher's exact-ID fast path sees the same ids the rule built on.
+    isrc = reference.get("isrc")
+    if isinstance(isrc, str) and isrc.strip():
+        overrides["isrc"] = isrc
+    provider_ids = reference.get("provider_ids")
+    if isinstance(provider_ids, dict) and provider_ids:
+        overrides["provider_ids"] = {
+            str(k): str(v) for k, v in provider_ids.items() if v not in (None, "")
+        }
 
     return replace(track, **overrides) if overrides else track
 

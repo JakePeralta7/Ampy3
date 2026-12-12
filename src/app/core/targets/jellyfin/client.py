@@ -131,6 +131,20 @@ class JellyfinClient:
 
     def _track_out(self, item: dict[str, Any]) -> dict[str, Any]:
         item_id = str(item.get("Id", ""))
+        # Carry the recording's provider IDs through (the search request
+        # already asks for the ProviderIds field): dropping them here made
+        # the matcher's exact-ID fast path unreachable for Jellyfin
+        # candidates. The ISRC, when present, is also surfaced directly.
+        raw_provider_ids = item.get("ProviderIds")
+        provider_ids: dict[str, str] = {}
+        if isinstance(raw_provider_ids, dict):
+            provider_ids = {
+                str(k): str(v) for k, v in raw_provider_ids.items() if v not in (None, "")
+            }
+        isrc = next(
+            (value for key, value in provider_ids.items() if key.lower() == "isrc"),
+            None,
+        )
         return {
             "item_id": item_id,
             "title": item.get("Name", "") or "",
@@ -139,6 +153,8 @@ class JellyfinClient:
             "duration": self._to_duration_seconds(item.get("RunTimeTicks")),
             "duration_ms": int((item.get("RunTimeTicks") or 0) / 10_000),
             "playlist_item_id": item.get("PlaylistItemId"),
+            "provider_ids": provider_ids,
+            "isrc": isrc,
         }
 
     def _playlist_out(self, item: dict[str, Any]) -> dict[str, Any]:

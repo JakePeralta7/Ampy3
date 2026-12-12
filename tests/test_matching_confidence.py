@@ -41,7 +41,9 @@ def test_exact_title_without_artist_still_matches_but_is_discounted():
 
 
 def test_substring_title_without_artist_no_longer_clears_the_threshold():
-    # "Intro" is contained in the candidate title; 0.85 * 0.85 = 0.7225 < 0.75.
+    # "Intro" is contained in the candidate title; the asymmetric "(Live)"
+    # version marker discounts containment to 0.85 * 0.75, and the
+    # title-only factor lands it well below 0.75.
     match = _best_match("Intro", [_candidate(title="Intro (Live)", artist_name="")])
 
     assert match is None
@@ -59,8 +61,9 @@ def test_substring_title_with_a_matching_artist_still_matches():
 
 
 def test_a_conflicting_duration_halves_weak_evidence():
-    # Containment title (0.85) + exact artist: 0.6*0.85 + 0.4 = 0.91, halved
-    # to 0.455 by a 60s conflict -> rejected.
+    # Containment title (0.85, discounted to 0.6375 by the asymmetric
+    # "(Live)" marker) + exact artist: 0.6*0.6375 + 0.4 = 0.7825, halved
+    # by a 60s conflict -> rejected.
     match = _best_match(
         "Intro",
         [_candidate(title="Intro (Live)", duration_ms=260_000, artist_name="The Band")],
@@ -121,7 +124,8 @@ def test_missing_durations_do_not_penalise():
 
 
 def test_title_containment_score_is_below_equality():
-    assert _match_titles("Intro", "Intro (Live)") == pytest.approx(0.85)
+    # Asymmetric "(Live)" marker: containment discounted 0.85 * 0.75.
+    assert _match_titles("Intro", "Intro (Live)") == pytest.approx(0.85 * 0.75)
     assert _match_titles("Intro", "Intro") == 1.0
 
 

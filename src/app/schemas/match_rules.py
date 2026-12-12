@@ -73,6 +73,8 @@ class TrackTestInput(BaseModel):
     album_name: str | None = Field(default=None, max_length=512)
     duration_ms: int | None = None
     source_id: str | None = Field(default=None, max_length=255)
+    isrc: str | None = Field(default=None, max_length=32)
+    provider_ids: dict[str, str] = Field(default_factory=dict)
 
 
 class TestRequest(BaseModel):

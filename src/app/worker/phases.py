@@ -115,6 +115,7 @@ class FetchPhase(SyncPhase):
                 "source_album": t.album_name,
                 "source_duration_ms": t.duration_ms,
                 "item_id": t.source_id,
+                "source_isrc": getattr(t, "isrc", None),
             }
             for pos, t in enumerate(playlist.tracks)
         ]
@@ -217,6 +218,7 @@ class FetchPhase(SyncPhase):
                     "source_album": row_data.get("source_album"),
                     "source_duration_ms": row_data.get("source_duration_ms"),
                     "item_id": row_data.get("item_id"),
+                    "source_isrc": row_data.get("source_isrc"),
                 }
                 for position, row_data in by_position.items()
             ]
@@ -232,6 +234,7 @@ class FetchPhase(SyncPhase):
                     "source_album": upsert.excluded.source_album,
                     "source_duration_ms": upsert.excluded.source_duration_ms,
                     "item_id": upsert.excluded.item_id,
+                    "source_isrc": upsert.excluded.source_isrc,
                 },
             )
             db.execute(upsert)
@@ -363,6 +366,7 @@ class MatchPhase(SyncPhase):
                 "source_artist": row.source_artist,
                 "source_album": row.source_album,
                 "source_duration_ms": row.source_duration_ms,
+                "source_isrc": getattr(row, "source_isrc", None),
             }
             for row in rows
         ]
@@ -457,6 +461,7 @@ class MatchPhase(SyncPhase):
             album_name=snapshot.get("source_album"),
             duration_ms=snapshot.get("source_duration_ms"),
             source_id=snapshot.get("item_id"),
+            isrc=snapshot.get("source_isrc"),
         )
 
         match = self._match_with_rules(ctx, track, engine, rules)
@@ -550,6 +555,7 @@ class MatchPhase(SyncPhase):
             "source_artist": db_row.source_artist,
             "source_album": db_row.source_album,
             "source_duration_ms": db_row.source_duration_ms,
+            "source_isrc": getattr(db_row, "source_isrc", None),
         }
         return self._match_snapshot(db, ctx, snapshot, engine, rules)
 

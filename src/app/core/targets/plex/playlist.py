@@ -10,7 +10,7 @@ from typing import Any
 import httpx
 
 from src.app.core.errors import UpstreamUnavailableError
-from src.app.core.targets.plex.client import PlexClient
+from src.app.core.targets.plex.client import PlexClient, parse_track_guids
 from src.app.core.targets.plex_errors import categorize_plex_error
 from src.app.core.targets.retry import (
     call_with_retry,
@@ -465,6 +465,7 @@ class PlexPlaylistManager:
                             "artist_name": artist_name,
                             "album_name": track.get("parentTitle"),
                             "duration": dur,
+                            "guids": parse_track_guids(track),
                         }
                     )
 

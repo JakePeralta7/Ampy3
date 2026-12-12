@@ -1,18 +1,17 @@
-"""Phase-0 shape characterizations (fixture-based, no live servers).
+"""Shape characterizations (fixture-based, no live servers).
 
-- Jellyfin ``POST /Playlists``: current code sends *query params* only
-  (``Name``/``UserId``/``MediaType``/``Ids``), no JSON body. The current
-  Jellyfin spec expects a JSON ``CreatePlaylistDto`` body (Task 12 migration);
-  whether a live server still accepts the query-param form is unverified.
-- Plex ``<Guid>`` elements: no Track parser reads them (grep-verified absence
-  in ``src/app/core/targets/plex/``); parsed dicts contain attribute-derived
-  fields only (Task 12 parses ``<Guid>`` opportunistically).
-- Deezer playlist read: single ``GET playlist/{id}``; any ``tracks.next`` /
-  ``tracks.total`` pagination fields in the payload are ignored by both the
-  client and the source parser (Task 12 paginates only if truncation is
-  probe-confirmed — live truncation is unverified here).
+Originally Phase-0 probes of pre-Task-12 behaviour; the Jellyfin and Plex
+sections now assert the Task 12 behaviour they motivated:
 
-All tests are green characterizations of current behaviour.
+- Jellyfin ``POST /Playlists``: a JSON ``CreatePlaylistDto`` body
+  (``Name``/``UserId``/``MediaType``/``Ids``), no deprecated query params.
+  Live acceptance still needs a real server (see the Task 12 report).
+- Plex ``<Guid>`` elements: parsed opportunistically into a ``guids``
+  dict on search/playlist/expansion results.
+- Deezer playlist read: still a single ``GET playlist/{id}``; the
+  ``tracks.next`` / ``tracks.total`` pagination fields in this synthetic
+  payload are ignored (live truncation remains unverified, so Task 12
+  deliberately added no paging loop).
 """
 
 import xml.etree.ElementTree as ET
@@ -26,7 +25,7 @@ from src.app.core.targets.plex.playlist import PlexPlaylistManager
 from src.app.core.targets.plex.search import PlexSearchManager
 from src.app.services.valkey import ValkeyService
 
-# ── Jellyfin: POST /Playlists sends query params, no JSON body ─────
+# ── Jellyfin: POST /Playlists sends a JSON CreatePlaylistDto body ──
 
 
 class _FakeResp:
@@ -66,7 +65,7 @@ class _JellyfinManager(JellyfinPlaylistManager):
         return [{"item_id": "id-a"}, {"item_id": "id-b"}]
 
 
-async def test_jellyfin_create_playlist_sends_query_params_without_json_body():
+async def test_jellyfin_create_playlist_sends_json_body_without_query_params():
     http = _RecordingHttp({"Id": "jf-1"})
     manager = _JellyfinManager(_FakeJellyfinClient(http))
 
@@ -76,18 +75,18 @@ async def test_jellyfin_create_playlist_sends_query_params_without_json_body():
     assert len(http.posts) == 1
     url, params, json_body = http.posts[0]
     assert url == "/Playlists"
-    assert params == {
+    # Task 12: the deprecated query-param form is gone; the current-spec
+    # CreatePlaylistDto travels as a JSON body with Ids as a Guid array.
+    assert params is None
+    assert json_body == {
         "Name": "Mix",
         "UserId": "user-1",
         "MediaType": "Audio",
-        "Ids": "id-a,id-b",
+        "Ids": ["id-a", "id-b"],
     }
-    # Characterization: no JSON body is sent (current-spec CreatePlaylistDto
-    # would be JSON). The kwarg is never passed by the current code.
-    assert json_body is _RecordingHttp._UNSET
 
 
-# ── Plex: <Guid> elements are not parsed ───────────────────────────
+# ── Plex: <Guid> elements are parsed into candidate metadata ───────
 
 _GUID_XML_TRACK = (
     '<Track key="/library/metadata/10" title="Song" grandparentTitle="Artist" '
@@ -122,7 +121,7 @@ class _FakePlexClient:
         return None
 
 
-async def test_plex_search_tracks_ignore_guid_elements():
+async def test_plex_search_tracks_parse_guid_elements():
     xml = f'<MediaContainer size="1">{_GUID_XML_TRACK}</MediaContainer>'
     manager = PlexSearchManager(_FakePlexClient(_FakePlexHttp(xml)))
 
@@ -136,13 +135,12 @@ async def test_plex_search_tracks_ignore_guid_elements():
             "album_name": "Album",
             "duration_ms": 180000,
             "track_number": 3,
+            "guids": {"mbid": "12345678-1234-1234-1234-1234567890ab", "local": "9999"},
         }
     ]
-    assert "12345678" not in str(results)
-    assert "mbid://" not in str(results)
 
 
-async def test_plex_playlist_items_ignore_guid_elements():
+async def test_plex_playlist_items_parse_guid_elements():
     xml = f'<MediaContainer size="1">{_GUID_XML_TRACK}</MediaContainer>'
     manager = PlexPlaylistManager(_FakePlexClient(_FakePlexHttp(xml)))
 
@@ -156,12 +154,12 @@ async def test_plex_playlist_items_ignore_guid_elements():
             "artist_name": "Artist",
             "album_name": "Album",
             "duration": 180,
+            "guids": {"mbid": "12345678-1234-1234-1234-1234567890ab", "local": "9999"},
         }
     ]
-    assert "mbid://" not in str(items)
 
 
-async def test_plex_artist_expansion_ignores_guid_elements():
+async def test_plex_artist_expansion_parses_guid_elements():
     leaves_xml = f'<MediaContainer size="1">{_GUID_XML_TRACK}</MediaContainer>'
     manager = PlexSearchManager(_FakePlexClient(_FakePlexHttp(leaves_xml)))
     directory = ET.fromstring(
@@ -179,9 +177,9 @@ async def test_plex_artist_expansion_ignores_guid_elements():
             "duration_ms": 180000,
             "track_number": 3,
             "genre": None,
+            "guids": {"mbid": "12345678-1234-1234-1234-1234567890ab", "local": "9999"},
         }
     ]
-    assert "mbid://" not in str(results)
 
 
 # ── Deezer: single-page playlist read, pagination fields ignored ───

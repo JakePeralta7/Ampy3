@@ -346,6 +346,8 @@ class MatchRuleService:
             album_name=track_data.get("album_name", "") or "",
             duration_ms=track_data.get("duration_ms"),
             source_id=track_data.get("source_id"),
+            isrc=track_data.get("isrc"),
+            provider_ids=track_data.get("provider_ids") or {},
         )
 
         if rule_ids:

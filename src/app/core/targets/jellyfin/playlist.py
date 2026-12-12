@@ -120,16 +120,24 @@ class JellyfinPlaylistManager:
         ids = [str(i.get("item_id") or i.get("id") or "") for i in items]
         ids = [i for i in ids if i]
         try:
-            params = {
+            # Current Jellyfin spec: POST /Playlists takes a JSON
+            # CreatePlaylistDto body; the query-param form is marked
+            # obsolete (ParameterObsolete) in PlaylistsController, with
+            # query taking precedence only for backwards compatibility.
+            # The DTO is {Name, Ids: [Guid], UserId, MediaType, Users,
+            # IsPublic} — Users/IsPublic are omitted here so the server
+            # defaults apply, exactly as the old query form left them.
+            # There is no Overview field on the DTO (see the follow-up
+            # metadata write below).
+            body: dict[str, Any] = {
                 "Name": title,
                 "UserId": self._client.user_id,
                 "MediaType": "Audio",
+                "Ids": ids,
             }
-            if ids:
-                params["Ids"] = ",".join(ids)
 
             async def _create():
-                resp = await self._client.client.post("/Playlists", params=params)
+                resp = await self._client.client.post("/Playlists", json=body)
                 resp.raise_for_status()
                 return resp
 
@@ -346,7 +354,7 @@ class JellyfinPlaylistManager:
                 f"/Playlists/{playlist_id}/Items",
                 {
                     "UserId": self._client.user_id,
-                    "Fields": "RunTimeTicks,ArtistItems,Album,PlaylistItemId",
+                    "Fields": "RunTimeTicks,ArtistItems,Album,PlaylistItemId,ProviderIds",
                 },
             )
             return [self._client._track_out(item) for item in items]
@@ -377,6 +385,10 @@ class JellyfinPlaylistManager:
         if not ids:
             return 0
         try:
+            # Checked against the current PlaylistsController: add-items
+            # (and remove-items) still bind ids/userId/entryIds FromQuery
+            # with no obsolete marker and no JSON-body alternative, unlike
+            # create. The query form is therefore kept here deliberately.
 
             async def _add():
                 resp = await self._client.client.post(

@@ -3,19 +3,57 @@
 Wraps the public Deezer REST API (``api.deezer.com``) behind a cached async
 interface shared by the sync source and the Explore provider. No
 authentication is used, so no cache entries are session-annotated.
+
+All upstream traffic also passes through a conservative shared throttle
+(``THROTTLE_RATE_PER_SECOND`` token bucket, per shared client instance) and
+retries only quota/busy/429/5xx signals — see
+:func:`_is_retryable_deezer_error`.
 """
 
 from __future__ import annotations
 
 import asyncio
+import threading
+import time
 from typing import Any
 
 import httpx
 
 from src.app.core.clients.base import MusicSourceClient
 
+# NOTE: ``call_sync_with_retry`` is imported lazily inside ``_fetch_sync``.
+# Importing ``src.app.core.targets.retry`` at module level executes the
+# targets package ``__init__``, whose autoload pulls in the source
+# registry — which imports this module (the Deezer source adapter) — a
+# circular import. By call time every package is fully initialised.
+
 BASE_URL = "https://api.deezer.com"
 REQUEST_TIMEOUT = 15
+
+# Conservative shared throttle: at most 5 requests/second sustained, with a
+# burst allowance of 5. The bucket lives on the (singleton) shared client,
+# so the sync source and Explore provider draw from the same budget.
+THROTTLE_RATE_PER_SECOND = 5.0
+THROTTLE_BURST = 5
+
+# Community-sourced Deezer error codes signalling quota/busy conditions.
+# Deezer's official documentation describes error types/messages but does
+# not publish a normative retryability table for numeric codes; the codes
+# below are the ones third-party clients report for quota/throttle-style
+# failures, so they are treated as retryable hints only — unknown codes
+# are never retried on code alone (message markers below also apply).
+RETRYABLE_DEEZER_ERROR_CODES = frozenset({400, 429, 500, 502, 503, 504})
+_RETRYABLE_MESSAGE_MARKERS = (
+    "quota",
+    "rate limit",
+    "rate-limit",
+    "too many requests",
+    "too many",
+    "busy",
+    "temporarily unavailable",
+    "try again later",
+    "over capacity",
+)
 
 
 class DeezerAPIError(RuntimeError):
@@ -26,10 +64,57 @@ class DeezerAPIError(RuntimeError):
     would be cached and served as a successful result.
     """
 
-    def __init__(self, endpoint: str, message: str) -> None:
+    def __init__(self, endpoint: str, message: str, code: int | None = None) -> None:
         super().__init__(f"Deezer API error for /{endpoint}: {message}")
         self.endpoint = endpoint
         self.message = message
+        self.code = code
+
+
+def _is_retryable_deezer_error(exc: BaseException) -> bool:
+    """Whether *exc* is a quota/busy/429/5xx signal worth bounded retries.
+
+    Only explicit server answers qualify: an HTTP 429/5xx response, or a
+    Deezer error payload whose (community-sourced) code or message signals
+    quota exhaustion / a busy server. Transport failures (connect errors,
+    timeouts) and ordinary 4xx/data errors are never retried here.
+    """
+    if isinstance(exc, DeezerAPIError):
+        # Payload codes are Deezer's own numbering, not HTTP statuses
+        # (e.g. 800 is the "not found" family) — only the explicit
+        # community-sourced quota/busy set qualifies, never a range.
+        if exc.code is not None and exc.code in RETRYABLE_DEEZER_ERROR_CODES:
+            return True
+        message = (exc.message or "").lower()
+        return any(marker in message for marker in _RETRYABLE_MESSAGE_MARKERS)
+    if isinstance(exc, httpx.HTTPStatusError):
+        status = exc.response.status_code
+        return status == 429 or status >= 500
+    return False
+
+
+class _TokenBucket:
+    """Thread-safe token bucket; ``acquire_at`` returns the wait in seconds."""
+
+    def __init__(self, rate_per_second: float, capacity: int) -> None:
+        self._rate = rate_per_second
+        self._capacity = float(capacity)
+        self._tokens = float(capacity)
+        self._updated_at: float | None = None
+        self._lock = threading.Lock()
+
+    def acquire_at(self, now: float) -> float:
+        """Consume one token if available; otherwise return seconds to wait."""
+        with self._lock:
+            if self._updated_at is None:
+                self._updated_at = now
+            elapsed = max(0.0, now - self._updated_at)
+            self._tokens = min(self._capacity, self._tokens + elapsed * self._rate)
+            self._updated_at = now
+            if self._tokens >= 1.0:
+                self._tokens -= 1.0
+                return 0.0
+            return (1.0 - self._tokens) / self._rate
 
 
 class DeezerClient(MusicSourceClient):
@@ -37,22 +122,53 @@ class DeezerClient(MusicSourceClient):
 
     source_id = "deezer"
 
+    def __init__(self) -> None:
+        self._token_bucket = _TokenBucket(THROTTLE_RATE_PER_SECOND, THROTTLE_BURST)
+
+    def _throttle(self) -> None:
+        """Block the calling (worker) thread until the bucket grants a token."""
+        while True:
+            wait = self._token_bucket.acquire_at(time.monotonic())
+            if wait <= 0:
+                return
+            time.sleep(wait)
+
+    def _fetch_sync(self, endpoint: str, params: dict | None = None) -> Any:
+        """One throttled Deezer GET, with quota/busy/429/5xx-only retries."""
+        from src.app.core.targets.retry import call_sync_with_retry
+
+        def _attempt() -> Any:
+            self._throttle()
+            resp = httpx.get(
+                f"{BASE_URL}/{endpoint}",
+                params=params,
+                timeout=REQUEST_TIMEOUT,
+            )
+            resp.raise_for_status()
+            data = resp.json()
+            if isinstance(data, dict):
+                error = data.get("error")
+                if isinstance(error, dict) and error.get("message"):
+                    raw_code = error.get("code")
+                    code: int | None = None
+                    if isinstance(raw_code, int):
+                        code = raw_code
+                    elif isinstance(raw_code, str) and raw_code.strip().lstrip("-").isdigit():
+                        code = int(raw_code)
+                    raise DeezerAPIError(endpoint, str(error["message"]), code=code)
+            return data
+
+        return call_sync_with_retry(_attempt, is_transient=_is_retryable_deezer_error)
+
     async def _get(self, endpoint: str, params: dict | None = None) -> Any:
-        resp = await asyncio.to_thread(
-            httpx.get,
-            f"{BASE_URL}/{endpoint}",
-            params=params,
-            timeout=REQUEST_TIMEOUT,
-        )
-        resp.raise_for_status()
-        data = resp.json()
-        if isinstance(data, dict):
-            error = data.get("error")
-            if isinstance(error, dict) and error.get("message"):
-                raise DeezerAPIError(endpoint, error["message"])
-        return data
+        return await asyncio.to_thread(self._fetch_sync, endpoint, params)
 
     async def get_playlist(self, playlist_id: str) -> dict[str, Any]:
+        # Single-page read retained deliberately: the Phase-0 probe was
+        # fixture-based (a synthetic payload carrying tracks.total/next),
+        # which proves the fields exist but not that live responses
+        # truncate. No paging loop is added until a live payload shows
+        # len(tracks.data) < tracks.total. See the Task 12 report.
         return await self._cached(
             "get_playlist",
             (playlist_id,),

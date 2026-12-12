@@ -246,6 +246,7 @@ def _record_run_tracks(db, run: SyncRun, sync_id: int) -> int:  # noqa: ANN001
             "source_album": row.source_album,
             "source_duration_ms": row.source_duration_ms,
             "item_id": row.item_id,
+            "source_isrc": getattr(row, "source_isrc", None),
         }
         for row in track_rows
     ]

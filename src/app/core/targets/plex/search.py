@@ -15,7 +15,7 @@ from src.app.core.matching import (
     _normalize_album,
     normalize,
 )
-from src.app.core.targets.plex.client import PlexClient
+from src.app.core.targets.plex.client import PlexClient, parse_track_guids
 from src.app.core.targets.plex_errors import categorize_plex_error
 from src.app.core.targets.retry import call_with_retry, is_not_found, to_upstream_error
 from src.app.core.targets.search import SearchStrategy, TitleArtistAlbumSearch
@@ -128,6 +128,7 @@ class PlexSearchManager:
                                     int(track.get("index", 0)) if track.get("index") else None
                                 ),
                                 "genre": genre or None,
+                                "guids": parse_track_guids(track),
                             }
                         )
                     return tracks
@@ -314,6 +315,7 @@ class PlexSearchManager:
                         "duration_ms": 0,
                         "track_number": None,
                         "genre": genre,
+                        "guids": parse_track_guids(d),
                     }
                 )
                 logger.debug("Found %d artists matching genre '%s'", len(results), genre)
@@ -379,6 +381,7 @@ class PlexSearchManager:
                     "album_name": track.get("parentTitle") or "",
                     "duration_ms": duration_ms,
                     "track_number": int(track.get("index", 0)) if track.get("index") else None,
+                    "guids": parse_track_guids(track),
                 }
             )
         return results

@@ -380,6 +380,50 @@ def test_005_skips_columns_already_absent_sqlite(tmp_path, monkeypatch):
     _run_005_on_sqlite(tmp_path, monkeypatch, with_mbids=False)
 
 
+def test_007_adds_source_isrc_sqlite(tmp_path, monkeypatch):
+    url = f"sqlite:///{(tmp_path / 'm007.db').as_posix()}"
+    engine = create_engine(url)
+    try:
+        with engine.begin() as conn:
+            for table in ("playlist_tracks", "sync_run_tracks"):
+                conn.execute(
+                    text(
+                        f"CREATE TABLE {table} "
+                        "(id INTEGER PRIMARY KEY, position INTEGER NOT NULL DEFAULT 0)"
+                    )
+                )
+            conn.execute(text("CREATE TABLE alembic_version (version_num VARCHAR(32) NOT NULL)"))
+            conn.execute(
+                text(
+                    "INSERT INTO alembic_version (version_num) VALUES ('006_snapshot_match_score')"
+                )
+            )
+    finally:
+        engine.dispose()
+
+    fake_settings = SimpleNamespace(sync_database_url=url)
+    monkeypatch.setattr("src.app.settings.settings", fake_settings)
+    cfg = _alembic_config_for(url)
+
+    def columns(table: str) -> set[str]:
+        eng = create_engine(url)
+        try:
+            with eng.connect() as conn:
+                return {c["name"] for c in inspect(conn).get_columns(table)}
+        finally:
+            eng.dispose()
+
+    tables = ("playlist_tracks", "sync_run_tracks")
+    command.upgrade(cfg, "head")
+    assert all("source_isrc" in columns(t) for t in tables)
+
+    command.downgrade(cfg, "006_snapshot_match_score")
+    assert all("source_isrc" not in columns(t) for t in tables)
+
+    command.upgrade(cfg, "head")
+    assert all("source_isrc" in columns(t) for t in tables)
+
+
 def test_env_include_object_excludes_apscheduler_tables():
     env_path = _repo_root() / "alembic" / "env.py"
     source = env_path.read_text()

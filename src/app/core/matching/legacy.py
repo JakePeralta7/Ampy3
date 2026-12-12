@@ -30,6 +30,29 @@ DURATION_MISMATCH_FACTOR = 0.5
 DURATION_BYPASS_TITLE_SCORE = 0.95
 DURATION_BYPASS_ARTIST_SCORE = 0.90
 
+# Version markers: title tokens that identify a *different recording* of
+# the same song (a live cut, a remix, an acoustic arrangement, ...). When
+# only one side carries a marker, a containment title match is discounted
+# so the live cut cannot beat the studio original on title containment
+# alone. Deliberately excluded: "mix" and "version" (common title words:
+# "Mix", "Taylor's Version" playlists) and "cover" (rarely a title token).
+VERSION_TOKENS = frozenset(
+    {
+        "live",
+        "remix",
+        "remixed",
+        "edit",
+        "edited",
+        "acoustic",
+        "unplugged",
+        "stripped",
+        "instrumental",
+        "karaoke",
+        "demo",
+    }
+)
+VERSION_MARKER_CONTAINMENT_FACTOR = 0.75
+
 # Artist identity. An exact title alone must not admit a different act: the
 # candidate score is 0.6 * title + 0.4 * artist, so any artist score of 0.25
 # clears 0.70. A shared first name ("Robin S" / "Robin Schulz", character
@@ -127,6 +150,161 @@ def _strip_token_punctuation(token: str) -> str:
     return re.sub(r"^[^a-z0-9]+|[^a-z0-9]+$", "", token)
 
 
+def _version_markers(title: str) -> set[str]:
+    """Version-marker tokens present in *title* (see :data:`VERSION_TOKENS`)."""
+    tokens = re.findall(r"[a-z0-9]+", _fold_diacritics(_normalize_title(title)))
+    return {token for token in tokens if token in VERSION_TOKENS}
+
+
+def _containment_score(base: float, search: str, candidate: str) -> float:
+    """Discount a containment score when version markers differ between sides.
+
+    Identical marker sets (both "Song (Live)", both plain) are untouched;
+    an asymmetric marker (studio search vs live candidate or vice versa)
+    identifies a different recording, so the score is reduced.
+    """
+    if _version_markers(search) != _version_markers(candidate):
+        return base * VERSION_MARKER_CONTAINMENT_FACTOR
+    return base
+
+
+# ─── Exact-ID fast path ──────────────────────────────────────────
+#
+# When the source track carries a recording identifier (ISRC from a
+# Deezer-sourced track, or provider IDs generally) and a library
+# candidate carries the same identifier (Jellyfin ``ProviderIds``, Plex
+# ``<Guid>`` elements), identity is already established: the candidate
+# wins before any fuzzy scoring, with score 1.0. This only ever fires on
+# identifiers both sides actually carry — sources/targets without them
+# keep the fuzzy path unchanged.
+#
+# Provider-key canonicalisation: keys are lowercased with non-alphanumerics
+# stripped ("MusicBrainzTrack" -> "musicbrainztrack"), and the Plex Guid
+# scheme "mbid" (a MusicBrainz recording ID) is aliased to the same
+# canonical key Jellyfin uses, so a Plex Guid can match a source
+# MusicBrainzTrack ID and vice versa. Values compare exactly except ISRCs
+# (hyphen/space-insensitive, uppercased) and MusicBrainz IDs
+# (case-insensitive UUIDs).
+#
+# Deterministic tie-break when several candidates share the identifier
+# (duplicate library entries): ISRC matches rank first, then MusicBrainz,
+# then other providers alphabetically by canonical key; remaining ties
+# break on the candidate's item_id (lexicographic), then input order.
+
+_PROVIDER_KEY_ALIASES = {
+    "mbid": "musicbrainztrack",
+    "musicbrainzrecording": "musicbrainztrack",
+    "musicbrainzrecordingid": "musicbrainztrack",
+}
+_EXACT_PROVIDER_RANK = {"isrc": 0, "musicbrainztrack": 1}
+
+
+def _canonical_provider_key(key: Any) -> str:
+    canonical = re.sub(r"[^a-z0-9]", "", str(key).lower())
+    return _PROVIDER_KEY_ALIASES.get(canonical, canonical)
+
+
+def _normalize_provider_value(canonical_key: str, value: Any) -> str:
+    text = str(value).strip()
+    if not text:
+        return ""
+    if canonical_key == "isrc":
+        return re.sub(r"[^A-Za-z0-9]", "", text).upper()
+    if canonical_key.startswith("musicbrainz"):
+        return text.lower()
+    return text
+
+
+def _collect_external_ids(
+    target: dict[str, set[str]],
+    provider_ids: Any = None,
+    *,
+    isrc: Any = None,
+    guids: Any = None,
+) -> None:
+    """Merge one id source (provider dict / ISRC / Guid dict) into *target*."""
+    if isinstance(provider_ids, dict):
+        for key, value in provider_ids.items():
+            canonical = _canonical_provider_key(key)
+            normalized = _normalize_provider_value(canonical, value)
+            if canonical and normalized:
+                target.setdefault(canonical, set()).add(normalized)
+    if isrc:
+        normalized = _normalize_provider_value("isrc", isrc)
+        if normalized:
+            target.setdefault("isrc", set()).add(normalized)
+    if isinstance(guids, dict):
+        for key, value in guids.items():
+            canonical = _canonical_provider_key(key)
+            normalized = _normalize_provider_value(canonical, value)
+            if canonical and normalized:
+                target.setdefault(canonical, set()).add(normalized)
+
+
+def _candidate_external_ids(candidate: dict[str, Any]) -> dict[str, set[str]]:
+    """All exact-recording identifiers a candidate dict carries."""
+    ids: dict[str, set[str]] = {}
+    _collect_external_ids(
+        ids,
+        candidate.get("provider_ids") or candidate.get("ProviderIds"),
+        isrc=candidate.get("isrc"),
+        guids=candidate.get("guids"),
+    )
+    # TrackCandidate.to_dict() nests the target's original search payload
+    # under raw_data; ids found there (e.g. a search strategy that built
+    # the candidate without promoting the fields) count too.
+    raw = candidate.get("raw_data")
+    if isinstance(raw, dict):
+        _collect_external_ids(
+            ids,
+            raw.get("provider_ids") or raw.get("ProviderIds"),
+            isrc=raw.get("isrc"),
+            guids=raw.get("guids"),
+        )
+    return ids
+
+
+def _find_exact_match(
+    candidates: list[dict[str, Any]],
+    *,
+    search_provider_ids: dict[str, Any] | None = None,
+    search_isrc: str | None = None,
+) -> dict[str, Any] | None:
+    """Return the candidate sharing a recording identifier with the source.
+
+    Deterministic tie-break (see the section comment above): provider
+    rank (ISRC, then MusicBrainz, then other providers by canonical key),
+    then item_id lexicographically, then input order.
+    """
+    search_ids: dict[str, set[str]] = {}
+    _collect_external_ids(search_ids, search_provider_ids, isrc=search_isrc)
+    if not search_ids:
+        return None
+
+    hits: list[tuple[tuple[int, str], str, int, dict[str, Any]]] = []
+    for index, candidate in enumerate(candidates):
+        if not isinstance(candidate, dict):
+            continue
+        candidate_ids = _candidate_external_ids(candidate)
+        best_rank: tuple[int, str] | None = None
+        for key in search_ids.keys() & candidate_ids.keys():
+            if search_ids[key] & candidate_ids[key]:
+                rank = (
+                    _EXACT_PROVIDER_RANK.get(key, 2),
+                    "" if key in _EXACT_PROVIDER_RANK else key,
+                )
+                if best_rank is None or rank < best_rank:
+                    best_rank = rank
+        if best_rank is not None:
+            item_id = str(candidate.get("item_id") or candidate.get("id") or "")
+            hits.append((best_rank, item_id, index, candidate))
+
+    if not hits:
+        return None
+    hits.sort(key=lambda hit: (hit[0], hit[1], hit[2]))
+    return hits[0][3]
+
+
 def _match_titles(search: str, candidate: str) -> float:
     """Return similarity score 0.0-1.0 between two song titles.
 
@@ -147,7 +325,9 @@ def _match_titles(search: str, candidate: str) -> float:
         # Containment is weaker than equality: "Intro" is contained in
         # "Intro (Live)", and vice versa. Combined with the title-only factor
         # this lands below the default threshold, so it needs artist support.
-        return 0.85
+        # An asymmetric version marker (only one side is "(Live)") discounts
+        # it further: those are different recordings, not the same title.
+        return _containment_score(0.85, search, candidate)
 
     # Second tier: diacritic folding, applied symmetrically to titles the
     # way _normalize_artist_name already folds artist names.  The strict
@@ -158,7 +338,7 @@ def _match_titles(search: str, candidate: str) -> float:
     if s_folded == c_folded:
         return DIACRITIC_FOLD_TITLE_SCORE
     if s_folded in c_folded or c_folded in s_folded:
-        return DIACRITIC_FOLD_CONTAINMENT_SCORE
+        return _containment_score(DIACRITIC_FOLD_CONTAINMENT_SCORE, search, candidate)
 
     # Strip punctuation from tokens so '(stronger)' == 'stronger'
     s_tokens = {_strip_token_punctuation(t) for t in s.split() if _strip_token_punctuation(t)}
@@ -255,8 +435,16 @@ def _best_match(
     title_weight: float = 0.6,
     artist_weight: float = 0.4,
     search_duration_ms: int | None = None,
+    search_provider_ids: dict[str, Any] | None = None,
+    search_isrc: str | None = None,
 ) -> dict[str, Any] | None:
     """Find the best matching track from a list of candidates.
+
+    Exact-ID fast path first: when the source carries a recording
+    identifier (``search_provider_ids`` / ``search_isrc``) and a candidate
+    carries the same one (Jellyfin ProviderIds, Plex Guids), that candidate
+    wins immediately with score 1.0 — identity beats any fuzzy competitor.
+    See :func:`_find_exact_match` for the deterministic tie-breaks.
 
     When search_artist is provided, uses a combined title + artist
     similarity score to avoid matching the right song by the wrong artist.
@@ -272,6 +460,8 @@ def _best_match(
         title_weight: Weight for title score when combining (default 0.6)
         artist_weight: Weight for artist score when combining (default 0.4)
         search_duration_ms: Optional source duration used as a sanity gate
+        search_provider_ids: Optional source provider IDs (exact-ID path)
+        search_isrc: Optional source ISRC (exact-ID path)
 
     Returns:
         Best matching track dict (with the computed ``score``) if it clears the
@@ -279,6 +469,20 @@ def _best_match(
     """
     if not search_title or not candidates:
         return None
+
+    exact = _find_exact_match(
+        candidates,
+        search_provider_ids=search_provider_ids,
+        search_isrc=search_isrc,
+    )
+    if exact is not None:
+        logger.debug(
+            "Exact-ID match '%s' -> '%s' (item_id=%s)",
+            search_title,
+            exact.get("title"),
+            exact.get("item_id") or exact.get("id"),
+        )
+        return {**exact, "score": 1.0}
 
     best_match = None
     best_score = 0.0

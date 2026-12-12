@@ -53,6 +53,12 @@ class TrackMetadata:
     track_number: int | None = None
     disc_number: int | None = None
     source_id: str | None = None
+    # Exact-recording identifiers when the source provides them (e.g. the
+    # Deezer track payload's ``isrc``). These feed the matcher's exact-ID
+    # fast path; they stay optional because most sources (YouTube Music)
+    # do not expose them.
+    isrc: str | None = None
+    provider_ids: dict[str, str] = field(default_factory=dict)
 
     @property
     def is_matchable(self) -> bool:

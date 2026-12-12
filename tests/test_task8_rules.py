@@ -495,8 +495,10 @@ def test_title_diacritic_fold_is_second_tier():
 
 
 def test_title_fold_containment_below_strict_containment():
-    assert _match_titles("Café", "Café (Live)") == pytest.approx(0.85)
-    assert _match_titles("Cafe", "Café (Live)") < 0.85
+    # Contained "(Live)" marker discounts containment (Task 12): 0.85 * 0.75.
+    assert _match_titles("Café", "Café (Live)") == pytest.approx(0.85 * 0.75)
+    # Diacritic-folded containment (0.83) discounted the same way.
+    assert _match_titles("Cafe", "Café (Live)") == pytest.approx(0.83 * 0.75)
 
 
 def test_best_match_with_accented_title_variant():

@@ -64,6 +64,10 @@ class FuzzyTitleArtistMatch(MatchStrategy):
             title_weight=self.title_weight,
             artist_weight=self.artist_weight,
             search_duration_ms=track.duration_ms,
+            # Exact-ID fast path (inside _best_match, before fuzzy scoring):
+            # a shared recording identifier wins over any fuzzy competitor.
+            search_provider_ids=getattr(track, "provider_ids", None),
+            search_isrc=getattr(track, "isrc", None),
         )
         if match:
             return TrackCandidate.from_dict(match)

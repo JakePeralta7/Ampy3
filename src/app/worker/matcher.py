@@ -50,6 +50,7 @@ class TrackMatcher:
                 album_name=db_row.source_album,
                 duration_ms=db_row.source_duration_ms,
                 source_id=db_row.item_id,
+                isrc=getattr(db_row, "source_isrc", None),
             )
 
             match = self._match_with_rules(track)
