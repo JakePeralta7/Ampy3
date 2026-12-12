@@ -91,7 +91,7 @@ The React frontend proxies `/api` to the backend during development (`pnpm run d
 
 ## Migrations
 
-Alembic is configured in `alembic/alembic.ini` — but the `sqlalchemy.url` placeholder is overridden at runtime from `settings.database_url`. **Do not edit the ini's URL.**
+Alembic is configured in `alembic/alembic.ini` — but the `sqlalchemy.url` placeholder is overridden at runtime from `settings.sync_database_url` (the psycopg URL built from `DATABASE_USERNAME`/`DATABASE_PASSWORD`; `alembic/env.py` sets it explicitly). **Do not edit the ini's URL.**
 
 The bootstrap logic in `init_db()`:
 

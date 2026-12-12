@@ -81,14 +81,14 @@ python migrate.py autogen
     `migrate.py` has no `downgrade` command, and the web service upgrades the schema to head on every startup — so never run old code against a schema it doesn't understand, and never downgrade while `web` is running (startup would immediately re-upgrade). To roll back:
 
     1. Stop the app: `docker compose stop web worker`
-    2. Downgrade one step (or to the release you are rolling back to): `docker compose exec postgres …` is not needed — run Alembic directly against the database, e.g. `docker compose run --rm --no-deps web python -m alembic -c alembic/alembic.ini downgrade -1` (the ini URL is overridden from settings at runtime; `DATABASE_USERNAME`/`DATABASE_PASSWORD` come from the host env as usual)
+    2. Downgrade one step (or to the release you are rolling back to) with Alembic in a one-off web container. The web image's entrypoint (`docker/entrypoint.py`) ignores its arguments and starts Uvicorn, so a plain `docker compose run … web python -m alembic …` would boot the server instead of running Alembic — override the entrypoint: `docker compose run --rm --no-deps --entrypoint python web -m alembic -c alembic/alembic.ini downgrade -1`. This resolves in-image because the image's `WORKDIR` is `/app` with `alembic/` copied in, `PYTHONPATH=/app/src` is set, and Docker Compose forwards `DATABASE_USERNAME`/`DATABASE_PASSWORD` (plus the `AMPY3_*` vars) to the web service; Alembic takes its URL from `settings.sync_database_url` at runtime
     3. Deploy the old code/images (`AMPY3_IMAGE_TAG=<previous-release> docker compose up -d --build` or checkout the previous tag) and start the stack
     4. Verify `python migrate.py status` shows the expected revision and `/health/ready` is green
 
     Prefer restoring the pre-upgrade `pg_dump` when the bad release may have written data the downgrade migrations don't reverse.
 
 !!! warning "Don't edit `alembic.ini`'s `sqlalchemy.url`"
-    The placeholder URL is overridden at runtime from `settings.database_url`. Editing the ini directly is a no-op at best, breakage at worst.
+    The placeholder URL is overridden at runtime from `settings.sync_database_url`. Editing the ini directly is a no-op at best, breakage at worst.
 
 ## Restore-from-zero procedure
 
