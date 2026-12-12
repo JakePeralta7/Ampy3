@@ -7,8 +7,13 @@ on:
   pull_request:
     branches: [main]
 
+# Literal prefix, never ${{ github.workflow }}: when this workflow is called
+# from release.yml, github.workflow resolves to the caller ("Build and
+# Release"), which would make this group identical to the release run's own
+# group and deadlock (release waits for this job; this job waits for the
+# release concurrency slot). See tests/test_ci_integrity.py.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: ci-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: true
 
 # Least privilege: CI only reads the repo (the release workflow grants

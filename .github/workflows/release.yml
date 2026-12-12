@@ -6,8 +6,11 @@ on:
     branches: [main]
 
 # Publishing must never be cancelled halfway through an image push.
+# Literal prefix, never ${{ github.workflow }}: ci.yml (called below as the
+# "Gate on CI" job) must never evaluate to this same group, or the release
+# run deadlocks against its own gate job. See tests/test_ci_integrity.py.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: build-and-release-${{ github.ref }}
   cancel-in-progress: false
 
 env:

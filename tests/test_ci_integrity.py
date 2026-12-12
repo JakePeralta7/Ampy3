@@ -52,6 +52,25 @@ def test_ci_every_job_has_a_timeout():
         assert "timeout-minutes" in job, f"job {name} has no timeout-minutes"
 
 
+def test_workflow_concurrency_groups_cannot_deadlock():  # regression guard
+    # release.yml calls ci.yml as its "Gate on CI" job. In that context
+    # ${{ github.workflow }} inside ci.yml resolves to the *caller* workflow
+    # name, so a "${workflow}-${ref}" group in both files evaluates to the
+    # same group — and GitHub cancels the release run with a concurrency
+    # deadlock (the release holds the slot while its gate job waits for it).
+    # Both files must use literal, distinct group prefixes instead.
+    release = yaml.safe_load((REPO_ROOT / ".github" / "workflows" / "release.yml").read_text())
+    ci_group = _ci()["concurrency"]["group"]
+    release_group = release["concurrency"]["group"]
+    assert "github.workflow" not in ci_group
+    assert "github.workflow" not in release_group
+    assert ci_group != release_group
+    assert ci_group.startswith("ci-")
+    assert release_group.startswith("build-and-release-")
+    assert _ci()["concurrency"]["cancel-in-progress"] is True
+    assert release["concurrency"]["cancel-in-progress"] is False
+
+
 def test_compose_worker_healthcheck_pings_celery():
     compose = yaml.safe_load((REPO_ROOT / "docker-compose.yml").read_text())
     healthcheck = compose["services"]["worker"]["healthcheck"]
