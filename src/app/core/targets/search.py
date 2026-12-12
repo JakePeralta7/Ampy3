@@ -22,6 +22,14 @@ class SearchCriteria:
     # Source duration, when known: lets duration-aware targets (Plex)
     # avoid duration-blind pre-selection among same-title candidates.
     duration_ms: int | None = None
+    # Source recording identifiers, when known (same precedent as
+    # duration_ms): lets pre-selecting targets (Plex) run the matcher's
+    # exact-ID fast path during pre-selection instead of discarding a
+    # Guid/ISRC-identical candidate that loses fuzzy scoring. Targets
+    # that return full candidate lists (Jellyfin) may ignore these —
+    # their candidates carry the identifiers to the match strategy.
+    provider_ids: dict[str, str] | None = None
+    isrc: str | None = None
 
 
 def _to_candidate(result: dict) -> TrackCandidate:  # noqa: ANN001
@@ -81,10 +89,12 @@ class UnifiedSearchStrategy(SearchStrategy):
 
 
 async def _search_title_artist_album(target, criteria: SearchCriteria) -> list[dict]:  # noqa: ANN001
-    """Call ``_search_by_title_artist_album`` with duration when supported.
+    """Call ``_search_by_title_artist_album`` with duration/ids when supported.
 
-    Targets that grew a ``duration_ms`` parameter receive it; third-party
-    targets implementing the older signature keep working unchanged.
+    Targets that grew a ``duration_ms`` (or ``provider_ids``/``isrc``)
+    parameter receive it; third-party targets implementing the older
+    signature keep working unchanged (signature guard, the established
+    pattern for ``duration_ms``).
     """
     import inspect
 
@@ -95,10 +105,14 @@ async def _search_title_artist_album(target, criteria: SearchCriteria) -> list[d
         "genre": criteria.genre,
     }
     params = inspect.signature(target._search_by_title_artist_album).parameters
-    if "duration_ms" in params or any(
-        p.kind is inspect.Parameter.VAR_KEYWORD for p in params.values()
+    has_var_kw = any(p.kind is inspect.Parameter.VAR_KEYWORD for p in params.values())
+    for name, value in (
+        ("duration_ms", criteria.duration_ms),
+        ("provider_ids", criteria.provider_ids),
+        ("isrc", criteria.isrc),
     ):
-        kwargs["duration_ms"] = criteria.duration_ms
+        if name in params or has_var_kw:
+            kwargs[name] = value
     return await target._search_by_title_artist_album(**kwargs)
 
 

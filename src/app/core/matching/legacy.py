@@ -171,12 +171,22 @@ def _containment_score(base: float, search: str, candidate: str) -> float:
 # ─── Exact-ID fast path ──────────────────────────────────────────
 #
 # When the source track carries a recording identifier (ISRC from a
-# Deezer-sourced track, or provider IDs generally) and a library
+# Deezer-sourced track, or a MusicBrainz track ID) and a library
 # candidate carries the same identifier (Jellyfin ``ProviderIds``, Plex
 # ``<Guid>`` elements), identity is already established: the candidate
 # wins before any fuzzy scoring, with score 1.0. This only ever fires on
 # identifiers both sides actually carry — sources/targets without them
 # keep the fuzzy path unchanged.
+#
+# WHITELIST (controller ruling): only recording-level canonical keys may
+# trigger the fast path — ``isrc`` and ``musicbrainztrack`` (the Plex
+# ``mbid`` Guid scheme aliases into it). Non-recording identifiers
+# (``MusicBrainzAlbum``, ``MusicBrainzArtist``, a Plex ``local`` Guid, …)
+# identify a grouping or a library-local artefact, not this recording:
+# every track on the same album shares the album MBID, so matching on it
+# could silently pick an arbitrary same-album track with score 1.0.
+# Non-whitelisted providers are therefore never collected as exact ids;
+# they remain ordinary candidate metadata for the fuzzy path.
 #
 # Provider-key canonicalisation: keys are lowercased with non-alphanumerics
 # stripped ("MusicBrainzTrack" -> "musicbrainztrack"), and the Plex Guid
@@ -187,9 +197,9 @@ def _containment_score(base: float, search: str, candidate: str) -> float:
 # (case-insensitive UUIDs).
 #
 # Deterministic tie-break when several candidates share the identifier
-# (duplicate library entries): ISRC matches rank first, then MusicBrainz,
-# then other providers alphabetically by canonical key; remaining ties
-# break on the candidate's item_id (lexicographic), then input order.
+# (duplicate library entries): ISRC matches rank first, then MusicBrainz
+# track matches; remaining ties break on the candidate's item_id
+# (lexicographic), then input order.
 
 _PROVIDER_KEY_ALIASES = {
     "mbid": "musicbrainztrack",
@@ -197,6 +207,7 @@ _PROVIDER_KEY_ALIASES = {
     "musicbrainzrecordingid": "musicbrainztrack",
 }
 _EXACT_PROVIDER_RANK = {"isrc": 0, "musicbrainztrack": 1}
+_EXACT_ID_KEYS = frozenset(_EXACT_PROVIDER_RANK)
 
 
 def _canonical_provider_key(key: Any) -> str:
@@ -222,12 +233,20 @@ def _collect_external_ids(
     isrc: Any = None,
     guids: Any = None,
 ) -> None:
-    """Merge one id source (provider dict / ISRC / Guid dict) into *target*."""
+    """Merge one id source into *target*, whitelisted recording keys only.
+
+    Non-recording providers (album/artist MBIDs, ``local`` Guids, …) are
+    skipped here (see the whitelist note above): they are fuzzy metadata,
+    never exact identity. Applied uniformly to source and candidate ids
+    so the whitelist cannot be bypassed from either side.
+    """
     if isinstance(provider_ids, dict):
         for key, value in provider_ids.items():
             canonical = _canonical_provider_key(key)
+            if canonical not in _EXACT_ID_KEYS:
+                continue
             normalized = _normalize_provider_value(canonical, value)
-            if canonical and normalized:
+            if normalized:
                 target.setdefault(canonical, set()).add(normalized)
     if isrc:
         normalized = _normalize_provider_value("isrc", isrc)
@@ -236,13 +255,15 @@ def _collect_external_ids(
     if isinstance(guids, dict):
         for key, value in guids.items():
             canonical = _canonical_provider_key(key)
+            if canonical not in _EXACT_ID_KEYS:
+                continue
             normalized = _normalize_provider_value(canonical, value)
-            if canonical and normalized:
+            if normalized:
                 target.setdefault(canonical, set()).add(normalized)
 
 
 def _candidate_external_ids(candidate: dict[str, Any]) -> dict[str, set[str]]:
-    """All exact-recording identifiers a candidate dict carries."""
+    """All whitelisted exact-recording identifiers a candidate dict carries."""
     ids: dict[str, set[str]] = {}
     _collect_external_ids(
         ids,
@@ -272,27 +293,25 @@ def _find_exact_match(
 ) -> dict[str, Any] | None:
     """Return the candidate sharing a recording identifier with the source.
 
-    Deterministic tie-break (see the section comment above): provider
-    rank (ISRC, then MusicBrainz, then other providers by canonical key),
-    then item_id lexicographically, then input order.
+    Only whitelisted recording-level keys participate (see the section
+    comment above): a shared album/artist/local identifier never counts.
+    Deterministic tie-break: provider rank (ISRC before MusicBrainz
+    track), then item_id lexicographically, then input order.
     """
     search_ids: dict[str, set[str]] = {}
     _collect_external_ids(search_ids, search_provider_ids, isrc=search_isrc)
     if not search_ids:
         return None
 
-    hits: list[tuple[tuple[int, str], str, int, dict[str, Any]]] = []
+    hits: list[tuple[int, str, int, dict[str, Any]]] = []
     for index, candidate in enumerate(candidates):
         if not isinstance(candidate, dict):
             continue
         candidate_ids = _candidate_external_ids(candidate)
-        best_rank: tuple[int, str] | None = None
+        best_rank: int | None = None
         for key in search_ids.keys() & candidate_ids.keys():
             if search_ids[key] & candidate_ids[key]:
-                rank = (
-                    _EXACT_PROVIDER_RANK.get(key, 2),
-                    "" if key in _EXACT_PROVIDER_RANK else key,
-                )
+                rank = _EXACT_PROVIDER_RANK[key]
                 if best_rank is None or rank < best_rank:
                     best_rank = rank
         if best_rank is not None:

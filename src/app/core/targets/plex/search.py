@@ -12,6 +12,7 @@ from src.app.core.errors import UpstreamUnavailableError
 from src.app.core.matching import (
     _best_match,
     _extract_primary_artist,
+    _find_exact_match,
     _normalize_album,
     normalize,
 )
@@ -54,6 +55,8 @@ def _best_candidate(
     artist: str,
     tracks: list[dict[str, Any]],
     duration_ms: int | None = None,
+    provider_ids: dict[str, str] | None = None,
+    isrc: str | None = None,
 ) -> dict[str, Any] | None:
     """Return the strongest candidate without deciding whether it is right.
 
@@ -68,6 +71,13 @@ def _best_candidate(
     conflicts (live/outro variant) is penalised instead of winning blind on
     title+artist alone.  Candidates still carry their own ``duration_ms``
     for the match node to score.
+
+    The source recording identifiers (``provider_ids``/``isrc``) are
+    threaded the same way: ``_best_match`` runs its exact-ID fast path
+    before fuzzy scoring, so a Guid/ISRC-identical candidate wins
+    pre-selection here instead of being discarded by fuzzy scoring and
+    never reaching the match strategy. (Only whitelisted recording-level
+    keys participate — see ``matching.legacy``.)
     """
     if not tracks or not title:
         return None
@@ -79,6 +89,8 @@ def _best_candidate(
         title_weight=0.6,
         artist_weight=0.4,
         search_duration_ms=duration_ms,
+        search_provider_ids=provider_ids,
+        search_isrc=isrc,
     )
 
 
@@ -215,6 +227,8 @@ class PlexSearchManager:
         album: str = "",
         genre: str = "",
         duration_ms: int | None = None,
+        provider_ids: dict[str, str] | None = None,
+        isrc: str | None = None,
     ) -> list[dict[str, Any]]:
         """Search by title, artist, and optional album (Plex-specific combined search)."""
         try:
@@ -231,6 +245,28 @@ class PlexSearchManager:
             if result_tracks:
                 logger.debug("Expanded artist '%s' to %d tracks", artist, len(result_tracks))
 
+                # Exact-ID pass over the WHOLE artist catalogue first: a
+                # Guid/ISRC-identical candidate must win even when fuzzy
+                # pre-selection would pick another track, and even when
+                # its album tag differs from the requested album (the
+                # album-scoped branch below would otherwise return a
+                # fuzzy album candidate first). _find_exact_match only
+                # fires on shared whitelisted recording identifiers.
+                if provider_ids or isrc:
+                    exact = _find_exact_match(
+                        result_tracks,
+                        search_provider_ids=provider_ids,
+                        search_isrc=isrc,
+                    )
+                    if exact is not None:
+                        logger.debug(
+                            "Exact-ID match: '%s' -> '%s' (item_id=%s)",
+                            title,
+                            exact.get("title"),
+                            exact.get("item_id"),
+                        )
+                        return [{**exact, "score": 1.0}]
+
                 if album:
                     norm_album = _normalize_album(album)
                     album_tracks = [
@@ -240,7 +276,9 @@ class PlexSearchManager:
                     ]
                     logger.debug("Found %d tracks in album '%s'", len(album_tracks), album)
                     if album_tracks:
-                        match = _best_candidate(title, artist, album_tracks, duration_ms)
+                        match = _best_candidate(
+                            title, artist, album_tracks, duration_ms, provider_ids, isrc
+                        )
                         if match:
                             logger.debug(
                                 "Album match: '%s' -> '%s' in '%s'",
@@ -250,7 +288,9 @@ class PlexSearchManager:
                             )
                             return [match]
 
-                match = _best_candidate(title, artist, result_tracks, duration_ms)
+                match = _best_candidate(
+                    title, artist, result_tracks, duration_ms, provider_ids, isrc
+                )
                 if match:
                     logger.debug(
                         "Matched '%s' -> '%s' by %s",
@@ -339,10 +379,18 @@ class PlexSearchManager:
         genre: str = "",
         album: str = "",
         duration_ms: int | None = None,
+        provider_ids: dict[str, str] | None = None,
+        isrc: str | None = None,
     ) -> list[dict[str, Any]]:
         """Search the Plex music library using the configured search strategy."""
         return await self._search_via_strategy(
-            title=title, artist=artist, genre=genre, album=album, duration_ms=duration_ms
+            title=title,
+            artist=artist,
+            genre=genre,
+            album=album,
+            duration_ms=duration_ms,
+            provider_ids=provider_ids,
+            isrc=isrc,
         )
 
     async def _search_via_strategy(
@@ -352,6 +400,8 @@ class PlexSearchManager:
         genre: str = "",
         album: str = "",
         duration_ms: int | None = None,
+        provider_ids: dict[str, str] | None = None,
+        isrc: str | None = None,
     ) -> list[dict[str, Any]]:
         """Dispatch to the configured search strategy.
 
@@ -363,7 +413,13 @@ class PlexSearchManager:
         from src.app.core.targets.search import SearchCriteria
 
         criteria = SearchCriteria(
-            title=title, artist=artist, genre=genre, album=album, duration_ms=duration_ms
+            title=title,
+            artist=artist,
+            genre=genre,
+            album=album,
+            duration_ms=duration_ms,
+            provider_ids=provider_ids,
+            isrc=isrc,
         )
         candidates = await self.search_strategy.search(self, criteria)
         return [candidate.to_dict() for candidate in candidates]

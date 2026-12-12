@@ -112,12 +112,17 @@ class BaseTarget(ABC):
         genre: str = "",
         album: str = "",
         duration_ms: int | None = None,
+        provider_ids: dict[str, str] | None = None,
+        isrc: str | None = None,
     ) -> list[dict[str, Any]]:
         """Search the media library for tracks matching the given criteria.
 
         ``duration_ms`` is the source track's duration when known; targets
         that pre-select among candidates should use it so same-title
-        variants are not chosen duration-blind.
+        variants are not chosen duration-blind. ``provider_ids``/``isrc``
+        are the source recording identifiers, same precedent: pre-selecting
+        targets must run the exact-ID fast path during pre-selection so a
+        Guid/ISRC-identical candidate is not discarded by fuzzy scoring.
 
         Returns a list of dicts with at least ``item_id``/`id``,
         ``title``, ``artist_name``, ``album_name``, ``duration_ms``.
@@ -130,6 +135,8 @@ class BaseTarget(ABC):
         genre: str = "",
         album: str = "",
         duration_ms: int | None = None,
+        provider_ids: dict[str, str] | None = None,
+        isrc: str | None = None,
     ) -> list[dict[str, Any]]:
         """Default search_library implementation using search_strategy.
 
@@ -140,7 +147,13 @@ class BaseTarget(ABC):
         from src.app.core.targets.search import SearchCriteria
 
         criteria = SearchCriteria(
-            title=title, artist=artist, genre=genre, album=album, duration_ms=duration_ms
+            title=title,
+            artist=artist,
+            genre=genre,
+            album=album,
+            duration_ms=duration_ms,
+            provider_ids=provider_ids,
+            isrc=isrc,
         )
         candidates = await self.search_strategy.search(self, criteria)
         return [c.to_dict() for c in candidates]
@@ -176,10 +189,14 @@ class BaseTarget(ABC):
         album: str = "",
         genre: str = "",
         duration_ms: int | None = None,
+        provider_ids: dict[str, str] | None = None,
+        isrc: str | None = None,
     ) -> list[dict[str, Any]]:
         """Search by title, artist, and optional album (Plex-specific combined search).
 
         This is used by TitleArtistAlbumSearch strategy to avoid recursion.
+        Implementations that pre-select a candidate must thread
+        ``provider_ids``/``isrc`` into their scoring (exact-ID fast path).
         """
 
     @abstractmethod

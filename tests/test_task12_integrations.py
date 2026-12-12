@@ -508,3 +508,231 @@ def test_live_cut_beats_studio_for_live_search():
     assert match is not None
     assert match["item_id"] == "live"
     assert match["score"] == pytest.approx(1.0)
+
+
+# ── Fix round 1B: non-recording providers never exact-match ─────────
+
+_ALBUM_MBID = "22222222-3333-4444-5555-666666666666"
+_OTHER_RECORDING_MBID = "33333333-4444-5555-6666-777777777777"
+
+
+def test_shared_musicbrainz_album_does_not_exact_match():
+    # Controller ruling: MusicBrainzAlbum identifies the album, which every
+    # track on it shares. A same-album candidate with a DIFFERENT recording
+    # id must not win via the exact path; fuzzy decides instead.
+    album_sharer = _candidate(
+        item_id="album-sharer",
+        title="Completely Different",
+        artist_name="Someone Else",
+        provider_ids={
+            "MusicBrainzAlbum": _ALBUM_MBID,
+            "MusicBrainzTrack": _OTHER_RECORDING_MBID,
+        },
+    )
+
+    match = _best_match(
+        "Blue Monday",
+        [album_sharer, _candidate()],
+        search_artist="New Order",
+        search_provider_ids={"MusicBrainzAlbum": _ALBUM_MBID},
+    )
+
+    # Falls through to fuzzy: the perfect fuzzy candidate wins, not the
+    # album-sharer (which the pre-whitelist code would have exact-matched).
+    assert match is not None
+    assert match["item_id"] == "fuzzy-1"
+
+
+def test_shared_musicbrainz_album_alone_does_not_match():
+    album_sharer = _candidate(
+        item_id="album-sharer",
+        title="Completely Different",
+        artist_name="Someone Else",
+        provider_ids={"MusicBrainzAlbum": _ALBUM_MBID},
+    )
+
+    match = _best_match(
+        "Blue Monday",
+        [album_sharer],
+        search_artist="New Order",
+        search_provider_ids={"MusicBrainzAlbum": _ALBUM_MBID},
+    )
+
+    assert match is None
+
+
+def test_shared_local_guid_does_not_exact_match():
+    local_sharer = _candidate(
+        item_id="local-sharer",
+        title="Completely Different",
+        artist_name="Someone Else",
+        guids={"local": "9999"},
+    )
+
+    match = _best_match(
+        "Blue Monday",
+        [local_sharer],
+        search_artist="New Order",
+        search_provider_ids={"local": "9999"},
+    )
+
+    assert match is None
+
+
+# ── Fix round 1A: Plex Guid-exact wins integrated pre-selection ─────
+
+_PLEX_MBID = "11111111-2222-3333-4444-555555555555"
+_PLEX_SEARCH_XML = (
+    '<MediaContainer size="1">'
+    '<Directory type="artist" title="Metallica" key="/library/artists/1/children"/>'
+    "</MediaContainer>"
+)
+# Fuzzy winner (exact title, no Guid, album "Metallica") vs Guid-exact
+# candidate (unrelated title, different album tag, mbid Guid).
+_PLEX_LEAVES_XML = (
+    '<MediaContainer size="2">'
+    '<Track key="/library/metadata/10" title="Enter Sandman" grandparentTitle="Metallica"'
+    ' parentTitle="Metallica" duration="331000" index="1"/>'
+    '<Track key="/library/metadata/11" title="Completely Different Song"'
+    ' grandparentTitle="Metallica" parentTitle="Other Album" duration="200000" index="2">'
+    f'<Guid id="mbid://{_PLEX_MBID}"/></Track>'
+    "</MediaContainer>"
+)
+# No fuzzy-viable title at all: every candidate scores ~0 fuzzy.
+_PLEX_LEAVES_NO_FUZZY_XML = (
+    '<MediaContainer size="2">'
+    '<Track key="/library/metadata/20" title="Zebra Crossing" grandparentTitle="Metallica"'
+    ' parentTitle="Metallica" duration="100000" index="1"/>'
+    '<Track key="/library/metadata/21" title="Quantum Potato"'
+    ' grandparentTitle="Metallica" parentTitle="Other" duration="120000" index="2">'
+    f'<Guid id="mbid://{_PLEX_MBID}"/></Track>'
+    "</MediaContainer>"
+)
+
+
+class _FakePlexResp:
+    def __init__(self, text: str) -> None:
+        self.text = text
+
+    def raise_for_status(self) -> None:
+        return None
+
+
+class _FakePlexHttp:
+    def __init__(self, leaves_xml: str) -> None:
+        self._leaves_xml = leaves_xml
+
+    async def get(self, url: str, params=None):  # noqa: ANN001
+        return _FakePlexResp(_PLEX_SEARCH_XML if url == "/search" else self._leaves_xml)
+
+
+class _FakePlexClient:
+    def __init__(self, http) -> None:  # noqa: ANN001
+        self.client = http
+
+    def _log_plex_error(self, *args, **kwargs) -> None:  # noqa: ANN002, ANN003
+        return None
+
+
+async def test_plex_guid_exact_candidate_wins_despite_losing_fuzzy_and_album():
+    from src.app.core.targets.plex.search import PlexSearchManager
+
+    manager = PlexSearchManager(_FakePlexClient(_FakePlexHttp(_PLEX_LEAVES_XML)))
+
+    # Through the full strategy dispatch (SearchCriteria -> guard ->
+    # _search_by_title_artist_album): the Guid-exact track loses fuzzy
+    # pre-selection (unrelated title, wrong album) but must still win.
+    results = await manager.search_library(
+        title="Enter Sandman",
+        artist="Metallica",
+        album="Metallica",
+        provider_ids={"MusicBrainzTrack": _PLEX_MBID},
+    )
+
+    assert [r["item_id"] for r in results] == ["/library/metadata/11"]
+    assert results[0]["guids"] == {"mbid": _PLEX_MBID}
+
+
+async def test_plex_guid_exact_candidate_wins_when_fuzzy_returns_none():
+    from src.app.core.targets.plex.search import PlexSearchManager
+
+    manager = PlexSearchManager(_FakePlexClient(_FakePlexHttp(_PLEX_LEAVES_NO_FUZZY_XML)))
+
+    results = await manager._search_by_title_artist_album(
+        title="Enter Sandman",
+        artist="Metallica",
+        provider_ids={"MusicBrainzTrack": _PLEX_MBID},
+    )
+
+    assert [r["item_id"] for r in results] == ["/library/metadata/21"]
+
+
+async def test_plex_without_source_ids_keeps_fuzzy_preselection():
+    from src.app.core.targets.plex.search import PlexSearchManager
+
+    manager = PlexSearchManager(_FakePlexClient(_FakePlexHttp(_PLEX_LEAVES_XML)))
+
+    results = await manager._search_by_title_artist_album(title="Enter Sandman", artist="Metallica")
+
+    assert [r["item_id"] for r in results] == ["/library/metadata/10"]
+
+
+async def test_call_search_library_threads_ids_with_signature_guard():
+    from src.app.core.nodes.search import _call_search_library
+
+    seen: dict = {}
+
+    class _NewTarget:
+        async def search_library(self, title="", duration_ms=None, provider_ids=None, isrc=None):
+            seen.update(title=title, duration_ms=duration_ms, provider_ids=provider_ids, isrc=isrc)
+            return []
+
+    class _OldTarget:
+        async def search_library(self, title="", duration_ms=None):
+            seen.update(title=title, duration_ms=duration_ms)
+            return []
+
+    await _call_search_library(
+        _NewTarget(), 123, {"MusicBrainzTrack": "x"}, "DEZ032400001", title="Song"
+    )
+    assert seen == {
+        "title": "Song",
+        "duration_ms": 123,
+        "provider_ids": {"MusicBrainzTrack": "x"},
+        "isrc": "DEZ032400001",
+    }
+
+    seen.clear()
+    # Older signature: ids are omitted by the guard, no TypeError.
+    await _call_search_library(
+        _OldTarget(), 123, {"MusicBrainzTrack": "x"}, "DEZ032400001", title="Song"
+    )
+    assert seen == {"title": "Song", "duration_ms": 123}
+
+
+@pytest.mark.parametrize("manager_cls", ["plex", "jellyfin"])
+async def test_search_criteria_carries_source_ids(manager_cls):
+    if manager_cls == "plex":
+        from src.app.core.targets.plex.search import PlexSearchManager as Manager
+    else:
+        from src.app.core.targets.jellyfin.search import JellyfinSearchManager as Manager
+
+    manager = Manager(client=None)
+    seen: dict = {}
+
+    class _RecordingStrategy:
+        async def search(self, target, criteria):
+            seen["criteria"] = criteria
+            return []
+
+    manager.search_strategy = _RecordingStrategy()
+
+    await manager.search_library(
+        title="Song",
+        artist="Artist",
+        provider_ids={"MusicBrainzTrack": _PLEX_MBID},
+        isrc="DEZ032400001",
+    )
+
+    assert seen["criteria"].provider_ids == {"MusicBrainzTrack": _PLEX_MBID}
+    assert seen["criteria"].isrc == "DEZ032400001"
