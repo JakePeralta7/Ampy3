@@ -18,7 +18,7 @@ from src.app.core.errors import (
     ValidationFailedError,
 )
 from src.app.core.models import TrackMetadata
-from src.app.core.services.matcher import MatchEngine
+from src.app.core.services.matcher import MatchEngine, compile_rule_yaml
 from src.app.db import AsyncSessionLocal
 from src.app.match_rules import ValidationError, validate_rule_yaml
 from src.app.models import MatchRule
@@ -121,9 +121,6 @@ class MatchRuleService:
     @staticmethod
     def _model_to_out(rule: MatchRule) -> dict[str, Any]:
         """Convert a MatchRule ORM model to output dict (like schema)."""
-        from src.app.match_rules.parser import yaml_to_canvas
-        from src.app.match_rules.validator import validate_rule_yaml
-
         created_at_str = ""
         updated_at_str = ""
 
@@ -146,8 +143,10 @@ class MatchRuleService:
         errors: list[str] = []
         if rule.yaml_content:
             try:
-                rule_def = validate_rule_yaml(rule.yaml_content)
-                canvas = yaml_to_canvas(rule_def)
+                # Shared compile cache (core.services.matcher): repeated
+                # list/get renders of an unchanged rule skip YAML
+                # parse/validate/layout entirely.
+                rule_def, canvas = compile_rule_yaml(rule.id, rule.yaml_content)
                 description = rule_def.description
             except Exception as e:
                 errors.append(str(e))

@@ -398,9 +398,26 @@ class SchedulerService(ServiceBase):
         if cls._instance is not None:
             return cls._instance
 
-        # Create async engine for the data store
+        # Create async engine for the data store. The pool is sized
+        # explicitly and small: the datastore only polls/writes schedule
+        # rows on the scheduler loop, and this engine lives in the web
+        # process alongside the main API pool (see the connection budget
+        # in docs/operations/monitoring.md).
         db_url = settings.database_url.replace("postgresql://", "postgresql+asyncpg://")
-        engine = create_async_engine(db_url, pool_pre_ping=True)
+        statement_timeout_ms = getattr(settings, "db_statement_timeout_ms", 60_000) or 0
+        engine = create_async_engine(
+            db_url,
+            pool_pre_ping=True,
+            pool_size=2,
+            max_overflow=3,
+            pool_recycle=3600,
+            pool_timeout=settings.db_pool_timeout_seconds,
+            connect_args=(
+                {"server_settings": {"statement_timeout": str(statement_timeout_ms)}}
+                if statement_timeout_ms > 0
+                else {}
+            ),
+        )
 
         cls._engine = engine
         cls._data_store = SQLAlchemyDataStore(engine)

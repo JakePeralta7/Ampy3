@@ -9,6 +9,7 @@ entries instead of duplicating them.
 from __future__ import annotations
 
 import asyncio
+import copy
 import json
 import logging
 from abc import ABC
@@ -56,6 +57,21 @@ class MusicSourceClient(ABC):
     def _cache_key(self, method: str, *key_parts: str) -> str:
         return ":".join((self.source_id, method, *key_parts))
 
+    def _inflight(self) -> dict[str, asyncio.Task]:
+        """Per-client, per-event-loop singleflight registry.
+
+        Keyed by cache key; rebuilt when the running loop changes (tests
+        spin up a fresh loop per case, and the worker's persistent loop
+        is stable for the client's lifetime). Created lazily so subclasses
+        need not cooperate in ``__init__``.
+        """
+        loop = asyncio.get_running_loop()
+        registry = getattr(self, "_inflight_registry", None)
+        if registry is None or registry[0] is not loop:
+            registry = (loop, {})
+            self._inflight_registry = registry  # type: ignore[attr-defined]
+        return registry[1]
+
     async def _cached(
         self,
         method: str,
@@ -67,7 +83,13 @@ class MusicSourceClient(ABC):
     ) -> Any:
         """Return *fetch()*'s result, caching it under a Valkey key.
 
-        :param force: skip the cache read (the result is still written).
+        Concurrent calls for the same key are single-flighted: exactly one
+        upstream fetch runs and its result (or its exception) is shared
+        with every waiter, then written to the cache. Joiners receive a
+        deep copy so mutating a shared result cannot affect other callers.
+
+        :param force: skip the cache read and the singleflight join (the
+        result is still written).
         Raises propagate: a failed upstream fetch is never cached.
         """
         key = self._cache_key(method, *key_parts)
@@ -76,6 +98,25 @@ class MusicSourceClient(ABC):
             if cached is not _CACHE_MISS:
                 logger.debug("Cache hit for %s", key)
                 return cached
+            inflight = self._inflight()
+            existing = inflight.get(key)
+            if existing is not None:
+                logger.debug("Cache singleflight join for %s", key)
+                return copy.deepcopy(await asyncio.shield(existing))
+
+            async def _fetch_and_cache() -> Any:
+                value = await fetch()
+                await self._cache_set(key, value, ttl)
+                return value
+
+            task = asyncio.ensure_future(_fetch_and_cache())
+            inflight[key] = task
+            try:
+                return await asyncio.shield(task)
+            finally:
+                if inflight.get(key) is task:
+                    del inflight[key]
+
         value = await fetch()
         await self._cache_set(key, value, ttl)
         return value

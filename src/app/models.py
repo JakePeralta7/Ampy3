@@ -294,6 +294,17 @@ class SyncRun(CreatedAtMixin, Base):
             unique=True,
             postgresql_where=text("status IN ('running', 'pending') AND execution_id IS NOT NULL"),
         ),
+        # Latest-run-per-target lookups (history stats, pipeline status,
+        # retention guard) order by (created_at DESC, id DESC) within
+        # (sync_id, target_id); this index serves them without a sort and
+        # without loading the sync's whole run history (migration 008).
+        Index(
+            "ix_sync_runs_sync_target_created",
+            "sync_id",
+            "target_id",
+            text("created_at DESC"),
+            text("id DESC"),
+        ),
     )
 
     def __repr__(self) -> str:

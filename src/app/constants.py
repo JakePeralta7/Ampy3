@@ -56,6 +56,15 @@ ENV_ONLY_CONFIG_KEYS: frozenset[str] = frozenset(
         "celery_broker_url",
         "celery_result_backend",
         "celery_worker_concurrency",
+        # Pool/statement timeouts are applied when engines are constructed
+        # (process-start bound); retention knobs gate worker maintenance.
+        "db_pool_timeout_seconds",
+        "db_statement_timeout_ms",
+        "history_retention_enabled",
+        "sync_run_retention_days",
+        "audit_log_retention_days",
+        "retention_batch_size",
+        "ytmusic_explore_timeout_seconds",
         "ampy3_setup_token",
         # The master-key wrap key is deployment-only: a config-table row must
         # never be able to override (or supply) it.

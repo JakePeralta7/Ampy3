@@ -66,9 +66,29 @@ class Settings(BaseSettings):
     explore_cache_ttl_seconds: int = Field(default=900, ge=1)
     max_bulk_operations: int = Field(default=100, ge=1, le=1000)
 
+    # Database pool budget (deployment-only; see constants.ENV_ONLY_CONFIG_KEYS
+    # and docs/operations/monitoring.md for the connection math). A bounded
+    # pool_timeout fails requests fast instead of queueing unboundedly when
+    # Postgres is saturated; statement_timeout (ms, 0 = disabled) bounds a
+    # single runaway query per connection.
+    db_pool_timeout_seconds: int = Field(default=30, ge=1)
+    db_statement_timeout_ms: int = Field(default=60_000, ge=0)
+
+    # Retention sweep (worker maintenance task, disabled by default). When
+    # enabled, terminal sync runs / audit rows older than these ages are
+    # deleted in bounded batches; the newest run per (sync, target) is
+    # always kept. See services/retention.py.
+    history_retention_enabled: bool = False
+    sync_run_retention_days: int = Field(default=180, ge=1)
+    audit_log_retention_days: int = Field(default=365, ge=1)
+    retention_batch_size: int = Field(default=500, ge=1, le=10_000)
+
     # YouTube Music
     ytmusic_auth: str = ""
     yt_dlp_timeout: int = 300
+    # Separate, short timeout for Explore (interactive) calls so a hung
+    # ytmusicapi request cannot block a page load for the 300s sync timeout.
+    ytmusic_explore_timeout_seconds: int = Field(default=30, ge=1)
 
     # User-editable settings (persisted in config table, merged at startup)
     plex_host: str = ""

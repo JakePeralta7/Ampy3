@@ -7,6 +7,7 @@ import logging
 from src.app.core.models import TrackMetadata
 from src.app.core.nodes.base import NodeHandlerBase, NodeInputs, NodeOutputs
 from src.app.core.nodes.registry import get_current_target, register_node
+from src.app.core.search_cache import cached_search, search_cache_key
 
 logger = logging.getLogger(__name__)
 
@@ -39,6 +40,52 @@ async def _call_search_library(  # noqa: ANN001, ANN202
     return await target.search_library(**kwargs)
 
 
+def _target_label(target) -> str:  # noqa: ANN001
+    return str(getattr(target, "target_id", None) or type(target).__name__)
+
+
+async def _cached_search_library(  # noqa: ANN001, ANN202
+    target,
+    search_type: str,
+    duration_ms,
+    provider_ids=None,
+    isrc=None,
+    **kwargs,
+):
+    """``search_library`` deduplicated within the current engine run.
+
+    The key carries the search branch plus every criteria field that can
+    change the result (title/artist/album/genre from *kwargs*, source
+    duration, and the exact-recording identifiers).
+    """
+    key = search_cache_key(
+        _target_label(target),
+        f"search_library:{search_type}",
+        title=kwargs.get("title", ""),
+        artist=kwargs.get("artist", ""),
+        album=kwargs.get("album", ""),
+        genre=kwargs.get("genre", ""),
+        duration_ms=duration_ms,
+        provider_ids=provider_ids,
+        isrc=isrc,
+    )
+
+    async def _produce():
+        return await _call_search_library(target, duration_ms, provider_ids, isrc, **kwargs)
+
+    return await cached_search(key, _produce)
+
+
+async def _cached_artist_tracks(target, artist: str):  # noqa: ANN001
+    key = search_cache_key(_target_label(target), "artist_tracks", artist=artist)
+    return await cached_search(key, lambda: target.search_artist_tracks(artist))
+
+
+async def _cached_title_only(target, title: str):  # noqa: ANN001
+    key = search_cache_key(_target_label(target), "title_only", title=title)
+    return await cached_search(key, lambda: target.search_title_only(title))
+
+
 def _source_ids(track: TrackMetadata, data: dict):  # noqa: ANN001, ANN202
     """Source recording identifiers: explicit data wins, then the track's.
 
@@ -67,28 +114,29 @@ class PlexSearchNode(NodeHandlerBase):
             artist = data.get("artist_name", "")
             if not artist:
                 return {"out": []}
-            results = await target.search_artist_tracks(artist)
+            results = await _cached_artist_tracks(target, artist)
             return {"out": results[:max_results]}
 
         if search_type == "title_only":
             title = data.get("title", "")
             if not title:
                 return {"out": []}
-            results = await target.search_title_only(title)
+            results = await _cached_title_only(target, title)
             return {"out": results[:max_results]}
 
         if search_type == "album_only":
             album = data.get("album_name", "")
             if not album:
                 return {"out": []}
-            results = await _call_search_library(
-                target, duration_ms, provider_ids, isrc, album=album
+            results = await _cached_search_library(
+                target, "album_only", duration_ms, provider_ids, isrc, album=album
             )
             return {"out": results[:max_results]}
 
         if search_type == "title_artist":
-            results = await _call_search_library(
+            results = await _cached_search_library(
                 target,
+                "title_artist",
                 duration_ms,
                 provider_ids,
                 isrc,
@@ -98,8 +146,9 @@ class PlexSearchNode(NodeHandlerBase):
             return {"out": results[:max_results]}
 
         if search_type == "artist_album":
-            results = await _call_search_library(
+            results = await _cached_search_library(
                 target,
+                "artist_album",
                 duration_ms,
                 provider_ids,
                 isrc,
@@ -108,8 +157,9 @@ class PlexSearchNode(NodeHandlerBase):
             )
             return {"out": results[:max_results]}
 
-        results = await _call_search_library(
+        results = await _cached_search_library(
             target,
+            "title_artist_album",
             duration_ms,
             provider_ids,
             isrc,
@@ -176,14 +226,14 @@ class SearchNode(NodeHandlerBase):
         if search_title and not search_artist and not search_album:
             if not title:
                 return {"out": []}
-            results = await target.search_title_only(title)
+            results = await _cached_title_only(target, title)
             logger.debug(f"[SEARCH] Title-only search returned {len(results)} results")
             return {"out": results[:max_results]}
 
         if search_artist and not search_title and not search_album:
             if not artist:
                 return {"out": []}
-            results = await target.search_artist_tracks(artist)
+            results = await _cached_artist_tracks(target, artist)
             logger.debug(f"[SEARCH] Artist-only search returned {len(results)} results")
             return {"out": results[:max_results]}
 
@@ -192,14 +242,15 @@ class SearchNode(NodeHandlerBase):
         if search_album and not search_title and not search_artist:
             if not album:
                 return {"out": []}
-            results = await _call_search_library(
-                target, track.duration_ms, provider_ids, isrc, album=album
+            results = await _cached_search_library(
+                target, "album_only", track.duration_ms, provider_ids, isrc, album=album
             )
             logger.debug(f"[SEARCH] Album-only search returned {len(results)} results")
             return {"out": results[:max_results]}
 
-        results = await _call_search_library(
+        results = await _cached_search_library(
             target,
+            "title_artist_album",
             track.duration_ms,
             provider_ids,
             isrc,

@@ -187,7 +187,23 @@ class PlexSearchManager:
             raise to_upstream_error(operation, e) from e
 
     async def search_artist_tracks(self, artist: str, genre: str = "") -> list[dict[str, Any]]:
-        """Search Plex for an artist directory and expand all their tracks."""
+        """Search Plex for an artist directory and expand all their tracks.
+
+        Within a sync run (engine search cache active) the expansion is
+        fetched once per artist/genre and reused for every subsequent
+        track by that artist — including the internal whole-catalogue
+        exact-ID pass for each track's title+artist+album search. Outside
+        a run the call goes straight through.
+        """
+        from src.app.core.search_cache import cached_search, search_cache_key
+
+        query = _normalize_search_query(artist)
+        key = search_cache_key("Plex", "artist_tracks_expansion", artist=query, genre=genre)
+        return await cached_search(key, lambda: self._search_artist_tracks_uncached(artist, genre))
+
+    async def _search_artist_tracks_uncached(
+        self, artist: str, genre: str = ""
+    ) -> list[dict[str, Any]]:
         query = _normalize_search_query(artist)
         if not query:
             return []

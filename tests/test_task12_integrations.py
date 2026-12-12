@@ -278,51 +278,57 @@ def test_deezer_retry_predicate_only_quota_busy_429_5xx():
     assert not _is_retryable_deezer_error(httpx.ConnectError("boom"))
 
 
-class _DeezerResp:
-    def __init__(self, payload):  # noqa: ANN001
-        self._payload = payload
+def _deezer_client_with_transport(handler) -> DeezerClient:  # noqa: ANN001
+    """DeezerClient whose pooled AsyncClient is backed by a mock transport."""
+    client = DeezerClient()
+    transport_client = httpx.AsyncClient(
+        base_url="https://api.deezer.com",
+        transport=httpx.MockTransport(handler),
+    )
+    client._get_http_client = lambda: transport_client  # type: ignore[method-assign]
+    return client
 
-    def raise_for_status(self):
-        return None
 
-    def json(self):
-        return self._payload
-
-
-def test_deezer_fetch_retries_quota_payload_then_succeeds(monkeypatch):
-    import src.app.core.clients.deezer as deezer_mod
+async def test_deezer_fetch_retries_quota_payload_then_succeeds(monkeypatch):
+    import asyncio
 
     calls = {"n": 0}
 
-    def fake_get(url, params=None, timeout=None):  # noqa: ANN001, ARG001
+    def handler(request):  # noqa: ANN001
         calls["n"] += 1
         if calls["n"] < 3:
-            return _DeezerResp({"error": {"message": "Quota exceeded", "code": 400}})
-        return _DeezerResp({"ok": True})
+            return httpx.Response(200, json={"error": {"message": "Quota exceeded", "code": 400}})
+        return httpx.Response(200, json={"ok": True})
 
-    monkeypatch.setattr(deezer_mod.httpx, "get", fake_get)
-    monkeypatch.setattr("time.sleep", lambda _seconds: None)
+    async def _no_sleep(_seconds):  # noqa: ANN001
+        return None
 
-    result = DeezerClient()._fetch_sync("playlist/1")
+    monkeypatch.setattr(asyncio, "sleep", _no_sleep)
+    client = _deezer_client_with_transport(handler)
+
+    result = await client._fetch("playlist/1")
 
     assert result == {"ok": True}
     assert calls["n"] == 3
 
 
-def test_deezer_fetch_does_not_retry_data_errors(monkeypatch):
-    import src.app.core.clients.deezer as deezer_mod
+async def test_deezer_fetch_does_not_retry_data_errors(monkeypatch):
+    import asyncio
 
     calls = {"n": 0}
 
-    def fake_get(url, params=None, timeout=None):  # noqa: ANN001, ARG001
+    def handler(request):  # noqa: ANN001
         calls["n"] += 1
-        return _DeezerResp({"error": {"message": "Album not found", "code": 800}})
+        return httpx.Response(200, json={"error": {"message": "Album not found", "code": 800}})
 
-    monkeypatch.setattr(deezer_mod.httpx, "get", fake_get)
-    monkeypatch.setattr("time.sleep", lambda _seconds: None)
+    async def _no_sleep(_seconds):  # noqa: ANN001
+        return None
+
+    monkeypatch.setattr(asyncio, "sleep", _no_sleep)
+    client = _deezer_client_with_transport(handler)
 
     with pytest.raises(DeezerAPIError):
-        DeezerClient()._fetch_sync("album/1")
+        await client._fetch("album/1")
 
     assert calls["n"] == 1
 

@@ -21,7 +21,7 @@ import httpx
 
 from src.app.core.clients.base import MusicSourceClient
 
-# NOTE: ``call_sync_with_retry`` is imported lazily inside ``_fetch_sync``.
+# NOTE: ``call_with_retry`` is imported lazily inside ``_fetch``.
 # Importing ``src.app.core.targets.retry`` at module level executes the
 # targets package ``__init__``, whose autoload pulls in the source
 # registry — which imports this module (the Deezer source adapter) — a
@@ -118,50 +118,80 @@ class _TokenBucket:
 
 
 class DeezerClient(MusicSourceClient):
-    """Cached wrapper around the public Deezer API."""
+    """Cached wrapper around the public Deezer API.
+
+    Upstream traffic goes through one pooled ``httpx.AsyncClient`` (created
+    lazily for the running loop and recreated if the loop changes — the
+    worker's persistent loop makes this a once-per-process client in
+    production), so concurrent/sequential calls reuse connections instead
+    of paying a fresh connect per request.
+    """
 
     source_id = "deezer"
 
     def __init__(self) -> None:
         self._token_bucket = _TokenBucket(THROTTLE_RATE_PER_SECOND, THROTTLE_BURST)
+        self._http_client: httpx.AsyncClient | None = None
+        self._http_loop: asyncio.AbstractEventLoop | None = None
 
-    def _throttle(self) -> None:
-        """Block the calling (worker) thread until the bucket grants a token."""
+    def _get_http_client(self) -> httpx.AsyncClient:
+        """Return the pooled async client for the running event loop."""
+        loop = asyncio.get_running_loop()
+        if self._http_client is None or self._http_loop is not loop:
+            self._http_client = httpx.AsyncClient(
+                base_url=BASE_URL,
+                timeout=REQUEST_TIMEOUT,
+            )
+            self._http_loop = loop
+        return self._http_client
+
+    async def aclose(self) -> None:
+        """Close the pooled HTTP client, if one was created."""
+        if self._http_client is not None:
+            await self._http_client.aclose()
+            self._http_client = None
+            self._http_loop = None
+
+    async def _athrottle(self) -> None:
+        """Wait (without blocking the loop) until the bucket grants a token."""
         while True:
             wait = self._token_bucket.acquire_at(time.monotonic())
             if wait <= 0:
                 return
-            time.sleep(wait)
+            await asyncio.sleep(wait)
 
-    def _fetch_sync(self, endpoint: str, params: dict | None = None) -> Any:
+    @staticmethod
+    def _raise_for_error_payload(endpoint: str, data: Any) -> None:
+        """Raise :class:`DeezerAPIError` for an error payload body."""
+        if not isinstance(data, dict):
+            return
+        error = data.get("error")
+        if not (isinstance(error, dict) and error.get("message")):
+            return
+        raw_code = error.get("code")
+        code: int | None = None
+        if isinstance(raw_code, int):
+            code = raw_code
+        elif isinstance(raw_code, str) and raw_code.strip().lstrip("-").isdigit():
+            code = int(raw_code)
+        raise DeezerAPIError(endpoint, str(error["message"]), code=code)
+
+    async def _fetch(self, endpoint: str, params: dict | None = None) -> Any:
         """One throttled Deezer GET, with quota/busy/429/5xx-only retries."""
-        from src.app.core.targets.retry import call_sync_with_retry
+        from src.app.core.targets.retry import call_with_retry
 
-        def _attempt() -> Any:
-            self._throttle()
-            resp = httpx.get(
-                f"{BASE_URL}/{endpoint}",
-                params=params,
-                timeout=REQUEST_TIMEOUT,
-            )
+        async def _attempt() -> Any:
+            await self._athrottle()
+            resp = await self._get_http_client().get(endpoint, params=params)
             resp.raise_for_status()
             data = resp.json()
-            if isinstance(data, dict):
-                error = data.get("error")
-                if isinstance(error, dict) and error.get("message"):
-                    raw_code = error.get("code")
-                    code: int | None = None
-                    if isinstance(raw_code, int):
-                        code = raw_code
-                    elif isinstance(raw_code, str) and raw_code.strip().lstrip("-").isdigit():
-                        code = int(raw_code)
-                    raise DeezerAPIError(endpoint, str(error["message"]), code=code)
+            self._raise_for_error_payload(endpoint, data)
             return data
 
-        return call_sync_with_retry(_attempt, is_transient=_is_retryable_deezer_error)
+        return await call_with_retry(_attempt, is_transient=_is_retryable_deezer_error)
 
     async def _get(self, endpoint: str, params: dict | None = None) -> Any:
-        return await asyncio.to_thread(self._fetch_sync, endpoint, params)
+        return await self._fetch(endpoint, params)
 
     async def get_playlist(self, playlist_id: str) -> dict[str, Any]:
         # Single-page read retained deliberately: the Phase-0 probe was

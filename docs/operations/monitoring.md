@@ -88,7 +88,7 @@ docker compose exec postgres psql -U ampy3 ampy3 -c \
   "SELECT event_type, summary, created_at FROM audit_log ORDER BY created_at DESC LIMIT 20;"
 ```
 
-The audit log is **append-only**. Plan a retention policy in [Backup & restore](backup-restore.md).
+The audit log is append-only from the application's point of view; an optional bounded retention sweep can prune it (and old sync-run history) — see [Retention](#retention) below.
 
 ## Scheduler
 
@@ -130,7 +130,7 @@ docker compose exec worker celery -A app.worker.app control revoke <task_id> --t
 
 ## Valkey cache
 
-Upstream platform data is cached inside the shared clients in `app.core.clients` (used by both syncs and Explore): playlist fetches for `SOURCE_PLAYLIST_CACHE_TTL_SECONDS` (default 300s) and Explore content for `EXPLORE_CACHE_TTL_SECONDS` (default 900s). Keys look like `youtube_music:get_playlist:PL…`, `youtube_music:get_home:session:…`, `deezer:get_moods`. Clear if you've changed a playlist on the source and want a fresh fetch *now*:
+Upstream platform data is cached inside the shared clients in `app.core.clients` (used by both syncs and Explore): playlist fetches for `SOURCE_PLAYLIST_CACHE_TTL_SECONDS` (default 300s) and Explore content for `EXPLORE_CACHE_TTL_SECONDS` (default 900s). Keys look like `youtube_music:get_playlist:PL…:session:…:limit:None`, `youtube_music:get_home:session:…`, `deezer:get_moods`. Clear if you've changed a playlist on the source and want a fresh fetch *now*:
 
 ```bash
 docker compose exec valkey redis-cli FLUSHDB
@@ -155,6 +155,30 @@ FROM pg_catalog.pg_statio_user_tables
 ORDER BY pg_total_relation_size(relid) DESC
 LIMIT 10;
 ```
+
+## Database connection budget
+
+Postgres is provisioned with `max_connections=200` (`POSTGRES_INITDB_ARGS` in `docker-compose.yml`). Each process owns explicit SQLAlchemy pools sized in `src/app/db.py` / `src/app/services/scheduler.py`:
+
+| Process | Pool | Max connections |
+|---------|------|-----------------|
+| web — API async engine | 20 + 10 overflow | 30 |
+| web — APScheduler datastore engine (same process) | 2 + 3 overflow | 5 |
+| worker — sync engine, per Celery process | 20 + 10 overflow | 30 |
+
+Default compose topology (one web + one worker at concurrency 1) worst case: **35 + 30 = 65 of 200**, leaving headroom for migrations, `psql`, and a second worker replica. Every additional worker replica — or each prefork child added via `CELERY_WORKER_CONCURRENCY` — adds up to 30 more, so keep `35 + 30 × (worker processes)` comfortably below `max_connections` (minus ~20 reserved for admin/migration work); raise `POSTGRES_INITDB_ARGS` if you scale workers past that.
+
+All pools set `pool_timeout` (`DB_POOL_TIMEOUT_SECONDS`, default 30s): borrowers fail fast instead of queueing unboundedly when Postgres is saturated. Connections also carry a server-side `statement_timeout` (`DB_STATEMENT_TIMEOUT_MS`, default 60s; `0` disables) so one runaway query cannot pin a connection forever.
+
+## Retention
+
+`sync_runs` history (with track snapshots) and `audit_log` grow monotonically. An opt-in, bounded sweep prunes them:
+
+- Enable with `HISTORY_RETENTION_ENABLED=true` (deployment env var; **off by default**). Ages/batch size: `SYNC_RUN_RETENTION_DAYS` (180), `AUDIT_LOG_RETENTION_DAYS` (365), `RETENTION_BATCH_SIZE` (500).
+- Run it via the Celery maintenance task `prune_history_task` (dispatch manually, e.g. `celery -A app.worker.app call prune_history_task`, or from your own scheduler — the default compose topology has no Celery beat), or call `run_retention_sweep()` from `app.services.retention` in a worker shell.
+- Safety rails: only terminal (`completed`/`failed`/…) runs are deleted — never `running`/`pending`; the newest run per `(sync, target)` is always kept even when older than the cutoff; deletes run in committed batches of `RETENTION_BATCH_SIZE` with child rows removed by the `ON DELETE CASCADE` foreign keys.
+
+Deleted history is gone for good (the diff/history endpoints will no longer see those runs) — back up first if you need it, see [Backup & restore](backup-restore.md).
 
 ## Healthchecks from the API
 

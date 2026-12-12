@@ -605,8 +605,12 @@ class FinalizePhase(SyncPhase):
         # ``completed`` after the target has confirmed the playlist.
         with ctx.session() as db:
             self._set_counts(db, ctx, matched_count, failed_count, run_id=run_id)
-            self._snapshot_history(db, ctx, run_id=run_id)
-            matched_item_ids = self._collect_matched_ids(db, ctx)
+            # One playlist-track/target load serves both the history
+            # snapshot and the matched-id collection (previously two
+            # identical selectinload queries per finalize).
+            playlist_tracks = self._load_playlist_tracks(db, ctx)
+            self._snapshot_history(db, ctx, run_id=run_id, playlist_tracks=playlist_tracks)
+            matched_item_ids = self._collect_matched_ids(db, ctx, playlist_tracks=playlist_tracks)
 
         written_playlist_id = self._sync_target_playlist(ctx, matched_item_ids)
 
@@ -674,7 +678,20 @@ class FinalizePhase(SyncPhase):
         if run:
             run.status = "completed"
 
-    def _snapshot_history(self, db, ctx: SyncContext, run_id: int | None = None) -> None:  # noqa: ANN001
+    @staticmethod
+    def _load_playlist_tracks(db, ctx: SyncContext) -> list[PlaylistTrack]:  # noqa: ANN001
+        """Load this sync's tracks with their per-target match rows once."""
+        stmt = (
+            select(PlaylistTrack)
+            .where(PlaylistTrack.sync_id == ctx.sync_id)
+            .options(selectinload(PlaylistTrack.targets))
+            .order_by(PlaylistTrack.position)
+        )
+        return list(db.execute(stmt).scalars().unique().all())
+
+    def _snapshot_history(  # noqa: ANN001
+        self, db, ctx: SyncContext, run_id: int | None = None, playlist_tracks=None
+    ) -> None:
         """Populate SyncRunTrackTarget rows for the diff.
 
         This is the fix for the 'No changes since previous run' bug — without
@@ -698,13 +715,8 @@ class FinalizePhase(SyncPhase):
         run_tracks_by_position = {rt.position: rt for rt in run_tracks}
         run_tracks_by_item = {rt.item_id: rt for rt in run_tracks if rt.item_id}
 
-        playlist_tracks_stmt = (
-            select(PlaylistTrack)
-            .where(PlaylistTrack.sync_id == ctx.sync_id)
-            .options(selectinload(PlaylistTrack.targets))
-            .order_by(PlaylistTrack.position)
-        )
-        playlist_tracks = db.execute(playlist_tracks_stmt).scalars().unique().all()
+        if playlist_tracks is None:
+            playlist_tracks = self._load_playlist_tracks(db, ctx)
 
         values_by_key: dict[tuple[int, str], dict[str, Any]] = {}
         for pt in playlist_tracks:
@@ -767,12 +779,28 @@ class FinalizePhase(SyncPhase):
         if not sync_record:
             return
 
-        runs = db.execute(select(SyncRun).where(SyncRun.sync_id == ctx.sync_id)).scalars().all()
-        latest_by_target: dict[str, SyncRun] = {}
-        for run in runs:
-            prev = latest_by_target.get(run.target_id)
-            if prev is None or (run.created_at, run.id) > (prev.created_at, prev.id):
-                latest_by_target[run.target_id] = run
+        # Latest run per target in SQL (window function over the new
+        # ix_sync_runs_sync_target_created index) instead of loading the
+        # sync's entire run history into Python. "Latest" is the same
+        # (created_at, id) ordering the previous in-Python reduction used.
+        from sqlalchemy import func
+
+        ranked = (
+            select(
+                SyncRun.id.label("run_id"),
+                func.row_number()
+                .over(
+                    partition_by=SyncRun.target_id,
+                    order_by=[SyncRun.created_at.desc(), SyncRun.id.desc()],
+                )
+                .label("rn"),
+            )
+            .where(SyncRun.sync_id == ctx.sync_id)
+            .subquery()
+        )
+        stmt = select(SyncRun).join(ranked, ranked.c.run_id == SyncRun.id).where(ranked.c.rn == 1)
+        runs = db.execute(stmt).scalars().all()
+        latest_by_target: dict[str, SyncRun] = {run.target_id: run for run in runs}
 
         # Only terminal runs describe a finished attempt. Counting a sibling
         # target that is still running would report a partial total as final.
@@ -793,7 +821,9 @@ class FinalizePhase(SyncPhase):
 
         db.flush()
 
-    def _collect_matched_ids(self, db, ctx: SyncContext) -> list[str]:  # noqa: ANN001
+    def _collect_matched_ids(  # noqa: ANN001
+        self, db, ctx: SyncContext, playlist_tracks=None
+    ) -> list[str]:
         """Collect matched item_ids from PlaylistTrackTarget for this target.
 
         Ordered by ``PlaylistTrack.position`` (one entry per track row,
@@ -801,13 +831,9 @@ class FinalizePhase(SyncPhase):
         order and a reorder-only change is detectable downstream as a
         changed ordered list.
         """
-        stmt = (
-            select(PlaylistTrack)
-            .where(PlaylistTrack.sync_id == ctx.sync_id)
-            .options(selectinload(PlaylistTrack.targets))
-            .order_by(PlaylistTrack.position)
+        tracks = (
+            playlist_tracks if playlist_tracks is not None else self._load_playlist_tracks(db, ctx)
         )
-        tracks = db.execute(stmt).scalars().unique().all()
 
         matched_ids = []
         for track in tracks:

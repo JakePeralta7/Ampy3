@@ -35,6 +35,21 @@ from src.app.worker.pipeline import SyncPipeline
 
 logger = logging.getLogger(__name__)
 
+# Short-TTL cache for the per-task config fingerprint check: back-to-back
+# tasks in the same worker process re-derive the fingerprint from the DB at
+# most once per TTL window when it is known unchanged. The cached tuple is
+# ``(fingerprint, processed_fp_at_store, monotonic_check_time)``; the
+# processed-fp guard means a caller that resets ``_processed_fp`` between
+# tasks (tests, explicit resets) never gets a stale skip.
+_FINGERPRINT_CHECK_TTL_SECONDS = 10.0
+_fp_check_cache: tuple[str, str | None, float] | None = None
+
+
+def _reset_fingerprint_cache() -> None:
+    """Drop the short-TTL fingerprint check cache (tests / explicit resets)."""
+    global _fp_check_cache
+    _fp_check_cache = None
+
 
 def _verify_target_connection(ctx: SyncContext) -> None:
     """Pre-flight: verify the target is reachable before matching any tracks.
@@ -104,14 +119,17 @@ def _record_failed_run(ctx: SyncContext, error: str) -> None:
 def _refresh_config_if_changed() -> None:
     """Reload DB settings/crypto when the config fingerprint changed.
 
-    Per-process check run before a task uses target credentials: the web API
-    writes the Valkey fingerprint on every settings change, so comparing
-    against that key would mask changes from the worker's own reads. Tracking
-    the last processed fingerprint here means the next task after a config
-    change (including a secret-key rotation) deliberately reloads DB
-    overrides and resets crypto (and the cached YouTube Music auth payload)
-    *before* resetting cached targets, so the rebuilt targets are constructed
-    under the current key without a worker restart.
+    Per-process check run before a task uses target credentials. The
+    fingerprint is derived from the DB itself (target-relevant keys only —
+    see ``services/config_fingerprint.py``) and compared against the last
+    fingerprint this process already reloaded for, so the next task after
+    such a change (including a secret-key rotation) deliberately reloads
+    DB overrides and resets crypto (and the cached YouTube Music auth
+    payload) *before* resetting cached targets, so the rebuilt targets
+    are constructed under the current key without a worker restart.
+
+    Within ``_FINGERPRINT_CHECK_TTL_SECONDS`` of a check that found the
+    fingerprint unchanged, the DB read is skipped entirely.
 
     Fails closed if the reloaded stored secret_key cannot be unwrapped
     (wrapped:v1 with a missing/wrong AMPY3_SECRET_WRAP_KEY in this worker).
@@ -120,6 +138,7 @@ def _refresh_config_if_changed() -> None:
     this module): a module-global of the same name, when set, takes
     precedence over the canonical import.
     """
+    global _fp_check_cache
     from src.app.core.startup import load_settings_overrides_sync as _load_settings
     from src.app.services.crypto import reset_crypto_caches as _reset_crypto
     from src.app.services.target import TargetService as _TargetService
@@ -132,14 +151,26 @@ def _refresh_config_if_changed() -> None:
         globals().get("invalidate_ytmusic_auth_cache") or _invalidate_ytauth
     )
 
+    processed_fp = target_service._processed_fp
+    if _fp_check_cache is not None:
+        cached_fp, cached_processed, checked_at = _fp_check_cache
+        if (
+            cached_fp == processed_fp
+            and cached_processed == processed_fp
+            and time.monotonic() - checked_at < _FINGERPRINT_CHECK_TTL_SECONDS
+        ):
+            return
+
     try:
         fp = _config_fingerprint()
     except Exception as e:
         logger.warning("Config fingerprint check failed (resetting targets conservatively): %s", e)
+        _fp_check_cache = None
         target_service.reset()
         return
 
     if fp == target_service._processed_fp:
+        _fp_check_cache = (fp, fp, time.monotonic())
         return
 
     try:
@@ -155,6 +186,7 @@ def _refresh_config_if_changed() -> None:
             "Config reload after fingerprint change failed (resetting targets conservatively): %s",
             e,
         )
+        _fp_check_cache = None
         target_service.reset()
         return
 
@@ -169,6 +201,7 @@ def _refresh_config_if_changed() -> None:
 
     target_service.reset()
     target_service._processed_fp = fp
+    _fp_check_cache = (fp, fp, time.monotonic())
     logger.info("Config changed — reloaded settings/crypto and reset cached targets")
 
 
@@ -836,6 +869,26 @@ def match_track_task(
             unregister_sync_task(sync_id, self.request.id)
         logger.info("Match result: matched=%s item=%s", result.matched, item_id or "")
         return dataclasses.asdict(result)
+
+
+@celery_app.task(bind=True, name="prune_history_task")
+def prune_history_task(self):
+    """Bounded retention sweep (worker maintenance; disabled by default).
+
+    No-op unless ``history_retention_enabled`` is set in the deployment
+    environment. Dispatch manually (``celery call``) or from an external
+    scheduler; there is no Celery beat process in the default compose
+    topology. See ``services/retention.py`` for the safety rails.
+    """
+    from src.app.services.retention import run_retention_sweep
+    from src.app.settings import settings
+
+    _refresh_config_if_changed()
+    if not settings.history_retention_enabled:
+        logger.info("History retention disabled — prune_history_task is a no-op")
+        return {"status": "DISABLED"}
+    counts = run_retention_sweep()
+    return {"status": "SUCCESS", "deleted": counts}
 
 
 def get_sync_status_task(task_id: str):

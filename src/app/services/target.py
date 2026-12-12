@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import time
 from typing import Any
 
 from src.app.services.base import ServiceBase
@@ -11,6 +12,12 @@ from src.app.services.config_fingerprint import _config_fingerprint
 from src.app.worker.session import _worker_loop
 
 logger = logging.getLogger(__name__)
+
+# How often ``get_target_async`` re-derives the config fingerprint from the
+# DB. The fingerprint query is one small indexed read, but doing it on
+# every target lookup would put a DB round trip on hot paths; the TTL
+# bounds staleness of the self-check to a few seconds in exchange.
+_FINGERPRINT_CHECK_TTL_SECONDS = 10.0
 
 
 class TargetService(ServiceBase):
@@ -29,6 +36,12 @@ class TargetService(ServiceBase):
     # because the web process writes that key on every settings change, which
     # would otherwise mask config changes from the worker's own reads.
     _processed_fp: str | None = None
+    # Fingerprint the cached instances were built under, and when it was
+    # last re-derived. ``get_target_async`` self-checks against these so a
+    # missed explicit ``reset()`` (or a direct DB config write) still drops
+    # stale instances instead of serving them indefinitely.
+    _cached_fp: str | None = None
+    _fp_last_checked: float = 0.0
 
     @classmethod
     def create(cls) -> Any:
@@ -39,14 +52,74 @@ class TargetService(ServiceBase):
         raise NotImplementedError("Use get_target_async() for TargetService")
 
     @classmethod
+    async def _current_fingerprint(cls) -> str | None:
+        """Derive the current fingerprint off-loop; ``None`` when unavailable."""
+        try:
+            return await asyncio.to_thread(_config_fingerprint)
+        except Exception as exc:  # noqa: BLE001 - self-check must fail open
+            logger.debug("Target fingerprint self-check failed (keeping cache): %s", exc)
+            return None
+
+    @classmethod
+    async def _self_check_fingerprint(cls) -> None:
+        """Drop cached instances when the target config fingerprint changed.
+
+        Throttled to ``_FINGERPRINT_CHECK_TTL_SECONDS`` between DB reads and
+        fail-open: when the fingerprint cannot be derived (DB unreachable)
+        the existing cache is kept rather than breaking target lookups.
+        """
+        if not cls._instances:
+            return
+        now = time.monotonic()
+        if (
+            cls._cached_fp is not None
+            and now - cls._fp_last_checked < _FINGERPRINT_CHECK_TTL_SECONDS
+        ):
+            return
+        fp = await cls._current_fingerprint()
+        cls._fp_last_checked = time.monotonic()
+        if fp is None:
+            return
+        if cls._cached_fp is None:
+            cls._cached_fp = fp
+            return
+        if fp == cls._cached_fp:
+            return
+        logger.info("Target config fingerprint changed — rebuilding cached target instances")
+        instances: list[Any] = []
+        async with cls._lock:
+            if cls._cached_fp == fp:
+                return
+            instances = list(cls._instances.values())
+            cls._instances.clear()
+            cls._cached_fp = fp
+            cls._processed_fp = None
+        for instance in instances:
+            close = getattr(instance, "close", None)
+            if close is None:
+                continue
+            try:
+                await close()
+            except Exception:  # noqa: BLE001 - close must not mask the rebuild
+                logger.debug(
+                    "Failed to close stale cached target instance: %s",
+                    getattr(instance, "target_id", "?"),
+                )
+
+    @classmethod
     async def get_target_async(cls, target_id: str) -> Any:
         """Get or create a sync target instance by ID.
 
         Uses the target registry's factory to construct the target from DB config.
         Returns a :class:`BaseTarget` implementation (e.g. ``PlexTarget``).
+        A cached instance is validated against the config fingerprint
+        (see :meth:`_self_check_fingerprint`) so config changes made
+        without an explicit :meth:`reset` are still picked up.
         """
         if target_id in cls._instances:
-            return cls._instances[target_id]
+            await cls._self_check_fingerprint()
+            if target_id in cls._instances:
+                return cls._instances[target_id]
 
         async with cls._lock:
             if target_id in cls._instances:
@@ -59,6 +132,9 @@ class TargetService(ServiceBase):
             factory = TargetRegistry.get_factory(target_id)
             instance = await factory()
             cls._instances[target_id] = instance
+            if cls._cached_fp is None:
+                cls._cached_fp = await cls._current_fingerprint()
+                cls._fp_last_checked = time.monotonic()
             logger.info("Created and cached %s target instance", target_id)
             return instance
 
@@ -148,6 +224,8 @@ class TargetService(ServiceBase):
         instances = list(cls._instances.values())
         cls._instances.clear()
         cls._processed_fp = None
+        cls._cached_fp = None
+        cls._fp_last_checked = 0.0
 
         async def _close_all() -> None:
             for instance in instances:
@@ -162,26 +240,22 @@ class TargetService(ServiceBase):
                         getattr(instance, "target_id", "?"),
                     )
 
-        async def _update_fingerprint() -> None:
-            from src.app.services.valkey import ValkeyService
-
-            fp = await asyncio.to_thread(_config_fingerprint)
-            await ValkeyService.check_and_update_fingerprint(fp)
-
+        # NOTE (Task 13): reset no longer writes a Valkey
+        # ``config:fingerprint`` key — nothing ever read it (the worker
+        # derives fingerprints from the DB itself), and the write could
+        # only mask changes from a future reader. Invalidation is purely
+        # the in-process cache drop above plus the fingerprint self-check
+        # in ``get_target_async``.
         try:
-            loop = asyncio.get_running_loop()
+            asyncio.get_running_loop()
         except RuntimeError:
             # Sync context (e.g., Celery task) — use worker's persistent loop
             loop = _worker_loop()
             future = asyncio.run_coroutine_threadsafe(_close_all(), loop)
             future.result(timeout=30)
-            # Update fingerprint on worker loop
-            future2 = asyncio.run_coroutine_threadsafe(_update_fingerprint(), loop)
-            future2.result(timeout=30)
         else:
             # Async context (e.g., FastAPI) — run directly on current loop
             task = asyncio.create_task(_close_all())
             task.add_done_callback(lambda t: t.exception() if not t.cancelled() else None)
-            asyncio.create_task(_update_fingerprint())
 
         logger.info("Reset %d target instance(s)", len(instances))

@@ -17,18 +17,57 @@ from src.app.settings import settings
 
 logger = logging.getLogger(__name__)
 
+# Pool budget (see docs/operations/monitoring.md for the connection math
+# against Postgres ``max_connections``): the web process owns the async pool
+# below plus the smaller APScheduler datastore pool; each worker process
+# owns one sync pool. ``pool_timeout`` bounds how long a borrower waits for
+# a free connection before failing instead of queueing unboundedly, and
+# ``statement_timeout`` (server-side, per connection) bounds a single query.
+_ASYNC_POOL_SIZE = 20
+_ASYNC_MAX_OVERFLOW = 10
+_SYNC_POOL_SIZE = 20
+_SYNC_MAX_OVERFLOW = 10
+
+
+def _statement_timeout_ms() -> int:
+    return getattr(settings, "db_statement_timeout_ms", 60_000) or 0
+
+
+def _async_connect_args() -> dict:
+    timeout_ms = _statement_timeout_ms()
+    if timeout_ms <= 0:
+        return {}
+    return {"server_settings": {"statement_timeout": str(timeout_ms)}}
+
+
+def _sync_connect_args() -> dict:
+    timeout_ms = _statement_timeout_ms()
+    if timeout_ms <= 0:
+        return {}
+    # psycopg v3 forwards libpq connection parameters, including ``options``
+    # carrying runtime GUC assignments.
+    return {"options": f"-c statement_timeout={timeout_ms}"}
+
+
 # Create async engine for PostgreSQL (used by FastAPI)
 async_engine = create_async_engine(
     settings.database_url.replace("postgresql://", "postgresql+asyncpg://", 1),
     echo=False,
     future=True,
     pool_pre_ping=True,
-    pool_size=20,
-    max_overflow=10,
+    pool_size=_ASYNC_POOL_SIZE,
+    max_overflow=_ASYNC_MAX_OVERFLOW,
     pool_recycle=3600,
+    pool_timeout=settings.db_pool_timeout_seconds,
+    connect_args=_async_connect_args(),
 )
 
-# Async session factory for FastAPI endpoints
+# Async session factory for FastAPI endpoints.
+# ``expire_on_commit`` deliberately stays True (Task 13 audit): callers are
+# written around it — ids are captured before commit and rows are refetched
+# after — and a global flip to False would change deleted/detached-instance
+# semantics on paths that currently rely on expiry-or-refresh. See the
+# Task 13 report for the post-commit access audit.
 AsyncSessionLocal = async_sessionmaker(
     async_engine,
     class_=AsyncSession,
@@ -41,9 +80,11 @@ sync_engine = create_engine(
     settings.sync_database_url,
     pool_pre_ping=True,
     echo=False,
-    pool_size=20,
-    max_overflow=10,
+    pool_size=_SYNC_POOL_SIZE,
+    max_overflow=_SYNC_MAX_OVERFLOW,
     pool_recycle=3600,
+    pool_timeout=settings.db_pool_timeout_seconds,
+    connect_args=_sync_connect_args(),
 )
 
 # Synchronous session factory for Celery tasks

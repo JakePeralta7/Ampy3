@@ -6,8 +6,10 @@ The engine executes nodes in dependency order and collects match candidates.
 
 from __future__ import annotations
 
+import hashlib
 import logging
-from collections import deque
+from collections import OrderedDict, deque
+from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
 import httpx
@@ -20,6 +22,7 @@ from src.app.core.errors import RuleConfigError, UpstreamUnavailableError
 from src.app.core.models import TrackMetadata
 from src.app.core.nodes.base import NodeConfig, NodeInputs, NodeOutputs
 from src.app.core.nodes.registry import NodeRegistry, current_target
+from src.app.core.search_cache import TargetSearchCache, current_search_cache
 from src.app.db import AsyncSessionLocal, SessionLocal
 from src.app.match_rules.validator import ValidationError as RuleValidationError
 from src.app.models import MatchRule
@@ -33,52 +36,61 @@ logger = logging.getLogger(__name__)
 # ─── Graph Executor ────────────────────────────────────────────
 
 
+@dataclass
+class _ExecutorPlan:
+    """Precompiled per-canvas execution structure.
+
+    Built once per canvas object (see :class:`NodeGraphExecutor`): node
+    map, edge indexes, topological order, true-ancestor sets, and one
+    handler instance per node. A plan is only reused for the exact canvas
+    object it was built from (identity-checked), and canvases are treated
+    as read-only after compilation — the rule canvas cache below never
+    mutates a canvas once handed out.
+    """
+
+    canvas_ref: dict[str, Any]
+    node_map: dict[str, dict[str, Any]]
+    in_edges: dict[str, list[dict[str, Any]]]
+    sorted_ids: list[str]
+    sorted_pos: dict[str, int]
+    ancestors: dict[str, set[str]]
+    handlers: dict[str, Any | None] = field(default_factory=dict)
+
+
+# Upper bound on executor-instance plan retention: a MatchPhase compiles a
+# handful of rules, so anything beyond this is churn protection only.
+_PLAN_CACHE_MAX = 32
+
+
 class NodeGraphExecutor:
     """Executes a single rule's node graph (canvas) for a given track.
 
     Handles:
-    - Topological sort for dependency ordering
+    - Topological sort for dependency ordering (compiled once per canvas
+      and reused for every track the executor processes)
     - Data propagation through edges
     - Collection of ``match_output`` emissions
     """
 
     def __init__(self, target: BaseTarget):
         self._target = target
+        self._plans: dict[int, _ExecutorPlan] = {}
 
-    async def execute(
-        self,
-        canvas: dict[str, Any],
-        track: TrackMetadata,
-        *,
-        collect_trace: bool = False,
-    ) -> list[dict[str, Any]]:
+    def _plan_for(self, canvas: dict[str, Any]) -> _ExecutorPlan:
+        """Return the compiled plan for *canvas*, building it on first use."""
+        cached = self._plans.get(id(canvas))
+        if cached is not None and cached.canvas_ref is canvas:
+            return cached
+        plan = self._build_plan(canvas)
+        if len(self._plans) >= _PLAN_CACHE_MAX:
+            self._plans.pop(next(iter(self._plans)))
+        self._plans[id(canvas)] = plan
+        return plan
+
+    @staticmethod
+    def _build_plan(canvas: dict[str, Any]) -> _ExecutorPlan:
         nodes: list[dict[str, Any]] = canvas.get("nodes", [])
         edges: list[dict[str, Any]] = canvas.get("edges", [])
-
-        if not nodes:
-            return []
-
-        token = current_target.set(self._target)
-        try:
-            return await self._execute_impl(
-                canvas,
-                track,
-                nodes,
-                edges,
-                collect_trace=collect_trace,
-            )
-        finally:
-            current_target.reset(token)
-
-    async def _execute_impl(
-        self,
-        canvas: dict[str, Any],
-        track: TrackMetadata,
-        nodes: list[dict[str, Any]],
-        edges: list[dict[str, Any]],
-        *,
-        collect_trace: bool = False,
-    ) -> list[dict[str, Any]]:
 
         # Duplicate node ids would silently collapse in the map below and
         # drop a node from execution; reject them up front.
@@ -148,6 +160,61 @@ class NodeGraphExecutor:
                 stack.extend(e["source"] for e in in_edges.get(cur, []) if e["source"] in node_map)
             ancestors[nid] = seen_ancestors
 
+        # One handler instance per node, created at compile time. Unknown
+        # node types keep the historical skip-with-warning behaviour, now
+        # warned once at compile instead of once per track.
+        handlers: dict[str, Any | None] = {}
+        for nid in sorted_ids:
+            node = node_map[nid]
+            try:
+                handlers[nid] = NodeRegistry.create(node["type"], node.get("config", {}))
+            except KeyError:
+                logger.warning("Unknown node type '%s' (id=%s)", node["type"], nid)
+                handlers[nid] = None
+
+        return _ExecutorPlan(
+            canvas_ref=canvas,
+            node_map=node_map,
+            in_edges=in_edges,
+            sorted_ids=sorted_ids,
+            sorted_pos={nid: pos for pos, nid in enumerate(sorted_ids)},
+            ancestors=ancestors,
+            handlers=handlers,
+        )
+
+    async def execute(
+        self,
+        canvas: dict[str, Any],
+        track: TrackMetadata,
+        *,
+        collect_trace: bool = False,
+    ) -> list[dict[str, Any]]:
+        if not canvas.get("nodes"):
+            return []
+
+        plan = self._plan_for(canvas)
+        token = current_target.set(self._target)
+        try:
+            return await self._execute_impl(
+                plan,
+                track,
+                collect_trace=collect_trace,
+            )
+        finally:
+            current_target.reset(token)
+
+    async def _execute_impl(
+        self,
+        plan: _ExecutorPlan,
+        track: TrackMetadata,
+        *,
+        collect_trace: bool = False,
+    ) -> list[dict[str, Any]]:
+        node_map = plan.node_map
+        in_edges = plan.in_edges
+        sorted_ids = plan.sorted_ids
+        ancestors = plan.ancestors
+
         outputs: dict[str, NodeOutputs] = {}
         trace: list[dict[str, Any]] | None = [] if collect_trace else None
         match_results: list[dict[str, Any]] = []
@@ -166,10 +233,8 @@ class NodeGraphExecutor:
 
         for nid in sorted_ids:
             node = node_map[nid]
-            try:
-                handler = NodeRegistry.create(node["type"], node.get("config", {}))
-            except KeyError:
-                logger.warning("Unknown node type '%s' (id=%s)", node["type"], nid)
+            handler = plan.handlers.get(nid)
+            if handler is None:
                 continue
 
             inputs: NodeInputs = {}
@@ -188,7 +253,7 @@ class NodeGraphExecutor:
             match_node_types = ("match_composite", "match_fuzzy", "match_album")
             if node["type"] in match_node_types and "reference" not in inputs:
                 node_ancestors = ancestors.get(nid, set())
-                for src_nid in reversed(sorted_ids[: sorted_ids.index(nid)]):
+                for src_nid in reversed(sorted_ids[: plan.sorted_pos[nid]]):
                     if src_nid not in node_ancestors:
                         continue
                     src_output = outputs.get(src_nid, {})
@@ -234,13 +299,52 @@ class NodeGraphExecutor:
 # ─── Match Engine ──────────────────────────────────────────────
 
 
-def _rule_canvas(rule: MatchRule) -> dict[str, Any]:
-    """Convert a MatchRule's yaml_content to a canvas dict for the executor."""
+# ─── Rule canvas cache ─────────────────────────────────────────
+#
+# Compiling a rule (YAML parse + validate + canvas layout) is pure work
+# keyed entirely by the YAML text, yet it used to run for every track of
+# every sync. Results are cached by ``(rule_id, sha256(yaml))`` so a
+# changed rule body recompiles exactly once and unrelated rules never
+# share entries. The returned canvas is shared read-only state: the
+# executor only reads it, and the rule-list rendering path serialises it.
+_RULE_CANVAS_CACHE_MAX = 64
+_rule_canvas_cache: OrderedDict[tuple[int | None, str], tuple[Any, dict[str, Any]]] = OrderedDict()
+
+
+def clear_rule_canvas_cache() -> None:
+    """Drop all cached rule canvases (tests)."""
+    _rule_canvas_cache.clear()
+
+
+def compile_rule_yaml(rule_id: int | None, yaml_content: str) -> tuple[Any, dict[str, Any]]:
+    """Validate *yaml_content* and build its canvas, cached by content hash.
+
+    Returns ``(rule_definition, canvas)``. Validation errors propagate and
+    are never cached, so a broken rule keeps failing loudly instead of
+    poisoning the cache.
+    """
     from src.app.match_rules.parser import yaml_to_canvas
     from src.app.match_rules.validator import validate_rule_yaml
 
-    rule_def = validate_rule_yaml(rule.yaml_content)
-    return yaml_to_canvas(rule_def)
+    yaml_text = yaml_content or ""
+    digest = hashlib.sha256(yaml_text.encode("utf-8")).hexdigest()
+    key = (rule_id, digest)
+    cached = _rule_canvas_cache.get(key)
+    if cached is not None:
+        _rule_canvas_cache.move_to_end(key)
+        return cached
+    rule_def = validate_rule_yaml(yaml_text)
+    canvas = yaml_to_canvas(rule_def)
+    result = (rule_def, canvas)
+    _rule_canvas_cache[key] = result
+    while len(_rule_canvas_cache) > _RULE_CANVAS_CACHE_MAX:
+        _rule_canvas_cache.popitem(last=False)
+    return result
+
+
+def _rule_canvas(rule: MatchRule) -> dict[str, Any]:
+    """Convert a MatchRule's yaml_content to a canvas dict for the executor."""
+    return compile_rule_yaml(getattr(rule, "id", None), rule.yaml_content)[1]
 
 
 class MatchEngine:
@@ -256,6 +360,26 @@ class MatchEngine:
 
     def __init__(self, target: BaseTarget):
         self._executor = NodeGraphExecutor(target)
+        # One search cache per engine instance = one per sync run in the
+        # worker (MatchPhase builds a single engine for the whole phase)
+        # and one per manual match / rule test elsewhere. Search nodes
+        # consult it via the contextvar activated around each execution.
+        self._search_cache = TargetSearchCache()
+
+    async def _execute_with_cache(
+        self,
+        canvas: dict[str, Any],
+        track: TrackMetadata,
+        *,
+        collect_trace: bool = False,
+    ) -> list[dict[str, Any]]:
+        token = current_search_cache.set(self._search_cache)
+        try:
+            if collect_trace:
+                return await self._executor.execute(canvas, track, collect_trace=True)
+            return await self._executor.execute(canvas, track)
+        finally:
+            current_search_cache.reset(token)
 
     async def run(
         self,
@@ -269,7 +393,7 @@ class MatchEngine:
         for rule in rules:
             try:
                 canvas = _rule_canvas(rule)
-                matches = await self._executor.execute(canvas, track)
+                matches = await self._execute_with_cache(canvas, track)
             except RuleValidationError as e:
                 # Invalid persisted config (or a cyclic/handles-broken
                 # canvas) can never succeed on retry: fail the sync
@@ -322,7 +446,7 @@ class MatchEngine:
         for rule in rules:
             try:
                 canvas = _rule_canvas(rule)
-                steps = await self._executor.execute(canvas, track, collect_trace=True)
+                steps = await self._execute_with_cache(canvas, track, collect_trace=True)
                 traces.append(
                     {
                         "rule_id": rule.id,

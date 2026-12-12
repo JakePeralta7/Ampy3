@@ -38,6 +38,11 @@ from src.app.settings import settings
 
 logger = logging.getLogger(__name__)
 
+# Sentinel distinguishing "no auth snapshot supplied" (resolve the current
+# stored auth at call time, the historical behaviour) from an explicit
+# snapshot — including an explicit ``None`` (anonymous).
+_UNSET = object()
+
 
 def _mood_playlists(client: YTMusic, params: str) -> list[dict[str, Any]]:
     """Return the playlists of one "Moods & Genres" category.
@@ -90,13 +95,20 @@ class YouTubeMusicClient(MusicSourceClient):
 
     # ── session management ──────────────────────────────────────────
 
-    async def _get_client(self) -> YTMusic:
-        """Return the SDK instance for the currently stored auth payload.
+    @property
+    def _explore_timeout(self) -> int:
+        return settings.ytmusic_explore_timeout_seconds
+
+    async def _get_client(self, auth: Any = _UNSET) -> YTMusic:
+        """Return the SDK instance for the stored auth payload.
 
         The SDK holds its request headers, so it is rebuilt whenever the
-        stored authentication changes.
+        stored authentication changes. Pass an explicit *auth* snapshot
+        (from :meth:`_auth_snapshot`) to pin the client to the same
+        snapshot the cache key was derived from.
         """
-        auth = await get_ytmusic_auth()
+        if auth is _UNSET:
+            auth = await get_ytmusic_auth()
         key = json.dumps(auth, sort_keys=True) if auth else None
         if self._client is not None and self._client_auth_key == key:
             return self._client
@@ -107,39 +119,79 @@ class YouTubeMusicClient(MusicSourceClient):
         self._client_auth_key = key
         return self._client
 
-    async def _session_tag(self) -> str:
+    @staticmethod
+    def _tag_for_auth(auth: dict[str, Any] | None) -> str:
+        if not auth:
+            return "anon"
+        digest = hashlib.sha256(json.dumps(auth, sort_keys=True).encode()).hexdigest()
+        return f"session:{digest[:16]}"
+
+    async def _session_tag(self, auth: Any = _UNSET) -> str:
         """Return a stable tag identifying the current auth session.
 
         ``get_home`` returns a *personalised* feed, so its cache key is
         annotated with the identity of the session that produced it. After a
         re-auth the stored payload changes, which changes this tag — the old
         session's cached feed is never served afterwards, and simply expires
-        at its TTL.
+        at its TTL. The same tagging now covers playlist and search
+        results, which can also vary by signed-in account/region.
+        """
+        if auth is _UNSET:
+            auth = await get_ytmusic_auth()
+        return self._tag_for_auth(auth)
+
+    async def _auth_snapshot(self) -> tuple[dict[str, Any] | None, str]:
+        """Resolve ``(auth, session_tag)`` from one auth lookup.
+
+        Callers cache under the tag and fetch through the *same* auth
+        snapshot, so a re-auth landing between key computation and fetch
+        can never serve the new session's payload under the old key (or
+        vice versa).
         """
         auth = await get_ytmusic_auth()
-        if not auth:
-            return "anon"
-        digest = hashlib.sha256(json.dumps(auth, sort_keys=True).encode()).hexdigest()
-        return f"session:{digest[:16]}"
+        return auth, self._tag_for_auth(auth)
 
-    async def _run(self, method_name: str, *args, **kwargs) -> Any:
+    async def _run(
+        self,
+        method_name: str,
+        *args,
+        timeout_seconds: int | None = None,
+        _auth: Any = _UNSET,
+        **kwargs,
+    ) -> Any:
         """Run a ``YTMusic`` method in a thread, serialised by a lock."""
         return await self._run_in_thread(
-            method_name, lambda client: getattr(client, method_name)(*args, **kwargs)
+            method_name,
+            lambda client: getattr(client, method_name)(*args, **kwargs),
+            timeout_seconds=timeout_seconds,
+            _auth=_auth,
         )
 
-    async def _run_in_thread(self, label: str, call: Callable[[YTMusic], Any]) -> Any:
+    async def _run_in_thread(
+        self,
+        label: str,
+        call: Callable[[YTMusic], Any],
+        *,
+        timeout_seconds: int | None = None,
+        _auth: Any = _UNSET,
+    ) -> Any:
         """Run *call(client)* in a thread, serialised by a lock.
 
-        Every call is bounded by ``yt_dlp_timeout``; a hung upstream request
-        raises ``asyncio.TimeoutError`` rather than stalling the pipeline. The
-        worker runs on a persistent event loop, so the lock is created once
-        and reused for the lifetime of the client.
+        Calls are bounded by ``yt_dlp_timeout`` unless *timeout_seconds*
+        overrides it (Explore calls pass the separate, short explore
+        timeout); a hung upstream request raises ``TimeoutError`` rather
+        than stalling the pipeline. The worker runs on a persistent event
+        loop, so the lock is created once and reused for the lifetime of
+        the client.
 
         On timeout, the lock is held until the background thread completes
         to prevent concurrent access to the non-thread-safe SDK.
         """
-        client = await self._get_client()
+        timeout = settings.yt_dlp_timeout if timeout_seconds is None else timeout_seconds
+        if _auth is _UNSET:
+            client = await self._get_client()
+        else:
+            client = await self._get_client(_auth)
         loop = asyncio.get_running_loop()
         if self._lock is None or self._lock_loop is not loop:
             self._lock = asyncio.Lock()
@@ -147,7 +199,7 @@ class YouTubeMusicClient(MusicSourceClient):
         await self._lock.acquire()
         task = asyncio.create_task(asyncio.to_thread(call, client))
         try:
-            done, _ = await asyncio.wait({task}, timeout=settings.yt_dlp_timeout)
+            done, _ = await asyncio.wait({task}, timeout=timeout)
             if done:
                 try:
                     return task.result()
@@ -167,9 +219,7 @@ class YouTubeMusicClient(MusicSourceClient):
                         logger.warning("ytmusic straggler %s failed: %s", label, exc)
 
             task.add_done_callback(_release_lock_on_done)
-            raise TimeoutError(
-                f"ytmusic {label} timed out after {settings.yt_dlp_timeout}s"
-            ) from None
+            raise TimeoutError(f"ytmusic {label} timed out after {timeout}s") from None
         except asyncio.CancelledError:
             lock = self._lock
             if lock is not None:
@@ -182,20 +232,24 @@ class YouTubeMusicClient(MusicSourceClient):
     # ── cached interface ────────────────────────────────────────────
 
     async def get_playlist(self, playlist_id: str, limit: int | None = None) -> dict[str, Any]:
+        # Key carries the session tag and the limit: results can vary by
+        # signed-in account and by how many tracks were requested, and
+        # neither may ever be served for a different session/limit.
+        auth, session_tag = await self._auth_snapshot()
         return await self._cached(
             "get_playlist",
-            (playlist_id,),
-            lambda: self._run("get_playlist", playlist_id, limit=limit),
+            (playlist_id, session_tag, f"limit:{limit}"),
+            lambda: self._run("get_playlist", playlist_id, limit=limit, _auth=auth),
             self.playlist_cache_ttl,
         )
 
     async def get_home(self, force: bool = False) -> dict[str, Any]:
         """Return the personalised home feed for the current session."""
-        session_tag = await self._session_tag()
+        auth, session_tag = await self._auth_snapshot()
         return await self._cached(
             "get_home",
             (session_tag,),
-            lambda: self._run("get_home"),
+            lambda: self._run("get_home", timeout_seconds=self._explore_timeout, _auth=auth),
             self.explore_cache_ttl,
             force=force,
         )
@@ -212,7 +266,7 @@ class YouTubeMusicClient(MusicSourceClient):
         return await self._cached(
             "get_charts",
             (),
-            lambda: self._run("get_charts"),
+            lambda: self._run("get_charts", timeout_seconds=self._explore_timeout),
             self.explore_cache_ttl,
             force=force,
         )
@@ -221,7 +275,7 @@ class YouTubeMusicClient(MusicSourceClient):
         return await self._cached(
             "get_mood_categories",
             (),
-            lambda: self._run("get_mood_categories"),
+            lambda: self._run("get_mood_categories", timeout_seconds=self._explore_timeout),
             self.explore_cache_ttl,
             force=force,
         )
@@ -231,17 +285,26 @@ class YouTubeMusicClient(MusicSourceClient):
             "get_mood_playlists",
             (mood_id,),
             lambda: self._run_in_thread(
-                "get_mood_playlists", lambda client: _mood_playlists(client, mood_id)
+                "get_mood_playlists",
+                lambda client: _mood_playlists(client, mood_id),
+                timeout_seconds=self._explore_timeout,
             ),
             self.explore_cache_ttl,
             force=force,
         )
 
     async def search_playlists(self, query: str, force: bool = False) -> list[dict[str, Any]]:
+        auth, session_tag = await self._auth_snapshot()
         return await self._cached(
             "search_playlists",
-            (query,),
-            lambda: self._run("search", query, filter="playlists"),
+            (query, session_tag),
+            lambda: self._run(
+                "search",
+                query,
+                filter="playlists",
+                timeout_seconds=self._explore_timeout,
+                _auth=auth,
+            ),
             self.explore_cache_ttl,
             force=force,
         )

@@ -12,7 +12,7 @@ import logging
 from datetime import UTC, datetime
 from typing import Any
 
-from sqlalchemy import Select, select
+from sqlalchemy import Select, exists, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -24,6 +24,7 @@ from src.app.models import (
     ScheduledPlaylistSync,
     ScheduleIntervalEnum,
     ScheduleTarget,
+    SyncRun,
 )
 from src.app.schemas.schedules import ScheduledSyncOut
 from src.app.services import list_sync_targets
@@ -143,13 +144,29 @@ async def list_schedules(
     user_id: str,
     active_only: bool = False,
 ) -> list[ScheduledPlaylistSync]:
-    """List a user's schedules, newest first, optionally active-only."""
-    query = _schedule_query(user_id=user_id)
+    """List a user's schedules, newest first, optionally active-only.
+
+    The "is a run in flight" flag is resolved with a SQL EXISTS instead
+    of eager-loading every run row for every schedule just to test
+    ``status == "running"`` in Python; the flag rides on each returned
+    instance as ``_running_exists`` for :func:`schedule_to_out`.
+    """
+    has_running = exists(
+        select(1).where(
+            SyncRun.sync_id == ScheduledPlaylistSync.id,
+            SyncRun.status == "running",
+        )
+    ).label("has_running_run")
+    query = _schedule_query(user_id=user_id, with_runs=False).add_columns(has_running)
     if active_only:
         query = query.where(ScheduledPlaylistSync.is_active)
     query = query.order_by(ScheduledPlaylistSync.created_at.desc())
     result = await db.execute(query)
-    return list(result.scalars().all())
+    schedules: list[ScheduledPlaylistSync] = []
+    for sync, running_flag in result.all():
+        sync._running_exists = bool(running_flag)  # noqa: SLF001 - transient read flag
+        schedules.append(sync)
+    return schedules
 
 
 async def replace_schedule_targets(db: AsyncSession, sync_id: int, target_ids: list[str]) -> None:
@@ -176,8 +193,16 @@ async def replace_schedule_targets(db: AsyncSession, sync_id: int, target_ids: l
 
 
 def schedule_to_out(model: ScheduledPlaylistSync) -> ScheduledSyncOut:
-    """Convert a schedule row (with runs loaded) to its API representation."""
-    running_run = next((r for r in model.runs if r.status == "running"), None)
+    """Convert a schedule row to its API representation.
+
+    The running flag comes from the ``_running_exists`` transient set by
+    :func:`list_schedules` (SQL EXISTS) when present; otherwise it is
+    derived from the already-loaded ``runs`` collection.
+    """
+    running_flag = getattr(model, "_running_exists", None)
+    if running_flag is None:
+        running_run = next((r for r in model.runs if r.status == "running"), None)
+        running_flag = running_run is not None
     return ScheduledSyncOut(
         id=model.id,
         source=model.source,
@@ -191,7 +216,7 @@ def schedule_to_out(model: ScheduledPlaylistSync) -> ScheduledSyncOut:
         created_at=model.created_at.isoformat() if model.created_at else None,
         updated_at=model.updated_at.isoformat() if model.updated_at else None,
         error_message=model.error_message,
-        status="running" if running_run else None,
+        status="running" if running_flag else None,
     )
 
 
