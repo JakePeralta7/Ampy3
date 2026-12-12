@@ -88,8 +88,60 @@ export interface PlexResourcesResponse {
   servers: PlexResource[];
 }
 
+// Cached settings probe shared by the setup guards (CheckSetup, the setup
+// wizard). The probe answered once per page mount, so every navigation paid
+// a spinner + request; successes are cached (and the resolved value is kept
+// for a synchronous snapshot) while failures are never cached, so a retry
+// re-requests. The wizard invalidates/primes this cache when setup completes
+// so the guards do not act on the pre-setup answer.
+let cachedSettingsPromise: Promise<AppSettings> | null = null;
+let cachedSettingsValue: AppSettings | null = null;
+let cacheGeneration = 0;
+
 export const settingsAPI = {
   getSettings: () => apiGet<AppSettings>("/v1/settings/"),
+
+  /**
+   * Setup-state probe: deduped + cached on success, suppressed from the
+   * global unauthorized redirect (a session-less caller must fail as a
+   * plain 401 the guard can branch on, not a bounce to /login).
+   */
+  getCachedSettings: (): Promise<AppSettings> => {
+    if (!cachedSettingsPromise) {
+      const generation = cacheGeneration;
+      cachedSettingsPromise = apiGet<AppSettings>("/v1/settings/", {
+        suppressUnauthorized: true,
+      }).then(
+        (settings) => {
+          if (generation === cacheGeneration) cachedSettingsValue = settings;
+          return settings;
+        },
+        (error: unknown) => {
+          if (generation === cacheGeneration) {
+            cachedSettingsPromise = null;
+            cachedSettingsValue = null;
+          }
+          throw error;
+        },
+      );
+    }
+    return cachedSettingsPromise;
+  },
+
+  /** Synchronous snapshot of the last successful probe, if any. */
+  getCachedSettingsSnapshot: (): AppSettings | null => cachedSettingsValue,
+
+  invalidateCachedSettings: (): void => {
+    cacheGeneration += 1;
+    cachedSettingsPromise = null;
+    cachedSettingsValue = null;
+  },
+
+  primeCachedSettings: (settings: AppSettings): void => {
+    cacheGeneration += 1;
+    cachedSettingsValue = settings;
+    cachedSettingsPromise = Promise.resolve(settings);
+  },
 
   updateSettings: (input: SettingsUpdate) => apiPut<AppSettings>("/v1/settings/", input),
 

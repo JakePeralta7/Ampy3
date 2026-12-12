@@ -21,6 +21,12 @@ const CATEGORY_TOKENS: Record<string, string> = {
   match: "--graph-node-compare",
 };
 
+// Prototype-safe token lookup: registry-supplied keys like "toString" must
+// fall back instead of resolving inherited Object.prototype members.
+function tokenOr(record: Record<string, string>, key: string, fallback: string): string {
+  return Object.hasOwn(record, key) ? record[key] : fallback;
+}
+
 interface NodeData {
   label: string;
   nodeType: string;
@@ -32,7 +38,7 @@ interface NodeData {
 function BaseNode({ data, selected }: { data: NodeData; selected: boolean }) {
   const def = getNodeDef(data.nodeType);
   const accentColor = graphColor(
-    def ? CATEGORY_TOKENS[def.category] || "--graph-node-default" : "--graph-node-default",
+    def ? tokenOr(CATEGORY_TOKENS, def.category, "--graph-node-default") : "--graph-node-default",
     "hsl(var(--accent-500))",
   );
   const showConfig = data.config && Object.keys(data.config).length > 0;
@@ -139,7 +145,10 @@ function InputHandle({ id, label, type }: { id: string; label: string; type: Por
       title={`${label} (${type})`}
       className="h-2.5 w-2.5 border-2 border-bg-surface"
       style={{
-        backgroundColor: graphColor(PORT_TOKENS[type] || PORT_TOKENS.any, "hsl(var(--fg-subtle))"),
+        backgroundColor: graphColor(
+          tokenOr(PORT_TOKENS, type, PORT_TOKENS.any),
+          "hsl(var(--fg-subtle))",
+        ),
       }}
     />
   );
@@ -155,7 +164,10 @@ function OutputHandle({ id, label, type }: { id: string; label: string; type: Po
       title={`${label} (${type})`}
       className="h-2.5 w-2.5 border-2 border-bg-surface"
       style={{
-        backgroundColor: graphColor(PORT_TOKENS[type] || PORT_TOKENS.any, "hsl(var(--fg-subtle))"),
+        backgroundColor: graphColor(
+          tokenOr(PORT_TOKENS, type, PORT_TOKENS.any),
+          "hsl(var(--fg-subtle))",
+        ),
       }}
     />
   );

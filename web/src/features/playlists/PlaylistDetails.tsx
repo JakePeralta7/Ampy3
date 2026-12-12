@@ -1,10 +1,11 @@
 import { type Column, CopyButton, DataTable, Slideover, Tabs } from "@ui";
 import { ExternalLink, Loader2, RotateCw } from "lucide-react";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import type { ScheduledSync } from "../../api/schedules";
 import type { SyncTracksResponse, TrackDetail } from "../../api/syncs";
 import { syncsAPI } from "../../api/syncs";
+import { ErrorBanner } from "../../components/ui/ErrorBanner";
 import { getSourceLabel } from "../../lib/constants";
 import { isSafeHttpUrl } from "../../lib/urls";
 import { formatDuration } from "../../lib/utils";
@@ -30,6 +31,7 @@ interface PlaylistDetailsProps {
   playlistDetails: SyncTracksResponse | null;
   loading: boolean;
   error: string | null;
+  onRetryDetails?: () => void;
   onMatchTrack: (
     syncId: number,
     trackKey: string,
@@ -73,6 +75,7 @@ export function PlaylistDetails({
   playlistDetails,
   loading,
   error,
+  onRetryDetails,
   onMatchTrack,
   matchingTracks = new Set(),
   selectedTrackIndex,
@@ -81,10 +84,9 @@ export function PlaylistDetails({
   activeTab,
   onTabChange,
 }: PlaylistDetailsProps) {
-  useEffect(() => {
-    if (error) toast.error(error);
-  }, [error]);
-
+  // Load errors are owned by the inline banner below (with retry). Match
+  // outcomes are toasted once by handleMatch. Toasting `error` here too
+  // double-reported every match failure (hook error + match message).
   const targetIds = sync?.target_ids ?? [];
 
   const [selectedTab, setSelectedTab] = useState<string>(
@@ -102,25 +104,41 @@ export function PlaylistDetails({
     [onTabChange],
   );
 
-  // Fetch the open URL when tab changes (and it's not "history")
+  // Fetch the open URL when tab changes (and it's not "history").
+  // Generation-guarded and keyed by (syncId, targetId): a slow response for
+  // the previous sync/target must never overwrite the current link, and the
+  // stale link is cleared immediately on switch so a wrong-target URL is
+  // never shown.
+  const openUrlGenerationRef = useRef(0);
+  const syncId = sync?.id;
   useEffect(() => {
-    if (!sync || selectedTab === "history") {
+    openUrlGenerationRef.current += 1;
+    const generation = openUrlGenerationRef.current;
+    if (syncId === undefined || selectedTab === "history") {
       setOpenUrl(null);
       return;
     }
 
+    const controller = new AbortController();
+    setOpenUrl(null);
     const fetchOpenUrl = async () => {
       try {
-        const response = await syncsAPI.getSyncOpenUrl(sync.id, selectedTab);
+        const response = await syncsAPI.getSyncOpenUrl(syncId, selectedTab, controller.signal);
+        if (generation !== openUrlGenerationRef.current || controller.signal.aborted) return;
         setOpenUrl(isSafeHttpUrl(response.url) ? response.url : null);
       } catch (_err) {
+        if (generation !== openUrlGenerationRef.current) return;
         // Silently fail; if the URL fails to load, we just don't show the link
         setOpenUrl(null);
       }
     };
 
-    fetchOpenUrl();
-  }, [sync, selectedTab]);
+    void fetchOpenUrl();
+    return () => {
+      openUrlGenerationRef.current += 1;
+      controller.abort();
+    };
+  }, [syncId, selectedTab]);
 
   // Update local state when URL tab param changes (e.g., browser back/forward)
   useEffect(() => {
@@ -275,6 +293,12 @@ export function PlaylistDetails({
         {loading && !playlistDetails && (
           <div className="flex min-h-52 items-center justify-center h-full">
             <p className="text-fg-muted">Loading tracks...</p>
+          </div>
+        )}
+
+        {error && (
+          <div className="mb-4">
+            <ErrorBanner error={error} onRetry={onRetryDetails} />
           </div>
         )}
 

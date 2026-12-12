@@ -19,6 +19,9 @@ export interface UseTargetsReturn {
   testConnection: (targetId: string) => Promise<void>;
   save: (targetId: string) => Promise<void>;
   lastUpdated: Date | null;
+  /** Load failure for the settings poll; the page surfaces it inline. */
+  error: string | null;
+  refresh: () => Promise<unknown>;
 }
 
 export function useTargets(): UseTargetsReturn {
@@ -63,10 +66,16 @@ export function useTargets(): UseTargetsReturn {
     }
   }, []);
 
-  const { loading, lastUpdated } = usePolledResource(() => settingsAPI.getSettings(), {
-    errorMessage: "Failed to load settings",
-    onLoad: applySettings,
-  });
+  const { loading, lastUpdated, error, refresh } = usePolledResource(
+    () => settingsAPI.getSettings(),
+    {
+      errorMessage: "Failed to load settings",
+      onLoad: applySettings,
+      // The Targets page renders an inline banner + retry for this error;
+      // it must not also toast (single owner per failure).
+      notifyOnError: false,
+    },
+  );
 
   const setField = useCallback((key: string, val: string) => {
     setValues((prev) => {
@@ -177,6 +186,8 @@ export function useTargets(): UseTargetsReturn {
     testConnection,
     save,
     lastUpdated,
+    error,
+    refresh,
   };
 }
 

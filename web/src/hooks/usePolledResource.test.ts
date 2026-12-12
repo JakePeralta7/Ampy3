@@ -58,6 +58,50 @@ describe("usePolledResource", () => {
     expect(errorToast).toHaveBeenCalledTimes(2);
   });
 
+  it("dedupes concurrent refreshes into a single in-flight load", async () => {
+    let release: (value: { ok: boolean }) => void = () => {};
+    const gate = new Promise<{ ok: boolean }>((resolve) => {
+      release = resolve;
+    });
+    const load = vi.fn(() => gate);
+
+    const { result } = renderHook(() =>
+      usePolledResource(load, { errorMessage: "Failed to load", intervalMs: 60_000 }),
+    );
+
+    // The mount poll is in flight; extra refreshes join it instead of
+    // issuing parallel loads.
+    const first = result.current.refresh();
+    const second = result.current.refresh();
+    release({ ok: true });
+
+    await act(async () => {
+      await Promise.all([first, second]);
+    });
+    await flush();
+
+    expect(load).toHaveBeenCalledTimes(1);
+    expect(result.current.data).toEqual({ ok: true });
+  });
+
+  it("does not toast when notifyOnError is false but still exposes the error", async () => {
+    const load = vi.fn(async () => {
+      throw new Error("backend down");
+    });
+
+    const { result } = renderHook(() =>
+      usePolledResource(load, {
+        errorMessage: "Failed to load",
+        intervalMs: 60_000,
+        notifyOnError: false,
+      }),
+    );
+    await flush();
+
+    expect(result.current.error).toBe("backend down");
+    expect(errorToast).not.toHaveBeenCalled();
+  });
+
   it("exposes the loaded data and clears the error", async () => {
     const { result } = renderHook(() =>
       usePolledResource(async () => 42, { errorMessage: "nope", intervalMs: 60_000 }),

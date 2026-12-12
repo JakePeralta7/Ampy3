@@ -16,7 +16,7 @@ interface UseScheduledSyncsReturn {
   loading: boolean;
   error: string | null;
   refreshing: boolean;
-  refetch: () => Promise<void>;
+  refetch: (isBackground?: boolean) => Promise<void>;
   createSync: (input: CreateScheduledSyncInput) => Promise<ScheduledSync>;
   updateSync: (syncId: number, input: UpdateScheduledSyncInput) => Promise<ScheduledSync>;
   deleteSync: (syncId: number) => Promise<void>;
@@ -132,17 +132,16 @@ export function useScheduledSyncs(): UseScheduledSyncsReturn {
     [hasSyncsChanged],
   );
 
+  // Mutations deliberately do not setError/toast: they throw and the calling
+  // page owns the single error toast (or the form's inline error). The
+  // `error` state is reserved for load failures, surfaced as a banner.
+
   // Create sync
   const createSync = useCallback(
     async (input: CreateScheduledSyncInput): Promise<ScheduledSync> => {
-      try {
-        const newSync = await scheduledSyncsAPI.createScheduledSync(input);
-        setSyncs((prev) => [newSync, ...prev]);
-        return newSync;
-      } catch (err) {
-        setError(getErrorMessage(err, "Failed to create sync"));
-        throw err;
-      }
+      const newSync = await scheduledSyncsAPI.createScheduledSync(input);
+      setSyncs((prev) => [newSync, ...prev]);
+      return newSync;
     },
     [],
   );
@@ -150,66 +149,51 @@ export function useScheduledSyncs(): UseScheduledSyncsReturn {
   // Update sync
   const updateSync = useCallback(
     async (syncId: number, input: UpdateScheduledSyncInput): Promise<ScheduledSync> => {
-      try {
-        const updated = await scheduledSyncsAPI.updateScheduledSync(syncId, input);
-        setSyncs((prev) => prev.map((s) => (s.id === syncId ? updated : s)));
-        return updated;
-      } catch (err) {
-        setError(getErrorMessage(err, "Failed to update sync"));
-        throw err;
-      }
+      const updated = await scheduledSyncsAPI.updateScheduledSync(syncId, input);
+      setSyncs((prev) => prev.map((s) => (s.id === syncId ? updated : s)));
+      return updated;
     },
     [],
   );
 
   // Delete sync
   const deleteSync = useCallback(async (syncId: number): Promise<void> => {
-    try {
-      await scheduledSyncsAPI.deleteScheduledSync(syncId);
-      setSyncs((prev) => prev.filter((s) => s.id !== syncId));
-    } catch (err) {
-      setError(getErrorMessage(err, "Failed to delete sync"));
-      throw err;
-    }
+    await scheduledSyncsAPI.deleteScheduledSync(syncId);
+    setSyncs((prev) => prev.filter((s) => s.id !== syncId));
   }, []);
 
   // Trigger immediate sync
   const triggerSyncNow = useCallback(
     async (syncId: number): Promise<string> => {
-      try {
-        const result = await scheduledSyncsAPI.triggerSyncNow(syncId);
-        const syncBefore = syncsRef.current.find((sync) => sync.id === syncId);
-        const lastSyncedBefore = syncBefore?.last_synced_at ?? null;
+      const result = await scheduledSyncsAPI.triggerSyncNow(syncId);
+      const syncBefore = syncsRef.current.find((sync) => sync.id === syncId);
+      const lastSyncedBefore = syncBefore?.last_synced_at ?? null;
 
-        stopFastPoll();
-        const generation = fastPollGenerationRef.current;
-        setRefreshing(true);
+      stopFastPoll();
+      const generation = fastPollGenerationRef.current;
+      setRefreshing(true);
 
-        fastPollRef.current = setInterval(async () => {
+      fastPollRef.current = setInterval(async () => {
+        if (generation !== fastPollGenerationRef.current) return;
+        try {
+          const data = await scheduledSyncsAPI.listScheduledSyncs();
           if (generation !== fastPollGenerationRef.current) return;
-          try {
-            const data = await scheduledSyncsAPI.listScheduledSyncs();
-            if (generation !== fastPollGenerationRef.current) return;
-            if (hasSyncsChanged(data)) {
-              setSyncs(data);
-              prevSyncsRef.current = data;
-            }
-            const updated = data.find((sync) => sync.id === syncId);
-            if (updated && updated.last_synced_at !== lastSyncedBefore) {
-              stopFastPoll();
-            }
-          } catch {
+          if (hasSyncsChanged(data)) {
+            setSyncs(data);
+            prevSyncsRef.current = data;
+          }
+          const updated = data.find((sync) => sync.id === syncId);
+          if (updated && updated.last_synced_at !== lastSyncedBefore) {
             stopFastPoll();
           }
-        }, 3000);
+        } catch {
+          stopFastPoll();
+        }
+      }, 3000);
 
-        fastPollTimeoutRef.current = setTimeout(() => stopFastPoll(), 60000);
+      fastPollTimeoutRef.current = setTimeout(() => stopFastPoll(), 60000);
 
-        return result.task_id;
-      } catch (err) {
-        setError(getErrorMessage(err, "Failed to trigger sync"));
-        throw err;
-      }
+      return result.task_id;
     },
     [stopFastPoll, hasSyncsChanged],
   );
@@ -217,37 +201,22 @@ export function useScheduledSyncs(): UseScheduledSyncsReturn {
   // Bulk: trigger sync now for multiple syncs
   const bulkSyncNow = useCallback(
     async (ids: number[]): Promise<void> => {
-      try {
-        await scheduledSyncsAPI.bulkSyncNow(ids);
-        await refetch(true);
-      } catch (err) {
-        setError(getErrorMessage(err, "Failed to trigger bulk sync"));
-        throw err;
-      }
+      await scheduledSyncsAPI.bulkSyncNow(ids);
+      await refetch(true);
     },
     [refetch],
   );
 
   // Bulk: toggle active state for multiple syncs
   const bulkToggleActive = useCallback(async (ids: number[], isActive: boolean): Promise<void> => {
-    try {
-      await scheduledSyncsAPI.bulkToggleActive(ids, isActive);
-      setSyncs((prev) => prev.map((s) => (ids.includes(s.id) ? { ...s, is_active: isActive } : s)));
-    } catch (err) {
-      setError(getErrorMessage(err, "Failed to toggle syncs"));
-      throw err;
-    }
+    await scheduledSyncsAPI.bulkToggleActive(ids, isActive);
+    setSyncs((prev) => prev.map((s) => (ids.includes(s.id) ? { ...s, is_active: isActive } : s)));
   }, []);
 
   // Bulk: delete multiple syncs
   const bulkDelete = useCallback(async (ids: number[]): Promise<void> => {
-    try {
-      await scheduledSyncsAPI.bulkDelete(ids);
-      setSyncs((prev) => prev.filter((s) => !ids.includes(s.id)));
-    } catch (err) {
-      setError(getErrorMessage(err, "Failed to delete syncs"));
-      throw err;
-    }
+    await scheduledSyncsAPI.bulkDelete(ids);
+    setSyncs((prev) => prev.filter((s) => !ids.includes(s.id)));
   }, []);
 
   // Initial fetch

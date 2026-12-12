@@ -21,7 +21,14 @@ export interface UnauthorizedDetail {
 let unauthorizedDispatched = false;
 
 export function emitUnauthorized(): void {
-  if (unauthorizedDispatched || window.location.pathname === "/login") return;
+  // /login and /setup run without a session by design: a 401 there (e.g. the
+  // settings probe from the setup wizard) must not bounce the user to /login.
+  if (
+    unauthorizedDispatched ||
+    window.location.pathname === "/login" ||
+    window.location.pathname === "/setup"
+  )
+    return;
   unauthorizedDispatched = true;
   const from = `${window.location.pathname}${window.location.search}${window.location.hash}`;
   window.dispatchEvent(

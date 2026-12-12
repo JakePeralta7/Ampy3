@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { resetUnauthorized, UNAUTHORIZED_EVENT, type UnauthorizedDetail } from "../lib/authEvents";
-import { apiGet, apiPost } from "./client";
+import { apiGet, apiPost, isUnauthorizedError } from "./client";
 
 const fetchMock = vi.fn();
 
@@ -132,6 +132,24 @@ describe("apiRequest", () => {
     expect(new Headers(writeInit.headers).get("X-CSRF-Token")).toBe("token-123");
 
     document.cookie = "ampy3_csrf=; expires=Thu, 01 Jan 1970 00:00:00 GMT";
+  });
+
+  it("does not emit unauthorized when suppressed, and still surfaces a 401 ApiError", async () => {
+    const events: UnauthorizedDetail[] = [];
+    const listener = (event: Event) =>
+      events.push((event as CustomEvent<UnauthorizedDetail>).detail);
+    window.addEventListener(UNAUTHORIZED_EVENT, listener);
+    fetchMock.mockResolvedValue(jsonResponse({}, 401, "Unauthorized"));
+
+    try {
+      const error = await apiGet("/probe", { suppressUnauthorized: true }).catch((e: unknown) => e);
+
+      expect(events).toEqual([]);
+      expect(isUnauthorizedError(error)).toBe(true);
+      expect((error as { status: number }).status).toBe(401);
+    } finally {
+      window.removeEventListener(UNAUTHORIZED_EVENT, listener);
+    }
   });
 
   it("signals unauthorized responses only once", async () => {

@@ -1,0 +1,159 @@
+import { act, render, screen, waitFor } from "@testing-library/react";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+import type { ScheduledSync } from "../../api/schedules";
+import { type SyncTracksResponse, syncsAPI } from "../../api/syncs";
+import { PlaylistDetails } from "./PlaylistDetails";
+
+vi.mock("../../api/syncs", () => ({
+  syncsAPI: {
+    getSyncOpenUrl: vi.fn(),
+  },
+}));
+
+vi.mock("sonner", () => ({
+  toast: { error: vi.fn(), success: vi.fn() },
+}));
+
+const getSyncOpenUrl = vi.mocked(syncsAPI.getSyncOpenUrl);
+
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((res) => {
+    resolve = res;
+  });
+  return { promise, resolve };
+}
+
+function sync(id: number): ScheduledSync {
+  return {
+    id,
+    source: "youtube_music",
+    target_ids: ["Plex", "Jellyfin"],
+    source_url: "https://music.example.com/playlist?list=1",
+    target_playlist_name: `Playlist ${id}`,
+    schedule_interval: "daily",
+    is_active: true,
+    last_synced_at: null,
+    next_sync_at: null,
+    created_at: "2026-01-01T00:00:00Z",
+    updated_at: "2026-01-01T00:00:00Z",
+    error_message: null,
+    status: null,
+  };
+}
+
+const tracks: SyncTracksResponse = {
+  playlist_id: "p1",
+  source: "youtube_music",
+  tracks: [
+    { title: "Song A", artist_name: "Artist", album_name: "", duration: 100, status: "unmatched" },
+  ],
+  matched_tracks: [],
+  unmatched_tracks: [],
+  track_details: [],
+  total_count: 1,
+  matched_count: 0,
+  failed_count: 0,
+  total_source_tracks: 1,
+  match_rate: "0%",
+  match_percentage: 0,
+};
+
+function renderDetails(syncProp: ScheduledSync, activeTab: string) {
+  return render(
+    <PlaylistDetails
+      sync={syncProp}
+      isOpen={true}
+      onClose={vi.fn()}
+      playlistDetails={tracks}
+      loading={false}
+      error={null}
+      onMatchTrack={vi.fn(async () => ({ matched: false, message: "no" }))}
+      selectedTrackIndex={null}
+      onTrackSelect={vi.fn()}
+      onTrackClose={vi.fn()}
+      activeTab={activeTab}
+      onTabChange={vi.fn()}
+    />,
+  );
+}
+
+describe("PlaylistDetails open-in-target URL race", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it("a slow URL response for the previous (sync,target) never overwrites the current one", async () => {
+    const slowA = deferred<{ url: string | null }>();
+    getSyncOpenUrl.mockImplementation(async (syncId) =>
+      syncId === 1 ? slowA.promise : { url: "https://jellyfin.example/b" },
+    );
+
+    const { rerender } = renderDetails(sync(1), "Plex");
+    // Switch to a different sync + target before A's URL resolves.
+    rerender(
+      <PlaylistDetails
+        sync={sync(2)}
+        isOpen={true}
+        onClose={vi.fn()}
+        playlistDetails={tracks}
+        loading={false}
+        error={null}
+        onMatchTrack={vi.fn(async () => ({ matched: false, message: "no" }))}
+        selectedTrackIndex={null}
+        onTrackSelect={vi.fn()}
+        onTrackClose={vi.fn()}
+        activeTab="Jellyfin"
+        onTabChange={vi.fn()}
+      />,
+    );
+
+    const link = await screen.findByRole("link", { name: /open in jellyfin/i });
+    expect(link).toHaveAttribute("href", "https://jellyfin.example/b");
+
+    // The first request was aborted on switch.
+    const firstSignal = getSyncOpenUrl.mock.calls[0][2] as AbortSignal;
+    expect(firstSignal.aborted).toBe(true);
+
+    await act(async () => {
+      slowA.resolve({ url: "https://plex.example/a" });
+      await slowA.promise;
+    });
+
+    await waitFor(() =>
+      expect(screen.getByRole("link", { name: /open in jellyfin/i })).toHaveAttribute(
+        "href",
+        "https://jellyfin.example/b",
+      ),
+    );
+    expect(screen.queryByRole("link", { name: /open in plex/i })).not.toBeInTheDocument();
+  });
+
+  it("shows the load error banner with retry instead of only a toast", async () => {
+    getSyncOpenUrl.mockResolvedValue({ url: null });
+    const onRetryDetails = vi.fn();
+    render(
+      <PlaylistDetails
+        sync={sync(1)}
+        isOpen={true}
+        onClose={vi.fn()}
+        playlistDetails={null}
+        loading={false}
+        error="Failed to load playlist tracks"
+        onRetryDetails={onRetryDetails}
+        onMatchTrack={vi.fn(async () => ({ matched: false, message: "no" }))}
+        selectedTrackIndex={null}
+        onTrackSelect={vi.fn()}
+        onTrackClose={vi.fn()}
+        activeTab="Plex"
+        onTabChange={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByText("Failed to load playlist tracks")).toBeInTheDocument();
+    const retry = screen.getByRole("button", { name: /retry/i });
+    retry.click();
+    expect(onRetryDetails).toHaveBeenCalledTimes(1);
+  });
+});

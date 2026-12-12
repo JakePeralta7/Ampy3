@@ -55,7 +55,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, [user]);
 
   useEffect(() => {
-    apiGet<{ require_auth?: boolean }>("/auth/me")
+    // Session probe: a 401 here is the ordinary "not logged in" outcome on
+    // every fresh load. Suppress the global unauthorized redirect so
+    // ProtectedRoute (with its `from` state) owns the bounce to /login —
+    // including on /setup, which must never be yanked to /login.
+    apiGet<{ require_auth?: boolean }>("/auth/me", { suppressUnauthorized: true })
       .then((data) => {
         setUser(data as AuthUser);
         setRequireAuth(data.require_auth ?? true);

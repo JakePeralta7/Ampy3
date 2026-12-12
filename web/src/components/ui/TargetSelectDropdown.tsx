@@ -1,6 +1,6 @@
 import { MultiSelect } from "@ui";
 import { useConfiguredTargets } from "../../hooks/useTargets";
-import { TARGET_LABELS } from "../../lib/constants";
+import { getTargetLabel } from "../../lib/constants";
 
 interface TargetSelectDropdownProps {
   value: string[];
@@ -39,7 +39,7 @@ export function TargetSelectDropdown({
       disabled={disabled}
       options={availableTargets.map((target) => ({
         value: target,
-        label: TARGET_LABELS[target] || target,
+        label: getTargetLabel(target),
       }))}
       placeholder="Select targets..."
       emptyMessage="No targets available"

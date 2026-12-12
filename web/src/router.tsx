@@ -2,7 +2,6 @@ import { ReactRouterUiProvider } from "@ui/adapters/react-router";
 import { createBrowserRouter, Navigate, type RouteObject } from "react-router-dom";
 import { CheckSetup } from "./components/auth/CheckSetup";
 import { ProtectedRoute } from "./components/auth/ProtectedRoute";
-import { RequireServer } from "./components/auth/RequireServer";
 import { ExploreLayout } from "./components/Explore/ExploreLayout";
 import { Ampy3AppLayout } from "./components/layout/Ampy3AppLayout";
 import { SettingsLayout } from "./components/Settings/SettingsLayout";
@@ -23,11 +22,11 @@ import { SyncsPage } from "./pages/Syncs";
 import { TargetsPage } from "./pages/Targets";
 import { UnifiedSetupPage } from "./pages/UnifiedSetup";
 
+// RequireServer (a context stub that always reported `configured: true`
+// with no consumers) was removed in Task 10; CheckSetup is the real gate.
 const protectedServer = (element: React.ReactNode) => (
   <ProtectedRoute>
-    <CheckSetup>
-      <RequireServer>{element}</RequireServer>
-    </CheckSetup>
+    <CheckSetup>{element}</CheckSetup>
   </ProtectedRoute>
 );
 
