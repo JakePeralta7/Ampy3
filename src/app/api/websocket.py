@@ -161,43 +161,53 @@ async def _serve_websocket(
 ) -> None:
     """Accept, register, and keep a socket alive with session revalidation.
 
-    The receive loop wakes at least every
-    ``WS_REVALIDATION_INTERVAL_SECONDS`` to re-verify the session against
-    the DB (a logout/revocation or a switch to auth-on therefore ends the
-    socket even if the explicit close-on-logout missed it), and the
-    connection is hard-capped at the session TTL so no socket outlives
-    the session it was opened under.
+    Revalidation is driven by elapsed monotonic time, checked at the top
+    of every loop iteration (i.e. after *every* ``receive_text()`` return,
+    not only on timeout): a client sending frames more often than the
+    interval cannot starve revalidation, and the wait timeout is the
+    time remaining until the next revalidation is due rather than a
+    fresh interval per frame. Only the due check runs per frame (cheap);
+    the DB re-verification happens at most once per interval.
+    The connection is also hard-capped at the session TTL so no socket
+    outlives the session it was opened under.
     """
     manager = get_websocket_manager()
     user_id = user["plex_user_id"]
     session_cap = max(int(getattr(settings, "session_ttl_hours", 168) or 168) * 3600, 1)
     max_lifetime = WS_MAX_CONNECTION_SECONDS or session_cap
+    revalidation_interval = float(WS_REVALIDATION_INTERVAL_SECONDS)
     loop = asyncio.get_running_loop()
     started_at = loop.time()
+    last_revalidated_at = started_at
     try:
         await manager.connect(websocket, subscription_type, user_id=user_id)
         logger.info(f"Client {user_id} connected to {subscription_type} WebSocket")
         while True:
-            elapsed = loop.time() - started_at
+            now = loop.time()
+            if now - last_revalidated_at >= revalidation_interval:
+                fresh_user = await _authenticate(websocket)
+                last_revalidated_at = loop.time()
+                if fresh_user is None or fresh_user.get("plex_user_id") != user_id:
+                    await websocket.close(code=WS_CLOSE_UNAUTHORIZED, reason="Unauthorized")
+                    break
+                now = loop.time()
+
+            elapsed = now - started_at
             remaining = max_lifetime - elapsed
             if remaining <= 0:
                 await websocket.close(code=WS_CLOSE_SESSION_EXPIRED, reason="Session expired")
                 break
-            timeout = min(float(WS_REVALIDATION_INTERVAL_SECONDS), remaining)
+            due_in = revalidation_interval - (now - last_revalidated_at)
+            if due_in <= 0:
+                continue  # loop top revalidates now that it is due
+            timeout = min(due_in, remaining)
             try:
                 # Keep the connection alive by listening for messages. In
                 # practice clients don't send data on these endpoints,
                 # but we keep the socket open and wait.
                 await asyncio.wait_for(websocket.receive_text(), timeout=timeout)
             except TimeoutError:
-                if loop.time() - started_at >= max_lifetime:
-                    await websocket.close(code=WS_CLOSE_SESSION_EXPIRED, reason="Session expired")
-                    break
-                fresh_user = await _authenticate(websocket)
-                if fresh_user is None or fresh_user.get("plex_user_id") != user_id:
-                    await websocket.close(code=WS_CLOSE_UNAUTHORIZED, reason="Unauthorized")
-                    break
-                continue
+                continue  # loop top: revalidation is now due (or lifetime cap)
     except Exception as e:
         logger.warning(f"WebSocket error in {subscription_type}: {e}")
     finally:
