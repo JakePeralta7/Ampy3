@@ -203,6 +203,41 @@ def get_session_signing_key() -> bytes:
     return _SESSION_KEY
 
 
+def _require_secret(purpose_label: str) -> None:
+    if not settings.secret_key:
+        raise RuntimeError(
+            f"SECRET_KEY is not set; refusing to derive a {purpose_label} key "
+            "from an empty secret. Complete setup first."
+        )
+
+
+def get_csrf_signing_key() -> bytes:
+    """Domain-separated HMAC key for signed CSRF tokens.
+
+    Derived via HKDF with its own purpose so CSRF signatures share no key
+    material with session-cookie signatures (``session-signing``) even
+    though both ultimately derive from the master secret. An empty secret
+    is a hard error, exactly as for session signing. Deliberately uncached:
+    derivation is two SHA-256 compressions, and deriving from the live
+    ``settings.secret_key`` each time means a rotation is visible to the
+    very next token check without depending on cache resets.
+    """
+    _require_secret("CSRF signing")
+    return _derive_key(b"csrf-signing-v1")
+
+
+def get_pin_binding_key() -> bytes:
+    """Domain-separated HMAC key for server-side Plex PIN bindings.
+
+    The stored PIN binding is ``HMAC(key, client_id:pin_id:pin_code)``
+    under this key: unlike a bare SHA-256 of a low-entropy 4-character PIN
+    code, the digest cannot be brute-forced offline from a leaked Valkey
+    dump without the master secret. Empty secret fails closed.
+    """
+    _require_secret("PIN binding")
+    return _derive_key(b"plex-pin-binding-v1")
+
+
 def encrypt_token(token: str | None) -> str | None:
     """Encrypt a token for storage in the database.
 

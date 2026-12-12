@@ -1,5 +1,7 @@
 """Source discovery and connection-test endpoints."""
 
+from unittest.mock import AsyncMock
+
 import pytest
 
 from src.app.api import sources as sources_api
@@ -10,6 +12,12 @@ from src.app.services.ytauth import (
     invalidate_ytmusic_auth_cache,
     validate_ytmusic_auth,
 )
+
+
+@pytest.fixture(autouse=True)
+def _no_rate_limit(monkeypatch):
+    # The endpoint rate-limits via Valkey; keep these tests hermetic.
+    monkeypatch.setattr(sources_api, "check_rate_limit", AsyncMock())
 
 
 async def test_get_sources_lists_sources(monkeypatch) -> None:
@@ -67,7 +75,9 @@ async def test_test_source_unknown_fails() -> None:
         SourceTestRequest(source_id="nope"), _user={"id": "user"}
     )
     assert result.ok is False
-    assert result.error and "Unknown source" in result.error
+    # Generic client message: the supplied id / detail is not echoed.
+    assert result.error == sources_api.SOURCE_TEST_GENERIC_ERROR
+    assert "nope" not in (result.error or "")
 
 
 async def test_test_source_ytmusic_success(monkeypatch) -> None:
@@ -89,7 +99,10 @@ async def test_test_source_ytmusic_failure(monkeypatch) -> None:
         _user={"id": "user"},
     )
     assert result.ok is False
-    assert result.error and "do not authenticate" in result.error
+    # No upstream exception echo: the detailed ValueError text stays
+    # server-side (logged), the client sees the generic message.
+    assert result.error == sources_api.SOURCE_TEST_GENERIC_ERROR
+    assert "do not authenticate" not in (result.error or "")
 
 
 async def test_test_source_ytmusic_uses_stored_auth_when_empty_body(monkeypatch) -> None:
@@ -119,7 +132,7 @@ async def test_test_source_ytmusic_fails_when_no_stored_auth(monkeypatch) -> Non
         SourceTestRequest(source_id="youtube_music"), _user={"id": "user"}
     )
     assert result.ok is False
-    assert result.error and "No authentication payload provided" in result.error
+    assert result.error == sources_api.SOURCE_TEST_GENERIC_ERROR
 
 
 async def test_get_ytmusic_auth_returns_none_when_unset(monkeypatch) -> None:

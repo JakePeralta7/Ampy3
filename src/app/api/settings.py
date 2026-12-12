@@ -4,7 +4,8 @@ import logging
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Request
-from pydantic import BaseModel
+from fastapi.responses import JSONResponse
+from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.app.auth.dependencies import get_current_user
@@ -14,7 +15,9 @@ from src.app.db import get_async_session
 from src.app.schemas.settings import SettingsOut, SettingsUpdate
 from src.app.services import get_settings_service
 from src.app.services.audit import log_event
+from src.app.services.rate_limit import check_rate_limit, request_client_ip
 from src.app.services.target import TargetService
+from src.app.services.websocket_manager import get_websocket_manager
 from src.app.services.ytauth import invalidate_ytmusic_auth_cache
 
 logger = logging.getLogger(__name__)
@@ -28,11 +31,11 @@ router = APIRouter(prefix="/api/v1/settings", tags=["settings"])
 class SetupRequest(BaseModel):
     """Setup wizard initial configuration."""
 
-    secret_key: str  # Required, ≥32 chars
+    secret_key: str = Field(max_length=512)  # Required, ≥32 chars (checked in handler)
     require_auth: bool
     # One-time bootstrap token (server log at unconfigured startup, or the
     # AMPY3_SETUP_TOKEN env value). May also be sent as X-Setup-Token header.
-    setup_token: str | None = None
+    setup_token: str | None = Field(default=None, max_length=512)
 
 
 class SetupResponse(BaseModel):
@@ -69,6 +72,16 @@ async def setup_initial_config(
     if await service.is_configured(session=db):
         raise HTTPException(status_code=409, detail="Setup already completed")
 
+    # Rate-limit bootstrap-token attempts per client IP, fail-closed: this
+    # is a pre-auth endpoint and the limiter is part of its brute-force
+    # defence (mirrors the Plex PIN creation limit: 10 per 5 minutes).
+    await check_rate_limit(
+        f"ampy3:ratelimit:setup:{request_client_ip(request)}",
+        window_seconds=300,
+        max_attempts=10,
+        fail_closed=True,
+    )
+
     candidate_token = request.headers.get("x-setup-token") or body.setup_token
     if not verify_setup_token(candidate_token):
         raise HTTPException(
@@ -92,6 +105,16 @@ async def setup_initial_config(
     if app_state is not None:
         app_state.configured = True
 
+    # Setup completion is a system event with no actor (it happens
+    # pre-auth); it stays visible in the audit list via SYSTEM_EVENT_TYPES.
+    await log_event(
+        "settings.setup_completed",
+        "Initial setup completed",
+        resource_type="settings",
+        details={"require_auth": body.require_auth},
+        actor_user_id=None,
+    )
+
     return SetupResponse(success=True, message=message)
 
 
@@ -101,7 +124,9 @@ async def setup_initial_config(
 class SecretKeyRotateRequest(BaseModel):
     """Request to rotate the secret key."""
 
-    new_secret_key: str | None = None  # If not provided, auto-generate
+    new_secret_key: str | None = Field(
+        default=None, max_length=512
+    )  # If not provided, auto-generate
 
 
 class SecretKeyRotateResponse(BaseModel):
@@ -115,6 +140,7 @@ class SecretKeyRotateResponse(BaseModel):
 @router.post("/rotate-secret-key", response_model=SecretKeyRotateResponse)
 async def rotate_secret_key(
     body: SecretKeyRotateRequest,
+    request: Request,
     db: AsyncSession = Depends(get_async_session),  # noqa: B008
     _user: dict[str, Any] = Depends(get_current_user),  # noqa: B008
 ):
@@ -141,11 +167,27 @@ async def rotate_secret_key(
         details={"auto_generated": new_key is not None},
     )
 
-    return SecretKeyRotateResponse(
+    # The signing key changed: every session cookie signature and CSRF
+    # token minted under the old key is now invalid. Close all live
+    # sockets (best-effort) and issue a fresh CSRF token signed under
+    # the new key on this response. The response also carries
+    # Cache-Control: no-store (it may contain a new secret key).
+    try:
+        await get_websocket_manager().close_all(code=4001, reason="Secret key rotated")
+    except Exception:
+        logger.warning("Failed to close WebSockets on secret rotation", exc_info=True)
+
+    from src.app.auth.csrf import set_csrf_cookie
+    from src.app.auth.router import _cookie_secure
+
+    payload = SecretKeyRotateResponse(
         success=True,
         message=message,
         new_secret_key=new_key,
-    )
+    ).model_dump()
+    resp = JSONResponse(content=payload, headers={"Cache-Control": "no-store"})
+    set_csrf_cookie(resp, request, secure=_cookie_secure(request))
+    return resp
 
 
 @router.get("/", response_model=SettingsOut)

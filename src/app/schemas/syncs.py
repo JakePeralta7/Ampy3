@@ -60,9 +60,11 @@ class SyncTracksResponse(BaseModel):
 class MatchTrackInput(BaseModel):
     """Input for matching a track to a target library."""
 
-    title: str
-    artist_name: str = ""
-    album_name: str | None = None
+    # Bounds mirror the String(255) track columns these values are
+    # persisted into by the match worker.
+    title: str = Field(max_length=255)
+    artist_name: str = Field(default="", max_length=255)
+    album_name: str | None = Field(default=None, max_length=255)
 
 
 class MatchTrackResponse(BaseModel):

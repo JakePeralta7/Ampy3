@@ -5,6 +5,7 @@ https://forums.plex.tv/t/authenticating-with-plex/609370
 """
 
 import hashlib
+import hmac
 import logging
 import secrets
 import uuid
@@ -16,9 +17,10 @@ from urllib.parse import urljoin, urlsplit
 import httpx
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import JSONResponse, RedirectResponse
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from sqlalchemy.exc import IntegrityError
 
+from src.app.auth.csrf import ANONYMOUS_BINDING, LOCAL_BINDING, set_csrf_cookie
 from src.app.auth.dependencies import SESSION_COOKIE, get_current_user
 from src.app.auth.tokens import create_session, destroy_session
 from src.app.core.trusted_proxies import forwarded_proto, resolve_client_ip
@@ -26,8 +28,14 @@ from src.app.core.urls import InvalidServerUrlError, validate_server_url
 from src.app.db import AsyncSessionLocal
 from src.app.models import Config
 from src.app.services.audit import log_event
-from src.app.services.crypto import decrypt_token, encrypt_token, get_session_signing_key
+from src.app.services.crypto import (
+    decrypt_token,
+    encrypt_token,
+    get_pin_binding_key,
+    get_session_signing_key,
+)
 from src.app.services.valkey import RATE_LIMIT_SCRIPT, ValkeyService
+from src.app.services.websocket_manager import get_websocket_manager
 from src.app.settings import settings
 
 logger = logging.getLogger(__name__)
@@ -39,8 +47,9 @@ PLEX_AUTH_URL = "https://app.plex.tv/auth"
 
 _client_id_cache: str | None = None
 
-# Server-side PIN binding: the hash of (client_id, pin_id, pin_code) is kept
-# in Valkey for the lifetime of a Plex PIN (~15 minutes). The callback
+# Server-side PIN binding: an HMAC (domain-separated PIN-binding key, see
+# services/crypto.py) of (client_id, pin_id, pin_code) is kept in Valkey
+# for the lifetime of a Plex PIN (~15 minutes). The callback
 # consumes the entry on any attempt (single-use), so a wrong code burns the
 # PIN and no code guessing against plex.tv is possible without a binding
 # this instance created.
@@ -159,9 +168,17 @@ def _pin_binding_key(pin_id: int) -> str:
 
 
 def _pin_binding_digest(client_id: str, pin_id: int, pin_code: str) -> str:
-    """Hash of (client_id, pin_id, pin_code) stored server-side for a PIN."""
+    """HMAC of (client_id, pin_id, pin_code) stored server-side for a PIN.
+
+    Keyed with the domain-separated PIN-binding key derived from the
+    master secret: the PIN code is low-entropy, so a bare SHA-256 could
+    be brute-forced offline from a leaked Valkey dump, while this HMAC
+    cannot. The plaintext code is never stored. Raises ``RuntimeError``
+    when no master secret is configured -- callers fail closed (503),
+    consistent with the existing binding-store failure handling.
+    """
     material = f"{client_id}:{pin_id}:{pin_code}".encode("utf-8", "surrogatepass")
-    return hashlib.sha256(material).hexdigest()
+    return hmac.new(get_pin_binding_key(), material, hashlib.sha256).hexdigest()
 
 
 async def _store_pin_binding(client: Any, client_id: str, pin_id: int, pin_code: str) -> None:
@@ -641,13 +658,25 @@ async def plex_callback(
     # Clear the temporary cookies
     resp.delete_cookie("plex_pin_data", path="/")
     resp.delete_cookie("plex_setup_mode", path="/")
+    # Rotate the CSRF token onto the new session binding: any pre-login
+    # (anonymous) token must not survive authentication.
+    set_csrf_cookie(
+        resp,
+        request,
+        secure=_cookie_secure(request),
+        binding_id=cookie_value.rpartition(".")[0],
+    )
 
     logger.info("User logged in: %s (%s)", username, plex_user_id)
+    # Attribute explicitly: this handler runs pre-session (public path),
+    # so the context actor is None and the row would otherwise be an
+    # unattributed NULL-actor row invisible under the audit NULL policy.
     await log_event(
         "login",
         f"Login: {username} (plex_user_id={plex_user_id})",
         resource_type="user",
         resource_id=plex_user_id,
+        actor_user_id=plex_user_id,
     )
     return resp
 
@@ -708,8 +737,8 @@ async def plex_resources(
 
 
 class PlexSetupRequest(BaseModel):
-    server_url: str
-    client_identifier: str
+    server_url: str = Field(max_length=2048)
+    client_identifier: str = Field(max_length=256)
 
 
 @router.post("/plex/setup")
@@ -850,11 +879,24 @@ async def auth_me(user: dict[str, Any] = Depends(get_current_user)):  # noqa: B0
 
 
 @router.post("/logout")
-async def auth_logout(user: dict[str, Any] = Depends(get_current_user)):  # noqa: B008
+async def auth_logout(
+    request: Request,
+    user: dict[str, Any] = Depends(get_current_user),  # noqa: B008
+):
     """Revoke the session server-side and clear the cookie."""
     session_id = user.get("session_id")
     if session_id:
         await destroy_session(session_id)
+
+    # Close every live socket for this user: the session they were
+    # opened under no longer exists. Best-effort -- the logout itself
+    # has already succeeded server-side.
+    try:
+        await get_websocket_manager().close_user_connections(
+            user.get("plex_user_id") or "", code=4001, reason="Logged out"
+        )
+    except Exception:
+        logger.warning("Failed to close WebSockets on logout", exc_info=True)
 
     await log_event(
         "logout",
@@ -864,4 +906,11 @@ async def auth_logout(user: dict[str, Any] = Depends(get_current_user)):  # noqa
     )
     resp = JSONResponse({"status": "ok"})
     resp.delete_cookie(SESSION_COOKIE, path="/")
+    # Rotate the CSRF token off the destroyed session's binding.
+    set_csrf_cookie(
+        resp,
+        request,
+        secure=_cookie_secure(request),
+        binding_id=LOCAL_BINDING if not settings.require_auth else ANONYMOUS_BINDING,
+    )
     return resp

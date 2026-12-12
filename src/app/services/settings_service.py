@@ -12,6 +12,7 @@ from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 
+from pydantic import ValidationError
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -19,6 +20,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from src.app.constants import SENSITIVE_CONFIG_KEYS
 from src.app.core.errors import BadRequestError
 from src.app.core.startup import invalidate_setup_token
+from src.app.core.urls import InvalidServerUrlError, validate_app_url
 from src.app.db import AsyncSessionLocal, ensure_local_stub_session, revoke_local_stub_session
 from src.app.models import Config, UserSession
 from src.app.schemas.settings import SettingsOut
@@ -141,6 +143,35 @@ RUNTIME_CONFIG_KEYS = [
 # Keys whose values must never be sent to the frontend. Derived from the
 # canonical sensitive-key set so the two lists can never drift apart.
 _SENSITIVE_KEYS = SENSITIVE_CONFIG_KEYS.intersection(USER_CONFIG_KEYS)
+
+
+def _validate_updates_before_commit(incoming: dict[str, Any]) -> None:
+    """Validate *incoming* against a throwaway Settings copy (no DB writes).
+
+    Mutates ``incoming["app_url"]`` to its origin-normalized form when
+    present. Raises ``BadRequestError`` for unknown keys or any value the
+    live ``Settings`` model would reject on assignment (invalid app_url,
+    out-of-range ints, bad enum values, ...), so a rejected update can
+    never partially commit.
+    """
+    unknown = [k for k in incoming if k not in USER_CONFIG_KEYS]
+    if unknown:
+        raise BadRequestError(f"Unknown setting: {unknown[0]}")
+
+    if "app_url" in incoming:
+        try:
+            incoming["app_url"] = validate_app_url(str(incoming["app_url"]))
+        except InvalidServerUrlError as exc:
+            raise BadRequestError(str(exc)) from exc
+
+    candidate = settings.model_copy(deep=True)
+    try:
+        for key, value in incoming.items():
+            setattr(candidate, key, value)
+    except ValidationError as exc:
+        errors = exc.errors()
+        detail = errors[0].get("msg", "Invalid settings value") if errors else str(exc)
+        raise BadRequestError(f"Invalid settings value: {detail}") from exc
 
 
 class SettingsService:
@@ -346,6 +377,9 @@ class SettingsService:
 
         if not incoming:
             raise BadRequestError("No settings provided")
+
+        # Validate the merged update BEFORE any DB write/commit.
+        _validate_updates_before_commit(incoming)
 
         # Encrypt sensitive tokens before storage
         async with _session_scope(session) as session:

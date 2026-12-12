@@ -1,6 +1,7 @@
 """Audit logging service for tracking important operations."""
 
 import logging
+import time
 from contextvars import ContextVar
 from typing import Any
 
@@ -10,6 +11,34 @@ from src.app.models import AuditLog
 logger = logging.getLogger(__name__)
 
 _actor_user_id: ContextVar[str | None] = ContextVar("actor_user_id", default=None)
+
+# Sentinel distinguishing "no actor argument" (fall back to the request
+# context) from an explicit ``actor_user_id=None`` (a genuinely
+# unattributed system event, e.g. setup completion).
+_ACTOR_UNSET: Any = object()
+
+# Event types that are legitimately unattributed (actor NULL) and therefore
+# remain visible to every caller in list_logs: setup completion, the
+# Plex owner claim / rejected logins (which happen pre-session by
+# definition), and the sampled security-rejection events. NULL rows of any
+# other type are legacy user actions written before attribution existed;
+# they are no longer shown to every user by default.
+SYSTEM_EVENT_TYPES = frozenset(
+    {
+        "settings.setup_completed",
+        "owner_registered",
+        "login_rejected",
+        "security.unauthenticated",
+        "security.csrf_rejected",
+        "security.websocket_rejected",
+    }
+)
+
+
+def _resolve_actor(actor_user_id: Any) -> str | None:
+    if actor_user_id is _ACTOR_UNSET:
+        return get_audit_actor()
+    return actor_user_id
 
 
 def set_audit_actor(user: dict[str, Any] | None) -> None:
@@ -32,10 +61,9 @@ async def log_event(
     resource_type: str | None = None,
     resource_id: str | None = None,
     details: dict[str, Any] | None = None,
-    actor_user_id: str | None = None,
+    actor_user_id: Any = _ACTOR_UNSET,
 ) -> None:
-    if actor_user_id is None:
-        actor_user_id = get_audit_actor()
+    actor_user_id = _resolve_actor(actor_user_id)
     try:
         async with AsyncSessionLocal() as session:
             entry = AuditLog(
@@ -61,15 +89,20 @@ async def list_logs(
 ) -> tuple[list[AuditLog], int]:
     """Return the caller's audit entries and the total matching count.
 
-    Entries attributed to a user are private to that user. Entries without an
-    actor (legacy rows written before attribution existed, and system events)
-    stay visible to everyone so the audit trail is never silently truncated.
+    Entries attributed to a user are private to that user. Unattributed
+    (NULL-actor) rows are visible only for ``SYSTEM_EVENT_TYPES`` -- setup
+    completion and the security-rejection events that have no user to
+    attribute to -- instead of every legacy NULL row being shown to every
+    caller.
     """
-    from sqlalchemy import desc, func, or_, select
+    from sqlalchemy import and_, desc, func, or_, select
 
     actor_filter = or_(
         AuditLog.actor_user_id == actor_user_id,
-        AuditLog.actor_user_id.is_(None),
+        and_(
+            AuditLog.actor_user_id.is_(None),
+            AuditLog.event_type.in_(sorted(SYSTEM_EVENT_TYPES)),
+        ),
     )
 
     async with AsyncSessionLocal() as session:
@@ -84,16 +117,63 @@ async def list_logs(
         return list(result.scalars().all()), total
 
 
+# ── Sampled security-event auditing ─────────────────────────────────────
+# Middleware/WebSocket rejections can be triggered at attacker-controlled
+# rates; writing a DB row for every one would let an unauthenticated client
+# flood the audit table (and slow every rejected request on a DB write).
+# Instead, per event type, at most SECURITY_AUDIT_MAX_PER_WINDOW rows are
+# written per fixed window in-process. The rejection itself is never
+# affected by sampling, and log_event already swallows DB failures.
+
+SECURITY_AUDIT_WINDOW_SECONDS = 60
+SECURITY_AUDIT_MAX_PER_WINDOW = 10
+
+_security_audit_state: dict[str, tuple[float, int]] = {}
+
+
+def _security_audit_allowed(event_type: str, *, now: float | None = None) -> bool:
+    current = time.monotonic() if now is None else now
+    window_start, count = _security_audit_state.get(event_type, (current, 0))
+    if current - window_start >= SECURITY_AUDIT_WINDOW_SECONDS:
+        window_start, count = current, 0
+    if count >= SECURITY_AUDIT_MAX_PER_WINDOW:
+        _security_audit_state[event_type] = (window_start, count)
+        return False
+    _security_audit_state[event_type] = (window_start, count + 1)
+    return True
+
+
+async def log_security_event(
+    event_type: str,
+    summary: str,
+    *,
+    resource_type: str | None = None,
+    resource_id: str | None = None,
+    details: dict[str, Any] | None = None,
+    actor_user_id: Any = _ACTOR_UNSET,
+) -> None:
+    """Write a rejection audit row, sampled per event type (see above)."""
+    if not _security_audit_allowed(event_type):
+        return
+    await log_event(
+        event_type,
+        summary,
+        resource_type=resource_type,
+        resource_id=resource_id,
+        details=details,
+        actor_user_id=actor_user_id,
+    )
+
+
 def log_event_sync(
     event_type: str,
     summary: str,
     resource_type: str | None = None,
     resource_id: str | None = None,
     details: dict[str, Any] | None = None,
-    actor_user_id: str | None = None,
+    actor_user_id: Any = _ACTOR_UNSET,
 ) -> None:
-    if actor_user_id is None:
-        actor_user_id = get_audit_actor()
+    actor_user_id = _resolve_actor(actor_user_id)
     try:
         db = SessionLocal()
         try:

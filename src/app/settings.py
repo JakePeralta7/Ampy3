@@ -107,9 +107,14 @@ class Settings(BaseSettings):
     @field_validator("app_url")
     @classmethod
     def _validate_app_url(cls, value: str) -> str:
-        if not value.startswith(("http://", "https://")):
-            raise ValueError("APP_URL must be an absolute http(s) URL")
-        return value
+        # Full origin validation (scheme+host, no credentials/query/fragment,
+        # origin-normalized) mirroring validate_server_url; see core/urls.py.
+        from src.app.core.urls import InvalidServerUrlError, validate_app_url
+
+        try:
+            return validate_app_url(value if isinstance(value, str) else "")
+        except InvalidServerUrlError as exc:
+            raise ValueError(str(exc)) from exc
 
     @field_validator("trusted_proxies", mode="before")
     @classmethod

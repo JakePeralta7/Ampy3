@@ -15,6 +15,7 @@ RUN CI=true pnpm install --frozen-lockfile
 COPY web/src ./src
 COPY web/ui-components ./ui-components
 COPY web/icons ./icons
+COPY web/public ./public
 COPY web/index.html web/tsconfig.json web/vite.config.ts web/biome.json ./
 
 RUN pnpm run build

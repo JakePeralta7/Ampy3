@@ -530,6 +530,10 @@ def trigger_env(monkeypatch):
     )
     monkeypatch.setattr(scheduler_module, "release_dispatch_lock_async", AsyncMock())
     monkeypatch.setattr(sync_service_module, "log_event", AsyncMock())
+    # Task 11: the trigger endpoint rate-limits via Valkey; keep hermetic.
+    from src.app.api.syncs import trigger as trigger_module
+
+    monkeypatch.setattr(trigger_module, "check_rate_limit", AsyncMock())
     # The reverse task→sync mapping lives in Valkey; keep the test hermetic.
     monkeypatch.setattr(sync_service_module, "register_sync_task_async", AsyncMock())
     monkeypatch.setattr(sync_service_module, "broadcast_sync_event", AsyncMock())

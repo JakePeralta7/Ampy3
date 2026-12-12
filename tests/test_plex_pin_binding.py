@@ -5,6 +5,7 @@ fakes for Valkey and plex.tv (httpx), no database or network.
 """
 
 import hashlib
+import hmac
 import json
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
@@ -159,8 +160,13 @@ async def test_login_stores_hashed_pin_binding_with_ttl(pin_env):
 
     assert response.status_code == 307
     key = auth_router._pin_binding_key(123)
-    expected = hashlib.sha256(b"client-id:123:ABCD").hexdigest()
+    # HMAC-SHA256 under the domain-separated PIN-binding key (Task 11),
+    # not a bare SHA-256 of the low-entropy PIN code.
+    from src.app.services.crypto import get_pin_binding_key
+
+    expected = hmac.new(get_pin_binding_key(), b"client-id:123:ABCD", hashlib.sha256).hexdigest()
     assert pin_env.store[key] == expected
+    assert pin_env.store[key] != hashlib.sha256(b"client-id:123:ABCD").hexdigest()
     assert pin_env.ttls[key] == auth_router.PIN_BINDING_TTL_SECONDS == 900
     # The plaintext code is never stored server-side.
     assert "ABCD" not in pin_env.store[key]
@@ -226,6 +232,12 @@ async def test_callback_with_valid_binding_reaches_plex_and_succeeds(pin_env, mo
     assert [call[1] for call in RecordingPlexClient.calls][0].endswith("/pins/123")
     assert len(RecordingPlexClient.calls) == 2
     assert auth_router._pin_binding_key(123) not in pin_env.store
+    # The login audit row is attributed to the user explicitly (the
+    # callback runs pre-session, so context attribution would be NULL).
+    login_calls = [
+        c for c in auth_router.log_event.await_args_list if c.args and c.args[0] == "login"
+    ]
+    assert login_calls and login_calls[0].kwargs.get("actor_user_id") == "42"
 
 
 async def test_consume_binding_non_ascii_code_is_mismatch_not_error(pin_env):

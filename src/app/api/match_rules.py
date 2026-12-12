@@ -6,9 +6,9 @@ translate HTTP concerns.
 """
 
 import logging
-from typing import Any
+from typing import Annotated, Any
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Body, Depends
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.app.auth.dependencies import get_current_user
@@ -28,6 +28,7 @@ from src.app.schemas.match_rules import (
 )
 from src.app.services import get_match_rule_service
 from src.app.services.match_rules import build_starter_rule_yaml, list_node_types
+from src.app.services.rate_limit import check_rate_limit
 
 logger = logging.getLogger(__name__)
 
@@ -106,7 +107,7 @@ async def clone_rule(
 
 @router.put("/reorder", response_model=list[MatchRuleOut])
 async def reorder_rules(
-    body: list[ReorderInput],
+    body: Annotated[list[ReorderInput], Body(max_length=1000)],
     db: AsyncSession = Depends(get_async_session),  # noqa: B008
     _user: dict[str, Any] = Depends(get_current_user),  # noqa: B008
 ):
@@ -128,6 +129,14 @@ async def test_rules(
     _user: dict[str, Any] = Depends(get_current_user),  # noqa: B008
 ):
     """Test match rules against a track to preview matching behavior."""
+    # Authenticated abuse throttling (fail-open on limiter outage; see
+    # services/rate_limit.py): rule tests parse/execute YAML graphs.
+    await check_rate_limit(
+        f"ampy3:ratelimit:match-test:{_user.get('plex_user_id', 'unknown')}",
+        window_seconds=60,
+        max_attempts=30,
+        fail_closed=False,
+    )
     service = get_match_rule_service()
     return await service.test_rules(
         track_data=body.track.model_dump(),

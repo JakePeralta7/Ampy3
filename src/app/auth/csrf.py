@@ -1,23 +1,55 @@
-"""Double-submit CSRF protection for state-changing API requests.
+"""Signed, session-bound double-submit CSRF protection.
 
-The session cookie is ``SameSite=Lax``, which stops cross-site POSTs from most
-browsers but is not a defence-in-depth layer. Every mutating ``/api`` request
-must echo the CSRF cookie in the ``X-CSRF-Token`` header; because a cross-origin
-attacker can neither read nor set that cookie for our origin, a forged request
-cannot supply a matching pair.
+Every mutating ``/api`` request must echo the ``ampy3_csrf`` cookie in the
+``X-CSRF-Token`` header. The token is *signed*: it carries a random nonce
+plus an HMAC (domain-separated CSRF key, see ``services/crypto.py``) over
+``(binding, nonce)`` where the binding is the current session id -- or the
+``local`` stub identity when auth is off on a configured instance, or
+``anonymous`` before a session exists. A token minted for one session
+therefore cannot be replayed under another, a forged token cannot be
+minted without the master secret, and rotating the secret (which changes
+the derived CSRF key) invalidates every outstanding token. Login and
+logout mint a fresh token for the post-transition binding explicitly.
 
-The token is deliberately readable by JavaScript (``HttpOnly=False``): the SPA
-must echo it. It is not a secret from the user, only from other origins.
+The session id used as binding input is read syntactically from the
+session cookie (the part before the signature). That is safe here: the
+HMAC check proves the presenter holds a token minted under the master
+secret for exactly that binding, and the session cookie itself is fully
+verified (signature + DB row) by the session middleware immediately
+after the CSRF check. An attacker who invents a session id still cannot
+produce a matching CSRF signature.
+
+While the instance is *unconfigured* there is no master secret to sign
+with (the setup wizard's only writable route is CSRF-exempt, and every
+other ``/api`` route is denied 401 by the unconfigured-state gate after
+this check). In that narrow window the check falls back to the legacy
+plain double-submit equality and tokens are unsigned random values; the
+first response after setup re-issues a signed token because the legacy
+value fails signature verification.
+
+The token is deliberately readable by JavaScript (``HttpOnly=False``):
+the SPA must echo it. It is not a secret from the user, only from other
+origins, and its format is opaque to the frontend.
 """
 
 from __future__ import annotations
 
+import hashlib
+import hmac
 import secrets
 
 from fastapi import Request, Response
 
+from src.app.core.startup import resolve_configured
+from src.app.services.crypto import get_csrf_signing_key
+from src.app.settings import settings
+
 CSRF_COOKIE = "ampy3_csrf"
 CSRF_HEADER = "x-csrf-token"
+SESSION_COOKIE_NAME = "ampy3_session"
+
+ANONYMOUS_BINDING = "anonymous"
+LOCAL_BINDING = "local"
 
 SAFE_METHODS = frozenset({"GET", "HEAD", "OPTIONS", "TRACE"})
 
@@ -26,16 +58,89 @@ CSRF_EXEMPT_PATHS = frozenset(
     {
         "/api/auth/plex/login",
         "/api/auth/plex/callback",
-        "/api/auth/plex/pin",
         "/api/v1/settings/setup",
     }
 )
 
-_CSRF_MAX_AGE = 60 * 60 * 24 * 365
+
+def _session_max_age() -> int:
+    """CSRF cookie lifetime: never longer than the session it is bound to."""
+    try:
+        ttl_hours = int(getattr(settings, "session_ttl_hours", 168) or 168)
+    except TypeError, ValueError:
+        ttl_hours = 168
+    return max(ttl_hours, 1) * 3600
 
 
-def new_csrf_token() -> str:
-    return secrets.token_urlsafe(32)
+def csrf_binding_id(request: Request) -> str:
+    """Return the binding a CSRF token for *request* must be minted under.
+
+    Auth-off on a configured instance binds to the Task-3 ``local`` stub
+    identity; auth-on binds to the (syntactic) session id from the session
+    cookie; anything pre-session binds to ``anonymous``.
+    """
+    if not settings.require_auth:
+        try:
+            app_state = getattr(getattr(request, "app", None), "state", None)
+        except Exception:  # noqa: BLE001 - hand-built requests may lack scope["app"]
+            app_state = None
+        return LOCAL_BINDING if resolve_configured(app_state, settings) else ANONYMOUS_BINDING
+    cookie = ""
+    try:
+        cookie = request.cookies.get(SESSION_COOKIE_NAME) or ""
+    except AttributeError:
+        cookie = ""
+    session_id = cookie.rpartition(".")[0] if cookie else ""
+    return session_id or ANONYMOUS_BINDING
+
+
+def _sign(binding_id: str, nonce: str, key: bytes) -> str:
+    material = f"csrf-v1:{binding_id}:{nonce}".encode()
+    return hmac.new(key, material, hashlib.sha256).hexdigest()
+
+
+def mint_csrf_token(binding_id: str, *, nonce: str | None = None) -> str:
+    """Mint a signed token for *binding_id* (``nonce.signature``).
+
+    Falls back to an unsigned random token only when no signing key is
+    available (unconfigured instance; see module docstring).
+    """
+    nonce = nonce or secrets.token_urlsafe(32)
+    try:
+        key = get_csrf_signing_key()
+    except RuntimeError:
+        return nonce
+    return f"{nonce}.{_sign(binding_id, nonce, key)}"
+
+
+def new_csrf_token(binding_id: str = ANONYMOUS_BINDING) -> str:
+    """Mint a fresh token for *binding_id* (kept for existing callers)."""
+    return mint_csrf_token(binding_id)
+
+
+def verify_csrf_token(token: str | None, binding_id: str) -> bool:
+    """Whether *token* is a valid signed token for *binding_id*.
+
+    Compared as encoded bytes so forged non-ASCII values are a mismatch,
+    not a 500. When no signing key is available (unconfigured window) any
+    non-empty token passes -- the legacy double-submit equality in
+    :func:`csrf_token_matches` is then the only check, and the
+    unconfigured-state gate still denies every non-setup route.
+    """
+    if not token or not isinstance(token, str):
+        return False
+    try:
+        key = get_csrf_signing_key()
+    except RuntimeError:
+        return True
+    nonce, sep, sig = token.rpartition(".")
+    if not sep or not nonce or not sig:
+        return False
+    try:
+        expected = _sign(binding_id, nonce, key)
+        return hmac.compare_digest(sig.encode(), expected.encode())
+    except TypeError, UnicodeEncodeError, ValueError:
+        return False
 
 
 def requires_csrf(request: Request) -> bool:
@@ -49,25 +154,27 @@ def requires_csrf(request: Request) -> bool:
 
 
 def csrf_token_matches(request: Request) -> bool:
-    """Constant-time comparison of the cookie and header tokens."""
+    """Constant-time cookie/header equality plus signature verification."""
     cookie = request.cookies.get(CSRF_COOKIE)
     header = request.headers.get(CSRF_HEADER)
     if not cookie or not header:
         return False
-    # compare_digest on str raises TypeError for non-ASCII input; compare the
-    # encoded bytes so a forged non-ASCII pair is a mismatch, not a 500.
     try:
-        return secrets.compare_digest(cookie.encode(), header.encode())
+        if not secrets.compare_digest(cookie.encode(), header.encode()):
+            return False
     except TypeError, UnicodeEncodeError, ValueError:
         return False
+    return verify_csrf_token(cookie, csrf_binding_id(request))
 
 
-def set_csrf_cookie(response: Response, request: Request, *, secure: bool) -> None:
-    """Issue the token cookie when the client does not have one yet."""
+def set_csrf_cookie(
+    response: Response, request: Request, *, secure: bool, binding_id: str | None = None
+) -> None:
+    """Issue a signed token cookie for the request's (or given) binding."""
     response.set_cookie(
         CSRF_COOKIE,
-        new_csrf_token(),
-        max_age=_CSRF_MAX_AGE,
+        mint_csrf_token(binding_id if binding_id is not None else csrf_binding_id(request)),
+        max_age=_session_max_age(),
         httponly=False,
         secure=secure,
         samesite="lax",

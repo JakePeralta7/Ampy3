@@ -22,6 +22,14 @@ from src.app.services import sync_task_status as sync_task_status_module
 from src.app.services.sync_service import SyncNotFoundError
 from src.app.services.websocket_manager import WebSocketConnectionManager
 
+
+@pytest.fixture(autouse=True)
+def _no_ws_security_audit(monkeypatch):
+    # Task 11: WebSocket rejections write sampled audit rows; keep these
+    # hermetic (no DB connection attempts).
+    monkeypatch.setattr(ws_api, "log_security_event", AsyncMock())
+
+
 # ─────────────────────────────────────────────────────────────────────────────
 # Fakes
 # ─────────────────────────────────────────────────────────────────────────────

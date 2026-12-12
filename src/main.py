@@ -13,13 +13,16 @@ from src.app.api import register_routers
 from src.app.api.error_handlers import register_exception_handlers
 from src.app.auth.csrf import (
     CSRF_COOKIE,
+    csrf_binding_id,
     csrf_token_matches,
     requires_csrf,
     set_csrf_cookie,
+    verify_csrf_token,
 )
 from src.app.auth.router import _cookie_secure
 from src.app.auth.tokens import purge_expired_sessions, verify_session
 from src.app.core.cors import DynamicCORSMiddleware, validate_cors_settings
+from src.app.core.http_middleware import RequestBodyLimitMiddleware, SecurityHeadersMiddleware
 from src.app.core.startup import enforce_startup_gate as _enforce_startup_gate
 from src.app.core.startup import (
     get_or_create_setup_token,
@@ -32,7 +35,7 @@ from src.app.core.startup import (
 from src.app.db import close_db, ensure_local_stub_session, init_db, revoke_local_stub_session
 from src.app.log_config import setup_logging
 from src.app.services import get_sync_target
-from src.app.services.audit import set_audit_actor
+from src.app.services.audit import log_security_event, set_audit_actor
 from src.app.services.crypto import get_session_signing_key
 from src.app.services.scheduler import SchedulerService
 from src.app.settings import settings
@@ -252,16 +255,30 @@ async def session_middleware(request: Request, call_next):
     cookie.  The decoded user dict is stored on ``request.state.user``.
 
     Mutating API requests must also echo the CSRF cookie in
-    ``X-CSRF-Token`` (double-submit); the check runs before any handler so a
-    forged request never reaches business logic.
+    ``X-CSRF-Token`` (signed double-submit, bound to the session; see
+    ``auth/csrf.py``); the check runs before any handler so a forged
+    request never reaches business logic. Rejections (401/403) are
+    written to the audit log sampled per event type -- see
+    ``services/audit.py:log_security_event``.
     """
     request.state.user = None
     path = request.url.path
 
     if requires_csrf(request) and not csrf_token_matches(request):
-        return JSONResponse(
-            status_code=403,
-            content={"detail": "CSRF token missing or invalid"},
+        await log_security_event(
+            "security.csrf_rejected",
+            "CSRF token missing or invalid",
+            resource_type="http",
+            resource_id=path,
+            details={"method": request.method, "path": path},
+            actor_user_id=None,
+        )
+        return _ensure_csrf_cookie(
+            JSONResponse(
+                status_code=403,
+                content={"detail": "CSRF token missing or invalid"},
+            ),
+            request,
         )
 
     # Unconfigured-state gate: until setup persists a secret_key row, every
@@ -274,6 +291,14 @@ async def session_middleware(request: Request, call_next):
         and not _is_configured(request)
         and not _unconfigured_allows(request)
     ):
+        await log_security_event(
+            "security.unauthenticated",
+            "Request denied while unconfigured",
+            resource_type="http",
+            resource_id=path,
+            details={"method": request.method, "path": path, "reason": "not_configured"},
+            actor_user_id=None,
+        )
         response = JSONResponse(status_code=401, content={"detail": "not configured"})
         return _ensure_csrf_cookie(response, request)
 
@@ -298,19 +323,32 @@ async def session_middleware(request: Request, call_next):
         set_audit_actor(None)
         return _ensure_csrf_cookie(await call_next(request), request)
 
+    async def _unauthenticated(reason: str):
+        await log_security_event(
+            "security.unauthenticated",
+            "Unauthenticated API request rejected",
+            resource_type="http",
+            resource_id=path,
+            details={"method": request.method, "path": path, "reason": reason},
+            actor_user_id=None,
+        )
+        return _ensure_csrf_cookie(
+            JSONResponse(status_code=401, content={"detail": "unauthenticated"}), request
+        )
+
     token = request.cookies.get(SESSION_COOKIE)
     if not token:
-        return JSONResponse(status_code=401, content={"detail": "unauthenticated"})
+        return await _unauthenticated("missing_session")
 
     try:
         signing_key = get_session_signing_key()
     except RuntimeError:
         # No usable secret: refuse rather than verify against a well-known key.
-        return JSONResponse(status_code=401, content={"detail": "unauthenticated"})
+        return await _unauthenticated("no_signing_key")
 
     user = await verify_session(token, signing_key)
     if user is None:
-        return JSONResponse(status_code=401, content={"detail": "unauthenticated"})
+        return await _unauthenticated("invalid_session")
 
     request.state.user = user
     set_audit_actor(user)
@@ -322,15 +360,37 @@ async def session_middleware(request: Request, call_next):
 
 
 def _ensure_csrf_cookie(response, request: Request):  # noqa: ANN001, ANN202
-    """Give the client a CSRF token cookie if it does not have one yet."""
-    if CSRF_COOKIE not in request.cookies:
-        set_csrf_cookie(response, request, secure=_cookie_secure(request))
+    """Give the client a CSRF token cookie if it does not have a valid one.
+
+    A token is (re)issued when the client has none, when it fails
+    signature verification for the request's current binding (login,
+    logout, secret rotation, and auth-mode transitions all change the
+    binding or the signing key), or never when the handler already set
+    a fresh CSRF cookie on this response (login/logout/rotate handlers
+    rotate explicitly for their post-transition binding).
+    """
+    try:
+        raw_headers = response.headers.raw
+    except AttributeError:
+        raw_headers = []
+    for key, value in raw_headers:
+        if key.lower() == b"set-cookie" and value.startswith(f"{CSRF_COOKIE}=".encode()):
+            return response
+    token = request.cookies.get(CSRF_COOKIE)
+    if token and verify_csrf_token(token, csrf_binding_id(request)):
+        return response
+    set_csrf_cookie(response, request, secure=_cookie_secure(request))
     return response
 
 
-# CORS must be outermost so unauthenticated OPTIONS preflights get CORS headers
-# instead of a bare 401 from session_middleware.
+# CORS must wrap session_middleware so unauthenticated OPTIONS preflights
+# get CORS headers instead of a bare 401. The body-size cap sits outside
+# CORS (oversized bodies are rejected before any routing/auth work) and
+# the security-headers middleware is outermost of all (added last) so
+# even early 401/403/413 responses carry the security headers.
 app.add_middleware(DynamicCORSMiddleware)
+app.add_middleware(RequestBodyLimitMiddleware)
+app.add_middleware(SecurityHeadersMiddleware)
 
 # ── Routers ─────────────────────────────────────────────────────────────
 

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 
 class MatchRuleOut(BaseModel):
@@ -28,8 +28,10 @@ class MatchRuleOut(BaseModel):
 class MatchRuleCreate(BaseModel):
     """Input schema for creating a new user-defined match rule."""
 
-    name: str
-    yaml_content: str
+    # name mirrors the DB String(100) column: oversized names are a 422
+    # here instead of a database error (500) at insert time.
+    name: str = Field(max_length=100)
+    yaml_content: str = Field(max_length=100_000)
 
 
 class MatchRuleUpdate(BaseModel):
@@ -39,15 +41,17 @@ class MatchRuleUpdate(BaseModel):
     are blocked for default rules.
     """
 
-    name: str | None = None
+    name: str | None = Field(default=None, max_length=100)
     is_active: bool | None = None
-    yaml_content: str | None = None
+    yaml_content: str | None = Field(default=None, max_length=100_000)
 
 
 class MatchRuleClone(BaseModel):
     """Input schema for cloning a default rule."""
 
-    name: str | None = None  # Override name; defaults to "<original> (copy)"
+    name: str | None = Field(
+        default=None, max_length=100
+    )  # Override name; defaults to "<original> (copy)"
 
 
 class ReorderInput(BaseModel):
@@ -58,25 +62,25 @@ class ReorderInput(BaseModel):
     a value the server recomputes would be silently ignored.
     """
 
-    id: int
+    id: int = Field(ge=1)
 
 
 class TrackTestInput(BaseModel):
     """Input schema for a track to test against rules."""
 
-    title: str | None = None
-    artist_name: str | None = None
-    album_name: str | None = None
+    title: str | None = Field(default=None, max_length=512)
+    artist_name: str | None = Field(default=None, max_length=512)
+    album_name: str | None = Field(default=None, max_length=512)
     duration_ms: int | None = None
-    source_id: str | None = None
+    source_id: str | None = Field(default=None, max_length=255)
 
 
 class TestRequest(BaseModel):
     """Input schema for testing match rules."""
 
     track: TrackTestInput
-    rule_ids: list[int] | None = None
-    target_id: str | None = None
+    rule_ids: list[int] | None = Field(default=None, max_length=1000)
+    target_id: str | None = Field(default=None, max_length=50)
 
 
 class MatchRuleTestResult(BaseModel):

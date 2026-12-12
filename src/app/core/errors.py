@@ -54,6 +54,20 @@ class UnknownTargetError(ValidationFailedError):
     default_message = "Unknown target"
 
 
+class RateLimitedError(AppError):
+    """The caller exceeded a rate-limit bucket."""
+
+    status_code = 429
+    default_message = "Too many requests. Try again shortly."
+
+
+class ServiceUnavailableError(AppError):
+    """A required dependency (e.g. the rate limiter's Valkey) is unavailable."""
+
+    status_code = 503
+    default_message = "Service unavailable. Try again shortly."
+
+
 class ConflictError(AppError):
     """The request conflicts with the current state."""
 

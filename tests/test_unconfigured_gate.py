@@ -28,8 +28,11 @@ from src.app.settings import Settings, settings
 
 
 @pytest.fixture(autouse=True)
-def _reset_token_state():
+def _reset_token_state(monkeypatch):
     startup.reset_setup_token_state()
+    # Task 11: middleware rejections write sampled audit rows; keep the
+    # gate tests hermetic (no DB connection attempts).
+    monkeypatch.setattr(main, "log_security_event", AsyncMock())
     yield
     startup.reset_setup_token_state()
 
@@ -250,6 +253,10 @@ def _patch_setup_service(monkeypatch, fake_session):
     monkeypatch.setattr(svc_module, "AsyncSessionLocal", lambda: fake_session)
     monkeypatch.setattr(svc_module, "_align_local_stub", AsyncMock())
     monkeypatch.setattr("src.app.services.get_valkey_client", lambda: _FakeValkey())
+    # Task 11: the setup endpoint rate-limits token attempts via Valkey
+    # and audits completion; keep the gate tests hermetic.
+    monkeypatch.setattr(settings_api, "check_rate_limit", AsyncMock())
+    monkeypatch.setattr(settings_api, "log_event", AsyncMock())
     monkeypatch.setattr(settings, "secret_key", "")
     monkeypatch.setattr(settings, "require_auth", False)
 
@@ -295,6 +302,12 @@ async def test_setup_with_header_token_succeeds_once_and_burns_token(monkeypatch
     assert settings.secret_key == "s" * 32
     assert request.app.state.configured is True
     assert startup.verify_setup_token(token) is False  # burned by completed setup
+    # Task 11: setup completion writes an unattributed audit event.
+    audit_calls = settings_api.log_event.await_args_list
+    assert [c.args[0] if c.args else c.kwargs.get("event_type") for c in audit_calls] == [
+        "settings.setup_completed"
+    ]
+    assert audit_calls[0].kwargs.get("actor_user_id") is None
 
 
 async def test_setup_with_body_token_succeeds(monkeypatch):
@@ -551,7 +564,10 @@ class _CsrfRequest:
         self.headers = headers
 
 
-def test_non_ascii_csrf_and_session_values_do_not_raise():
+def test_non_ascii_csrf_and_session_values_do_not_raise(monkeypatch):
+    # Unconfigured window (no signing key): legacy double-submit equality
+    # is compared as encoded bytes, so non-ASCII values must not raise.
+    monkeypatch.setattr(settings, "secret_key", "")
     assert csrf_token_matches(_CsrfRequest({CSRF_COOKIE: "café-☃"}, {CSRF_HEADER: "café-☃"}))
     assert not csrf_token_matches(_CsrfRequest({CSRF_COOKIE: "café"}, {CSRF_HEADER: "☃-thé"}))
 
