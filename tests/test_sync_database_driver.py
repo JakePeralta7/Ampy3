@@ -5,7 +5,11 @@ from src.app.settings import Settings, settings
 
 
 def _settings() -> Settings:
-    return Settings(_env_file=None, database_username="u", database_password="p")
+    # Explicit host: CI sets DATABASE_HOST=localhost for its service
+    # Postgres, which must not leak into the default-host assertion below.
+    return Settings(
+        _env_file=None, database_username="u", database_password="p", database_host="postgres"
+    )
 
 
 def test_sync_database_url_selects_psycopg_v3_dialect():

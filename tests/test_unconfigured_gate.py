@@ -1,5 +1,6 @@
 """Task 3: unconfigured-state gate, setup bootstrap token, local-session lifecycle."""
 
+from contextlib import contextmanager, suppress
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
@@ -54,6 +55,33 @@ def _request(method="GET", path="/api/v1/settings/", cookies=None, headers=None,
 
 async def _call_next(request):
     return Response(status_code=200)
+
+
+@contextmanager
+def _app_configured(value):
+    """Set ``main.app.state.configured`` with tolerant save/restore.
+
+    Deliberately not monkeypatch: under CI's locked Starlette the attribute
+    can vanish before monkeypatch's undo runs (its ``delattr`` then raises
+    KeyError at teardown). Restoring manually -- and swallowing a missing
+    attribute -- keeps the test hermetic in both environments.
+    """
+    state = main.app.state
+    try:
+        old = state.configured
+        had_old = True
+    except AttributeError:
+        old = None
+        had_old = False
+    state.configured = value
+    try:
+        yield
+    finally:
+        if had_old:
+            state.configured = old
+        else:
+            with suppress(AttributeError, KeyError):
+                del state.configured
 
 
 # ── Unconfigured-state route matrix ──────────────────────────────────────
@@ -143,23 +171,23 @@ async def test_absent_state_falls_back_to_working_secret(monkeypatch):
 def test_fresh_boot_testclient_matrix(monkeypatch):
     monkeypatch.setattr(settings, "require_auth", False)
     monkeypatch.setattr(settings, "secret_key", "")
-    monkeypatch.setattr(main.app.state, "configured", False, raising=False)
     client = TestClient(main.app, raise_server_exceptions=False)
 
-    health = client.get("/health")
-    assert health.status_code == 200
-    assert CSRF_COOKIE in health.cookies
+    with _app_configured(False):
+        health = client.get("/health")
+        assert health.status_code == 200
+        assert CSRF_COOKIE in health.cookies
 
-    denied = client.get("/api/v1/settings/")
-    assert denied.status_code == 401
-    assert denied.json()["detail"] == "not configured"
+        denied = client.get("/api/v1/settings/")
+        assert denied.status_code == 401
+        assert denied.json()["detail"] == "not configured"
 
-    # The public setup-status probe answers while unconfigured (it is what
-    # lets the SPA redirect a fresh install to /setup instead of /login),
-    # even though the settings GET above stays denied.
-    probe = client.get("/api/v1/settings/setup-status")
-    assert probe.status_code == 200
-    assert probe.json() == {"secret_key_set": False}
+        # The public setup-status probe answers while unconfigured (it is what
+        # lets the SPA redirect a fresh install to /setup instead of /login),
+        # even though the settings GET above stays denied.
+        probe = client.get("/api/v1/settings/setup-status")
+        assert probe.status_code == 200
+        assert probe.json() == {"secret_key_set": False}
 
 
 def test_setup_status_probe_reports_both_states_without_a_session(monkeypatch):
@@ -169,19 +197,19 @@ def test_setup_status_probe_reports_both_states_without_a_session(monkeypatch):
 
     # Unconfigured with auth required by the environment: probe still 200.
     monkeypatch.setattr(settings, "require_auth", True)
-    monkeypatch.setattr(main.app.state, "configured", False, raising=False)
-    probe = client.get("/api/v1/settings/setup-status")
-    assert probe.status_code == 200
-    assert probe.json() == {"secret_key_set": False}
-    assert client.get("/api/v1/settings/").status_code == 401
+    with _app_configured(False):
+        probe = client.get("/api/v1/settings/setup-status")
+        assert probe.status_code == 200
+        assert probe.json() == {"secret_key_set": False}
+        assert client.get("/api/v1/settings/").status_code == 401
 
     # Configured with auth on and no session: probe is public (PUBLIC_PATHS)
     # while the settings GET stays 401.
-    monkeypatch.setattr(main.app.state, "configured", True, raising=False)
-    probe = client.get("/api/v1/settings/setup-status")
-    assert probe.status_code == 200
-    assert probe.json() == {"secret_key_set": True}
-    assert client.get("/api/v1/settings/").status_code == 401
+    with _app_configured(True):
+        probe = client.get("/api/v1/settings/setup-status")
+        assert probe.status_code == 200
+        assert probe.json() == {"secret_key_set": True}
+        assert client.get("/api/v1/settings/").status_code == 401
 
 
 async def test_unconfigured_allows_setup_status_probe_get(monkeypatch):

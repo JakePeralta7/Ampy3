@@ -387,8 +387,11 @@ jobs:
 
           # Complete first boot so the worker has an already-configured DB to
           # detect. This key is CI-only; the database is destroyed in cleanup.
+          # Setup also requires the bootstrap token (AMPY3_SETUP_TOKEN below,
+          # forwarded to the web container by compose).
           curl -fsS -X POST http://localhost:8000/api/v1/settings/setup \
             -H 'Content-Type: application/json' \
+            -H 'X-Setup-Token: ci-only-setup-token' \
             -d '{"secret_key":"ci-only-secret-key-0123456789abcdef","require_auth":false}'
 
           # P0-3 regression: a restarted worker must not wait for a signal that
@@ -417,6 +420,8 @@ jobs:
           # Ephemeral CI-only credential; never use this value in a deployment.
           DATABASE_PASSWORD: ci-test-only-password
           APP_URL: http://localhost:8000
+          # Ephemeral CI-only setup bootstrap token for first-boot setup above.
+          AMPY3_SETUP_TOKEN: ci-only-setup-token
 
       - name: Smoke test cleanup
         if: always()
