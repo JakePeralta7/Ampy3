@@ -1,5 +1,6 @@
 """Task 3: unconfigured-state gate, setup bootstrap token, local-session lifecycle."""
 
+import logging
 from contextlib import contextmanager, suppress
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
@@ -266,6 +267,100 @@ def test_setup_token_invalidated_once_configured():
     assert startup.get_or_create_setup_token() is None
 
 
+def test_setup_token_budget_exhaustion_invalidates_token():
+    assert startup.SETUP_TOKEN_MAX_FAILURES == 10
+    token = startup.get_or_create_setup_token()
+    # One failure short of the budget: the token is still live.
+    for _ in range(startup.SETUP_TOKEN_MAX_FAILURES - 1):
+        assert startup.verify_setup_token("wrong-token-value") is False
+    assert startup.get_or_create_setup_token() == token
+    # The budget-th failure burns the token for this process.
+    assert startup.verify_setup_token("wrong-token-value") is False
+    assert startup.get_or_create_setup_token() is None
+    assert startup.verify_setup_token(token) is False
+
+
+def test_setup_token_budget_exhaustion_also_burns_env_token(monkeypatch):
+    monkeypatch.setattr(settings, "ampy3_setup_token", "env-stable-token")
+    for _ in range(startup.SETUP_TOKEN_MAX_FAILURES):
+        assert startup.verify_setup_token("some-other-token") is False
+    assert startup.get_or_create_setup_token() is None
+    assert startup.verify_setup_token("env-stable-token") is False
+
+
+def test_correct_setup_token_still_verifies_under_budget_and_resets_count():
+    token = startup.get_or_create_setup_token()
+    for _ in range(startup.SETUP_TOKEN_MAX_FAILURES - 1):
+        assert startup.verify_setup_token("wrong-token-value") is False
+    # Correct token verifies before budget exhaustion...
+    assert startup.verify_setup_token(token) is True
+    # ...and resets the counter: another budget-minus-one failures are safe.
+    for _ in range(startup.SETUP_TOKEN_MAX_FAILURES - 1):
+        assert startup.verify_setup_token("wrong-token-value") is False
+    assert startup.get_or_create_setup_token() == token
+    assert startup.verify_setup_token(token) is True
+
+
+def test_setup_token_counter_resets_on_new_mint_via_test_helper():
+    token = startup.get_or_create_setup_token()
+    for _ in range(startup.SETUP_TOKEN_MAX_FAILURES - 1):
+        assert startup.verify_setup_token("wrong-token-value") is False
+    # The test helper simulates a restart: a fresh mint, a fresh budget.
+    startup.reset_setup_token_state()
+    new_token = startup.get_or_create_setup_token()
+    assert new_token and new_token != token
+    for _ in range(startup.SETUP_TOKEN_MAX_FAILURES - 1):
+        assert startup.verify_setup_token("wrong-token-value") is False
+    assert startup.get_or_create_setup_token() == new_token
+    assert startup.verify_setup_token(new_token) is True
+    # The pre-restart token no longer verifies against the new mint.
+    assert startup.verify_setup_token(token) is False
+
+
+def test_setup_token_can_be_recovered_after_exhaustion_only_via_reset():
+    token = startup.get_or_create_setup_token()
+    for _ in range(startup.SETUP_TOKEN_MAX_FAILURES):
+        assert startup.verify_setup_token("wrong-token-value") is False
+    assert startup.get_or_create_setup_token() is None
+    # Restart semantics (the only in-process recovery): new token, new budget.
+    startup.reset_setup_token_state()
+    new_token = startup.get_or_create_setup_token()
+    assert new_token and new_token != token
+    assert startup.verify_setup_token(new_token) is True
+
+
+def test_failed_setup_token_attempts_logged_with_counts_only(caplog):
+    token = startup.get_or_create_setup_token()
+    candidate = "wrong-candidate-DO-NOT-LOG"
+    with caplog.at_level(logging.WARNING, logger="src.app.core.startup"):
+        for _ in range(startup.SETUP_TOKEN_MAX_FAILURES - 1):
+            assert startup.verify_setup_token(candidate) is False
+        assert startup.verify_setup_token(candidate) is False  # budget-th failure
+
+    # Only the attempt/budget lines are under assertion here; the mint line
+    # (captured before the context) legitimately carries the token value.
+    attempt_logs = [
+        record.getMessage()
+        for record in caplog.records
+        if "attempt failed" in record.getMessage() or "invalidated after" in record.getMessage()
+    ]
+    # One warning per failed attempt, counts only.
+    failed = [m for m in attempt_logs if "attempt failed" in m]
+    assert failed == [
+        f"setup token attempt failed ({n}/{startup.SETUP_TOKEN_MAX_FAILURES})"
+        for n in range(1, startup.SETUP_TOKEN_MAX_FAILURES + 1)
+    ]
+    # Budget exhaustion is logged with restart recovery guidance.
+    assert any(
+        "invalidated after 10 failed attempts" in m and "restart Ampy3" in m for m in attempt_logs
+    )
+    # Neither the presented candidate nor the real token appears in any
+    # attempt/budget log line.
+    for message in attempt_logs:
+        assert candidate not in message
+        assert token not in message
+
+
 class _FakeResult:
     def __init__(self, scalar=None, rows=None):
         self._scalar = scalar
@@ -360,6 +455,31 @@ async def test_setup_with_wrong_token_rejected(monkeypatch):
 
     assert exc.value.status_code == 401
     assert fake.added == []
+
+
+async def test_setup_endpoint_budget_exhaustion_rejects_even_correct_token(monkeypatch):
+    token = startup.get_or_create_setup_token()
+    # One is_configured result per attempt: budget-many wrong tokens, then
+    # one final attempt presenting the correct (now burned) token.
+    attempts = startup.SETUP_TOKEN_MAX_FAILURES + 1
+    fake = _FakeConfigSession([_FakeResult(scalar=None)] * attempts)
+    _patch_setup_service(monkeypatch, fake)
+    body = settings_api.SetupRequest(secret_key="s" * 32, require_auth=False)
+
+    for _ in range(startup.SETUP_TOKEN_MAX_FAILURES):
+        with pytest.raises(HTTPException) as exc:
+            await settings_api.setup_initial_config(
+                body, _endpoint_request({"x-setup-token": "not-the-token"}), db=fake
+            )
+        assert exc.value.status_code == 401
+
+    with pytest.raises(HTTPException) as exc:
+        await settings_api.setup_initial_config(
+            body, _endpoint_request({"x-setup-token": token}), db=fake
+        )
+    assert exc.value.status_code == 401
+    assert fake.added == []
+    assert settings.secret_key == ""
 
 
 async def test_setup_with_header_token_succeeds_once_and_burns_token(monkeypatch):

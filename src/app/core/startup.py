@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import logging
 import secrets
+import threading
 from typing import Any
 
 from src.app.settings import settings as default_settings
@@ -57,61 +58,108 @@ def resolve_configured(state: Any = None, settings_obj: Any | None = None) -> bo
 # rotates on every process restart while unconfigured and is invalidated
 # once setup completes. Setting the deployment env var AMPY3_SETUP_TOKEN
 # replaces the generated token with a stable, operator-chosen one.
+#
+# Failed verification attempts are budgeted globally per token: the
+# SETUP_TOKEN_MAX_FAILURES-th failure invalidates the token for this
+# process (restart to mint/restore one). The counter resets on mint, on a
+# successful verification, and on invalidation. Attempts are warning-logged
+# with counts only -- never the presented or expected token value.
 
+SETUP_TOKEN_MAX_FAILURES = 10
+
+_SETUP_TOKEN_LOCK = threading.RLock()
 _GENERATED_SETUP_TOKEN: str | None = None
 _SETUP_TOKEN_INVALIDATED = False
+_FAILED_SETUP_ATTEMPTS = 0
 
 
 def get_or_create_setup_token(settings_obj: Any | None = None) -> str | None:
     """Return the active setup token, generating (and logging) one if needed.
 
-    Returns None once the token has been invalidated by a completed setup.
-    An AMPY3_SETUP_TOKEN env override takes precedence over the generated
-    token.
+    Returns None once the token has been invalidated (by a completed setup
+    or by exhausting the failed-attempt budget). An AMPY3_SETUP_TOKEN env
+    override takes precedence over the generated token. Minting a new
+    generated token resets the failed-attempt counter.
     """
-    global _GENERATED_SETUP_TOKEN
-    if _SETUP_TOKEN_INVALIDATED:
-        return None
-    s = settings_obj or default_settings
-    env_token = getattr(s, "ampy3_setup_token", "") or ""
-    if env_token:
-        return env_token
-    if _GENERATED_SETUP_TOKEN is None:
-        _GENERATED_SETUP_TOKEN = secrets.token_urlsafe(32)
-        logger.warning(
-            "Ampy3 setup token for this boot: %s "
-            "(valid until setup completes or the process restarts; keep it secret)",
-            _GENERATED_SETUP_TOKEN,
-        )
-    return _GENERATED_SETUP_TOKEN
+    global _GENERATED_SETUP_TOKEN, _FAILED_SETUP_ATTEMPTS
+    with _SETUP_TOKEN_LOCK:
+        if _SETUP_TOKEN_INVALIDATED:
+            return None
+        s = settings_obj or default_settings
+        env_token = getattr(s, "ampy3_setup_token", "") or ""
+        if env_token:
+            return env_token
+        if _GENERATED_SETUP_TOKEN is None:
+            _GENERATED_SETUP_TOKEN = secrets.token_urlsafe(32)
+            _FAILED_SETUP_ATTEMPTS = 0
+            logger.warning(
+                "Ampy3 setup token for this boot: %s "
+                "(valid until setup completes, the attempt budget is exhausted, "
+                "or the process restarts; keep it secret)",
+                _GENERATED_SETUP_TOKEN,
+            )
+        return _GENERATED_SETUP_TOKEN
 
 
 def verify_setup_token(candidate: Any, settings_obj: Any | None = None) -> bool:
-    """Constant-time check of a presented setup token (header or body field)."""
-    if _SETUP_TOKEN_INVALIDATED or not candidate:
-        return False
-    expected = get_or_create_setup_token(settings_obj)
-    if not expected:
-        return False
-    try:
-        candidate_bytes = candidate if isinstance(candidate, bytes) else candidate.encode()
-        return secrets.compare_digest(candidate_bytes, expected.encode())
-    except AttributeError, TypeError, UnicodeEncodeError, ValueError:
+    """Constant-time check of a presented setup token (header or body field).
+
+    A correct token resets the failure count. Each failed attempt against a
+    live token is warning-logged with its count (no token value); the
+    ``SETUP_TOKEN_MAX_FAILURES``-th failure invalidates the token for this
+    process until restart. Attempts against an already-invalidated token
+    simply fail without counting.
+    """
+    global _FAILED_SETUP_ATTEMPTS
+    with _SETUP_TOKEN_LOCK:
+        if _SETUP_TOKEN_INVALIDATED:
+            return False
+        expected = get_or_create_setup_token(settings_obj)
+        if not expected:
+            return False
+        matched = False
+        if candidate:
+            try:
+                candidate_bytes = candidate if isinstance(candidate, bytes) else candidate.encode()
+                matched = secrets.compare_digest(candidate_bytes, expected.encode())
+            except AttributeError, TypeError, UnicodeEncodeError, ValueError:
+                matched = False
+        if matched:
+            _FAILED_SETUP_ATTEMPTS = 0
+            return True
+        _FAILED_SETUP_ATTEMPTS += 1
+        logger.warning(
+            "setup token attempt failed (%s/%s)",
+            _FAILED_SETUP_ATTEMPTS,
+            SETUP_TOKEN_MAX_FAILURES,
+        )
+        if _FAILED_SETUP_ATTEMPTS >= SETUP_TOKEN_MAX_FAILURES:
+            invalidate_setup_token()
+            logger.warning(
+                "setup token invalidated after %s failed attempts; restart "
+                "Ampy3 to mint a new one (or restore the AMPY3_SETUP_TOKEN "
+                "env token)",
+                SETUP_TOKEN_MAX_FAILURES,
+            )
         return False
 
 
 def invalidate_setup_token() -> None:
     """Burn the setup token once the instance is configured."""
-    global _GENERATED_SETUP_TOKEN, _SETUP_TOKEN_INVALIDATED
-    _GENERATED_SETUP_TOKEN = None
-    _SETUP_TOKEN_INVALIDATED = True
+    global _GENERATED_SETUP_TOKEN, _SETUP_TOKEN_INVALIDATED, _FAILED_SETUP_ATTEMPTS
+    with _SETUP_TOKEN_LOCK:
+        _GENERATED_SETUP_TOKEN = None
+        _SETUP_TOKEN_INVALIDATED = True
+        _FAILED_SETUP_ATTEMPTS = 0
 
 
 def reset_setup_token_state() -> None:
-    """Restore a fresh token state (tests only)."""
-    global _GENERATED_SETUP_TOKEN, _SETUP_TOKEN_INVALIDATED
-    _GENERATED_SETUP_TOKEN = None
-    _SETUP_TOKEN_INVALIDATED = False
+    """Restore a fresh token state, as a process restart would (tests only)."""
+    global _GENERATED_SETUP_TOKEN, _SETUP_TOKEN_INVALIDATED, _FAILED_SETUP_ATTEMPTS
+    with _SETUP_TOKEN_LOCK:
+        _GENERATED_SETUP_TOKEN = None
+        _SETUP_TOKEN_INVALIDATED = False
+        _FAILED_SETUP_ATTEMPTS = 0
 
 
 async def load_settings_overrides_async(settings_obj: Any | None = None) -> dict[str, str]:
