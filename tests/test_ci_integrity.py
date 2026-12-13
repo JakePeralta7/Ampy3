@@ -85,6 +85,13 @@ def test_workflow_concurrency_groups_cannot_deadlock():  # regression guard
     assert release["concurrency"]["cancel-in-progress"] is False
 
 
+def test_ci_drift_guard_covers_node_version():
+    ci_text = (REPO_ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
+    assert "FROM node:{node_version}-" in ci_text
+    assert "Dockerfile Node version drift" in ci_text
+    assert "Dev overlay Node version drift" in ci_text
+
+
 def test_compose_worker_healthcheck_pings_celery():
     compose = yaml.safe_load((REPO_ROOT / "compose.yaml").read_text())
     healthcheck = compose["services"]["worker"]["healthcheck"]

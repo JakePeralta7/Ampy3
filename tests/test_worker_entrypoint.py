@@ -56,6 +56,10 @@ def _load_web_entrypoint(monkeypatch, username: str, password: str):
     """Import docker/entrypoint.py with the given DB credentials in env."""
     import importlib.util
 
+    # Isolate from ambient DATABASE_HOST/PORT/NAME (CI sets localhost:5432):
+    # default-behaviour assertions must not depend on the runner's env.
+    for var in ("DATABASE_HOST", "DATABASE_PORT", "DATABASE_NAME"):
+        monkeypatch.delenv(var, raising=False)
     monkeypatch.setenv("DATABASE_USERNAME", username)
     monkeypatch.setenv("DATABASE_PASSWORD", password)
     spec = importlib.util.spec_from_file_location(
@@ -93,6 +97,24 @@ def test_entrypoint_url_round_trip_plain_credentials(monkeypatch):
     entrypoint = _load_web_entrypoint(monkeypatch, "ampy3", "s3cret")
     url = entrypoint.build_database_url()
     assert entrypoint.parse_database_url(url) == ("ampy3", "s3cret", "postgres", 5432, "ampy3")
+
+
+def test_entrypoint_honours_database_host_port_name_env(monkeypatch):
+    entrypoint = _load_web_entrypoint(monkeypatch, "ampy3", "s3cret")
+    # build_database_url reads env at call time, so set after load (the
+    # loader deliberately clears these vars to isolate default-behaviour
+    # tests from ambient runner env).
+    monkeypatch.setenv("DATABASE_HOST", "db.example.internal")
+    monkeypatch.setenv("DATABASE_PORT", "6543")
+    monkeypatch.setenv("DATABASE_NAME", "otherdb")
+    url = entrypoint.build_database_url()
+    assert entrypoint.parse_database_url(url) == (
+        "ampy3",
+        "s3cret",
+        "db.example.internal",
+        6543,
+        "otherdb",
+    )
 
 
 def test_api_persists_configured_flag_before_publishing():

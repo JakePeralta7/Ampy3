@@ -254,6 +254,9 @@ def test_dev_overlay_matches_pinned_pnpm_and_resets_ports():
     overlay = (ROOT / "docker-compose.dev.yml").read_text(encoding="utf-8")
     assert "pnpm@12.4.2" in overlay
     assert "ports: !reset []" in overlay
+    # Container-side install must not write Linux binaries into the host
+    # web/node_modules tree: a named volume shadows it in the container.
+    assert "frontend_node_modules:/app/web/node_modules" in overlay
 
 
 def test_worker_module_exposes_celery_app():

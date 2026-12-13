@@ -61,6 +61,7 @@ jobs:
         run: |
           python - <<'PY'
           import json
+          import re
           import tomllib
           from pathlib import Path
 
@@ -72,6 +73,9 @@ jobs:
           dev_compose = Path("docker-compose.dev.yml").read_text()
           rtd = Path(".readthedocs.yaml").read_text()
           ci = Path(".github/workflows/ci.yml").read_text()
+          node_match = re.search(r'NODE_VERSION:\s*"([^"]+)"', ci)
+          assert node_match, "CI NODE_VERSION not found"
+          node_version = node_match.group(1)
 
           assert f"FROM python:{python_version}-slim" in docker, "Dockerfile Python version drift"
           assert f'python: "{python_version}"' in rtd, "Read the Docs Python version drift"
@@ -82,6 +86,8 @@ jobs:
           assert f"pnpm@{pnpm}" in docker, "Dockerfile pnpm version drift"
           assert f"pnpm@{pnpm}" in dev_compose, "Dev overlay pnpm version drift"
           assert f'version: "{pnpm}"' in ci, "CI pnpm version drift"
+          assert f"FROM node:{node_version}-" in docker, "Dockerfile Node version drift"
+          assert f"image: node:{node_version}-" in dev_compose, "Dev overlay Node version drift"
           PY
 
   frontend-lint:
@@ -168,9 +174,10 @@ jobs:
           pip install --no-deps -e .
 
       - name: Pytest
-        # Coverage floor: raise it as the untested modules (plex/playlist,
-        # plex/search, transform, worker/tasks) gain tests.
-        run: python -m pytest --tb=short -q --cov=src/app --cov-fail-under=55
+        # Coverage floor: measured 77.37% (2026-12-13, locked env); floor
+        # sits just below measured so coverage can only ratchet up. Raise
+        # it further as the untested modules gain tests.
+        run: python -m pytest --tb=short -q --cov=src/app --cov-fail-under=76
         env:
           PYTHONPATH: src
           DATABASE_USERNAME: ci_test

@@ -19,7 +19,8 @@ def build_database_url() -> str:
     """Construct DATABASE_URL from environment variables.
 
     DATABASE_USERNAME and DATABASE_PASSWORD are required.
-    Database host and port are hardcoded.
+    DATABASE_HOST, DATABASE_PORT, and DATABASE_NAME fall back to the
+    compose defaults (postgres / 5432 / ampy3) when unset.
     """
     username = os.environ.get("DATABASE_USERNAME")
     password = os.environ.get("DATABASE_PASSWORD")
@@ -27,9 +28,9 @@ def build_database_url() -> str:
     if not username or not password:
         raise ValueError("DATABASE_USERNAME and DATABASE_PASSWORD env vars are required")
 
-    host = "postgres"
-    port = "5432"
-    db = "ampy3"
+    host = os.environ.get("DATABASE_HOST") or "postgres"
+    port = os.environ.get("DATABASE_PORT") or "5432"
+    db = os.environ.get("DATABASE_NAME") or "ampy3"
 
     # Percent-encode credentials so reserved characters do not break the URL.
     # ``quote`` (not ``quote_plus``) is required for URL userinfo: ``+`` is a

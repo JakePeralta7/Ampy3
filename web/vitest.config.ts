@@ -23,15 +23,15 @@ export default defineConfig({
       // suite (run separately in CI), and test scaffolding is not product code.
       include: ["src/**/*.{ts,tsx}"],
       exclude: ["src/**/*.test.{ts,tsx}", "src/test/**"],
-      // Measured baseline (2026-12, app sources only): statements 35.25%,
-      // branches 29.05%, functions 28.98%, lines 36.26%. Floors sit just
+      // Measured baseline (2026-12-13, app sources only): statements 38.45%,
+      // branches 31.03%, functions 31.81%, lines 39.68%. Floors sit just
       // below measured so coverage can only ratchet up, mirroring the
       // backend --cov-fail-under gate in CI.
       thresholds: {
-        statements: 34,
-        branches: 28,
-        functions: 28,
-        lines: 35,
+        statements: 37,
+        branches: 30,
+        functions: 30,
+        lines: 38,
       },
     },
   },

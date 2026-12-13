@@ -46,7 +46,13 @@ services:
     command: sh -c "npm i -g pnpm@12.4.2 && pnpm install --frozen-lockfile && pnpm run dev --host 0.0.0.0"
     volumes:
       - ./web:/app/web
+      # Container-only node_modules: pnpm install in the container must
+      # never write Linux binaries into the host web/node_modules tree.
+      - frontend_node_modules:/app/web/node_modules
     ports:
       - "5173:5173"
     depends_on:
       - web
+
+volumes:
+  frontend_node_modules:
