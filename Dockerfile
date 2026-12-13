@@ -1,6 +1,6 @@
 # --- Frontend builder ---
 # Digest-pinned so an upstream tag move cannot silently change the toolchain.
-FROM node:26-alpine@sha256:0b8e30cad39525bc7475b098af04fae90f37a981945a51bc129288087ec9129f AS web-builder
+FROM node:26-alpine@sha256:86e5f875d14818ce8131f24a3e8936c20694140045b8f03b645e60534852424e AS web-builder
 
 RUN npm i -g pnpm@12.4.2
 
