@@ -38,7 +38,7 @@ services:
 
   frontend:
     # Digest-pin matches the web-builder stage in the Dockerfile.
-    image: node:26-alpine@sha256:0b8e30cad39525bc7475b098af04fae90f37a981945a51bc129288087ec9129f
+    image: node:26-alpine@sha256:86e5f875d14818ce8131f24a3e8936c20694140045b8f03b645e60534852424e
     working_dir: /app/web
     environment:
       - VITE_PROXY_TARGET=http://web:8000
