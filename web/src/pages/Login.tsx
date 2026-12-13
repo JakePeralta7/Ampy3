@@ -46,11 +46,7 @@ export function LoginPage() {
             </Alert>
           )}
 
-          <Button
-            type="button"
-            onClick={() => login(from)}
-            className="w-full bg-brand-plex text-brand-plex-fg hover:bg-brand-plex-hover"
-          >
+          <Button type="button" variant="brand" onClick={() => login(from)} className="w-full">
             <svg
               viewBox="0 0 24 24"
               className="h-5 w-5"

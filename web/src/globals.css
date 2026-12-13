@@ -2,37 +2,35 @@
 @import "tw-animate-css";
 @import "../ui-components/src/styles/tokens.css";
 @import "../ui-components/src/styles/theme.css";
+@import "./accent.css";
 
 @source "../ui-components/src";
 
+/* Graph categorical colors: documented data-viz exception to the shared
+   token set (distinct local names, never color-alone meaning — node
+   headers carry icon+label text and handles carry title labels). Every
+   token meets >= 3:1 non-text contrast against both canvas surfaces
+   (--bg-surface and --bg-inset) in its mode; see task-8 report. */
 :root,
 .light {
-  --brand-plex: 39 89% 46%;
-  --brand-plex-hover: 39 89% 40%;
-  --brand-plex-fg: 222 25% 12%;
-
   --graph-node-input: 239 84% 67%;
-  --graph-node-string: 189 94% 43%;
-  --graph-node-logic: 24 95% 53%;
+  --graph-node-string: 189 94% 34%;
+  --graph-node-logic: 24 95% 45%;
   --graph-node-plex: 347 77% 50%;
-  --graph-node-compare: 160 84% 39%;
+  --graph-node-compare: 160 84% 32%;
   --graph-node-default: 215 16% 47%;
-  --graph-port-any: 215 20% 65%;
-  --graph-port-string: 142 71% 45%;
+  --graph-port-any: 215 20% 54%;
+  --graph-port-string: 142 71% 35%;
   --graph-port-number: 217 91% 60%;
-  --graph-port-boolean: 24 95% 53%;
+  --graph-port-boolean: 24 95% 45%;
   --graph-port-dict: 271 91% 65%;
-  --graph-port-list: 330 81% 60%;
+  --graph-port-list: 330 81% 58%;
   --graph-port-track: 239 84% 67%;
-  --graph-canvas-edge: 213 94% 68%;
-  --graph-canvas-edge-muted: 215 20% 65%;
+  --graph-canvas-edge: 213 94% 56%;
+  --graph-canvas-edge-muted: 215 20% 54%;
 }
 
 .dark {
-  --brand-plex: 39 89% 46%;
-  --brand-plex-hover: 39 89% 52%;
-  --brand-plex-fg: 222 25% 12%;
-
   --graph-node-input: 239 84% 67%;
   --graph-node-string: 189 94% 43%;
   --graph-node-logic: 24 95% 53%;
@@ -48,15 +46,6 @@
   --graph-port-track: 239 84% 67%;
   --graph-canvas-edge: 213 94% 68%;
   --graph-canvas-edge-muted: 215 20% 65%;
-}
-
-@theme inline {
-  /* ui-token-allow: undefined-token */
-  --color-brand-plex: hsl(var(--brand-plex));
-  /* ui-token-allow: undefined-token */
-  --color-brand-plex-hover: hsl(var(--brand-plex-hover));
-  /* ui-token-allow: undefined-token */
-  --color-brand-plex-fg: hsl(var(--brand-plex-fg));
 }
 
 /* React Flow's attribution link must remain visible under its licence. */
