@@ -132,14 +132,12 @@ async def lifespan(app: FastAPI):
         invalidate_setup_token()
     else:
         # Generate (and log) the one-time setup token for this boot. It is
-        # never exposed via the API; the operator reads it from this log or
-        # supplies AMPY3_SETUP_TOKEN in the environment instead.
+        # never exposed via the API; the operator reads it from this log.
         get_or_create_setup_token()
         logger.warning(
             "Ampy3 is not configured yet: only the setup endpoint (plus its "
             "public setup-status probe), health checks, and static assets are "
-            "served. Complete setup in the wizard using the setup token above "
-            "(or AMPY3_SETUP_TOKEN)."
+            "served. Complete setup in the wizard using the setup token above."
         )
 
     # Align the local stub session row with the persisted auth choice:

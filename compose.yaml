@@ -45,10 +45,8 @@ services:
       # Public origin for OAuth redirects and CORS. Override when changing
       # APP_PORT or exposing the app through a reverse proxy.
       - APP_URL=${APP_URL:-http://localhost:8000}
-      # Optional one-time setup token (replaces the per-boot log token while
-      # unconfigured) and master-key wrap key (wraps the DB-stored secret_key
-      # at rest). Both are forwarded from the host environment when set.
-      - AMPY3_SETUP_TOKEN=${AMPY3_SETUP_TOKEN:-}
+      # Optional master-key wrap key (wraps the DB-stored secret_key at
+      # rest), forwarded from the host environment when set.
       - AMPY3_SECRET_WRAP_KEY=${AMPY3_SECRET_WRAP_KEY:-}
       # Deployment-only env vars (see ENV_ONLY_CONFIG_KEYS in
       # src/app/constants.py and docs/getting-started/configuration.md).
@@ -102,9 +100,8 @@ services:
     environment:
       - DATABASE_USERNAME=${DATABASE_USERNAME:?Set DATABASE_USERNAME before starting Ampy3}
       - DATABASE_PASSWORD=${DATABASE_PASSWORD:?Set DATABASE_PASSWORD before starting Ampy3}
-      # Must match the web service: setup token while unconfigured, and the
-      # wrap key needed to unwrap the stored master key after rotations.
-      - AMPY3_SETUP_TOKEN=${AMPY3_SETUP_TOKEN:-}
+      # Must match the web service: the wrap key needed to unwrap the
+      # stored master key after rotations.
       - AMPY3_SECRET_WRAP_KEY=${AMPY3_SECRET_WRAP_KEY:-}
       # Must match the web service (see the web environment above): the
       # Celery app and DB engines are constructed from these at import.

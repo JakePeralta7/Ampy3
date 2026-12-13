@@ -158,17 +158,9 @@ class Settings(BaseSettings):
     )
     debug: bool = False
 
-    # One-time setup bootstrap token (deployment-only env setting, like
-    # DATABASE_*). When set, it replaces the per-process token generated and
-    # logged on an unconfigured first boot. Never editable via the config
-    # table or the settings API (see ENV_ONLY_CONFIG_KEYS).
-    ampy3_setup_token: str = Field(
-        default="", validation_alias=AliasChoices("AMPY3_SETUP_TOKEN", "ampy3_setup_token")
-    )
-
     # Deployment-only env var that wraps the DB-stored master key at rest
     # (HKDF-derived Fernet, ``wrapped:v1:`` prefix; see services/crypto.py).
-    # Env-only like DATABASE_* and AMPY3_SETUP_TOKEN: it is never read from
+    # Env-only like DATABASE_*: it is never read from
     # or written to the config table (see ENV_ONLY_CONFIG_KEYS), so a leaked
     # database backup alone cannot unwrap the master key.
     ampy3_secret_wrap_key: str = Field(

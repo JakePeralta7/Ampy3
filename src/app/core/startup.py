@@ -56,12 +56,12 @@ def resolve_configured(state: Any = None, settings_obj: Any | None = None) -> bo
 # token generated at unconfigured startup (and printed to the server log
 # only -- never returned by any API response) gates that first POST. It
 # rotates on every process restart while unconfigured and is invalidated
-# once setup completes. Setting the deployment env var AMPY3_SETUP_TOKEN
-# replaces the generated token with a stable, operator-chosen one.
+# once setup completes. There is no environment override: the minted
+# per-boot token is always the active token while unconfigured.
 #
 # Failed verification attempts are budgeted globally per token: the
 # SETUP_TOKEN_MAX_FAILURES-th failure invalidates the token for this
-# process (restart to mint/restore one). The counter resets on mint, on a
+# process (restart to mint a new one). The counter resets on mint, on a
 # successful verification, and on invalidation. Attempts are warning-logged
 # with counts only -- never the presented or expected token value.
 
@@ -73,22 +73,18 @@ _SETUP_TOKEN_INVALIDATED = False
 _FAILED_SETUP_ATTEMPTS = 0
 
 
-def get_or_create_setup_token(settings_obj: Any | None = None) -> str | None:
+def get_or_create_setup_token() -> str | None:
     """Return the active setup token, generating (and logging) one if needed.
 
-    Returns None once the token has been invalidated (by a completed setup
-    or by exhausting the failed-attempt budget). An AMPY3_SETUP_TOKEN env
-    override takes precedence over the generated token. Minting a new
-    generated token resets the failed-attempt counter.
+    The token is always the per-boot generated value: there is no
+    environment override. Returns None once the token has been invalidated
+    (by a completed setup or by exhausting the failed-attempt budget).
+    Minting a new generated token resets the failed-attempt counter.
     """
     global _GENERATED_SETUP_TOKEN, _FAILED_SETUP_ATTEMPTS
     with _SETUP_TOKEN_LOCK:
         if _SETUP_TOKEN_INVALIDATED:
             return None
-        s = settings_obj or default_settings
-        env_token = getattr(s, "ampy3_setup_token", "") or ""
-        if env_token:
-            return env_token
         if _GENERATED_SETUP_TOKEN is None:
             _GENERATED_SETUP_TOKEN = secrets.token_urlsafe(32)
             _FAILED_SETUP_ATTEMPTS = 0
@@ -101,7 +97,7 @@ def get_or_create_setup_token(settings_obj: Any | None = None) -> str | None:
         return _GENERATED_SETUP_TOKEN
 
 
-def verify_setup_token(candidate: Any, settings_obj: Any | None = None) -> bool:
+def verify_setup_token(candidate: Any) -> bool:
     """Constant-time check of a presented setup token (header or body field).
 
     A correct token resets the failure count. Each failed attempt against a
@@ -114,7 +110,7 @@ def verify_setup_token(candidate: Any, settings_obj: Any | None = None) -> bool:
     with _SETUP_TOKEN_LOCK:
         if _SETUP_TOKEN_INVALIDATED:
             return False
-        expected = get_or_create_setup_token(settings_obj)
+        expected = get_or_create_setup_token()
         if not expected:
             return False
         matched = False
@@ -136,9 +132,7 @@ def verify_setup_token(candidate: Any, settings_obj: Any | None = None) -> bool:
         if _FAILED_SETUP_ATTEMPTS >= SETUP_TOKEN_MAX_FAILURES:
             invalidate_setup_token()
             logger.warning(
-                "setup token invalidated after %s failed attempts; restart "
-                "Ampy3 to mint a new one (or restore the AMPY3_SETUP_TOKEN "
-                "env token)",
+                "setup token invalidated after %s failed attempts; restart Ampy3 to mint a new one",
                 SETUP_TOKEN_MAX_FAILURES,
             )
         return False

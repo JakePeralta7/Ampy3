@@ -253,11 +253,21 @@ def test_generated_setup_token_roundtrip_and_non_ascii_safe():
     assert startup.verify_setup_token("tökén-☃") is False  # no TypeError / 500
 
 
-def test_env_setup_token_takes_precedence(monkeypatch):
-    monkeypatch.setattr(settings, "ampy3_setup_token", "env-stable-token")
-    assert startup.get_or_create_setup_token() == "env-stable-token"
-    assert startup.verify_setup_token("env-stable-token") is True
-    assert startup.verify_setup_token("some-other-token") is False
+def test_env_setup_token_has_no_effect(monkeypatch):
+    """The former env override is gone: setting the env var does nothing.
+
+    A fresh Settings ignores it (no such field), and only the minted
+    per-boot token verifies — the env value is just a wrong token.
+    """
+    monkeypatch.setenv("AMPY3_SETUP_TOKEN", "env-stable-token")
+    fresh = Settings(_env_file=None, database_username="t", database_password="t")
+    assert "ampy3_setup_token" not in Settings.model_fields
+    assert not hasattr(fresh, "ampy3_setup_token")
+
+    token = startup.get_or_create_setup_token()
+    assert token and token != "env-stable-token"
+    assert startup.verify_setup_token("env-stable-token") is False
+    assert startup.verify_setup_token(token) is True
 
 
 def test_setup_token_invalidated_once_configured():
@@ -278,14 +288,6 @@ def test_setup_token_budget_exhaustion_invalidates_token():
     assert startup.verify_setup_token("wrong-token-value") is False
     assert startup.get_or_create_setup_token() is None
     assert startup.verify_setup_token(token) is False
-
-
-def test_setup_token_budget_exhaustion_also_burns_env_token(monkeypatch):
-    monkeypatch.setattr(settings, "ampy3_setup_token", "env-stable-token")
-    for _ in range(startup.SETUP_TOKEN_MAX_FAILURES):
-        assert startup.verify_setup_token("some-other-token") is False
-    assert startup.get_or_create_setup_token() is None
-    assert startup.verify_setup_token("env-stable-token") is False
 
 
 def test_correct_setup_token_still_verifies_under_budget_and_resets_count():

@@ -43,11 +43,11 @@ const WIZARD_STEPS: SetupWizardStep[] = [
 
 // AT1 semantics: a wrong token — or any token once the 10-attempt budget is
 // exhausted — is rejected with the preserved 401. Only a service restart
-// mints a new token (or restores the AMPY3_SETUP_TOKEN env value).
+// mints a new per-boot token.
 const TOKEN_INVALID_MESSAGE =
   "That setup token isn't valid. Check docker compose logs for the token printed at startup " +
   "and try again. If the token was invalidated after too many failed attempts, restart Ampy3 " +
-  "to mint a new one (or restore the AMPY3_SETUP_TOKEN env token).";
+  "to mint a new one.";
 
 export function UnifiedSetupPage() {
   const navigate = useNavigate();
@@ -438,10 +438,9 @@ export function UnifiedSetupPage() {
                     }}
                   />
                   <p className="text-sm text-fg-muted">
-                    One-time token from the server log — run docker compose logs for this deployment
-                    (or use the AMPY3_SETUP_TOKEN environment value). If it stops working after too
-                    many failed attempts, restart Ampy3 to mint a new one. It proves you control
-                    this deployment before setup is claimed.
+                    One-time token from the server log — run docker compose logs for this
+                    deployment. If it stops working after too many failed attempts, restart Ampy3 to
+                    mint a new one. It proves you control this deployment before setup is claimed.
                   </p>
                 </Field>
 

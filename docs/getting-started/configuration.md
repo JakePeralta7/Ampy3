@@ -18,7 +18,6 @@ On first boot, the setup wizard walks you through initial security configuration
 | `APP_PORT` | No | Container port (default `8000`). |
 | `APP_ENV` | No | Environment label (`production` or `development`). Default: `production` (the Docker image sets it; local runs default to `development`). |
 | `SECRET_KEY` | **Yes** (once configured) | Master key for session signing and at-rest token encryption, ≥32 chars. The DB-stored `secret_key` row takes precedence over this env value once setup has completed; the env value is the fallback that lets a configured instance boot. |
-| `AMPY3_SETUP_TOKEN` | No | One-time setup bootstrap token (replaces the per-boot token printed to the log while unconfigured). |
 | `AMPY3_SECRET_WRAP_KEY` | No | Optional deployment-only key that wraps the DB-stored `secret_key` at rest (`wrapped:v1:`). With it set, a database backup alone cannot recover the master key. |
 
 Docker Compose forwards all of the above (plus the Celery, pool, and retention variables below) from the host environment to the `web` and `worker` services, defaulting to the values in `src/app/settings.py` when unset.

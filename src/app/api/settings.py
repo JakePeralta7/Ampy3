@@ -34,8 +34,8 @@ class SetupRequest(BaseModel):
 
     secret_key: str = Field(max_length=512)  # Required, ≥32 chars (checked in handler)
     require_auth: bool
-    # One-time bootstrap token (server log at unconfigured startup, or the
-    # AMPY3_SETUP_TOKEN env value). May also be sent as X-Setup-Token header.
+    # One-time per-boot bootstrap token (printed to the server log at
+    # unconfigured startup). May also be sent as X-Setup-Token header.
     setup_token: str | None = Field(default=None, max_length=512)
 
 
@@ -113,7 +113,7 @@ async def setup_initial_config(
             status_code=401,
             detail=(
                 "Invalid or missing setup token. Provide the token printed "
-                "in the server log at startup (or the AMPY3_SETUP_TOKEN value)."
+                "in the server log at startup."
             ),
         )
 

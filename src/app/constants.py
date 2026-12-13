@@ -65,7 +65,6 @@ ENV_ONLY_CONFIG_KEYS: frozenset[str] = frozenset(
         "audit_log_retention_days",
         "retention_batch_size",
         "ytmusic_explore_timeout_seconds",
-        "ampy3_setup_token",
         # The master-key wrap key is deployment-only: a config-table row must
         # never be able to override (or supply) it.
         "ampy3_secret_wrap_key",

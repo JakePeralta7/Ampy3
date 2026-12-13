@@ -52,6 +52,20 @@ def test_load_overrides_ignores_env_only_celery_keys():
     assert s.celery_worker_concurrency == 1
 
 
+def test_load_overrides_ignores_stale_setup_token_row():
+    """A config row written by the removed env-token registration is inert.
+
+    ``ampy3_setup_token`` is no longer a Settings field nor an env-only key,
+    so ``load_overrides`` skips it as an unknown key (the ``model_fields``
+    gate) instead of erroring or applying it.
+    """
+    s = _settings()
+    s.load_overrides({"secret_key": OLD_KEY, "ampy3_setup_token": "stale-stored-value"})
+
+    assert s.secret_key == OLD_KEY
+    assert not hasattr(s, "ampy3_setup_token")
+
+
 def test_worker_startup_fails_closed_on_bad_ciphertext():
     s = _settings()
     s.secret_key = OLD_KEY

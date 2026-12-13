@@ -550,7 +550,8 @@ def test_parent_fetch_noop_when_fingerprint_unchanged(monkeypatch):
 # ── Compose forwarding ────────────────────────────────────────────────────
 
 
-def test_compose_forwards_setup_token_and_wrap_key_to_web_and_worker():
+def test_compose_forwards_wrap_key_to_web_and_worker_not_setup_token():
     compose = (ROOT / "compose.yaml").read_text(encoding="utf-8")
     assert compose.count("AMPY3_SECRET_WRAP_KEY=${AMPY3_SECRET_WRAP_KEY:-}") == 2
-    assert compose.count("AMPY3_SETUP_TOKEN=${AMPY3_SETUP_TOKEN:-}") == 2
+    # The setup token is per-boot only; compose must not forward an env value.
+    assert "AMPY3_SETUP_TOKEN" not in compose

@@ -90,7 +90,7 @@ describe("UnifiedSetupPage (shared first-run shell)", () => {
     expect(screen.getByText(/one-time token from the server log/i)).toBeInTheDocument();
     expect(screen.getByText(/docker compose logs/)).toBeInTheDocument();
     expect(screen.getByText(/restart Ampy3 to mint a new one/)).toBeInTheDocument();
-    expect(screen.getByText(/AMPY3_SETUP_TOKEN/)).toBeInTheDocument();
+    expect(screen.queryByText(/AMPY3_SETUP_TOKEN/)).not.toBeInTheDocument();
   });
 
   it("validates on Save and continue: summary gets focus, title is prefixed, values preserved", async () => {
@@ -160,11 +160,7 @@ describe("UnifiedSetupPage (shared first-run shell)", () => {
 
     // The message appears both in the summary link and the field error.
     expect(
-      (
-        await screen.findAllByText(
-          /restart Ampy3 to mint a new one \(or restore the AMPY3_SETUP_TOKEN env token\)/,
-        )
-      ).length,
+      (await screen.findAllByText(/restart Ampy3 to mint a new one\./)).length,
     ).toBeGreaterThan(0);
     expect(screen.getAllByText(/docker compose logs/).length).toBeGreaterThan(0);
     // Still on the system step.
