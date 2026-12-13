@@ -1,6 +1,7 @@
 import { fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import type { ExploreItemOut } from "../../api/explore";
+import { expectNoSeriousAxeViolations } from "../../test/axe";
 import { ExploreSection } from "./ExploreSection";
 
 const item: ExploreItemOut = {
@@ -26,6 +27,14 @@ describe("ExploreSection", () => {
 
     expect(screen.getByText("Featured Mix")).toBeInTheDocument();
     expect(screen.queryByRole("link", { name: /view all/i })).not.toBeInTheDocument();
+  });
+
+  it("has no serious axe violations on the card rail", async () => {
+    const { container } = render(
+      <ExploreSection title="Featured" items={[item]} onSelect={vi.fn()} />,
+    );
+
+    await expectNoSeriousAxeViolations(container);
   });
 
   it("renders allowed see-all links and reports card selection", () => {

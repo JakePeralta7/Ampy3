@@ -2,6 +2,7 @@ import { render, screen } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { describe, expect, it, vi } from "vitest";
 
+import { expectNoSeriousAxeViolations } from "../test/axe";
 import { LoginPage } from "./Login";
 
 vi.mock("../contexts/AuthContext", () => ({
@@ -31,6 +32,13 @@ describe("LoginPage error query param", () => {
     expect(
       screen.getByText("Your Plex account is not authorized to access this application."),
     ).toBeInTheDocument();
+  });
+
+  it("has no serious axe violations (with error alert)", async () => {
+    const { container } = renderLogin("auth_failed");
+
+    expect(screen.getByRole("button", { name: /sign in with plex/i })).toBeInTheDocument();
+    await expectNoSeriousAxeViolations(container);
   });
 
   it("renders no alert without an error param", () => {
