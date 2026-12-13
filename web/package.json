@@ -3,11 +3,11 @@
   "private": true,
   "version": "0.1.35",
   "type": "module",
-  "packageManager": "pnpm@12.4.2",
+  "packageManager": "pnpm@12.21.0",
   "scripts": {
     "dev": "vite",
-    "build": "tsc && vite build",
-    "typecheck": "tsc --noEmit",
+    "build": "tsc -b && vite build",
+    "typecheck": "tsc -b --pretty false",
     "preview": "vite preview",
     "lint": "biome check .",
     "test": "vitest run",
@@ -15,6 +15,7 @@
     "test:watch": "vitest",
     "check:icons": "node scripts/check-icons.mjs",
     "check:tokens": "node ui-components/scripts/check-tokens.mjs src",
+    "check:contrast": "node ui-components/scripts/check-contrast.mjs src/accent.css",
     "format": "biome format --write ."
   },
   "dependencies": {
@@ -33,6 +34,7 @@
   },
   "devDependencies": {
     "@biomejs/biome": "^2.6.10",
+    "axe-core": "^4.14.1",
     "@tailwindcss/vite": "^4.3.5",
     "@testing-library/jest-dom": "^8.0.0",
     "@testing-library/react": "^16.3.3",

@@ -1,0 +1,2 @@
+Theme bootstrap is emitted by themeInitPlugin (see vite.config.ts);
+this directory only holds host-owned public files.

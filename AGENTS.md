@@ -77,7 +77,9 @@ cd web
 pnpm install --frozen-lockfile
 pnpm run lint        # Biome check
 pnpm run format      # Biome format --write
-pnpm run build       # tsc && vite build
+pnpm run build       # tsc -b && vite build
+pnpm run check:tokens   # shared-token guardrail (web/src)
+pnpm run check:contrast # accent contrast gate (src/accent.css)
 pnpm run dev         # Vite dev server on :5173 (proxies /api to :8000)
 ```
 
@@ -137,8 +139,8 @@ Alembic migrations run automatically at API startup via `src/app/db.py:init_db()
 ## Lint / format config
 
 - **Python**: Ruff (`pyproject.toml`). Line length 100. Target py314. Ruff selects: E, F, I, N, W, UP, B, SIM. Ignores `F401`.
-- **Frontend**: Biome (`web/biome.json`). Space indent, line width 100. Recommended preset; four a11y rules are set to `error` and none are disabled (several non-a11y rules are downgraded to `warn`).
-- **TypeScript type check**: `npx tsc --noEmit` in `web/` (CI runs this separately from Biome; `pnpm run build` runs it first).
+- **Frontend**: Biome (`web/biome.json`). Space indent, line width 100. Recommended preset; the shared a11y rule set is set to `error` and none are disabled (several non-a11y rules are downgraded to `warn`).
+- **TypeScript type check**: `pnpm run typecheck` in `web/` (`tsc -b`; CI runs this separately from Biome, and `pnpm run build` runs it first).
 - **mypy**: Strict config exists (`pyproject.toml`). CI runs `mypy --strict` on a ratchet list of modules that already pass (7 modules; baseline in `pyproject.toml` `[tool.ampy3] mypy_ratchet`, mirrored in the CI `type-check` job and guarded by `tests/test_ci_integrity.py`); add a module to both lists only after fixing it, never remove one.
 - **No pre-commit hooks** in this repo.
 

@@ -26,7 +26,13 @@
         "noStaticElementInteractions": "error",
         "useKeyWithClickEvents": "error",
         "useButtonType": "error",
-        "noLabelWithoutControl": "error"
+        "noLabelWithoutControl": "error",
+        "noSvgWithoutTitle": "error",
+        "noNoninteractiveTabindex": "error",
+        "noNoninteractiveElementToInteractiveRole": "error",
+        "useAriaPropsSupportedByRole": "error",
+        "useFocusableInteractive": "error",
+        "useSemanticElements": "error"
       },
       "correctness": {
         "useExhaustiveDependencies": "warn",

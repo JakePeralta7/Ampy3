@@ -43,7 +43,7 @@ services:
     environment:
       - VITE_PROXY_TARGET=http://web:8000
       - CI=true
-    command: sh -c "npm i -g pnpm@12.4.2 && pnpm install --frozen-lockfile && pnpm run dev --host 0.0.0.0"
+    command: sh -c "npm i -g pnpm@12.21.0 && pnpm install --frozen-lockfile && pnpm run dev --host 0.0.0.0"
     volumes:
       - ./web:/app/web
       # Container-only node_modules: pnpm install in the container must

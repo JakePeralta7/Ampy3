@@ -2,7 +2,8 @@
 # Digest-pinned so an upstream tag move cannot silently change the toolchain.
 FROM node:26-alpine@sha256:0b8e30cad39525bc7475b098af04fae90f37a981945a51bc129288087ec9129f AS web-builder
 
-RUN npm i -g pnpm@12.4.2
+# Keep in step with packageManager in web/package.json.
+RUN npm i -g pnpm@12.21.0
 
 WORKDIR /app/web
 

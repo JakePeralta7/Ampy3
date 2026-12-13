@@ -212,7 +212,7 @@ def test_dockerfile_uses_pinned_toolchain_and_includes_migrate_cli():
     # Base images are tag+digest pinned so a moved tag cannot change the build.
     assert "FROM python:3.14-slim@sha256:" in dockerfile
     assert "FROM node:26-alpine@sha256:" in dockerfile
-    assert "pnpm@12.4.2" in dockerfile
+    assert "pnpm@12.21.0" in dockerfile
     assert "COPY migrate.py ./migrate.py" in dockerfile
     # Python dependencies come from the hashed lockfile, not pyproject ranges.
     assert "--require-hashes" in dockerfile
@@ -266,7 +266,7 @@ def test_release_is_gated_and_version_checked():
 
 def test_dev_overlay_matches_pinned_pnpm_and_resets_ports():
     overlay = (ROOT / "docker-compose.dev.yml").read_text(encoding="utf-8")
-    assert "pnpm@12.4.2" in overlay
+    assert "pnpm@12.21.0" in overlay
     assert "ports: !reset []" in overlay
     # Container-side install must not write Linux binaries into the host
     # web/node_modules tree: a named volume shadows it in the container.

@@ -35,17 +35,19 @@ function walk(dir) {
 walk(srcDir);
 walk(publicDir);
 
-// public/ holds only the pre-paint theme script (see vite.config.ts): an
-// external same-origin file so index.html needs no inline <script> under a
-// Content-Security-Policy. Anything else there is an asset trying to bypass
-// the icons submodule (or the bundle) and is rejected. SVGs are additionally
-// rejected anywhere under src/ or public/ by the walk above.
-const allowedPublicFiles = new Set(["theme.js"]);
+// public/ holds no runtime assets: the pre-paint theme script is now
+// emitted/served by themeInitPlugin (see vite.config.ts) as an external
+// same-origin file, so index.html needs no inline <script> under a
+// Content-Security-Policy. Only the .gitkeep placeholder may sit there;
+// anything else is an asset trying to bypass the icons submodule (or the
+// bundle) and is rejected. SVGs are additionally rejected anywhere under
+// src/ or public/ by the walk above.
+const allowedPublicFiles = new Set([".gitkeep"]);
 if (existsSync(publicDir)) {
   for (const entry of readdirSync(publicDir)) {
     if (!allowedPublicFiles.has(entry))
       errors.push(
-        `unexpected file in web/public: ${entry}; only theme.js is allowed there (SVGs belong in the icons submodule)`,
+        `unexpected file in web/public: ${entry}; only .gitkeep is allowed there (SVGs belong in the icons submodule)`,
       );
   }
 }
