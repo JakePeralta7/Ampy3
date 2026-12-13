@@ -10,14 +10,16 @@
    token set (distinct local names, never color-alone meaning — node
    headers carry icon+label text and handles carry title labels). Every
    token meets >= 3:1 non-text contrast against both canvas surfaces
-   (--bg-surface and --bg-inset) in its mode; see task-8 report. */
+   (--bg-surface and --bg-inset) in its mode, and every --graph-node-*
+   category color meets >= 4.5:1 against the header ink (--fg-on-accent)
+   in its mode (guarded by graphTokenContrast.test.ts); see task-8 report. */
 :root,
 .light {
-  --graph-node-input: 239 84% 67%;
-  --graph-node-string: 189 94% 34%;
-  --graph-node-logic: 24 95% 45%;
+  --graph-node-input: 239 84% 66%;
+  --graph-node-string: 189 94% 30%;
+  --graph-node-logic: 24 95% 39%;
   --graph-node-plex: 347 77% 50%;
-  --graph-node-compare: 160 84% 32%;
+  --graph-node-compare: 160 84% 28%;
   --graph-node-default: 215 16% 47%;
   --graph-port-any: 215 20% 54%;
   --graph-port-string: 142 71% 35%;
@@ -31,10 +33,10 @@
 }
 
 .dark {
-  --graph-node-input: 239 84% 67%;
+  --graph-node-input: 239 84% 70%;
   --graph-node-string: 189 94% 43%;
   --graph-node-logic: 24 95% 53%;
-  --graph-node-plex: 347 77% 50%;
+  --graph-node-plex: 347 77% 58%;
   --graph-node-compare: 160 84% 39%;
   --graph-node-default: 215 14% 55%;
   --graph-port-any: 215 20% 65%;
