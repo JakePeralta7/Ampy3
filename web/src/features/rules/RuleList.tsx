@@ -98,7 +98,7 @@ export function RuleList({
             type="button"
             onClick={() => onRuleClick(rule.id)}
             aria-label={`Edit rule ${rule.name}`}
-            className="flex flex-1 items-center gap-3 text-left"
+            className="flex flex-1 items-center gap-3 text-left focus-ring"
           >
             {!rule.is_default && (
               <span className="select-none text-lg leading-none text-fg-subtle" aria-hidden="true">

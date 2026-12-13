@@ -11,6 +11,16 @@ interface ErrorBannerProps {
 /**
  * Inline, persistent surface for load errors: the single owner of the
  * message (callers that render this must not also toast the same failure).
+ *
+ * Kept instead of the shared ErrorState: callers pass already-formatted
+ * load-failure strings (from getErrorMessage / fetch state), which this
+ * banner renders verbatim inline beside a ghost Retry. ErrorState instead
+ * sanitizes unknown errors to a generic message (with a technical-details
+ * disclosure) and a fixed secondary "Try again" button — migrating would
+ * either drop the specific messages or need a pass-through formatter and
+ * would restyle every call site (Home, Sources, Targets, AuditLog,
+ * MatchRules, SchedulesList, PlaylistDetails) for no behavior gain. The
+ * primitives are still the shared Alert + Button.
  */
 export function ErrorBanner({ error, onRetry, retryLabel = "Retry" }: ErrorBannerProps) {
   if (!error) return null;

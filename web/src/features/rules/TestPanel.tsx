@@ -233,23 +233,23 @@ export function TestPanel({ ruleId }: TestPanelProps) {
             <div className="flex items-center justify-between px-3 py-2 border-b border-border bg-bg-muted">
               <span className="text-xs font-medium text-fg-muted">Unmatched Tracks</span>
               <div className="flex items-center gap-1">
-                <button
+                <Button
                   type="button"
+                  variant="ghost"
+                  size="xs"
+                  icon={<RefreshCw size={14} />}
                   aria-label="Refresh unmatched tracks"
                   onClick={() => void fetchPickerTracks()}
                   disabled={pickerLoading}
-                  className="text-fg-subtle hover:text-fg-muted disabled:opacity-50"
-                >
-                  <RefreshCw size={14} />
-                </button>
-                <button
+                />
+                <Button
                   type="button"
+                  variant="ghost"
+                  size="xs"
+                  icon={<X size={14} />}
                   aria-label="Close picker"
                   onClick={() => setPickerOpen(false)}
-                  className="text-fg-subtle hover:text-fg-muted"
-                >
-                  <X size={14} />
-                </button>
+                />
               </div>
             </div>
             {pickerError && (
@@ -272,7 +272,7 @@ export function TestPanel({ ruleId }: TestPanelProps) {
                   value={pickerSearch}
                   onChange={(e) => setPickerSearch(e.target.value)}
                   placeholder="Filter tracks..."
-                  className="w-full pl-7 pr-2 py-1.5 text-xs bg-bg-surface border border-border rounded-sm focus:outline-none focus:ring-1 focus:ring-border-focus placeholder-fg-subtle"
+                  className="w-full pl-7 pr-2 py-1.5 text-xs bg-bg-surface border border-border rounded-sm focus-ring placeholder-fg-subtle"
                 />
               </div>
             </div>
@@ -296,7 +296,7 @@ export function TestPanel({ ruleId }: TestPanelProps) {
                     // drop rows and select the wrong one.
                     key={`${track.sync_id}-${track.source_title}-${track.source_artist}`}
                     onClick={() => selectFromPicker(track)}
-                    className="w-full px-3 py-2 text-left hover:bg-bg-muted transition-colors duration-fast border-b border-border last:border-0"
+                    className="w-full px-3 py-2 text-left hover:bg-bg-muted transition-colors duration-fast border-b border-border last:border-0 focus-ring"
                   >
                     <div className="text-xs font-medium text-fg truncate">
                       {track.source_title || "Unknown"}
@@ -424,7 +424,7 @@ export function TestPanel({ ruleId }: TestPanelProps) {
                       <button
                         type="button"
                         onClick={() => toggleTrace(trace.rule_id)}
-                        className="w-full flex items-center justify-between px-3 py-2 text-xs hover:bg-bg-muted transition-colors duration-fast"
+                        className="w-full flex items-center justify-between px-3 py-2 text-xs hover:bg-bg-muted transition-colors duration-fast focus-ring"
                         aria-expanded={isExpanded}
                       >
                         <div className="flex items-center gap-2">
@@ -463,7 +463,8 @@ export function TestPanel({ ruleId }: TestPanelProps) {
                                 <button
                                   type="button"
                                   onClick={() => toggleStep(stepKey)}
-                                  className="w-full flex items-center gap-2 px-3 py-1.5 text-xs hover:bg-bg-muted/50 transition-colors duration-fast"
+                                  aria-expanded={isStepExpanded}
+                                  className="w-full flex items-center gap-2 px-3 py-1.5 text-xs hover:bg-bg-muted/50 transition-colors duration-fast focus-ring"
                                 >
                                   <span className="text-fg-subtle w-4 text-right shrink-0">
                                     {i + 1}.

@@ -326,13 +326,15 @@ export function SchedulesList({
                 Delete
               </Button>
             </div>
-            <button
+            <Button
               type="button"
+              variant="ghost"
+              size="xs"
               onClick={() => setSelectedIds(new Set())}
-              className="ml-auto text-xs text-fg-muted hover:text-fg"
+              className="ml-auto"
             >
               Clear selection
-            </button>
+            </Button>
           </div>
         )}
 

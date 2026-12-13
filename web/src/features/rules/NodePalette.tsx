@@ -72,7 +72,7 @@ export function NodePalette({
               draggable
               onDragStart={(e) => handleDragStart(e, node.type)}
               onClick={() => onAddNode(node.type)}
-              className="w-full text-left px-2 py-1.5 rounded-sm text-xs flex items-center gap-2 hover:bg-accent-50 dark:hover:bg-accent-100 transition-colors duration-fast cursor-grab active:cursor-grabbing"
+              className="w-full text-left px-2 py-1.5 rounded-sm text-xs flex items-center gap-2 hover:bg-accent-50 dark:hover:bg-accent-100 transition-colors duration-fast cursor-grab active:cursor-grabbing focus-ring"
             >
               <span
                 className="h-2 w-2 shrink-0 rounded-full"

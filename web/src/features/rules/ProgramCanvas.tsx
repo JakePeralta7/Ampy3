@@ -537,7 +537,7 @@ export function ProgramCanvasInner({
             onNameChange(e.target.value);
           }}
           readOnly={isDefault}
-          className="flex-1 px-2 py-1 text-sm font-medium bg-transparent border border-border rounded-sm focus:outline-none focus:ring-1 focus:ring-border-focus text-fg disabled:opacity-50"
+          className="flex-1 px-2 py-1 text-sm font-medium bg-transparent border border-border rounded-sm focus-ring text-fg disabled:opacity-50"
           placeholder="Rule name"
         />
         {/* Tidy Up — applies auto-layout */}

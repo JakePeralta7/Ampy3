@@ -1,4 +1,4 @@
-import { type Column, CopyButton, DataTable, Slideover, Tabs } from "@ui";
+import { Button, type Column, CopyButton, DataTable, Slideover, Tabs } from "@ui";
 import { ExternalLink, Loader2, RotateCw } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
@@ -247,8 +247,11 @@ export function PlaylistDetails({
           ) : (
             <div className="flex items-center gap-1">
               <span className="text-danger-500 font-bold">✗</span>
-              <button
+              <Button
                 type="button"
+                variant="ghost"
+                size="xs"
+                icon={<RotateCw size={12} className={isMatching ? "animate-spin" : ""} />}
                 onClick={(e) => {
                   e.stopPropagation();
                   handleMatch(
@@ -264,10 +267,8 @@ export function PlaylistDetails({
                 }}
                 disabled={isMatching}
                 title="Match"
-                className="p-1 rounded text-warning-700 hover:bg-warning-50/10 disabled:opacity-50 disabled:cursor-not-allowed transition-colors duration-fast"
-              >
-                <RotateCw size={12} className={isMatching ? "animate-spin" : ""} />
-              </button>
+                aria-label={`Match ${r.title}`}
+              />
             </div>
           );
         },

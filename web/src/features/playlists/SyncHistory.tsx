@@ -1,4 +1,4 @@
-import { Alert, Badge, LoadingSpinner } from "@ui";
+import { Alert, Badge, Button, LoadingSpinner } from "@ui";
 import { ChevronDown, ChevronRight, GitCompare, Loader2 } from "lucide-react";
 import { useSyncHistory } from "../../hooks/useSyncHistory";
 import { formatTimestamp } from "../../lib/utils";
@@ -84,7 +84,8 @@ export function SyncHistory({ syncId }: SyncHistoryProps) {
                 onClick={() => selectRun(run)}
                 disabled={run.status === "running"}
                 aria-disabled={run.status === "running"}
-                className="w-full flex items-center justify-between px-3 py-2.5 text-left hover:bg-bg-muted transition-colors duration-fast disabled:cursor-default disabled:hover:bg-transparent"
+                aria-expanded={isSelected}
+                className="w-full flex items-center justify-between px-3 py-2.5 text-left hover:bg-bg-muted transition-colors duration-fast disabled:cursor-default disabled:hover:bg-transparent focus-ring"
               >
                 <div className="flex items-center gap-2">
                   {isSelected ? (
@@ -158,14 +159,15 @@ export function SyncHistory({ syncId }: SyncHistoryProps) {
 
       {hasMoreRuns && (
         <div className="pt-1">
-          <button
+          <Button
             type="button"
+            variant="secondary"
             onClick={() => void loadOlderRuns()}
             disabled={loadingOlderRuns}
-            className="w-full rounded-lg border border-border bg-bg-surface px-3 py-2 text-xs font-medium text-fg-muted hover:bg-bg-muted transition-colors duration-fast disabled:cursor-default disabled:hover:bg-transparent"
+            className="w-full"
           >
             {loadingOlderRuns ? "Loading older runs…" : "Load older runs"}
-          </button>
+          </Button>
           {olderRunsError && <p className="text-xs text-danger-500 mt-1">{olderRunsError}</p>}
         </div>
       )}
