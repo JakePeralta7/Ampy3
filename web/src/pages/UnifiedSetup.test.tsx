@@ -1,0 +1,296 @@
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { MemoryRouter, Route, Routes } from "react-router-dom";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+import { ApiError } from "../api/client";
+import { settingsAPI } from "../api/settings";
+import { UnifiedSetupPage } from "./UnifiedSetup";
+
+vi.mock("../api/settings", () => ({
+  settingsAPI: {
+    getCachedSettings: vi.fn(),
+    setup: vi.fn(),
+    invalidateCachedSettings: vi.fn(),
+    getPlexResources: vi.fn(),
+    setupPlexTarget: vi.fn(),
+    updateSettings: vi.fn(),
+    primeCachedSettings: vi.fn(),
+  },
+}));
+
+vi.mock("sonner", () => ({
+  toast: { success: vi.fn(), error: vi.fn() },
+}));
+
+const getCachedSettings = vi.mocked(settingsAPI.getCachedSettings);
+const setup = vi.mocked(settingsAPI.setup);
+const invalidateCachedSettings = vi.mocked(settingsAPI.invalidateCachedSettings);
+const getPlexResources = vi.mocked(settingsAPI.getPlexResources);
+const setupPlexTarget = vi.mocked(settingsAPI.setupPlexTarget);
+const updateSettings = vi.mocked(settingsAPI.updateSettings);
+const primeCachedSettings = vi.mocked(settingsAPI.primeCachedSettings);
+
+const SECRET_KEY = "s".repeat(32);
+
+function renderSetup(path = "/setup") {
+  return render(
+    <MemoryRouter initialEntries={[path]}>
+      <Routes>
+        <Route path="/setup" element={<UnifiedSetupPage />} />
+        <Route path="/" element={<div>dashboard-home</div>} />
+      </Routes>
+    </MemoryRouter>,
+  );
+}
+
+function errorSummary(): HTMLElement {
+  // Field errors are also role="alert" paragraphs, so target the summary
+  // container via its heading instead of an accessible-name query.
+  return screen.getByText(/Please fix the following/).closest("div[tabindex='-1']") as HTMLElement;
+}
+
+function fillSystemStep(token = "setup-token-value", secretKey = SECRET_KEY) {
+  fireEvent.change(screen.getByLabelText(/setup token/i), { target: { value: token } });
+  fireEvent.change(screen.getByLabelText(/secret key/i), { target: { value: secretKey } });
+}
+
+describe("UnifiedSetupPage (shared first-run shell)", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    document.title = "Ampy3";
+    // Fresh install: the settings probe rejects, so the wizard stays put.
+    getCachedSettings.mockRejectedValue(new Error("not set up"));
+    setup.mockResolvedValue({ success: true, message: "configured" });
+    getPlexResources.mockResolvedValue({ servers: [] });
+    setupPlexTarget.mockResolvedValue(undefined as never);
+    updateSettings.mockResolvedValue({ secret_key_set: true } as never);
+  });
+
+  it("renders the system step on FirstRunShell with wizard indicator semantics", () => {
+    renderSetup();
+
+    expect(screen.getByRole("heading", { level: 1, name: "Welcome to Ampy3" })).toBeInTheDocument();
+    expect(screen.getByText("Step 1 of 3")).toBeInTheDocument();
+
+    const nav = screen.getByRole("navigation", { name: "Setup steps" });
+    const items = within(nav).getAllByRole("listitem");
+    expect(items[0]).toHaveAttribute("aria-current", "step");
+    expect(items[0]).toHaveTextContent("System settings");
+    expect(items[1]).not.toHaveAttribute("aria-current");
+    // The indicator is status-only, never clickable.
+    expect(within(nav).queryByRole("button")).not.toBeInTheDocument();
+    expect(within(nav).queryByRole("link")).not.toBeInTheDocument();
+
+    expect(screen.queryByRole("button", { name: "Back" })).not.toBeInTheDocument();
+    expect(
+      screen.getByRole("heading", { name: "Configure your system settings" }),
+    ).toBeInTheDocument();
+
+    // Token help names the log source and the restart recovery (AT1).
+    expect(screen.getByText(/one-time token from the server log/i)).toBeInTheDocument();
+    expect(screen.getByText(/docker compose logs/)).toBeInTheDocument();
+    expect(screen.getByText(/restart Ampy3 to mint a new one/)).toBeInTheDocument();
+    expect(screen.getByText(/AMPY3_SETUP_TOKEN/)).toBeInTheDocument();
+  });
+
+  it("validates on Save and continue: summary gets focus, title is prefixed, values preserved", async () => {
+    renderSetup();
+
+    const tokenInput = screen.getByLabelText(/setup token/i);
+    fireEvent.change(tokenInput, { target: { value: "tok123" } });
+    fireEvent.click(screen.getByRole("button", { name: /save and continue/i }));
+
+    expect(setup).not.toHaveBeenCalled();
+    expect(screen.getAllByText("Secret key is required").length).toBeGreaterThan(0);
+
+    const summary = errorSummary();
+    await waitFor(() => expect(summary).toHaveFocus());
+    expect(document.title).toBe("Error: Set up Ampy3");
+
+    // The entered token value survives the failed submit.
+    expect(tokenInput).toHaveValue("tok123");
+  });
+
+  it("clears a field error when the field changes, keeping the others", async () => {
+    renderSetup();
+
+    fireEvent.click(screen.getByRole("button", { name: /save and continue/i }));
+    expect(screen.getAllByText(/setup token is required/i).length).toBeGreaterThan(0);
+    expect(screen.getAllByText("Secret key is required").length).toBeGreaterThan(0);
+
+    fireEvent.change(screen.getByLabelText(/setup token/i), { target: { value: "tok" } });
+
+    await waitFor(() => expect(screen.queryAllByText(/setup token is required/i)).toHaveLength(0));
+    expect(screen.getAllByText("Secret key is required").length).toBeGreaterThan(0);
+  });
+
+  it("submits the setup token in the request body and advances with heading focus", async () => {
+    renderSetup();
+    fillSystemStep();
+
+    fireEvent.click(screen.getByRole("button", { name: /save and continue/i }));
+
+    await waitFor(() =>
+      expect(setup).toHaveBeenCalledWith({
+        secret_key: SECRET_KEY,
+        require_auth: false,
+        setup_token: "setup-token-value",
+      }),
+    );
+    expect(invalidateCachedSettings).toHaveBeenCalled();
+
+    const targetHeading = await screen.findByRole("heading", { name: "Set up your sync target" });
+    await waitFor(() => expect(targetHeading).toHaveFocus());
+    expect(screen.getByText("Step 2 of 3")).toBeInTheDocument();
+
+    // No target chosen yet: Continue is disabled (not busy).
+    const primary = screen.getByRole("button", { name: "Continue" });
+    expect(primary).toBeDisabled();
+    expect(primary).not.toHaveAttribute("aria-busy");
+    expect(screen.getByText("Plex")).toBeInTheDocument();
+    expect(screen.getByText("Jellyfin")).toBeInTheDocument();
+  });
+
+  it("surfaces the preserved 401 on the token field with restart recovery copy", async () => {
+    setup.mockRejectedValueOnce(new ApiError("unauthenticated", 401));
+    renderSetup();
+    fillSystemStep("wrong-token");
+
+    fireEvent.click(screen.getByRole("button", { name: /save and continue/i }));
+
+    // The message appears both in the summary link and the field error.
+    expect(
+      (
+        await screen.findAllByText(
+          /restart Ampy3 to mint a new one \(or restore the AMPY3_SETUP_TOKEN env token\)/,
+        )
+      ).length,
+    ).toBeGreaterThan(0);
+    expect(screen.getAllByText(/docker compose logs/).length).toBeGreaterThan(0);
+    // Still on the system step.
+    expect(
+      screen.getByRole("heading", { name: "Configure your system settings" }),
+    ).toBeInTheDocument();
+    const summary = errorSummary();
+    await waitFor(() => expect(summary).toHaveFocus());
+  });
+
+  it("auth mode: Continue stays disabled until a server is selected, then completes via the panel CTA", async () => {
+    // OAuth return: probe reports configured + require_auth, ?step=target.
+    // Only the mount probe resolves configured; later probes (step changes)
+    // reject so the probe's complete-step redirect does not pre-empt the
+    // completion panel under test.
+    getCachedSettings.mockReset();
+    getCachedSettings.mockResolvedValueOnce({ secret_key_set: true, require_auth: true } as never);
+    getCachedSettings.mockRejectedValue(new Error("not set up"));
+    getPlexResources.mockResolvedValue({
+      servers: [
+        {
+          name: "Living Room Plex",
+          client_identifier: "client-123",
+          owned: true,
+          product: "Plex Media Server",
+          product_version: "1.40.0",
+          connections: [
+            { uri: "http://192.168.1.100:32400", local: true, relay: false, status: 200 },
+          ],
+        },
+      ],
+    });
+
+    renderSetup("/setup?step=target");
+
+    expect(await screen.findByText("Living Room Plex")).toBeInTheDocument();
+    const primary = screen.getByRole("button", { name: "Continue" });
+    expect(primary).toBeDisabled();
+    expect(primary).not.toHaveAttribute("aria-busy");
+
+    fireEvent.click(screen.getByRole("button", { name: /192\.168\.1\.100:32400/ }));
+    expect(primary).toBeEnabled();
+    expect(primary).not.toHaveAttribute("aria-busy");
+
+    fireEvent.click(primary);
+    await waitFor(() =>
+      expect(setupPlexTarget).toHaveBeenCalledWith("http://192.168.1.100:32400", "client-123"),
+    );
+
+    const completionHeading = await screen.findByRole("heading", { name: "Setup complete!" });
+    await waitFor(() => expect(completionHeading).toHaveFocus());
+
+    fireEvent.click(screen.getByRole("button", { name: "Open Ampy3" }));
+    expect(await screen.findByText("dashboard-home")).toBeInTheDocument();
+  });
+
+  it("manual Jellyfin: back to selection, field validation on Continue, then completion", async () => {
+    renderSetup();
+    fillSystemStep();
+    fireEvent.click(screen.getByRole("button", { name: /save and continue/i }));
+    await screen.findByRole("heading", { name: "Set up your sync target" });
+
+    fireEvent.click(screen.getByText("Jellyfin"));
+    // Back to the target-type chooser, then pick Jellyfin again.
+    fireEvent.click(screen.getByRole("button", { name: /back to target selection/i }));
+    expect(screen.queryByLabelText(/jellyfin server url/i)).not.toBeInTheDocument();
+    fireEvent.click(screen.getByText("Jellyfin"));
+
+    const primary = screen.getByRole("button", { name: "Continue" });
+    expect(primary).toBeEnabled();
+    fireEvent.click(primary);
+
+    expect(updateSettings).not.toHaveBeenCalled();
+    expect(screen.getAllByText("Jellyfin server URL is required").length).toBeGreaterThan(0);
+    expect(screen.getAllByText("Jellyfin API key is required").length).toBeGreaterThan(0);
+    const summary = errorSummary();
+    await waitFor(() => expect(summary).toHaveFocus());
+
+    fireEvent.change(screen.getByLabelText(/jellyfin server url/i), {
+      target: { value: "http://192.168.1.100:8096" },
+    });
+    fireEvent.change(screen.getByLabelText(/jellyfin api key/i), {
+      target: { value: "jellyfin-key" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Continue" }));
+
+    await waitFor(() =>
+      expect(updateSettings).toHaveBeenCalledWith({
+        jellyfin_server_url: "http://192.168.1.100:8096",
+        jellyfin_api_key: "jellyfin-key",
+        jellyfin_user_id: "",
+      }),
+    );
+    expect(primeCachedSettings).toHaveBeenCalled();
+
+    await screen.findByRole("heading", { name: "Setup complete!" });
+    fireEvent.click(screen.getByRole("button", { name: "Open Ampy3" }));
+    expect(await screen.findByText("dashboard-home")).toBeInTheDocument();
+  });
+
+  it("manual Plex completion auto-redirects to the dashboard after the finished state", async () => {
+    renderSetup();
+    fillSystemStep();
+    fireEvent.click(screen.getByRole("button", { name: /save and continue/i }));
+    await screen.findByRole("heading", { name: "Set up your sync target" });
+
+    fireEvent.click(screen.getByText("Plex"));
+    fireEvent.change(screen.getByLabelText(/plex host/i), {
+      target: { value: "192.168.1.100:32400" },
+    });
+    fireEvent.change(screen.getByLabelText(/plex api token/i), {
+      target: { value: "plex-token-value" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Continue" }));
+
+    await waitFor(() =>
+      expect(updateSettings).toHaveBeenCalledWith({
+        plex_host: "192.168.1.100:32400",
+        plex_token: "plex-token-value",
+      }),
+    );
+    await screen.findByRole("heading", { name: "Setup complete!" });
+
+    // Preserved behaviour: the finished state redirects on its own.
+    expect(
+      await screen.findByText("dashboard-home", undefined, { timeout: 4000 }),
+    ).toBeInTheDocument();
+  });
+});

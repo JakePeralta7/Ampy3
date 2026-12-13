@@ -1,13 +1,28 @@
-import { Alert, Button, Card, CheckboxField, Field, Input } from "@ui";
-import { AlertCircle, CheckCircle, Loader2, Server, Wifi, WifiOff } from "lucide-react";
+import {
+  Alert,
+  Button,
+  Card,
+  CheckboxField,
+  CompletionPanel,
+  ErrorSummary,
+  type ErrorSummaryItem,
+  Field,
+  FirstRunShell,
+  Input,
+  SetupStep,
+  SetupWizard,
+  type SetupWizardStep,
+} from "@ui";
+import { AlertCircle, Loader2, Server, Wifi, WifiOff } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Navigate, useNavigate, useSearchParams } from "react-router-dom";
 import { toast } from "sonner";
+import { ApiError, isUnauthorizedError } from "../api/client";
 import { type PlexResource, settingsAPI } from "../api/settings";
 import { Ampy3Icon } from "../components/ui/Ampy3Icon";
 import { getErrorMessage } from "../lib/utils";
 
-type SetupStep = "system" | "target" | "complete";
+type WizardStage = "system" | "target" | "complete";
 
 interface SystemConfig {
   secret_key: string;
@@ -15,11 +30,30 @@ interface SystemConfig {
   setup_token: string;
 }
 
+const PAGE_TITLE = "Set up Ampy3";
+
+// The finished state is rendered as a CompletionPanel rather than a wizard
+// step the user acts on, but it stays in the indicator so the step count is
+// stable and matches the previous three-segment progress display.
+const WIZARD_STEPS: SetupWizardStep[] = [
+  { id: "system", label: "System settings" },
+  { id: "target", label: "Sync target" },
+  { id: "complete", label: "Complete" },
+];
+
+// AT1 semantics: a wrong token — or any token once the 10-attempt budget is
+// exhausted — is rejected with the preserved 401. Only a service restart
+// mints a new token (or restores the AMPY3_SETUP_TOKEN env value).
+const TOKEN_INVALID_MESSAGE =
+  "That setup token isn't valid. Check docker compose logs for the token printed at startup " +
+  "and try again. If the token was invalidated after too many failed attempts, restart Ampy3 " +
+  "to mint a new one (or restore the AMPY3_SETUP_TOKEN env token).";
+
 export function UnifiedSetupPage() {
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
 
-  const [step, setStep] = useState<SetupStep>("system");
+  const [step, setStep] = useState<WizardStage>("system");
   const [setupComplete, setSetupComplete] = useState(false);
   const [submittingSystem, setSubmittingSystem] = useState(false);
   const [savingTarget, setSavingTarget] = useState(false);
@@ -33,6 +67,8 @@ export function UnifiedSetupPage() {
     setup_token: "",
   });
   const [errors, setErrors] = useState<Record<string, string>>({});
+  const [targetErrors, setTargetErrors] = useState<Record<string, string>>({});
+  const [formError, setFormError] = useState<string | null>(null);
 
   const [selectedTarget, setSelectedTarget] = useState<{
     serverIdx: number;
@@ -50,6 +86,8 @@ export function UnifiedSetupPage() {
   });
 
   const serversRequested = useRef(false);
+  const completionHeadingRef = useRef<HTMLHeadingElement>(null);
+  const completionTimerRef = useRef<number | null>(null);
 
   const fetchPlexServers = useCallback(async () => {
     setFetchingServers(true);
@@ -67,6 +105,14 @@ export function UnifiedSetupPage() {
     } finally {
       setFetchingServers(false);
     }
+  }, []);
+
+  useEffect(() => {
+    const previousTitle = document.title;
+    document.title = PAGE_TITLE;
+    return () => {
+      document.title = previousTitle;
+    };
   }, []);
 
   // Check if setup is already complete. Goes through the cached settings
@@ -115,6 +161,24 @@ export function UnifiedSetupPage() {
     }
   }, [step, systemConfig.require_auth, fetchPlexServers]);
 
+  // The wizard renders its own heading focus on step change; the completion
+  // panel replaces the wizard, so move focus to its heading here.
+  useEffect(() => {
+    if (step === "complete") {
+      completionHeadingRef.current?.focus();
+    }
+  }, [step]);
+
+  // Clear the completion auto-redirect timer on unmount.
+  useEffect(
+    () => () => {
+      if (completionTimerRef.current !== null) {
+        window.clearTimeout(completionTimerRef.current);
+      }
+    },
+    [],
+  );
+
   if (setupComplete) {
     return <Navigate to="/" replace />;
   }
@@ -123,7 +187,7 @@ export function UnifiedSetupPage() {
     const newErrors: Record<string, string> = {};
 
     if (!systemConfig.setup_token.trim()) {
-      newErrors.setup_token = "Setup token is required (see the server log)";
+      newErrors.setup_token = "Setup token is required (see docker compose logs)";
     }
 
     if (!systemConfig.secret_key.trim()) {
@@ -137,6 +201,7 @@ export function UnifiedSetupPage() {
   };
 
   const handleSystemConfigSubmit = async () => {
+    setFormError(null);
     if (!validateSystemConfig()) {
       return;
     }
@@ -152,20 +217,42 @@ export function UnifiedSetupPage() {
         // Redirect to Plex OAuth with setup mode
         window.location.href = "/api/auth/plex/login?setup=true";
       } else {
+        setErrors({});
         setStep("target");
       }
     } catch (err) {
-      toast.error(getErrorMessage(err, "Failed to save system configuration"));
+      if (isUnauthorizedError(err)) {
+        // Preserved AT1 401: wrong or budget-exhausted setup token. Surface
+        // it on the token field with the restart recovery named.
+        setErrors((prev) => ({ ...prev, setup_token: TOKEN_INVALID_MESSAGE }));
+      } else if (err instanceof ApiError && err.status === 409) {
+        setFormError("Setup is already complete. Reload the page or sign in.");
+      } else {
+        setFormError(getErrorMessage(err, "Failed to save system configuration"));
+      }
     } finally {
       setSubmittingSystem(false);
     }
   };
 
+  const finishSetup = () => {
+    setStep("complete");
+    // Preserve the previous behaviour: show the finished state briefly,
+    // then redirect to the dashboard (the panel CTA does the same at once).
+    completionTimerRef.current = window.setTimeout(() => {
+      navigate("/", { replace: true });
+    }, 1500);
+  };
+
   const handleTargetSetup = async () => {
+    setFormError(null);
+    setTargetErrors({});
+
     if (systemConfig.require_auth) {
-      // Auth mode: select from discovered servers
+      // Auth mode: select from discovered servers. The primary action is
+      // disabled until a server/connection is selected, so this is only a
+      // defensive guard.
       if (selectedTarget === null) {
-        toast.error("Please select a Plex server");
         return;
       }
 
@@ -178,20 +265,24 @@ export function UnifiedSetupPage() {
         settingsAPI.invalidateCachedSettings();
 
         toast.success("Plex server configured successfully!");
-        setStep("complete");
-        setTimeout(() => {
-          navigate("/", { replace: true });
-        }, 1500);
+        finishSetup();
       } catch (err) {
-        toast.error(getErrorMessage(err, "Failed to setup Plex server"));
+        setFormError(getErrorMessage(err, "Failed to setup Plex server"));
       } finally {
         setSavingTarget(false);
       }
     } else if (manualMode) {
       // Manual mode: Plex or Jellyfin config
       if (targetType === "plex") {
-        if (!manualConfig.plex_host.trim() || !manualConfig.plex_token.trim()) {
-          toast.error("Please enter both Plex host and token");
+        const newErrors: Record<string, string> = {};
+        if (!manualConfig.plex_host.trim()) {
+          newErrors.plex_host = "Plex host is required";
+        }
+        if (!manualConfig.plex_token.trim()) {
+          newErrors.plex_token = "Plex token is required";
+        }
+        if (Object.keys(newErrors).length > 0) {
+          setTargetErrors(newErrors);
           return;
         }
 
@@ -204,19 +295,23 @@ export function UnifiedSetupPage() {
           settingsAPI.primeCachedSettings(updated);
 
           toast.success("Plex server configured successfully!");
-          setStep("complete");
-          setTimeout(() => {
-            navigate("/", { replace: true });
-          }, 1500);
+          finishSetup();
         } catch (err) {
-          toast.error(getErrorMessage(err, "Failed to configure Plex server"));
+          setFormError(getErrorMessage(err, "Failed to configure Plex server"));
         } finally {
           setSavingTarget(false);
         }
       } else {
         // Jellyfin
-        if (!manualConfig.jellyfin_server_url.trim() || !manualConfig.jellyfin_api_key.trim()) {
-          toast.error("Please enter Jellyfin server URL and API key");
+        const newErrors: Record<string, string> = {};
+        if (!manualConfig.jellyfin_server_url.trim()) {
+          newErrors.jellyfin_server_url = "Jellyfin server URL is required";
+        }
+        if (!manualConfig.jellyfin_api_key.trim()) {
+          newErrors.jellyfin_api_key = "Jellyfin API key is required";
+        }
+        if (Object.keys(newErrors).length > 0) {
+          setTargetErrors(newErrors);
           return;
         }
 
@@ -230,165 +325,199 @@ export function UnifiedSetupPage() {
           settingsAPI.primeCachedSettings(updated);
 
           toast.success("Jellyfin server configured successfully!");
-          setStep("complete");
-          setTimeout(() => {
-            navigate("/", { replace: true });
-          }, 1500);
+          finishSetup();
         } catch (err) {
-          toast.error(getErrorMessage(err, "Failed to configure Jellyfin server"));
+          setFormError(getErrorMessage(err, "Failed to configure Jellyfin server"));
         } finally {
           setSavingTarget(false);
         }
       }
-    } else {
-      // No target type chosen yet — the UI only exposes manual configuration
-      // when auth is disabled.
-      toast.error("Choose Plex or Jellyfin to continue");
     }
+    // No target type chosen yet: the primary action stays disabled until a
+    // target is selected, so there is nothing to submit.
   };
 
+  // ErrorSummary stays mounted from the first render (error-free) so its
+  // empty-to-non-empty transition on a failed submit moves focus to the
+  // summary; conditionally rendering it would mount it with errors already
+  // present and suppress that focus.
+  const summaryErrors: ErrorSummaryItem[] = [];
+  if (step === "system") {
+    if (errors.setup_token) {
+      summaryErrors.push({ fieldId: "setup-token", message: errors.setup_token });
+    }
+    if (errors.secret_key) {
+      summaryErrors.push({ fieldId: "secret-key", message: errors.secret_key });
+    }
+  } else if (step === "target") {
+    if (targetErrors.plex_host) {
+      summaryErrors.push({ fieldId: "plex-host", message: targetErrors.plex_host });
+    }
+    if (targetErrors.plex_token) {
+      summaryErrors.push({ fieldId: "plex-token", message: targetErrors.plex_token });
+    }
+    if (targetErrors.jellyfin_server_url) {
+      summaryErrors.push({
+        fieldId: "jellyfin-server-url",
+        message: targetErrors.jellyfin_server_url,
+      });
+    }
+    if (targetErrors.jellyfin_api_key) {
+      summaryErrors.push({
+        fieldId: "jellyfin-api-key",
+        message: targetErrors.jellyfin_api_key,
+      });
+    }
+  }
+  if (formError) {
+    summaryErrors.push({ message: formError });
+  }
+
+  const targetContinueDisabled = systemConfig.require_auth ? selectedTarget === null : !manualMode;
+
   return (
-    <div className="min-h-screen flex items-center justify-center bg-bg-app p-4">
-      <div className="w-full max-w-lg mx-auto">
-        {/* Header */}
-        <div className="text-center mb-8">
-          <div className="mx-auto mb-4 flex h-14 w-14 items-center justify-center rounded-xl bg-accent-500 text-accent-fg">
-            <Ampy3Icon size={40} className="shrink-0" />
-          </div>
-          <h1 className="mb-2 text-page-title text-fg">Welcome to Ampy3</h1>
-          <p className="text-sm text-fg-muted">
-            {step === "system" && "Configure your system settings"}
-            {step === "target" && "Set up your sync target"}
-            {step === "complete" && "Setup complete!"}
-          </p>
-        </div>
-
-        {/* Progress indicator */}
-        <div className="flex gap-2 mb-8 justify-center">
-          <div
-            className={`h-2 w-8 rounded-full transition-colors ${
-              step !== "system" ? "bg-accent-500" : "bg-accent-500"
-            }`}
-          />
-          <div
-            className={`h-2 w-8 rounded-full transition-colors ${
-              step === "target" || step === "complete" ? "bg-accent-500" : "bg-border"
-            }`}
-          />
-          <div
-            className={`h-2 w-8 rounded-full transition-colors ${
-              step === "complete" ? "bg-accent-500" : "bg-border"
-            }`}
-          />
-        </div>
-
-        {/* Step 1: System Configuration */}
-        {step === "system" && (
-          <Card className="p-6 space-y-4">
-            <Field
-              id="setup-token"
-              label={
-                <>
-                  Setup Token <span className="text-danger-500">*</span>
-                </>
-              }
-              error={errors.setup_token}
-            >
-              <Input
-                id="setup-token"
-                type="password"
-                placeholder="Token printed in the server log at startup"
-                value={systemConfig.setup_token}
-                onChange={(e) => {
-                  setSystemConfig({ ...systemConfig, setup_token: e.target.value });
-                  if (errors.setup_token) {
-                    setErrors({ ...errors, setup_token: "" });
-                  }
-                }}
-              />
-              <p className="text-sm text-fg-muted">
-                One-time token from the server log (or the AMPY3_SETUP_TOKEN environment value). It
-                proves you control this deployment before setup is claimed.
-              </p>
-            </Field>
-
-            <Field
-              id="secret-key"
-              label={
-                <>
-                  Secret Key <span className="text-danger-500">*</span>
-                </>
-              }
-              error={errors.secret_key}
-            >
-              <div className="flex gap-2">
-                <Input
-                  id="secret-key"
-                  type="password"
-                  placeholder="Min 32 characters (for encryption)"
-                  value={systemConfig.secret_key}
-                  onChange={(e) => {
-                    setSystemConfig({ ...systemConfig, secret_key: e.target.value });
-                    if (errors.secret_key) {
-                      setErrors({ ...errors, secret_key: "" });
-                    }
-                  }}
-                  className={`flex-1 ${errors.secret_key ? "border-danger-500" : ""}`}
-                />
-                <Button
-                  type="button"
-                  variant="secondary"
-                  size="sm"
-                  onClick={() => {
-                    // Generate a 64-character hex string (32 random bytes = 64 hex chars)
-                    const randomBytes = new Uint8Array(32);
-                    crypto.getRandomValues(randomBytes);
-                    const secretKey = Array.from(randomBytes)
-                      .map((b) => b.toString(16).padStart(2, "0"))
-                      .join("");
-                    setSystemConfig({ ...systemConfig, secret_key: secretKey });
-                    if (errors.secret_key) {
-                      setErrors({ ...errors, secret_key: "" });
-                    }
-                  }}
-                >
-                  Generate
-                </Button>
-              </div>
-            </Field>
-
-            <div className="pt-2">
-              <CheckboxField
-                id="require_auth"
-                label="Require authentication (Plex SSO login)"
-                checked={systemConfig.require_auth}
-                onChange={(checked) => setSystemConfig({ ...systemConfig, require_auth: checked })}
-              />
-            </div>
-
-            <Button
-              type="button"
-              onClick={handleSystemConfigSubmit}
-              loading={submittingSystem}
-              className="w-full"
-            >
-              {submittingSystem ? "Configuring..." : "Continue to Target Setup"}
-            </Button>
-          </Card>
-        )}
-
-        {/* Step 2: Target Configuration */}
-        {step === "target" && (
-          <div className="space-y-4">
-            {systemConfig.require_auth ? (
-              // Auth mode: Select from discovered Plex servers
+    <FirstRunShell
+      appName="Ampy3"
+      title="Welcome to Ampy3"
+      icon={<Ampy3Icon size={32} className="shrink-0" />}
+      footerMeta={<span>First access is protected by a single-use setup token.</span>}
+      errorRegion={<ErrorSummary errors={summaryErrors} documentTitle={PAGE_TITLE} />}
+    >
+      {step === "complete" ? (
+        <CompletionPanel
+          ref={completionHeadingRef}
+          title="Setup complete!"
+          description="Ampy3 is ready to use. Redirecting to dashboard..."
+          ctaLabel="Open Ampy3"
+          onCta={() => navigate("/", { replace: true })}
+        />
+      ) : (
+        <SetupWizard
+          steps={WIZARD_STEPS}
+          currentStepId={step}
+          onContinue={step === "system" ? handleSystemConfigSubmit : handleTargetSetup}
+          primaryAction={
+            step === "system"
+              ? {
+                  label: "Save and continue",
+                  busy: submittingSystem,
+                  busyLabel: "Saving…",
+                }
+              : {
+                  label: "Continue",
+                  busy: savingTarget,
+                  busyLabel: "Saving…",
+                  disabled: targetContinueDisabled,
+                }
+          }
+        >
+          {/* Step 1: System Configuration */}
+          {step === "system" && (
+            <SetupStep heading="Configure your system settings">
               <div className="space-y-4">
-                <Card className="p-6">
-                  <h2 className="mb-4 text-section-title text-fg">Select Plex Server</h2>
-                  <p className="text-sm text-fg-muted mb-6">
-                    You're authenticated with Plex. Select the Media Server to sync to:
+                <Field
+                  id="setup-token"
+                  label={
+                    <>
+                      Setup Token <span className="text-danger-500">*</span>
+                    </>
+                  }
+                  error={errors.setup_token}
+                >
+                  <Input
+                    id="setup-token"
+                    type="password"
+                    autoComplete="off"
+                    placeholder="Token printed in the server log at startup"
+                    value={systemConfig.setup_token}
+                    onChange={(e) => {
+                      setSystemConfig({ ...systemConfig, setup_token: e.target.value });
+                      if (errors.setup_token) {
+                        setErrors({ ...errors, setup_token: "" });
+                      }
+                    }}
+                  />
+                  <p className="text-sm text-fg-muted">
+                    One-time token from the server log — run docker compose logs for this deployment
+                    (or use the AMPY3_SETUP_TOKEN environment value). If it stops working after too
+                    many failed attempts, restart Ampy3 to mint a new one. It proves you control
+                    this deployment before setup is claimed.
                   </p>
+                </Field>
 
+                <Field
+                  id="secret-key"
+                  label={
+                    <>
+                      Secret Key <span className="text-danger-500">*</span>
+                    </>
+                  }
+                  error={errors.secret_key}
+                >
+                  <div className="flex gap-2">
+                    <Input
+                      id="secret-key"
+                      type="password"
+                      autoComplete="new-password"
+                      placeholder="Min 32 characters (for encryption)"
+                      value={systemConfig.secret_key}
+                      onChange={(e) => {
+                        setSystemConfig({ ...systemConfig, secret_key: e.target.value });
+                        if (errors.secret_key) {
+                          setErrors({ ...errors, secret_key: "" });
+                        }
+                      }}
+                      className={`flex-1 ${errors.secret_key ? "border-danger-500" : ""}`}
+                    />
+                    <Button
+                      type="button"
+                      variant="secondary"
+                      size="sm"
+                      onClick={() => {
+                        // Generate a 64-character hex string (32 random bytes = 64 hex chars)
+                        const randomBytes = new Uint8Array(32);
+                        crypto.getRandomValues(randomBytes);
+                        const secretKey = Array.from(randomBytes)
+                          .map((b) => b.toString(16).padStart(2, "0"))
+                          .join("");
+                        setSystemConfig({ ...systemConfig, secret_key: secretKey });
+                        if (errors.secret_key) {
+                          setErrors({ ...errors, secret_key: "" });
+                        }
+                      }}
+                    >
+                      Generate
+                    </Button>
+                  </div>
+                </Field>
+
+                <div className="pt-2">
+                  <CheckboxField
+                    id="require_auth"
+                    label="Require authentication (Plex SSO login)"
+                    checked={systemConfig.require_auth}
+                    onChange={(checked) =>
+                      setSystemConfig({ ...systemConfig, require_auth: checked })
+                    }
+                  />
+                </div>
+              </div>
+            </SetupStep>
+          )}
+
+          {/* Step 2: Target Configuration */}
+          {step === "target" && (
+            <SetupStep
+              heading="Set up your sync target"
+              intro={
+                systemConfig.require_auth
+                  ? "You're authenticated with Plex. Select the Media Server to sync to:"
+                  : "Authentication is disabled. Configure your target server manually."
+              }
+            >
+              {systemConfig.require_auth ? (
+                // Auth mode: Select from discovered Plex servers
+                <div className="space-y-4">
                   {fetchingServers && (
                     <div className="flex flex-col items-center gap-3 py-8">
                       <Loader2 className="h-6 w-6 animate-spin text-accent-500" />
@@ -484,27 +613,10 @@ export function UnifiedSetupPage() {
                       </Button>
                     </Alert>
                   )}
-
-                  <Button
-                    type="button"
-                    onClick={handleTargetSetup}
-                    disabled={selectedTarget === null}
-                    loading={savingTarget}
-                    className="w-full"
-                  >
-                    {savingTarget ? "Configuring..." : "Continue"}
-                  </Button>
-                </Card>
-              </div>
-            ) : (
-              // No-auth mode: Manual configuration (Plex or Jellyfin)
-              <div className="space-y-4">
-                <Card className="p-6 space-y-4">
-                  <h2 className="mb-4 text-section-title text-fg">Configure Sync Target</h2>
-                  <p className="text-sm text-fg-muted mb-4">
-                    Authentication is disabled. Configure your target server manually.
-                  </p>
-
+                </div>
+              ) : (
+                // No-auth mode: Manual configuration (Plex or Jellyfin)
+                <div className="space-y-4">
                   {!manualMode ? (
                     <div className="flex gap-4 mb-4">
                       <Button
@@ -560,15 +672,19 @@ export function UnifiedSetupPage() {
                                 Plex Host <span className="text-danger-500">*</span>
                               </>
                             }
+                            error={targetErrors.plex_host}
                           >
                             <Input
                               id="plex-host"
                               type="text"
                               placeholder="192.168.1.100:32400"
                               value={manualConfig.plex_host}
-                              onChange={(e) =>
-                                setManualConfig({ ...manualConfig, plex_host: e.target.value })
-                              }
+                              onChange={(e) => {
+                                setManualConfig({ ...manualConfig, plex_host: e.target.value });
+                                if (targetErrors.plex_host) {
+                                  setTargetErrors({ ...targetErrors, plex_host: "" });
+                                }
+                              }}
                             />
                           </Field>
 
@@ -592,15 +708,19 @@ export function UnifiedSetupPage() {
                                 </a>
                               </>
                             }
+                            error={targetErrors.plex_token}
                           >
                             <Input
                               id="plex-token"
                               type="password"
                               placeholder="Your Plex API token"
                               value={manualConfig.plex_token}
-                              onChange={(e) =>
-                                setManualConfig({ ...manualConfig, plex_token: e.target.value })
-                              }
+                              onChange={(e) => {
+                                setManualConfig({ ...manualConfig, plex_token: e.target.value });
+                                if (targetErrors.plex_token) {
+                                  setTargetErrors({ ...targetErrors, plex_token: "" });
+                                }
+                              }}
                             />
                           </Field>
                         </div>
@@ -615,18 +735,25 @@ export function UnifiedSetupPage() {
                                 Jellyfin Server URL <span className="text-danger-500">*</span>
                               </>
                             }
+                            error={targetErrors.jellyfin_server_url}
                           >
                             <Input
                               id="jellyfin-server-url"
                               type="url"
                               placeholder="http://192.168.1.100:8096"
                               value={manualConfig.jellyfin_server_url}
-                              onChange={(e) =>
+                              onChange={(e) => {
                                 setManualConfig({
                                   ...manualConfig,
                                   jellyfin_server_url: e.target.value,
-                                })
-                              }
+                                });
+                                if (targetErrors.jellyfin_server_url) {
+                                  setTargetErrors({
+                                    ...targetErrors,
+                                    jellyfin_server_url: "",
+                                  });
+                                }
+                              }}
                             />
                           </Field>
                           <Field
@@ -636,18 +763,22 @@ export function UnifiedSetupPage() {
                                 Jellyfin API Key <span className="text-danger-500">*</span>
                               </>
                             }
+                            error={targetErrors.jellyfin_api_key}
                           >
                             <Input
                               id="jellyfin-api-key"
                               type="password"
                               placeholder="Your Jellyfin API key"
                               value={manualConfig.jellyfin_api_key}
-                              onChange={(e) =>
+                              onChange={(e) => {
                                 setManualConfig({
                                   ...manualConfig,
                                   jellyfin_api_key: e.target.value,
-                                })
-                              }
+                                });
+                                if (targetErrors.jellyfin_api_key) {
+                                  setTargetErrors({ ...targetErrors, jellyfin_api_key: "" });
+                                }
+                              }}
                             />
                           </Field>
                           <Field
@@ -675,43 +806,22 @@ export function UnifiedSetupPage() {
                         type="button"
                         variant="ghost"
                         size="sm"
-                        onClick={() => setManualMode(false)}
+                        onClick={() => {
+                          setManualMode(false);
+                          setTargetErrors({});
+                        }}
                         className="underline underline-offset-2"
                       >
                         Back to target selection
                       </Button>
                     </div>
                   )}
-
-                  {manualMode && (
-                    <Button
-                      type="button"
-                      onClick={handleTargetSetup}
-                      loading={savingTarget}
-                      className="w-full"
-                    >
-                      {savingTarget ? "Configuring..." : "Continue"}
-                    </Button>
-                  )}
-                </Card>
-              </div>
-            )}
-          </div>
-        )}
-
-        {/* Step 3: Complete */}
-        {step === "complete" && (
-          <Card className="p-6 text-center space-y-4">
-            <CheckCircle className="h-12 w-12 mx-auto text-success-500" />
-            <div>
-              <h2 className="text-lg font-semibold text-fg mb-1">Setup Complete!</h2>
-              <p className="text-sm text-fg-muted">
-                Ampy3 is ready to use. Redirecting to dashboard...
-              </p>
-            </div>
-          </Card>
-        )}
-      </div>
-    </div>
+                </div>
+              )}
+            </SetupStep>
+          )}
+        </SetupWizard>
+      )}
+    </FirstRunShell>
   );
 }
