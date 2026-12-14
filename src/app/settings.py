@@ -1,14 +1,56 @@
 import logging
 from typing import Annotated, Any, Literal, Self
 
-from pydantic import AliasChoices, Field, field_validator, model_validator
+from pydantic import (
+    AliasChoices,
+    Field,
+    PrivateAttr,
+    create_model,
+    field_validator,
+    model_validator,
+)
 from pydantic_settings import BaseSettings, NoDecode
 from sqlalchemy.engine import URL
 
 logger = logging.getLogger(__name__)
 
 
-class Settings(BaseSettings):
+def _derived_target_fields() -> dict[str, tuple[type[str], str]]:
+    """Settings fields for every registered target factory's config keys.
+
+    Derived from factory metadata instead of a hand-kept field list, so a
+    new target gains persisted settings fields (with the same key names)
+    without editing this module. Importing the targets package registers
+    all factories; none of them import the settings singleton at module
+    scope, so this is safe at import time.
+    """
+    import src.app.core.targets  # noqa: F401 — trigger factory registration
+    from src.app.core.targets.registry import TargetRegistry
+
+    fields: dict[str, tuple[type[str], str]] = {}
+    for target in TargetRegistry.list_target_metadata():
+        for field in target["config_fields"]:
+            fields[field["key"]] = (str, "")
+    return fields
+
+
+def _runtime_target_keys() -> frozenset[str]:
+    """Target config keys from factories registered *now* (test doubles)."""
+    import src.app.core.targets  # noqa: F401
+    from src.app.core.targets.registry import TargetRegistry
+
+    keys: set[str] = set()
+    for target in TargetRegistry.list_target_metadata():
+        keys.update(target["required_keys"])
+    return frozenset(keys)
+
+
+_TargetConfigBase: type[BaseSettings] = create_model(  # type: ignore[call-overload]
+    "_TargetConfigBase", __base__=BaseSettings, **_derived_target_fields()
+)
+
+
+class Settings(_TargetConfigBase):  # type: ignore[misc]
     # Database — host/port hardcoded; user/pass from env vars
     database_host: str = "postgres"
     database_port: int = 5432
@@ -90,12 +132,9 @@ class Settings(BaseSettings):
     # ytmusicapi request cannot block a page load for the 300s sync timeout.
     ytmusic_explore_timeout_seconds: int = Field(default=30, ge=1)
 
-    # User-editable settings (persisted in config table, merged at startup)
-    plex_host: str = ""
-    plex_token: str = ""
-    jellyfin_server_url: str = ""
-    jellyfin_api_key: str = ""
-    jellyfin_user_id: str = ""
+    # Target config fields are derived from the registered target
+    # factories (see _TargetConfigBase above) — persisted key names are
+    # exactly the factories' REQUIRED_KEYS, so no storage migration.
 
     # Auth (Plex SSO) — configured via setup wizard, stored in DB
     require_auth: bool = False
@@ -120,6 +159,24 @@ class Settings(BaseSettings):
     # Populated by load_overrides(); startup validators use it to fail closed
     # when a configured instance has ciphertext under the wrong key.
     failed_decryptions: set[str] = Field(default_factory=set, exclude=True)
+
+    # Values for target keys whose factory registered after this class was
+    # built (e.g. a test double): exposed via __getattr__/__setattr__ so
+    # they behave like ordinary settings fields without a class rebuild.
+    _target_values: dict[str, str] = PrivateAttr(default_factory=dict)
+
+    def __getattr__(self, name: str) -> Any:
+        private = self.__pydantic_private__ or {}
+        values = private.get("_target_values") or {}
+        if name in values:
+            return values[name]
+        return super().__getattr__(name)
+
+    def __setattr__(self, name: str, value: Any) -> None:
+        if name not in type(self).model_fields and name in _runtime_target_keys():
+            self._target_values[name] = value
+            return
+        super().__setattr__(name, value)
 
     @field_validator("celery_log_level", "log_format", "app_env", mode="before")
     @classmethod
@@ -189,7 +246,10 @@ class Settings(BaseSettings):
         Sensitive config keys are stored encrypted in the DB; they are
         decrypted here before being applied to the settings object.
         """
-        from src.app.constants import ENV_ONLY_CONFIG_KEYS, SENSITIVE_CONFIG_KEYS
+        from src.app.constants import ENV_ONLY_CONFIG_KEYS, sensitive_config_keys
+
+        sensitive_keys = sensitive_config_keys()
+        runtime_target_keys = _runtime_target_keys()
         from src.app.services.crypto import (
             DecryptionError,
             decrypt_token,
@@ -211,7 +271,7 @@ class Settings(BaseSettings):
         for key, value in items:
             if key in ENV_ONLY_CONFIG_KEYS:
                 continue
-            if key in type(self).model_fields:
+            if key in type(self).model_fields or key in runtime_target_keys:
                 if key == "secret_key":
                     raw = "" if value is None else str(value)
                     try:
@@ -231,7 +291,7 @@ class Settings(BaseSettings):
                         continue
                     setattr(self, key, value)
                     continue
-                if key in SENSITIVE_CONFIG_KEYS:
+                if key in sensitive_keys:
                     try:
                         value = decrypt_token(value)
                     except DecryptionError:

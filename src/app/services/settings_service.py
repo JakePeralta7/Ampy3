@@ -17,13 +17,14 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from src.app.constants import SENSITIVE_CONFIG_KEYS
+from src.app.constants import sensitive_config_keys
 from src.app.core.errors import BadRequestError
 from src.app.core.startup import invalidate_setup_token
+from src.app.core.targets.registry import TargetRegistry
 from src.app.core.urls import InvalidServerUrlError, validate_app_url
 from src.app.db import AsyncSessionLocal, ensure_local_stub_session, revoke_local_stub_session
 from src.app.models import Config, UserSession
-from src.app.schemas.settings import SettingsOut
+from src.app.schemas.settings import SettingsOut, build_settings_out_model
 from src.app.services.crypto import (
     DecryptionError,
     decrypt_token,
@@ -100,14 +101,10 @@ async def _session_scope(session: AsyncSession | None) -> AsyncIterator[AsyncSes
             yield owned
 
 
-# All user-editable config keys (stored in DB config table)
-USER_CONFIG_KEYS = [
-    # Credentials
-    "plex_host",
-    "plex_token",
-    "jellyfin_server_url",
-    "jellyfin_api_key",
-    "jellyfin_user_id",
+# Non-target user-editable config keys (stored in DB config table).
+# Target credential keys are derived from the registered factories'
+# REQUIRED_KEYS (see user_config_keys) — persisted names unchanged.
+_STATIC_USER_CONFIG_KEYS = [
     "ytmusic_auth",
     # Infrastructure
     "yt_dlp_timeout",
@@ -126,6 +123,35 @@ USER_CONFIG_KEYS = [
     "secret_key",
 ]
 
+def user_config_keys() -> list[str]:
+    """All user-editable config keys, derived at call time.
+
+    Target keys come from the factories' ``REQUIRED_KEYS`` in registry
+    order; the remaining keys are the static non-target set. Derived per
+    call so a factory registered after import (e.g. a test double) gains
+    a settings surface with no code edit.
+    """
+    import src.app.core.targets  # noqa: F401 — trigger factory registration
+
+    target_keys: list[str] = []
+    for target in TargetRegistry.list_target_metadata():
+        target_keys.extend(target["required_keys"])
+    return target_keys + [k for k in _STATIC_USER_CONFIG_KEYS if k not in target_keys]
+
+
+def _sensitive_user_keys() -> frozenset[str]:
+    """Sensitive keys among the user-editable set, derived at call time.
+
+    Values must never be sent to the frontend; deriving from the canonical
+    sensitive-key set keeps the two lists from drifting apart.
+    """
+    return sensitive_config_keys().intersection(user_config_keys())
+
+
+# Import-time snapshot for compatibility; runtime paths call the
+# deriving functions above.
+USER_CONFIG_KEYS = user_config_keys()
+
 # Keys that require a service restart to take effect.
 # These are read once at startup and cannot be changed at runtime.
 RESTART_REQUIRED_KEYS = {
@@ -140,11 +166,6 @@ RUNTIME_CONFIG_KEYS = [
     k for k in USER_CONFIG_KEYS if k not in RESTART_REQUIRED_KEYS and k != "secret_key"
 ]
 
-# Keys whose values must never be sent to the frontend. Derived from the
-# canonical sensitive-key set so the two lists can never drift apart.
-_SENSITIVE_KEYS = SENSITIVE_CONFIG_KEYS.intersection(USER_CONFIG_KEYS)
-
-
 def _validate_updates_before_commit(incoming: dict[str, Any]) -> None:
     """Validate *incoming* against a throwaway Settings copy (no DB writes).
 
@@ -154,7 +175,8 @@ def _validate_updates_before_commit(incoming: dict[str, Any]) -> None:
     out-of-range ints, bad enum values, ...), so a rejected update can
     never partially commit.
     """
-    unknown = [k for k in incoming if k not in USER_CONFIG_KEYS]
+    allowed = user_config_keys()
+    unknown = [k for k in incoming if k not in allowed]
     if unknown:
         raise BadRequestError(f"Unknown setting: {unknown[0]}")
 
@@ -167,7 +189,11 @@ def _validate_updates_before_commit(incoming: dict[str, Any]) -> None:
     candidate = settings.model_copy(deep=True)
     try:
         for key, value in incoming.items():
-            setattr(candidate, key, value)
+            # Keys of factories registered after the Settings class was
+            # built have no model field to validate against; they are
+            # plain strings validated by the service layer instead.
+            if key in type(candidate).model_fields:
+                setattr(candidate, key, value)
     except ValidationError as exc:
         errors = exc.errors()
         detail = errors[0].get("msg", "Invalid settings value") if errors else str(exc)
@@ -216,32 +242,40 @@ class SettingsService:
         req_auth_default = str(settings.require_auth)
         req_auth_val = overrides.get("require_auth", req_auth_default).lower()
 
-        return SettingsOut(
-            plex_host=overrides.get("plex_host", settings.plex_host),
-            plex_token_set=bool(overrides.get("plex_token", settings.plex_token)),
-            jellyfin_server_url=overrides.get("jellyfin_server_url", settings.jellyfin_server_url),
-            jellyfin_api_key_set=bool(overrides.get("jellyfin_api_key", settings.jellyfin_api_key)),
-            jellyfin_user_id=overrides.get("jellyfin_user_id", settings.jellyfin_user_id),
-            ytmusic_auth_set=bool(overrides.get("ytmusic_auth", settings.ytmusic_auth)),
-            yt_dlp_timeout=int(overrides.get("yt_dlp_timeout", str(settings.yt_dlp_timeout))),
-            celery_log_level=overrides.get("celery_log_level", settings.celery_log_level),
-            log_format=overrides.get("log_format", settings.log_format),
-            source_playlist_cache_ttl_seconds=int(
+        payload: dict[str, Any] = {
+            "ytmusic_auth_set": bool(overrides.get("ytmusic_auth", settings.ytmusic_auth)),
+            "yt_dlp_timeout": int(overrides.get("yt_dlp_timeout", str(settings.yt_dlp_timeout))),
+            "celery_log_level": overrides.get("celery_log_level", settings.celery_log_level),
+            "log_format": overrides.get("log_format", settings.log_format),
+            "source_playlist_cache_ttl_seconds": int(
                 overrides.get("source_playlist_cache_ttl_seconds", sp_cache_default)
             ),
-            explore_cache_ttl_seconds=int(
+            "explore_cache_ttl_seconds": int(
                 overrides.get("explore_cache_ttl_seconds", ex_cache_default)
             ),
-            session_ttl_hours=int(
+            "session_ttl_hours": int(
                 overrides.get("session_ttl_hours", str(settings.session_ttl_hours))
             ),
-            behind_proxy=behind_proxy,
-            trusted_proxies=trusted_proxies,
-            require_auth=req_auth_val in ("true", "1", "yes"),
-            app_url=overrides.get("app_url", settings.app_url),
-            plex_client_id=overrides.get("plex_client_id", settings.plex_client_id),
-            secret_key_set=bool(overrides.get("secret_key", settings.secret_key)),
-        )
+            "behind_proxy": behind_proxy,
+            "trusted_proxies": trusted_proxies,
+            "require_auth": req_auth_val in ("true", "1", "yes"),
+            "app_url": overrides.get("app_url", settings.app_url),
+            "plex_client_id": overrides.get("plex_client_id", settings.plex_client_id),
+            "secret_key_set": bool(overrides.get("secret_key", settings.secret_key)),
+        }
+        # Target credential fields, projected from factory metadata:
+        # sensitive keys surface only as ``<key>_set`` booleans (their
+        # values never leave the server), others as plain strings.
+        metadata = TargetRegistry.list_target_metadata()
+        for target in metadata:
+            for field in target["config_fields"]:
+                key = field["key"]
+                current = overrides.get(key, getattr(settings, key, "") or "")
+                if field["sensitive"]:
+                    payload[f"{key}_set"] = bool(current)
+                else:
+                    payload[key] = current
+        return build_settings_out_model(metadata)(**payload)
 
     # ── Public API ────────────────────────────────────────────────
 
@@ -326,7 +360,7 @@ class SettingsService:
     async def get_settings(self, *, session: AsyncSession | None = None) -> SettingsOut:
         """Return current settings (env defaults merged with DB overrides)."""
         async with _session_scope(session) as session:
-            stmt = select(Config).where(Config.key.in_(USER_CONFIG_KEYS))
+            stmt = select(Config).where(Config.key.in_(user_config_keys()))
             result = await session.execute(stmt)
             rows = result.scalars().all()
             overrides = {row.key: row.value for row in rows}
@@ -371,7 +405,7 @@ class SettingsService:
         was_require_auth = settings.require_auth
 
         # Skip sensitive keys when empty — preserves existing value.
-        for key in _SENSITIVE_KEYS:
+        for key in _sensitive_user_keys():
             if key in incoming and incoming[key] == "":
                 del incoming[key]
 
@@ -384,7 +418,7 @@ class SettingsService:
         # Encrypt sensitive tokens before storage
         async with _session_scope(session) as session:
             for key, value in incoming.items():
-                if key not in USER_CONFIG_KEYS:
+                if key not in user_config_keys():
                     raise BadRequestError(f"Unknown setting: {key}")
 
                 stmt = select(Config).where(Config.key == key)
@@ -397,7 +431,7 @@ class SettingsService:
                 else:
                     str_value = str(value)
 
-                if key in SENSITIVE_CONFIG_KEYS and str_value:
+                if key in sensitive_config_keys() and str_value:
                     # Fernet is non-deterministic: re-encrypting an unchanged token
                     # would produce a new ciphertext, churning the config
                     # fingerprint and resetting sync targets. Keep the stored
@@ -436,7 +470,7 @@ class SettingsService:
 
             await session.commit()
 
-            stmt = select(Config).where(Config.key.in_(USER_CONFIG_KEYS))
+            stmt = select(Config).where(Config.key.in_(user_config_keys()))
             result = await session.execute(stmt)
             rows = result.scalars().all()
             overrides = {row.key: row.value for row in rows}
@@ -472,7 +506,7 @@ class SettingsService:
 
         async with _session_scope(session) as session:
             # Get all sensitive config keys that need re-encryption
-            stmt = select(Config).where(Config.key.in_(SENSITIVE_CONFIG_KEYS))
+            stmt = select(Config).where(Config.key.in_(sensitive_config_keys()))
             result = await session.execute(stmt)
             rows = result.scalars().all()
 
@@ -577,7 +611,7 @@ class SettingsService:
     async def get_overrides(self, *, session: AsyncSession | None = None) -> dict[str, str]:
         """Get all config overrides from the database."""
         async with _session_scope(session) as session:
-            stmt = select(Config).where(Config.key.in_(USER_CONFIG_KEYS))
+            stmt = select(Config).where(Config.key.in_(user_config_keys()))
             result = await session.execute(stmt)
             rows = result.scalars().all()
             return {row.key: row.value for row in rows}

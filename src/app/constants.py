@@ -36,16 +36,45 @@ AD_HOC_INTERVAL = "once"
 # used to encrypt everything else. It may additionally be *wrapped* under the
 # deployment-only AMPY3_SECRET_WRAP_KEY env var (``wrapped:v1:...`` at rest)
 # so a database dump alone does not reveal the master key.
-SENSITIVE_CONFIG_KEYS: frozenset[str] = frozenset(
+_STATIC_SENSITIVE_CONFIG_KEYS: frozenset[str] = frozenset(
     {
-        "plex_token",
-        "jellyfin_api_key",
         "owner_plex_token",
         "ytmusic_auth",
         "database_username",
         "database_password",
     }
 )
+"""Sensitive keys that are not owned by a sync-target factory."""
+
+
+def target_sensitive_keys() -> frozenset[str]:
+    """Sensitive config keys declared by registered target factories."""
+    import src.app.core.targets  # noqa: F401 — trigger factory registration
+    from src.app.core.targets.registry import TargetRegistry
+
+    keys: set[str] = set()
+    for factory_class in TargetRegistry.factory_classes().values():
+        keys.update(getattr(factory_class, "SENSITIVE_KEYS", set()) or set())
+    return frozenset(keys)
+
+
+def sensitive_config_keys() -> frozenset[str]:
+    """All sensitive config keys, derived at call time.
+
+    Target-owned keys come from the factories' ``SENSITIVE_KEYS`` so a new
+    target's secrets are encrypted at rest with no constants edit.
+    """
+    try:
+        derived = target_sensitive_keys()
+    except Exception:  # registration unavailable (early/partial import)
+        derived = frozenset()
+    return _STATIC_SENSITIVE_CONFIG_KEYS | derived
+
+
+try:
+    SENSITIVE_CONFIG_KEYS: frozenset[str] = sensitive_config_keys()
+except Exception:  # pragma: no cover — guarded again inside the function
+    SENSITIVE_CONFIG_KEYS = _STATIC_SENSITIVE_CONFIG_KEYS
 
 # Deployment-only settings: read from the environment at process start and used
 # to construct clients before the DB overrides are available. Writing these to
