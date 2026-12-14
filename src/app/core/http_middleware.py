@@ -1,9 +1,12 @@
-"""Pure-ASGI HTTP hardening middleware: security headers + body-size cap.
+"""Pure-ASGI HTTP middleware: request-ID correlation, security headers,
+body-size cap.
 
-Both middlewares are plain ASGI (no ``BaseHTTPMiddleware`` response
+All middlewares here are plain ASGI (no ``BaseHTTPMiddleware`` response
 streaming tricks) and only act on ``http`` scopes.
 
-``SecurityHeadersMiddleware`` is registered outermost so even the
+``RequestIdMiddleware`` is registered outermost so every response
+carries the correlation header (see its docstring).
+``SecurityHeadersMiddleware`` sits just inside it so even the
 session middleware's early 401/403 responses and the body-limit 413
 carry the headers. ``RequestBodyLimitMiddleware`` buffers the request
 body (bounded by the cap itself) and replays it downstream, rejecting
@@ -14,11 +17,13 @@ from __future__ import annotations
 
 import json
 import logging
+import uuid
 from urllib.parse import urlsplit
 
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from src.app.core.trusted_proxies import forwarded_proto
+from src.app.log_config import request_id_var
 from src.app.settings import settings
 
 logger = logging.getLogger(__name__)
@@ -218,6 +223,79 @@ class RequestBodyLimitMiddleware:
             return await receive()
 
         await self.app(scope, replay_receive, send)
+
+
+class RequestIdMiddleware:
+    """Honor-or-generate ``X-Request-ID`` and echo it on every response.
+
+    Pure ASGI, registered outermost (added last in ``main.py``) so the
+    header is stamped on handler responses, session 401/403s, body-limit
+    413s, CORS preflights, and probe-shaped JSON 404s alike -- only the
+    ``http.response.start`` header list changes; body, status, and
+    content-type are untouched. A present non-blank inbound header wins
+    (surrounding whitespace stripped); otherwise a UUID4 is generated.
+
+    The ID is bound in ``request_id_var`` for the duration of the request
+    so log records emitted while handling it -- including uvicorn's
+    access line, which its ``send()`` emits at response-start, still
+    inside this middleware's ``try`` -- carry ``request_id``. The token
+    reset in ``finally`` runs on success, error, and cancellation alike,
+    so no ID can leak into the next request handled on this context.
+
+    If an unhandled exception escapes before the response starts, a
+    plain 500 (the same shape Starlette's ``ServerErrorMiddleware``
+    sends) is emitted through the stamping ``send`` and the exception
+    re-raised: ``ServerErrorMiddleware`` sits outside the user stack,
+    sees the response has started, and sends no second response, while
+    still logging/propagating the error. Cancellation needs no handling:
+    on Python 3.14 ``asyncio.CancelledError`` derives directly from
+    ``BaseException``, so ``except Exception`` never catches it.
+    """
+
+    def __init__(self, app: ASGIApp) -> None:
+        self.app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+
+        request_id = _header_value(scope, b"x-request-id").strip() or str(uuid.uuid4())
+        token = request_id_var.set(request_id)
+        response_started = False
+
+        async def send_with_request_id(message: Message) -> None:
+            nonlocal response_started
+            if message["type"] == "http.response.start":
+                response_started = True
+                headers = [
+                    (name, value)
+                    for name, value in message.get("headers") or []
+                    if name.lower() != b"x-request-id"
+                ]
+                headers.append((b"x-request-id", request_id.encode("latin-1")))
+                message = {**message, "headers": headers}
+            await send(message)
+
+        try:
+            await self.app(scope, receive, send_with_request_id)
+        except Exception:
+            if not response_started:
+                body = b"Internal Server Error"
+                await send_with_request_id(
+                    {
+                        "type": "http.response.start",
+                        "status": 500,
+                        "headers": [
+                            (b"content-type", b"text/plain; charset=utf-8"),
+                            (b"content-length", str(len(body)).encode("ascii")),
+                        ],
+                    }
+                )
+                await send_with_request_id({"type": "http.response.body", "body": body})
+            raise
+        finally:
+            request_id_var.reset(token)
 
 
 def origin_tuple(value: str) -> tuple[str, str, int] | None:

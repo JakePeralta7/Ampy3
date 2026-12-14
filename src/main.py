@@ -23,7 +23,11 @@ from src.app.auth.csrf import (
 from src.app.auth.router import _cookie_secure
 from src.app.auth.tokens import purge_expired_sessions, verify_session
 from src.app.core.cors import DynamicCORSMiddleware, validate_cors_settings
-from src.app.core.http_middleware import RequestBodyLimitMiddleware, SecurityHeadersMiddleware
+from src.app.core.http_middleware import (
+    RequestBodyLimitMiddleware,
+    RequestIdMiddleware,
+    SecurityHeadersMiddleware,
+)
 from src.app.core.startup import enforce_startup_gate as _enforce_startup_gate
 from src.app.core.startup import (
     get_or_create_setup_token,
@@ -396,11 +400,15 @@ def _ensure_csrf_cookie(response, request: Request):  # noqa: ANN001, ANN202
 # CORS must wrap session_middleware so unauthenticated OPTIONS preflights
 # get CORS headers instead of a bare 401. The body-size cap sits outside
 # CORS (oversized bodies are rejected before any routing/auth work) and
-# the security-headers middleware is outermost of all (added last) so
-# even early 401/403/413 responses carry the security headers.
+# the security-headers middleware sits outside that so even early
+# 401/403/413 responses carry the security headers.
+# RequestIdMiddleware is outermost of all (added last): it binds the
+# correlation ID before any of the above run (so their rejection logs
+# carry it) and stamps X-Request-ID onto every response they produce.
 app.add_middleware(DynamicCORSMiddleware)
 app.add_middleware(RequestBodyLimitMiddleware)
 app.add_middleware(SecurityHeadersMiddleware)
+app.add_middleware(RequestIdMiddleware)
 
 # ── Routers ─────────────────────────────────────────────────────────────
 

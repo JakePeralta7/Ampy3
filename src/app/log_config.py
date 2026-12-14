@@ -30,6 +30,18 @@ NOISY_LOGGERS = (
 #: ``TaskContextFilter``.
 task_context: ContextVar[dict[str, str]] = ContextVar("task_context")
 
+#: Correlation ID of the HTTP request currently being handled. Bound by
+#: ``RequestIdMiddleware`` (``src/app/core/http_middleware.py``) for the
+#: duration of one request and attached to records by ``RequestIdFilter``.
+#: ``None`` outside a request (startup, Celery worker), in which case the
+#: JSON field is omitted entirely.
+request_id_var: ContextVar[str | None] = ContextVar("request_id", default=None)
+
+# NOTE: ``request_id`` is deliberately absent from JSON_FORMAT. The
+# python-json-logger formatter fills format-string fields from the record
+# with ``None`` for missing attributes, which would emit ``null`` outside
+# requests; left out of the format, an attribute stamped by
+# ``RequestIdFilter`` is merged in as an extra field only when bound.
 JSON_FORMAT = (
     "%(asctime)s %(levelname)s %(name)s %(message)s "
     "%(exc_info)s %(task_id)s %(task_name)s %(sync_id)s %(target_id)s"
@@ -47,6 +59,25 @@ class TaskContextFilter(logging.Filter):
         record.task_name = ctx.get("task_name", "-")
         record.sync_id = ctx.get("sync_id", "-")
         record.target_id = ctx.get("target_id", "-")
+        return True
+
+
+class RequestIdFilter(logging.Filter):
+    """Attach the current request ID to a record, when one is bound.
+
+    Unlike ``TaskContextFilter`` there is no ``-`` default: outside a
+    request the attribute is left unset so the JSON formatter omits
+    ``request_id`` entirely and Celery worker records stay unchanged.
+    A ``None``-valued pre-existing attribute (e.g. stamped upstream) is
+    dropped for the same reason; an explicit non-``None`` value is kept.
+    """
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        request_id = request_id_var.get()
+        if request_id is not None:
+            record.request_id = request_id
+        elif getattr(record, "request_id", None) is None:
+            record.__dict__.pop("request_id", None)
         return True
 
 
@@ -86,7 +117,10 @@ def setup_logging(level: str = "info", log_format: str = "json") -> None:
         {
             "version": 1,
             "disable_existing_loggers": False,
-            "filters": {"task_context": {"()": TaskContextFilter}},
+            "filters": {
+                "task_context": {"()": TaskContextFilter},
+                "request_id": {"()": RequestIdFilter},
+            },
             "formatters": {
                 "json": {
                     "()": "pythonjsonlogger.json.JsonFormatter",
@@ -107,7 +141,7 @@ def setup_logging(level: str = "info", log_format: str = "json") -> None:
                 "console": {
                     "class": "logging.StreamHandler",
                     "formatter": log_format,
-                    "filters": ["task_context"],
+                    "filters": ["task_context", "request_id"],
                     "stream": "ext://sys.stdout",
                 },
             },
