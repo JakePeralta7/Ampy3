@@ -127,6 +127,9 @@ jobs:
       - name: Icon check
         run: pnpm run check:icons
 
+      - name: Icon check (canonical)
+        run: pnpm run check:icons:canonical
+
       - name: Type check
         run: pnpm run typecheck
 

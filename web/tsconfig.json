@@ -1,19 +1,16 @@
 {
+  // Shared compiler options live in ui-components/tooling/tsconfig.base.json
+  // (consumed by relative submodule path). Only host-retained options are
+  // declared here: location-sensitive paths stay host-side because TS
+  // resolves relative paths in an extended config relative to the file that
+  // declares them, and the remaining flags below are Ampy3 decisions the
+  // base deliberately does not carry (no new strict flags via the base).
+  // Deliberately no "types" field, as before: @types packages (including
+  // node) stay auto-included rather than narrowed to a fixed list.
+  "extends": "./ui-components/tooling/tsconfig.base.json",
   "compilerOptions": {
-    "target": "ES2022",
     "useDefineForClassFields": true,
-    "lib": ["ES2022", "DOM", "DOM.Iterable"],
-    "module": "ESNext",
-    "skipLibCheck": true,
-    "moduleResolution": "bundler",
     "allowImportingTsExtensions": true,
-    "resolveJsonModule": true,
-    "isolatedModules": true,
-    "noEmit": true,
-    "jsx": "react-jsx",
-    "strict": true,
-    "noUnusedLocals": true,
-    "noUnusedParameters": true,
     "paths": {
       "@ui": ["./ui-components/src/index.ts"],
       "@ui/*": ["./ui-components/src/*"]

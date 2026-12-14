@@ -73,6 +73,7 @@ COMMANDS: list[tuple[str, ...]] = [
     ("Token check", "web", "pnpm run check:tokens"),
     ("Contrast check", "web", "pnpm run check:contrast"),
     ("Icon check", "web", "pnpm run check:icons"),
+    ("Icon check (canonical)", "web", "pnpm run check:icons:canonical"),
     ("Type check", "web", "pnpm run typecheck"),
     ("App tests (with coverage floor)", "web", "pnpm run test:coverage"),
     (
