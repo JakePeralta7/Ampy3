@@ -6,6 +6,7 @@ import pytest
 from sqlalchemy.dialects import postgresql
 
 from src.app.api import syncs as syncs_api
+from src.app.auth.dependencies import CurrentUser
 from src.app.models import ScheduledPlaylistSync, SyncRun, SyncRunTrack
 from src.app.services import sync_service as sync_service_module
 from src.app.services.sync_service import SyncNotFoundError, SyncService
@@ -52,7 +53,7 @@ async def test_diff_requires_runs_of_the_same_sync(monkeypatch):
 
     with pytest.raises(SyncNotFoundError) as exc_info:
         await syncs_api.get_sync_diff(
-            sync_id=5, from_run=100, to_run=101, user={"plex_user_id": "u"}
+            sync_id=5, db=None, from_run=100, to_run=101, user=CurrentUser(plex_user_id="u")
         )
 
     assert exc_info.value.status_code == 404

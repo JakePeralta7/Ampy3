@@ -30,6 +30,15 @@ from src.app.worker.tasks import sync_playlists_task
 
 logger = logging.getLogger(__name__)
 
+# Deliberate pool budget for the APScheduler datastore engine (see the
+# connection math in docs/operations/monitoring.md): named explicitly so
+# the budget is recorded in code rather than inherited from SQLAlchemy
+# defaults. The datastore only polls/writes schedule rows on the
+# scheduler loop, in the web process alongside the main API pool
+# (src/app/db.py) -- keep this small; do not "align" it with the main pool.
+_SCHEDULER_POOL_SIZE = 2
+_SCHEDULER_MAX_OVERFLOW = 3
+
 # How long an interval dispatch lock lives. Serves as a safety net for runs
 # that never start or crash before releasing the lock (see
 # ``release_dispatch_lock``); well above the worker soft time limit (~58 min)
@@ -424,8 +433,8 @@ class SchedulerService(ServiceBase):
         engine = create_async_engine(
             db_url,
             pool_pre_ping=True,
-            pool_size=2,
-            max_overflow=3,
+            pool_size=_SCHEDULER_POOL_SIZE,
+            max_overflow=_SCHEDULER_MAX_OVERFLOW,
             pool_recycle=3600,
             pool_timeout=settings.db_pool_timeout_seconds,
             connect_args=(

@@ -6,14 +6,12 @@ translate HTTP concerns.
 """
 
 import logging
-from typing import Annotated, Any
+from typing import Annotated
 
 from fastapi import APIRouter, Body, Depends
-from sqlalchemy.ext.asyncio import AsyncSession
 
-from src.app.auth.dependencies import get_current_user
+from src.app.api.deps import CurrentUserDep, DbSession
 from src.app.core.errors import NotFoundError
-from src.app.db import get_async_session
 from src.app.schemas.match_rules import (
     MatchRuleClone,
     MatchRuleCreate,
@@ -32,13 +30,13 @@ from src.app.services.rate_limit import check_rate_limit
 
 logger = logging.getLogger(__name__)
 
-router = APIRouter(prefix="/api/v1/match-rules", tags=["match-rules"])
+router = APIRouter(prefix="/match-rules", tags=["match-rules"])
 
 
 @router.get("", response_model=list[MatchRuleOut])
 async def list_rules(
-    db: AsyncSession = Depends(get_async_session),  # noqa: B008
-    _user: dict[str, Any] = Depends(get_current_user),  # noqa: B008
+    db: DbSession,
+    _user: CurrentUserDep,
 ):
     """List all match rules ordered by priority."""
     service = get_match_rule_service()
@@ -47,7 +45,7 @@ async def list_rules(
 
 @router.get("/nodes", response_model=MatchRuleNodesResponse)
 async def list_nodes(
-    _user: dict[str, Any] = Depends(get_current_user),  # noqa: B008
+    _user: CurrentUserDep,
 ):
     """List the node types the backend can execute.
 
@@ -59,7 +57,7 @@ async def list_nodes(
 
 @router.get("/template", response_model=MatchRuleTemplateResponse)
 async def get_rule_template(
-    _user: dict[str, Any] = Depends(get_current_user),  # noqa: B008
+    _user: CurrentUserDep,
 ):
     """Return a valid starter rule for a new rule."""
     return MatchRuleTemplateResponse(yaml_content=build_starter_rule_yaml())
@@ -68,8 +66,8 @@ async def get_rule_template(
 @router.get("/{rule_id}", response_model=MatchRuleOut)
 async def get_rule(
     rule_id: int,
-    db: AsyncSession = Depends(get_async_session),  # noqa: B008
-    _user: dict[str, Any] = Depends(get_current_user),  # noqa: B008
+    db: DbSession,
+    _user: CurrentUserDep,
 ):
     """Get a specific match rule by ID."""
     service = get_match_rule_service()
@@ -82,8 +80,8 @@ async def get_rule(
 @router.post("", response_model=MatchRuleOut, status_code=201)
 async def create_rule(
     body: MatchRuleCreate,
-    db: AsyncSession = Depends(get_async_session),  # noqa: B008
-    _user: dict[str, Any] = Depends(get_current_user),  # noqa: B008
+    db: DbSession,
+    _user: CurrentUserDep,
 ):
     """Create a new user-defined match rule from a YAML definition."""
     service = get_match_rule_service()
@@ -94,8 +92,8 @@ async def create_rule(
 async def clone_rule(
     rule_id: int,
     body: MatchRuleClone,
-    db: AsyncSession = Depends(get_async_session),  # noqa: B008
-    _user: dict[str, Any] = Depends(get_current_user),  # noqa: B008
+    db: DbSession,
+    _user: CurrentUserDep,
 ):
     """Clone any rule (especially useful for immutable default rules).
 
@@ -108,8 +106,8 @@ async def clone_rule(
 @router.put("/reorder", response_model=list[MatchRuleOut])
 async def reorder_rules(
     body: Annotated[list[ReorderInput], Body(max_length=1000)],
-    db: AsyncSession = Depends(get_async_session),  # noqa: B008
-    _user: dict[str, Any] = Depends(get_current_user),  # noqa: B008
+    db: DbSession,
+    _user: CurrentUserDep,
 ):
     """Reorder match rules by updating their priorities.
 
@@ -125,14 +123,14 @@ async def reorder_rules(
 @router.post("/test", response_model=MatchRuleTestResponse)
 async def test_rules(
     body: TestRequest,
-    db: AsyncSession = Depends(get_async_session),  # noqa: B008
-    _user: dict[str, Any] = Depends(get_current_user),  # noqa: B008
+    db: DbSession,
+    _user: CurrentUserDep,
 ):
     """Test match rules against a track to preview matching behavior."""
     # Authenticated abuse throttling (fail-open on limiter outage; see
     # services/rate_limit.py): rule tests parse/execute YAML graphs.
     await check_rate_limit(
-        f"ampy3:ratelimit:match-test:{_user.get('plex_user_id', 'unknown')}",
+        f"ampy3:ratelimit:match-test:{_user.plex_user_id or 'unknown'}",
         window_seconds=60,
         max_attempts=30,
         fail_closed=False,
@@ -150,8 +148,8 @@ async def test_rules(
 async def update_rule(
     rule_id: int,
     body: MatchRuleUpdate,
-    db: AsyncSession = Depends(get_async_session),  # noqa: B008
-    _user: dict[str, Any] = Depends(get_current_user),  # noqa: B008
+    db: DbSession,
+    _user: CurrentUserDep,
 ):
     """Update a match rule's name, active state, or YAML definition.
 
@@ -171,8 +169,8 @@ async def update_rule(
 @router.delete("/{rule_id}", response_model=MatchRuleDeleteResponse)
 async def delete_rule(
     rule_id: int,
-    db: AsyncSession = Depends(get_async_session),  # noqa: B008
-    _user: dict[str, Any] = Depends(get_current_user),  # noqa: B008
+    db: DbSession,
+    _user: CurrentUserDep,
 ):
     """Delete a match rule (default rules cannot be deleted)."""
     service = get_match_rule_service()

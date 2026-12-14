@@ -13,7 +13,7 @@ from src.app.api.syncs.tracks import router as tracks_router
 from src.app.api.syncs.trigger import router as trigger_router
 from src.app.api.syncs.trigger import trigger_sync
 
-router = APIRouter(prefix="/api/v1/syncs", tags=["syncs"])
+router = APIRouter(prefix="/syncs", tags=["syncs"])
 
 router.include_router(trigger_router)
 router.include_router(tracks_router)

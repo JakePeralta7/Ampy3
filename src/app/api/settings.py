@@ -1,17 +1,14 @@
 """Settings endpoints for runtime configuration."""
 
 import logging
-from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
-from sqlalchemy.ext.asyncio import AsyncSession
 
-from src.app.auth.dependencies import get_current_user
+from src.app.api.deps import CurrentUserDep, DbSession, SettingsDep
 from src.app.core.errors import BadRequestError
 from src.app.core.startup import resolve_configured, verify_setup_token
-from src.app.db import get_async_session
 from src.app.schemas.settings import SettingsOut, SettingsUpdate
 from src.app.services import get_settings_service
 from src.app.services.audit import log_event
@@ -19,11 +16,10 @@ from src.app.services.rate_limit import check_rate_limit, request_client_ip
 from src.app.services.target import TargetService
 from src.app.services.websocket_manager import get_websocket_manager
 from src.app.services.ytauth import invalidate_ytmusic_auth_cache
-from src.app.settings import settings as app_settings
 
 logger = logging.getLogger(__name__)
 
-router = APIRouter(prefix="/api/v1/settings", tags=["settings"])
+router = APIRouter(prefix="/settings", tags=["settings"])
 
 
 # ── Setup Endpoint (First Boot) ──────────────────────────────────────────
@@ -53,7 +49,7 @@ class SetupStatusResponse(BaseModel):
 
 
 @router.get("/setup-status", response_model=SetupStatusResponse)
-async def get_setup_status(request: Request):
+async def get_setup_status(request: Request, settings_dep: SettingsDep):
     """Report whether initial setup has completed, to unauthenticated callers.
 
     This is the one settings fact the SPA needs before it has a session:
@@ -67,14 +63,14 @@ async def get_setup_status(request: Request):
     allowlist in ``main.py``).
     """
     app_state = getattr(getattr(request, "app", None), "state", None)
-    return SetupStatusResponse(secret_key_set=resolve_configured(app_state, app_settings))
+    return SetupStatusResponse(secret_key_set=resolve_configured(app_state, settings_dep))
 
 
 @router.post("/setup", response_model=SetupResponse)
 async def setup_initial_config(
     body: SetupRequest,
     request: Request,
-    db: AsyncSession = Depends(get_async_session),  # noqa: B008
+    db: DbSession,
 ):
     """Configure initial system settings (first boot only).
 
@@ -166,8 +162,8 @@ class SecretKeyRotateResponse(BaseModel):
 async def rotate_secret_key(
     body: SecretKeyRotateRequest,
     request: Request,
-    db: AsyncSession = Depends(get_async_session),  # noqa: B008
-    _user: dict[str, Any] = Depends(get_current_user),  # noqa: B008
+    db: DbSession,
+    _user: CurrentUserDep,
 ):
     """Rotate the secret key and re-encrypt all sensitive config values.
 
@@ -217,8 +213,8 @@ async def rotate_secret_key(
 
 @router.get("/", response_model=SettingsOut)
 async def get_settings(
-    db: AsyncSession = Depends(get_async_session),  # noqa: B008
-    _user: dict[str, Any] = Depends(get_current_user),  # noqa: B008
+    db: DbSession,
+    _user: CurrentUserDep,
 ):
     """Return current settings (env defaults merged with DB overrides)."""
     service = get_settings_service()
@@ -228,8 +224,8 @@ async def get_settings(
 @router.put("/", response_model=SettingsOut)
 async def put_settings(
     body: SettingsUpdate,
-    db: AsyncSession = Depends(get_async_session),  # noqa: B008
-    _user: dict[str, Any] = Depends(get_current_user),  # noqa: B008
+    db: DbSession,
+    _user: CurrentUserDep,
 ):
     """Update settings and persist to database."""
     service = get_settings_service()

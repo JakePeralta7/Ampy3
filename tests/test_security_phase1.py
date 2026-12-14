@@ -17,6 +17,7 @@ from src.app.api import audit as audit_api
 from src.app.api import syncs as syncs_api
 from src.app.api import websocket as ws_api
 from src.app.auth import router as auth_router
+from src.app.auth.dependencies import CurrentUser
 from src.app.services import sync_service as sync_service_module
 from src.app.services import sync_task_status as sync_task_status_module
 from src.app.services.sync_service import SyncNotFoundError
@@ -316,7 +317,9 @@ async def test_unmatched_tracks_are_scoped_to_the_user(monkeypatch):
     fake = FakeSession()
     monkeypatch.setattr(sync_service_module, "AsyncSessionLocal", lambda: fake)
 
-    await syncs_api.get_unmatched_tracks(limit=50, _user={"plex_user_id": "user-1"})
+    await syncs_api.get_unmatched_tracks(
+        limit=50, db=None, _user=CurrentUser(plex_user_id="user-1")
+    )
 
     sql = compile_sql(fake.executed[0])
     assert "scheduled_playlist_syncs.user_id = 'user-1'" in sql
@@ -334,7 +337,9 @@ async def test_sync_status_unknown_task_is_not_found(monkeypatch):
     )
 
     with pytest.raises(SyncNotFoundError) as exc_info:
-        await syncs_api.get_sync_status(task_id="task-x", _user={"plex_user_id": "user-1"})
+        await syncs_api.get_sync_status(
+            task_id="task-x", db=None, _user=CurrentUser(plex_user_id="user-1")
+        )
 
     assert exc_info.value.status_code == 404
 
@@ -354,7 +359,9 @@ async def test_sync_status_returns_pending_while_the_task_is_unmapped(monkeypatc
         lambda task_id: {"task_id": task_id, "status": "PENDING"},
     )
 
-    result = await syncs_api.get_sync_status(task_id="task-x", _user={"plex_user_id": "user-1"})
+    result = await syncs_api.get_sync_status(
+        task_id="task-x", db=None, _user=CurrentUser(plex_user_id="user-1")
+    )
 
     assert result["status"] == "PENDING"
     assert result["ready"] is False
@@ -373,7 +380,9 @@ async def test_sync_status_rejects_non_owner(monkeypatch):
     )
 
     with pytest.raises(SyncNotFoundError) as exc_info:
-        await syncs_api.get_sync_status(task_id="task-x", _user={"plex_user_id": "user-1"})
+        await syncs_api.get_sync_status(
+            task_id="task-x", db=None, _user=CurrentUser(plex_user_id="user-1")
+        )
 
     assert exc_info.value.status_code == 404
 
@@ -394,7 +403,9 @@ async def test_sync_status_returns_task_status_for_owner(monkeypatch):
         lambda task_id: {"task_id": task_id, "status": "SUCCESS"},
     )
 
-    result = await syncs_api.get_sync_status(task_id="task-x", _user={"plex_user_id": "user-1"})
+    result = await syncs_api.get_sync_status(
+        task_id="task-x", db=None, _user=CurrentUser(plex_user_id="user-1")
+    )
 
     assert result["status"] == "SUCCESS"
 
@@ -429,7 +440,7 @@ async def test_audit_logs_are_scoped_to_the_user(monkeypatch):
         limit=50,
         offset=0,
         event_type=None,
-        _user={"plex_user_id": "user-1"},
+        _user=CurrentUser(plex_user_id="user-1"),
     )
 
     assert response.total == 1
@@ -451,7 +462,7 @@ async def test_audit_count_uses_the_same_filter(monkeypatch):
         limit=10,
         offset=0,
         event_type="sync.created",
-        _user={"plex_user_id": "user-1"},
+        _user=CurrentUser(plex_user_id="user-1"),
     )
 
     assert response.total == 0

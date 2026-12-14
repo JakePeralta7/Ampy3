@@ -26,6 +26,7 @@ from src.app.auth.csrf import (
     mint_csrf_token,
     verify_csrf_token,
 )
+from src.app.auth.dependencies import CurrentUser
 from src.app.core.http_middleware import (
     CSP_REPORT_ONLY,
     MAX_REQUEST_BODY_BYTES,
@@ -473,7 +474,7 @@ async def test_logout_closes_user_sockets_and_rotates_csrf(signed_env, monkeypat
     request = make_http_request(method="POST", path="/api/auth/plex/logout")
     response = await auth_router.auth_logout(
         request,
-        user={"plex_user_id": "user-1", "username": "alice", "session_id": "sess-1"},
+        user=CurrentUser(plex_user_id="user-1", username="alice", session_id="sess-1"),
     )
 
     fake_manager.close_user_connections.assert_awaited_once()
@@ -510,7 +511,7 @@ async def test_rotate_secret_key_closes_sockets_and_sets_fresh_csrf(signed_env, 
         settings_api.SecretKeyRotateRequest(new_secret_key=new_key),
         request,
         db=object(),
-        _user={"plex_user_id": "user-1"},
+        _user=CurrentUser(plex_user_id="user-1"),
     )
 
     assert response.headers["Cache-Control"] == "no-store"
@@ -777,7 +778,7 @@ async def test_target_test_rate_limited_and_generic_error(monkeypatch):
     )
     result = await targets_api.test_target(
         TargetTestRequest(target_id="Plex", config={}),
-        _user={"plex_user_id": "user-1"},
+        _user=CurrentUser(plex_user_id="user-1"),
     )
     assert result.ok is False
     assert result.error == targets_api.TARGET_TEST_GENERIC_ERROR

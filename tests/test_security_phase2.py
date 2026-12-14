@@ -7,6 +7,7 @@ from unittest.mock import AsyncMock, Mock, patch
 import httpx
 import pytest
 
+from src.app.auth.dependencies import CurrentUser
 from src.app.core.targets.plex_errors import (
     PlexErrorInfo,
     PlexErrorType,
@@ -372,7 +373,8 @@ async def test_trigger_sync_commits_the_new_sync_record(monkeypatch, trigger_env
 
     response = await syncs_api.trigger_sync(
         body=_request(execution_id="exec-1"),
-        _user={"plex_user_id": "user-1"},
+        db=None,
+        _user=CurrentUser(plex_user_id="user-1"),
     )
 
     assert fake.committed is True
@@ -393,7 +395,8 @@ async def test_trigger_sync_is_idempotent(monkeypatch, trigger_env):
 
     response = await syncs_api.trigger_sync(
         body=_request(execution_id="exec-1"),
-        _user={"plex_user_id": "user-1"},
+        db=None,
+        _user=CurrentUser(plex_user_id="user-1"),
     )
 
     assert response.sync_id == 99
@@ -413,7 +416,8 @@ async def test_trigger_sync_persists_execution_id_for_scheduled_syncs(monkeypatc
 
     response = await syncs_api.trigger_sync(
         body=_request(execution_id="exec-2", schedule_id=7),
-        _user={"plex_user_id": "user-1"},
+        db=None,
+        _user=CurrentUser(plex_user_id="user-1"),
     )
 
     assert schedule.execution_id == "exec-2"
@@ -432,7 +436,8 @@ async def test_trigger_sync_scopes_the_idempotency_lookup_to_the_request_target(
 
     await syncs_api.trigger_sync(
         body=_request(execution_id="exec-1"),
-        _user={"plex_user_id": "user-1"},
+        db=None,
+        _user=CurrentUser(plex_user_id="user-1"),
     )
 
     sql = compile_sql(fake.executed[0])
@@ -450,7 +455,8 @@ async def test_trigger_sync_scopes_the_idempotency_lookup_to_the_schedule(monkey
 
     await syncs_api.trigger_sync(
         body=_request(execution_id="exec-2", schedule_id=7),
-        _user={"plex_user_id": "user-1"},
+        db=None,
+        _user=CurrentUser(plex_user_id="user-1"),
     )
 
     sql = compile_sql(fake.executed[0])
@@ -467,7 +473,8 @@ async def test_trigger_sync_registers_the_task_mapping_before_answering(monkeypa
 
     await syncs_api.trigger_sync(
         body=_request(execution_id="exec-1"),
-        _user={"plex_user_id": "user-1"},
+        db=None,
+        _user=CurrentUser(plex_user_id="user-1"),
     )
 
     sync_service_module.register_sync_task_async.assert_awaited_once_with(123, "task-1")
@@ -490,7 +497,8 @@ async def test_trigger_sync_discards_the_record_when_the_broker_refuses(monkeypa
     with pytest.raises(SyncEnqueueError) as exc_info:
         await syncs_api.trigger_sync(
             body=_request(execution_id="exec-1"),
-            _user={"plex_user_id": "user-1"},
+            db=None,
+            _user=CurrentUser(plex_user_id="user-1"),
         )
 
     assert exc_info.value.status_code == 500
@@ -519,7 +527,8 @@ async def test_trigger_sync_restores_the_schedule_key_when_the_broker_refuses(
     with pytest.raises(SyncEnqueueError) as exc_info:
         await syncs_api.trigger_sync(
             body=_request(execution_id="exec-2", schedule_id=7),
-            _user={"plex_user_id": "user-1"},
+            db=None,
+            _user=CurrentUser(plex_user_id="user-1"),
         )
 
     assert exc_info.value.status_code == 500

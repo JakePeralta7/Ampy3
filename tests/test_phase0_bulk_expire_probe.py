@@ -30,6 +30,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
 from src.app.api import schedules as schedules_api
+from src.app.auth.dependencies import CurrentUser
 from src.app.db import AsyncSessionLocal, Base
 from src.app.models import ScheduledPlaylistSync, ScheduleTarget, UserSession
 from src.app.schemas.schedules import BulkDeleteInput, BulkToggleActiveInput
@@ -106,7 +107,7 @@ async def test_bulk_toggle_endpoint_survives_expire_on_commit(prod_session, audi
     response = await schedules_api.bulk_toggle_active(
         BulkToggleActiveInput(ids=[first, second], is_active=False),
         db=prod_session,
-        user={"plex_user_id": "u"},
+        user=CurrentUser(plex_user_id="u"),
     )
 
     assert response.processed == 2
@@ -133,7 +134,7 @@ async def test_bulk_delete_endpoint_survives_expire_on_commit(prod_session, audi
     response = await schedules_api.bulk_delete(
         BulkDeleteInput(ids=[first, second]),
         db=prod_session,
-        user={"plex_user_id": "u"},
+        user=CurrentUser(plex_user_id="u"),
     )
 
     assert response.processed == 2
@@ -188,7 +189,7 @@ async def test_bulk_toggle_endpoint_survives_expire_on_commit_on_postgres(audit_
             response = await schedules_api.bulk_toggle_active(
                 BulkToggleActiveInput(ids=[first, second], is_active=False),
                 db=db,
-                user={"plex_user_id": "u"},
+                user=CurrentUser(plex_user_id="u"),
             )
 
             assert response.processed == 2

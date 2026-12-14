@@ -1,11 +1,10 @@
 """Playlist endpoints — listing and search."""
 
 import logging
-from typing import Any
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Query
 
-from src.app.auth.dependencies import get_current_user
+from src.app.api.deps import CurrentUserDep
 from src.app.constants import DEFAULT_TARGET
 from src.app.core.sources.registry import SourceRegistry
 from src.app.schemas.playlists import PlaylistSearchResponse
@@ -13,12 +12,12 @@ from src.app.services import get_sync_target
 
 logger = logging.getLogger(__name__)
 
-router = APIRouter(prefix="/api/v1/playlists", tags=["playlists"])
+router = APIRouter(prefix="/playlists", tags=["playlists"])
 
 
 @router.get("/sources")
 async def list_sources(
-    _user: dict[str, Any] = Depends(get_current_user),  # noqa: B008
+    _user: CurrentUserDep,
 ):
     """List all available playlist source adapters."""
     return SourceRegistry.list_sources()
@@ -26,8 +25,8 @@ async def list_sources(
 
 @router.get("/")
 async def list_user_playlists(
+    _user: CurrentUserDep,
     target_id: str = Query(default=DEFAULT_TARGET, description="Target platform ID"),
-    _user: dict[str, Any] = Depends(get_current_user),  # noqa: B008
 ):
     """List all playlists the user owns in the selected target.
 
@@ -43,8 +42,8 @@ async def list_user_playlists(
 @router.get("/search", response_model=PlaylistSearchResponse)
 async def search_playlists(
     query: str,
+    _user: CurrentUserDep,
     target_id: str = Query(default=DEFAULT_TARGET, description="Target platform ID"),
-    _user: dict[str, Any] = Depends(get_current_user),  # noqa: B008
 ):
     """Search target playlists by title or keywords.
 

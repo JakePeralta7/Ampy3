@@ -22,7 +22,7 @@ from src.app.auth.csrf import CSRF_COOKIE, CSRF_HEADER, csrf_token_matches
 from src.app.auth.dependencies import get_current_user
 from src.app.auth.tokens import _sign, verify_session_id
 from src.app.core import startup
-from src.app.core.errors import BadRequestError
+from src.app.core.errors import BadRequestError, UnauthorizedError
 from src.app.services import crypto as crypto_mod
 from src.app.services import settings_service as svc_module
 from src.app.services.settings_service import SettingsService
@@ -685,7 +685,7 @@ async def test_auth_off_stub_unavailable_while_unconfigured(monkeypatch):
     monkeypatch.setattr(settings, "require_auth", False)
     monkeypatch.setattr(settings, "secret_key", "")
 
-    with pytest.raises(HTTPException) as exc:
+    with pytest.raises(UnauthorizedError) as exc:
         get_current_user(SimpleNamespace(state=SimpleNamespace(user=None)))
     assert exc.value.status_code == 401
 
@@ -693,7 +693,7 @@ async def test_auth_off_stub_unavailable_while_unconfigured(monkeypatch):
 
     monkeypatch.setattr(settings, "secret_key", "k" * 32)
     stub = get_current_user(SimpleNamespace(state=SimpleNamespace(user=None)))
-    assert stub["plex_user_id"] == "local"
+    assert stub.plex_user_id == "local"
 
 
 async def test_stub_identity_honours_explicit_unconfigured_state(monkeypatch):
@@ -703,7 +703,7 @@ async def test_stub_identity_honours_explicit_unconfigured_state(monkeypatch):
     monkeypatch.setattr(settings, "secret_key", "k" * 32)
     unconfigured_app = SimpleNamespace(state=SimpleNamespace(configured=False))
 
-    with pytest.raises(HTTPException) as exc:
+    with pytest.raises(UnauthorizedError) as exc:
         get_current_user(SimpleNamespace(app=unconfigured_app, state=SimpleNamespace(user=None)))
     assert exc.value.status_code == 401
 
@@ -712,7 +712,7 @@ async def test_stub_identity_honours_explicit_unconfigured_state(monkeypatch):
 
     configured_app = SimpleNamespace(state=SimpleNamespace(configured=True))
     stub = get_current_user(SimpleNamespace(app=configured_app, state=SimpleNamespace(user=None)))
-    assert stub["plex_user_id"] == "local"
+    assert stub.plex_user_id == "local"
     assert (await _authenticate(SimpleNamespace(cookies={}, app=configured_app))) is not None
 
 

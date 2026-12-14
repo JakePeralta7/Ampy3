@@ -15,13 +15,13 @@ from typing import Any
 from urllib.parse import urljoin, urlsplit
 
 import httpx
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import JSONResponse, RedirectResponse
 from pydantic import BaseModel, Field
 from sqlalchemy.exc import IntegrityError
 
 from src.app.auth.csrf import ANONYMOUS_BINDING, LOCAL_BINDING, set_csrf_cookie
-from src.app.auth.dependencies import SESSION_COOKIE, get_current_user
+from src.app.auth.dependencies import SESSION_COOKIE, CurrentUserDep
 from src.app.auth.tokens import create_session, destroy_session
 from src.app.core.trusted_proxies import forwarded_proto, resolve_client_ip
 from src.app.core.urls import InvalidServerUrlError, validate_server_url
@@ -696,13 +696,13 @@ async def plex_callback(
 
 @router.get("/plex/resources", response_model=PlexResourcesResponse)
 async def plex_resources(
-    user: dict[str, Any] = Depends(get_current_user),  # noqa: B008
+    user: CurrentUserDep,
 ):
     """Discover the authenticated user's Plex Media Servers.
 
     Calls the Plex.tv resources API to list servers the user has access to.
     """
-    plex_token = user.get("plex_token", "")
+    plex_token = user.plex_token
     if not plex_token:
         raise HTTPException(status_code=400, detail="No Plex token available")
 
@@ -757,7 +757,7 @@ class PlexSetupRequest(BaseModel):
 @router.post("/plex/setup")
 async def plex_setup(
     body: PlexSetupRequest,
-    user: dict[str, Any] = Depends(get_current_user),  # noqa: B008
+    user: CurrentUserDep,
 ):
     """Configure the Plex target from a discovered server.
 
@@ -778,7 +778,7 @@ async def plex_setup(
 
     # Re-fetch Plex resources using the user's token to get the access_token
     # for the selected server (never accept token from client).
-    plex_token = user.get("plex_token", "")
+    plex_token = user.plex_token
     if not plex_token:
         raise HTTPException(status_code=400, detail="No Plex token available")
 
@@ -880,13 +880,13 @@ async def plex_setup(
 
 
 @router.get("/me")
-async def auth_me(user: dict[str, Any] = Depends(get_current_user)):  # noqa: B008
+async def auth_me(user: CurrentUserDep):
     """Return the current authenticated user."""
     return {
-        "plex_user_id": user["plex_user_id"],
-        "username": user["username"],
-        "email": user.get("email"),
-        "thumb": user.get("thumb"),
+        "plex_user_id": user.plex_user_id,
+        "username": user.username,
+        "email": user.email,
+        "thumb": user.thumb,
         "require_auth": settings.require_auth,
     }
 
@@ -894,10 +894,10 @@ async def auth_me(user: dict[str, Any] = Depends(get_current_user)):  # noqa: B0
 @router.post("/logout")
 async def auth_logout(
     request: Request,
-    user: dict[str, Any] = Depends(get_current_user),  # noqa: B008
+    user: CurrentUserDep,
 ):
     """Revoke the session server-side and clear the cookie."""
-    session_id = user.get("session_id")
+    session_id = user.session_id
     if session_id:
         await destroy_session(session_id)
 
@@ -906,16 +906,16 @@ async def auth_logout(
     # has already succeeded server-side.
     try:
         await get_websocket_manager().close_user_connections(
-            user.get("plex_user_id") or "", code=4001, reason="Logged out"
+            user.plex_user_id or "", code=4001, reason="Logged out"
         )
     except Exception:
         logger.warning("Failed to close WebSockets on logout", exc_info=True)
 
     await log_event(
         "logout",
-        f"Logout: {user.get('username', 'unknown')}",
+        f"Logout: {user.username or 'unknown'}",
         resource_type="user",
-        resource_id=user.get("plex_user_id"),
+        resource_id=user.plex_user_id or None,
     )
     resp = JSONResponse({"status": "ok"})
     resp.delete_cookie(SESSION_COOKIE, path="/")

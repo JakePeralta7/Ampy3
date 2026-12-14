@@ -1,17 +1,58 @@
-"""FastAPI dependency for extracting the current user from the session."""
+"""FastAPI dependency for extracting the current user from the session.
 
-from typing import Any
+The dependency boundary converts the session layer's user dict (see
+``auth.tokens.verify_session``) into the typed :class:`CurrentUser`;
+route handlers consume attributes, never dict keys. Failures raise the
+domain :class:`UnauthorizedError` (mapped to its 401 wire shape by the
+API error handlers) instead of ``HTTPException``.
+"""
 
-from fastapi import HTTPException, Request
+from dataclasses import dataclass
+from typing import Annotated, Any
 
+from fastapi import Depends, Request
+
+from src.app.core.errors import UnauthorizedError
 from src.app.core.startup import resolve_configured
 from src.app.settings import settings
 
 SESSION_COOKIE = "ampy3_session"
 
 
-def get_current_user(request: Request) -> dict[str, Any]:
-    """Return the authenticated user dict set by the session middleware.
+@dataclass(frozen=True, slots=True)
+class CurrentUser:
+    """The authenticated caller, as consumed by route handlers.
+
+    Mirrors the session dict produced by ``verify_session``: ``session_id``
+    is the server-side session row id (``None`` for the auth-off stub,
+    which has no credential to revoke) and ``plex_token`` is the decrypted
+    Plex token (empty for the stub).
+    """
+
+    plex_user_id: str
+    username: str = ""
+    email: str | None = None
+    thumb: str | None = None
+    plex_token: str = ""
+    session_id: str | None = None
+
+
+def _to_current_user(user: dict[str, Any] | CurrentUser) -> CurrentUser:
+    """Convert a session-layer user dict to :class:`CurrentUser`."""
+    if isinstance(user, CurrentUser):
+        return user
+    return CurrentUser(
+        plex_user_id=user.get("plex_user_id", ""),
+        username=user.get("username", ""),
+        email=user.get("email"),
+        thumb=user.get("thumb"),
+        plex_token=user.get("plex_token", ""),
+        session_id=user.get("session_id"),
+    )
+
+
+def get_current_user(request: Request) -> CurrentUser:
+    """Return the authenticated user set by the session middleware.
 
     Raises ``401`` if auth is required and no valid session is present.
 
@@ -24,16 +65,16 @@ def get_current_user(request: Request) -> dict[str, Any]:
     if not settings.require_auth:
         app_state = getattr(getattr(request, "app", None), "state", None)
         if not resolve_configured(app_state, settings):
-            raise HTTPException(status_code=401, detail="not configured")
-        return {
-            "plex_user_id": "local",
-            "username": "local",
-            "email": None,
-            "thumb": None,
-            "plex_token": "",
-        }
+            raise UnauthorizedError("not configured")
+        return CurrentUser(plex_user_id="local", username="local")
 
     user = getattr(request.state, "user", None)
     if user is None:
-        raise HTTPException(status_code=401, detail="unauthenticated")
-    return user
+        raise UnauthorizedError("unauthenticated")
+    return _to_current_user(user)
+
+
+#: Route-parameter alias for handlers (see ``src.app.api.deps`` for the full
+#: alias set). Defined here, next to the dependency it binds, so the auth
+#: router can consume it without importing the API package (cycle-free).
+CurrentUserDep = Annotated[CurrentUser, Depends(get_current_user)]

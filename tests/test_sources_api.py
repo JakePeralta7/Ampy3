@@ -6,6 +6,7 @@ import pytest
 
 from src.app.api import sources as sources_api
 from src.app.api.sources import get_sources
+from src.app.auth.dependencies import CurrentUser
 from src.app.schemas.sources import SourceTestRequest
 from src.app.services.ytauth import (
     get_ytmusic_auth,
@@ -34,7 +35,7 @@ async def test_get_sources_lists_sources(monkeypatch) -> None:
     monkeypatch.setattr("src.app.settings.settings.ytmusic_auth", "")
     invalidate_ytmusic_auth_cache()
 
-    sources = await get_sources(_user={"id": "user"})
+    sources = await get_sources(_user=CurrentUser(plex_user_id="user"))
 
     by_id = {s["id"]: s for s in sources}
     assert by_id["deezer"] == {
@@ -58,21 +59,21 @@ async def test_get_sources_reports_ytmusic_auth_set(monkeypatch) -> None:
     )
     invalidate_ytmusic_auth_cache()
 
-    sources = await get_sources(_user={"id": "user"})
+    sources = await get_sources(_user=CurrentUser(plex_user_id="user"))
 
     assert sources[0]["auth_set"] is True
 
 
 async def test_test_source_anonymous_passes() -> None:
     result = await sources_api.test_source(
-        SourceTestRequest(source_id="deezer"), _user={"id": "user"}
+        SourceTestRequest(source_id="deezer"), _user=CurrentUser(plex_user_id="user")
     )
     assert result.ok is True
 
 
 async def test_test_source_unknown_fails() -> None:
     result = await sources_api.test_source(
-        SourceTestRequest(source_id="nope"), _user={"id": "user"}
+        SourceTestRequest(source_id="nope"), _user=CurrentUser(plex_user_id="user")
     )
     assert result.ok is False
     # Generic client message: the supplied id / detail is not echoed.
@@ -84,7 +85,7 @@ async def test_test_source_ytmusic_success(monkeypatch) -> None:
     monkeypatch.setattr("src.app.api.sources.validate_ytmusic_auth", lambda raw: None)
     result = await sources_api.test_source(
         SourceTestRequest(source_id="youtube_music", auth='{"cookies": {}}'),
-        _user={"id": "user"},
+        _user=CurrentUser(plex_user_id="user"),
     )
     assert result.ok is True
 
@@ -96,7 +97,7 @@ async def test_test_source_ytmusic_failure(monkeypatch) -> None:
     monkeypatch.setattr("src.app.api.sources.validate_ytmusic_auth", _fail)
     result = await sources_api.test_source(
         SourceTestRequest(source_id="youtube_music", auth="garbage"),
-        _user={"id": "user"},
+        _user=CurrentUser(plex_user_id="user"),
     )
     assert result.ok is False
     # No upstream exception echo: the detailed ValueError text stays
@@ -118,7 +119,7 @@ async def test_test_source_ytmusic_uses_stored_auth_when_empty_body(monkeypatch)
     )
     invalidate_ytmusic_auth_cache()
     result = await sources_api.test_source(
-        SourceTestRequest(source_id="youtube_music"), _user={"id": "user"}
+        SourceTestRequest(source_id="youtube_music"), _user=CurrentUser(plex_user_id="user")
     )
     assert result.ok is True
     assert captured["raw"] == '{"Authorization": "SAPISIDHASH stored", "Cookie": "stored"}'
@@ -129,7 +130,7 @@ async def test_test_source_ytmusic_fails_when_no_stored_auth(monkeypatch) -> Non
     monkeypatch.setattr("src.app.settings.settings.ytmusic_auth", "")
     invalidate_ytmusic_auth_cache()
     result = await sources_api.test_source(
-        SourceTestRequest(source_id="youtube_music"), _user={"id": "user"}
+        SourceTestRequest(source_id="youtube_music"), _user=CurrentUser(plex_user_id="user")
     )
     assert result.ok is False
     assert result.error == sources_api.SOURCE_TEST_GENERIC_ERROR

@@ -214,7 +214,7 @@ async def _serve_websocket(
         await manager.disconnect(websocket)
 
 
-@router.websocket("/api/v1/ws/syncs")
+@router.websocket("/ws/syncs")
 async def websocket_syncs(websocket: WebSocket):
     """WebSocket endpoint for real-time sync updates.
 
@@ -251,7 +251,7 @@ async def websocket_syncs(websocket: WebSocket):
     await _serve_websocket(websocket, user, "syncs")
 
 
-@router.websocket("/api/v1/ws/pipeline/{sync_id}")
+@router.websocket("/ws/pipeline/{sync_id}")
 async def websocket_pipeline(websocket: WebSocket, sync_id: str):
     """WebSocket endpoint for real-time pipeline updates.
 

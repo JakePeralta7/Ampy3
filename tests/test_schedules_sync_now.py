@@ -5,6 +5,7 @@ from types import SimpleNamespace
 import pytest
 
 from src.app.api import schedules as schedules_api
+from src.app.auth.dependencies import CurrentUser
 from src.app.core.errors import ConflictError
 
 
@@ -69,7 +70,7 @@ async def test_single_sync_now_returns_409_when_run_in_flight(monkeypatch):
         await schedules_api.trigger_sync_now(
             sync_id=1,
             db=FakeDb([SimpleNamespace(id=1, target_playlist_name="Mix 1", user_id="u")]),
-            user={"plex_user_id": "u"},
+            user=CurrentUser(plex_user_id="u"),
         )
 
     assert exc.value.status_code == 409
@@ -83,7 +84,7 @@ async def test_single_sync_now_dispatches_and_logs_when_lock_free(monkeypatch):
     response = await schedules_api.trigger_sync_now(
         sync_id=1,
         db=FakeDb([SimpleNamespace(id=1, target_playlist_name="Mix 1", user_id="u")]),
-        user={"plex_user_id": "u"},
+        user=CurrentUser(plex_user_id="u"),
     )
 
     assert response.task_id == "task-1"
@@ -103,7 +104,7 @@ async def test_bulk_sync_now_skips_locked_schedules(monkeypatch):
                 SimpleNamespace(id=2, target_playlist_name="Mix 2", user_id="u"),
             ]
         ),
-        user={"plex_user_id": "u"},
+        user=CurrentUser(plex_user_id="u"),
     )
 
     assert response.processed == 1

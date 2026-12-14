@@ -3,11 +3,10 @@
 import asyncio
 import json
 import logging
-from typing import Any
 
 from fastapi import APIRouter, Depends
 
-from src.app.auth.dependencies import get_current_user
+from src.app.api.deps import CurrentUserDep
 from src.app.constants import SOURCE_DEEZER, SOURCE_YOUTUBE_MUSIC
 from src.app.core.sources.registry import SourceRegistry
 from src.app.schemas.sources import SourceTestRequest, SourceTestResponse
@@ -20,7 +19,7 @@ SOURCE_TEST_GENERIC_ERROR = "Source test failed. Check the credentials and try a
 
 logger = logging.getLogger(__name__)
 
-router = APIRouter(prefix="/api/v1/sources", tags=["sources"])
+router = APIRouter(prefix="/sources", tags=["sources"])
 
 # Sources that authenticate anonymously with no configuration required.
 _ANONYMOUS_SOURCES = {SOURCE_DEEZER}
@@ -28,7 +27,7 @@ _ANONYMOUS_SOURCES = {SOURCE_DEEZER}
 
 @router.get("/")
 async def get_sources(
-    _user: dict[str, Any] = Depends(get_current_user),  # noqa: B008
+    _user: CurrentUserDep,
 ):
     """List all available sources with their authentication requirements."""
     sources = []
@@ -51,7 +50,7 @@ async def get_sources(
 @router.post("/test", response_model=SourceTestResponse)
 async def test_source(
     body: SourceTestRequest,
-    _user: dict[str, Any] = Depends(get_current_user),  # noqa: B008
+    _user: CurrentUserDep,
 ):
     """Test a source with the provided auth payload.
 
@@ -61,7 +60,7 @@ async def test_source(
     # Authenticated abuse throttling (fail-open on limiter outage; see
     # services/rate_limit.py): 10 tests/min per user.
     await check_rate_limit(
-        f"ampy3:ratelimit:source-test:{_user.get('plex_user_id', 'unknown')}",
+        f"ampy3:ratelimit:source-test:{_user.plex_user_id or 'unknown'}",
         window_seconds=60,
         max_attempts=10,
         fail_closed=False,

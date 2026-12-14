@@ -4,6 +4,7 @@ import pytest
 from fastapi import HTTPException
 
 from src.app.api import explore as explore_api
+from src.app.auth.dependencies import CurrentUser
 from src.app.core.explore.models import (
     ChartsBundle,
     ExploreHome,
@@ -35,7 +36,7 @@ async def test_list_providers_returns_auth_required(monkeypatch) -> None:
         ),
     )
 
-    providers = await explore_api.list_providers(_user={"id": "user"})
+    providers = await explore_api.list_providers(_user=CurrentUser(plex_user_id="user"))
 
     by_id = {p.provider_id: p for p in providers}
     assert by_id["youtube_music"].anonymous is True
@@ -89,7 +90,9 @@ def _register_fake_provider(monkeypatch, provider_cls=_FakeProvider) -> None:
 async def test_get_home_maps_sections_and_links(monkeypatch) -> None:
     _register_fake_provider(monkeypatch)
 
-    home = await explore_api.get_home(provider="fake", refresh=True, _user={"id": "user"})
+    home = await explore_api.get_home(
+        provider="fake", refresh=True, _user=CurrentUser(plex_user_id="user")
+    )
 
     assert home.sections[0].title == "Featured"
     assert home.sections[0].see_all_link == "https://music.example.com/featured"
@@ -99,7 +102,9 @@ async def test_get_home_maps_sections_and_links(monkeypatch) -> None:
 async def test_get_charts_maps_every_bucket(monkeypatch) -> None:
     _register_fake_provider(monkeypatch)
 
-    charts = await explore_api.get_charts(provider="fake", refresh=False, _user={"id": "user"})
+    charts = await explore_api.get_charts(
+        provider="fake", refresh=False, _user=CurrentUser(plex_user_id="user")
+    )
 
     assert charts.top_songs[0].title == "Title song"
     assert charts.top_artists == []
@@ -109,9 +114,11 @@ async def test_get_charts_maps_every_bucket(monkeypatch) -> None:
 async def test_moods_and_mood_playlists_route_to_the_provider(monkeypatch) -> None:
     _register_fake_provider(monkeypatch)
 
-    moods = await explore_api.get_moods(provider="fake", refresh=False, _user={"id": "user"})
+    moods = await explore_api.get_moods(
+        provider="fake", refresh=False, _user=CurrentUser(plex_user_id="user")
+    )
     playlists = await explore_api.get_mood_playlists(
-        "chill", provider="fake", refresh=False, _user={"id": "user"}
+        "chill", provider="fake", refresh=False, _user=CurrentUser(plex_user_id="user")
     )
 
     assert moods[0].id == "chill"
@@ -123,7 +130,7 @@ async def test_search_requires_a_non_empty_query_and_maps_errors(monkeypatch) ->
     _register_fake_provider(monkeypatch)
 
     results = await explore_api.search_playlists(
-        "jazz", provider="fake", refresh=False, _user={"id": "user"}
+        q="jazz", provider="fake", refresh=False, _user=CurrentUser(plex_user_id="user")
     )
 
     assert results[0].title == "Title jazz"
@@ -137,7 +144,9 @@ async def test_explore_provider_failures_become_502(monkeypatch) -> None:
     _register_fake_provider(monkeypatch, BrokenProvider)
 
     with pytest.raises(HTTPException) as exc:
-        await explore_api.get_home(provider="fake", refresh=False, _user={"id": "user"})
+        await explore_api.get_home(
+            provider="fake", refresh=False, _user=CurrentUser(plex_user_id="user")
+        )
 
     assert exc.value.status_code == 502
     assert exc.value.detail == "Failed to load explore home content"
@@ -150,6 +159,8 @@ async def test_unknown_explore_provider_is_404(monkeypatch) -> None:
     monkeypatch.setattr("src.app.api.explore.ExploreRegistry.get", staticmethod(unknown))
 
     with pytest.raises(HTTPException) as exc:
-        await explore_api.get_home(provider="missing", refresh=False, _user={"id": "user"})
+        await explore_api.get_home(
+            provider="missing", refresh=False, _user=CurrentUser(plex_user_id="user")
+        )
 
     assert exc.value.status_code == 404

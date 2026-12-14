@@ -7,11 +7,10 @@ plugins registered via ``@register_explore_provider``.
 from __future__ import annotations
 
 import logging
-from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, HTTPException, Query
 
-from src.app.auth.dependencies import get_current_user
+from src.app.api.deps import CurrentUserDep
 from src.app.core.explore import ExploreRegistry
 from src.app.core.explore.models import ChartsBundle, ExploreHome, ExploreItem, MoodCategory
 from src.app.schemas.explore import (
@@ -25,7 +24,7 @@ from src.app.schemas.explore import (
 
 logger = logging.getLogger(__name__)
 
-router = APIRouter(prefix="/api/v1/explore", tags=["explore"])
+router = APIRouter(prefix="/explore", tags=["explore"])
 
 
 def _provider_instance(provider_id: str):
@@ -56,7 +55,7 @@ def _item_out(item: ExploreItem) -> ExploreItemOut:
 
 @router.get("/providers", response_model=list[ExploreProviderOut])
 async def list_providers(
-    _user: dict[str, Any] = Depends(get_current_user),  # noqa: B008
+    _user: CurrentUserDep,
 ):
     """List all registered Explore providers."""
     return [
@@ -75,9 +74,9 @@ async def list_providers(
 
 @router.get("/home", response_model=ExploreHomeOut)
 async def get_home(
+    _user: CurrentUserDep,
     provider: str = Query("youtube_music", description="Provider ID"),
     refresh: bool = Query(False, description="Bypass the shared client cache"),
-    _user: dict[str, Any] = Depends(get_current_user),  # noqa: B008
 ):
     """Return the main Explore page (sections of mixed content)."""
     prov = _provider_instance(provider)
@@ -104,9 +103,9 @@ async def get_home(
 
 @router.get("/charts", response_model=ChartsBundleOut)
 async def get_charts(
+    _user: CurrentUserDep,
     provider: str = Query("youtube_music", description="Provider ID"),
     refresh: bool = Query(False, description="Bypass the shared client cache"),
-    _user: dict[str, Any] = Depends(get_current_user),  # noqa: B008
 ):
     """Return the provider's chart bundle (empty for playlist-only providers)."""
     prov = _provider_instance(provider)
@@ -128,9 +127,9 @@ async def get_charts(
 
 @router.get("/moods", response_model=list[MoodCategoryOut])
 async def get_moods(
+    _user: CurrentUserDep,
     provider: str = Query("youtube_music", description="Provider ID"),
     refresh: bool = Query(False, description="Bypass the shared client cache"),
-    _user: dict[str, Any] = Depends(get_current_user),  # noqa: B008
 ):
     """Return available mood / genre categories."""
     prov = _provider_instance(provider)
@@ -157,9 +156,9 @@ async def get_moods(
 @router.get("/moods/{mood_id}/playlists", response_model=list[ExploreItemOut])
 async def get_mood_playlists(
     mood_id: str,
+    _user: CurrentUserDep,
     provider: str = Query("youtube_music", description="Provider ID"),
     refresh: bool = Query(False, description="Bypass the shared client cache"),
-    _user: dict[str, Any] = Depends(get_current_user),  # noqa: B008
 ):
     """Return playlists for a given mood or genre category."""
     prov = _provider_instance(provider)
@@ -179,10 +178,10 @@ async def get_mood_playlists(
 
 @router.get("/search", response_model=list[ExploreItemOut])
 async def search_playlists(
+    _user: CurrentUserDep,
     q: str = Query(..., min_length=1, description="Search query"),
     provider: str = Query("youtube_music", description="Provider ID"),
     refresh: bool = Query(False, description="Bypass the shared client cache"),
-    _user: dict[str, Any] = Depends(get_current_user),  # noqa: B008
 ):
     """Search a provider for playlists matching *q*."""
     prov = _provider_instance(provider)

@@ -1,11 +1,10 @@
 """Sync target discovery and connection test endpoints."""
 
 import logging
-from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, HTTPException
 
-from src.app.auth.dependencies import get_current_user
+from src.app.api.deps import CurrentUserDep
 from src.app.schemas.targets import TargetTestRequest, TargetTestResponse
 from src.app.services import get_configured_targets, list_sync_targets, test_target_connection
 from src.app.services.rate_limit import check_rate_limit
@@ -16,12 +15,12 @@ TARGET_TEST_GENERIC_ERROR = "Target test failed. Check the configuration and try
 
 logger = logging.getLogger(__name__)
 
-router = APIRouter(prefix="/api/v1/targets", tags=["targets"])
+router = APIRouter(prefix="/targets", tags=["targets"])
 
 
 @router.get("/")
 async def get_targets(
-    _user: dict[str, Any] = Depends(get_current_user),  # noqa: B008
+    _user: CurrentUserDep,
 ):
     """List all available sync targets."""
     return await list_sync_targets()
@@ -29,7 +28,7 @@ async def get_targets(
 
 @router.get("/configured", response_model=list[str])
 async def get_configured_targets_endpoint(
-    _user: dict[str, Any] = Depends(get_current_user),  # noqa: B008
+    _user: CurrentUserDep,
 ):
     """Return list of configured targets (only includes Plex/Jellyfin if configured)."""
     return await get_configured_targets()
@@ -38,7 +37,7 @@ async def get_configured_targets_endpoint(
 @router.post("/test", response_model=TargetTestResponse)
 async def test_target(
     body: TargetTestRequest,
-    _user: dict[str, Any] = Depends(get_current_user),  # noqa: B008
+    _user: CurrentUserDep,
 ):
     """Test connectivity to a target with the provided credentials.
 
@@ -47,7 +46,7 @@ async def test_target(
     # Authenticated abuse throttling (fail-open on limiter outage; see
     # services/rate_limit.py): 10 tests/min per user.
     await check_rate_limit(
-        f"ampy3:ratelimit:target-test:{_user.get('plex_user_id', 'unknown')}",
+        f"ampy3:ratelimit:target-test:{_user.plex_user_id or 'unknown'}",
         window_seconds=60,
         max_attempts=10,
         fail_closed=False,

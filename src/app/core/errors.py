@@ -54,6 +54,13 @@ class UnknownTargetError(ValidationFailedError):
     default_message = "Unknown target"
 
 
+class UnauthorizedError(AppError):
+    """The caller is not authenticated (no valid session / not configured)."""
+
+    status_code = 401
+    default_message = "Unauthorized"
+
+
 class RateLimitedError(AppError):
     """The caller exceeded a rate-limit bucket."""
 

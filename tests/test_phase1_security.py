@@ -13,6 +13,7 @@ from starlette.responses import Response
 from src import main
 from src.app.api import syncs as syncs_api
 from src.app.auth import router as auth_router
+from src.app.auth.dependencies import CurrentUser
 from src.app.core.cors import cors_policy, validate_cors_settings
 from src.app.core.trusted_proxies import forwarded_proto
 from src.app.services import sync_service as sync_service_module
@@ -327,7 +328,9 @@ async def test_sync_status_ignores_ownership_fields_in_celery_result(monkeypatch
     )
 
     with pytest.raises(SyncNotFoundError) as exc_info:
-        await syncs_api.get_sync_status(task_id="task-x", _user={"plex_user_id": "user-1"})
+        await syncs_api.get_sync_status(
+            task_id="task-x", db=None, _user=CurrentUser(plex_user_id="user-1")
+        )
 
     assert exc_info.value.status_code == 404
 

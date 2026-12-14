@@ -181,10 +181,8 @@ def test_static_rule_routes_are_registered_before_the_id_route():
 
     paths = [route.path for route in api.router.routes]
 
-    assert paths.index("/api/v1/match-rules/nodes") < paths.index("/api/v1/match-rules/{rule_id}")
-    assert paths.index("/api/v1/match-rules/template") < paths.index(
-        "/api/v1/match-rules/{rule_id}"
-    )
+    assert paths.index("/match-rules/nodes") < paths.index("/match-rules/{rule_id}")
+    assert paths.index("/match-rules/template") < paths.index("/match-rules/{rule_id}")
 
 
 class _FakeResult:
