@@ -7,6 +7,8 @@ targets and prove a newly registered (fake) factory gains a full
 settings surface with zero settings/frontend edits.
 """
 
+from contextlib import contextmanager
+
 import pytest
 
 
@@ -203,3 +205,124 @@ def test_fake_factory_gains_settings_surface_without_edits():
         TargetRegistry._factories.update(snapshot[1])
         TargetRegistry._factory_classes.clear()
         TargetRegistry._factory_classes.update(snapshot[2])
+
+
+@contextmanager
+def _fake_factory():
+    """Register the fake target factory, restoring the registry after."""
+    import src.app.core.targets  # noqa: F401
+    from src.app.core.targets.base import BaseTarget
+    from src.app.core.targets.factory import TargetFactory, target_factory
+    from src.app.core.targets.registry import TargetRegistry
+
+    snapshot = (
+        dict(TargetRegistry._items),
+        dict(TargetRegistry._factories),
+        dict(TargetRegistry._factory_classes),
+    )
+
+    class _FakeTarget(BaseTarget):
+        target_id = "FakeTarget"
+        display_name = "Fake Target"
+
+    try:
+
+        @target_factory("FakeTarget", "Fake Target")
+        class _FakeFactory(TargetFactory):
+            REQUIRED_KEYS = ["fake_host", "fake_token"]
+            SENSITIVE_KEYS = {"fake_token"}
+            target_class = _FakeTarget
+
+        yield TargetRegistry
+    finally:
+        TargetRegistry._items.clear()
+        TargetRegistry._items.update(snapshot[0])
+        TargetRegistry._factories.clear()
+        TargetRegistry._factories.update(snapshot[1])
+        TargetRegistry._factory_classes.clear()
+        TargetRegistry._factory_classes.update(snapshot[2])
+
+
+def test_fingerprint_keys_derived_from_factories():
+    from src.app.services.config_fingerprint import (
+        TARGET_FINGERPRINT_KEYS,
+        _fingerprint_for_rows,
+        target_fingerprint_keys,
+    )
+
+    metadata, _registry = _real_metadata()
+    expected = {key for entry in metadata for key in entry["required_keys"]} | {"secret_key"}
+
+    assert set(TARGET_FINGERPRINT_KEYS) == expected
+    assert set(target_fingerprint_keys()) == expected
+
+    with _fake_factory():
+        assert {"fake_host", "fake_token"} <= set(target_fingerprint_keys())
+        # A fake target's config change churns the fingerprint end-to-end.
+        assert _fingerprint_for_rows([("fake_host", "a")]) != _fingerprint_for_rows(
+            [("fake_host", "b")]
+        )
+        assert _fingerprint_for_rows([("fake_host", "a")]) != _fingerprint_for_rows([])
+
+
+def test_settings_update_schema_layer_accepts_runtime_factory_keys():
+    """The HTTP schema layer must not drop runtime-registered factories.
+
+    The route consumes the static SettingsUpdate class (built at import);
+    its extra-allow passthrough carries fake keys to the service layer,
+    while build_settings_update_model() gives them typed fields.
+    """
+    from pydantic import ValidationError
+
+    from src.app.core.errors import BadRequestError
+    from src.app.schemas.settings import SettingsUpdate, build_settings_update_model
+    from src.app.services.settings_service import _validate_updates_before_commit
+
+    with _fake_factory():
+        body = SettingsUpdate(fake_host="http://fake.example", fake_token="tok")
+        dumped = body.model_dump(exclude_none=True, exclude_unset=True)
+        assert dumped["fake_host"] == "http://fake.example"
+        assert dumped["fake_token"] == "tok"
+
+        model = build_settings_update_model()
+        assert {"fake_host", "fake_token"} <= set(model.model_fields)
+        with pytest.raises(ValidationError):
+            model(fake_token="x" * 4097)
+
+        # Service layer accepts the extras and bounds-checks them.
+        _validate_updates_before_commit(dumped)
+        with pytest.raises(BadRequestError):
+            _validate_updates_before_commit({"fake_token": "x" * 4097})
+
+
+def test_settings_route_target_config_helper_is_metadata_driven():
+    from src.app.api.settings import _touches_target_config
+
+    assert _touches_target_config({"plex_host": "http://plex.example"}) is True
+    assert _touches_target_config({"ytmusic_auth": "blob"}) is False
+
+    with _fake_factory():
+        assert _touches_target_config({"fake_token": "tok"}) is True
+        assert _touches_target_config({"session_ttl_hours": 24}) is False
+
+
+def test_sensitive_config_keys_fail_closed(monkeypatch):
+    """Registration failure must raise, never degrade to the static set.
+
+    A degraded set would let the settings service persist a factory
+    secret in plaintext, so derivation errors propagate instead.
+    """
+    import src.app.constants as constants
+    from src.app.services.settings_service import _sensitive_user_keys
+
+    def _boom():
+        raise RuntimeError("registration boom")
+
+    monkeypatch.setattr(constants, "target_sensitive_keys", _boom)
+
+    with pytest.raises(RuntimeError, match="registration boom"):
+        constants.sensitive_config_keys()
+    with pytest.raises(RuntimeError, match="registration boom"):
+        _sensitive_user_keys()
+    with pytest.raises(RuntimeError, match="registration boom"):
+        _ = constants.SENSITIVE_CONFIG_KEYS

@@ -190,10 +190,13 @@ def _validate_updates_before_commit(incoming: dict[str, Any]) -> None:
     try:
         for key, value in incoming.items():
             # Keys of factories registered after the Settings class was
-            # built have no model field to validate against; they are
-            # plain strings validated by the service layer instead.
+            # built have no model field to validate against; the schema
+            # layer passes them through as extras, so bounds-check them
+            # here (string values only, same ceiling as sensitive fields).
             if key in type(candidate).model_fields:
                 setattr(candidate, key, value)
+            elif not isinstance(value, str) or len(value) > 4096:
+                raise BadRequestError(f"Invalid settings value for '{key}'")
     except ValidationError as exc:
         errors = exc.errors()
         detail = errors[0].get("msg", "Invalid settings value") if errors else str(exc)

@@ -9,7 +9,7 @@ non-sensitive keys round-trip as plain strings.
 
 from typing import Annotated, Any, cast
 
-from pydantic import BaseModel, Field, create_model, field_validator
+from pydantic import BaseModel, ConfigDict, Field, create_model, field_validator
 
 import src.app.core.targets  # noqa: F401 — trigger factory registration
 from src.app.core.targets.registry import TargetRegistry
@@ -21,6 +21,13 @@ def _target_metadata() -> list[dict[str, Any]]:
 
 
 class _SettingsUpdateStatic(BaseModel):
+    # Extra keys are allowed (and carried through ``model_dump``) so a
+    # factory registered after import reaches the service layer, whose
+    # dynamic key derivation accepts its keys and rejects unknown ones.
+    # Declared fields keep their bounds; undeclared runtime-target values
+    # are bounds-checked in the settings service.
+    model_config = ConfigDict(extra="allow")
+
     # Credentials (Sources). Bounds are generous versus real credential
     # sizes (the ytmusic_auth JSON blob is the largest legitimate value)
     # but keep a single settings write from becoming a multi-megabyte DB
@@ -80,6 +87,33 @@ _SettingsUpdateWithTargets = create_model(
 
 class SettingsUpdate(_SettingsUpdateWithTargets):  # type: ignore[misc]
     """Static settings fields plus per-target credential fields."""
+
+
+_update_model_cache: dict[tuple[Any, ...], type[SettingsUpdate]] = {}
+
+
+def build_settings_update_model(
+    metadata: list[dict[str, Any]] | None = None,
+) -> type[SettingsUpdate]:
+    """Return the SettingsUpdate model for the *current* factory metadata.
+
+    Symmetric with :func:`build_settings_out_model`: rebuilding when a
+    factory registers after import gives its keys typed, bounds-checked
+    fields. The HTTP route consumes the static ``SettingsUpdate`` class,
+    which allows extras through to the service layer (see
+    ``_SettingsUpdateStatic``), so runtime factories are not dropped
+    there either.
+    """
+    metadata = _target_metadata() if metadata is None else metadata
+    cache_key = _metadata_cache_key(metadata)
+    model = _update_model_cache.get(cache_key)
+    if model is None:
+        created: type[BaseModel] = create_model(
+            "SettingsUpdate", __base__=_SettingsUpdateStatic, **_target_update_fields(metadata)
+        )
+        model = cast(type[SettingsUpdate], created)
+        _update_model_cache[cache_key] = model
+    return model
 
 
 class _SettingsOutStatic(BaseModel):

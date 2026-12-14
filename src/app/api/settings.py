@@ -1,6 +1,8 @@
 """Settings endpoints for runtime configuration."""
 
 import logging
+from collections.abc import Mapping
+from typing import Any
 
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import JSONResponse
@@ -221,6 +223,23 @@ async def get_settings(
     return await service.get_settings(session=db)
 
 
+def _touches_target_config(incoming: Mapping[str, Any]) -> bool:
+    """Whether *incoming* carries any registered factory's config keys.
+
+    Derived from factory metadata so a new target's settings writes
+    invalidate cached target instances with no edit here.
+    """
+    import src.app.core.targets  # noqa: F401 — trigger factory registration
+    from src.app.core.targets.registry import TargetRegistry
+
+    target_keys = {
+        key
+        for target in TargetRegistry.list_target_metadata()
+        for key in target["required_keys"]
+    }
+    return bool(set(incoming) & target_keys)
+
+
 @router.put("/", response_model=SettingsOut)
 async def put_settings(
     body: SettingsUpdate,
@@ -244,13 +263,7 @@ async def put_settings(
     )
 
     # Invalidate cached target instances when target config changes
-    if "plex_host" in incoming or "plex_token" in incoming:
-        TargetService.reset()
-    if (
-        "jellyfin_server_url" in incoming
-        or "jellyfin_api_key" in incoming
-        or "jellyfin_user_id" in incoming
-    ):
+    if _touches_target_config(incoming):
         TargetService.reset()
     if "ytmusic_auth" in incoming:
         invalidate_ytmusic_auth_cache()

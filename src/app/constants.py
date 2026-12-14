@@ -63,12 +63,12 @@ def sensitive_config_keys() -> frozenset[str]:
 
     Target-owned keys come from the factories' ``SENSITIVE_KEYS`` so a new
     target's secrets are encrypted at rest with no constants edit.
+
+    Fail-closed: if factory registration raises, the exception propagates
+    rather than degrading to the static set — a degraded set would let
+    the settings service persist a factory secret in plaintext.
     """
-    try:
-        derived = target_sensitive_keys()
-    except Exception:  # registration unavailable (early/partial import)
-        derived = frozenset()
-    return _STATIC_SENSITIVE_CONFIG_KEYS | derived
+    return _STATIC_SENSITIVE_CONFIG_KEYS | target_sensitive_keys()
 
 
 def __getattr__(name: str) -> frozenset[str]:
