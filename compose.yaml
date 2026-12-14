@@ -1,3 +1,5 @@
+name: ampy3
+
 services:
   postgres:
     # Pinned to a multi-arch manifest digest so an upstream tag move cannot
