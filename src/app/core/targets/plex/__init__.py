@@ -187,7 +187,12 @@ class PlexTargetFactory(TargetFactory):
     REQUIRED_KEYS = ["plex_host", "plex_token"]
     SENSITIVE_KEYS = {"plex_token"}
     CONFIG_FIELDS = [
-        {"key": "plex_host", "label": "Host URL", "type": "text", "placeholder": "http://plex.lan:32400"},
+        {
+            "key": "plex_host",
+            "label": "Host URL",
+            "type": "text",
+            "placeholder": "http://plex.lan:32400",
+        },
         {
             "key": "plex_token",
             "label": "Token",

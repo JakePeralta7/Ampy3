@@ -154,9 +154,7 @@ def _metadata_cache_key(metadata: list[dict[str, Any]]) -> tuple[Any, ...]:
     return tuple(
         (
             target["id"],
-            tuple(
-                (field["key"], bool(field["sensitive"])) for field in target["config_fields"]
-            ),
+            tuple((field["key"], bool(field["sensitive"])) for field in target["config_fields"]),
         )
         for target in metadata
     )

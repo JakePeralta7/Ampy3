@@ -123,6 +123,7 @@ _STATIC_USER_CONFIG_KEYS = [
     "secret_key",
 ]
 
+
 def user_config_keys() -> list[str]:
     """All user-editable config keys, derived at call time.
 
@@ -165,6 +166,7 @@ RESTART_REQUIRED_KEYS = {
 RUNTIME_CONFIG_KEYS = [
     k for k in USER_CONFIG_KEYS if k not in RESTART_REQUIRED_KEYS and k != "secret_key"
 ]
+
 
 def _validate_updates_before_commit(incoming: dict[str, Any]) -> None:
     """Validate *incoming* against a throwaway Settings copy (no DB writes).

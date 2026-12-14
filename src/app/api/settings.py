@@ -233,9 +233,7 @@ def _touches_target_config(incoming: Mapping[str, Any]) -> bool:
     from src.app.core.targets.registry import TargetRegistry
 
     target_keys = {
-        key
-        for target in TargetRegistry.list_target_metadata()
-        for key in target["required_keys"]
+        key for target in TargetRegistry.list_target_metadata() for key in target["required_keys"]
     }
     return bool(set(incoming) & target_keys)
 

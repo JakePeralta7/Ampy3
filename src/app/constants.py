@@ -81,6 +81,7 @@ def __getattr__(name: str) -> frozenset[str]:
         return sensitive_config_keys()
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
+
 # Deployment-only settings: read from the environment at process start and used
 # to construct clients before the DB overrides are available. Writing these to
 # the config table would create the illusion of a live change while the running
