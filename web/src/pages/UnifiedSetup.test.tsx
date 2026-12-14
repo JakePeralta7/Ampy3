@@ -13,6 +13,7 @@ vi.mock("../api/settings", () => ({
     invalidateCachedSettings: vi.fn(),
     getPlexResources: vi.fn(),
     setupPlexTarget: vi.fn(),
+    listTargets: vi.fn(),
     updateSettings: vi.fn(),
     primeCachedSettings: vi.fn(),
   },
@@ -29,6 +30,75 @@ const getPlexResources = vi.mocked(settingsAPI.getPlexResources);
 const setupPlexTarget = vi.mocked(settingsAPI.setupPlexTarget);
 const updateSettings = vi.mocked(settingsAPI.updateSettings);
 const primeCachedSettings = vi.mocked(settingsAPI.primeCachedSettings);
+const listTargets = vi.mocked(settingsAPI.listTargets);
+
+// Factory-metadata projection for the two shipped targets, as served by
+// GET /v1/targets/ — the manual setup form is built from this payload.
+const TARGET_INFOS = [
+  {
+    id: "Plex",
+    name: "Plex",
+    display_name: "Plex Media Server",
+    required_keys: ["plex_host", "plex_token"],
+    sensitive_keys: ["plex_token"],
+    config_fields: [
+      {
+        key: "plex_host",
+        label: "Host URL",
+        type: "text",
+        placeholder: "http://plex.lan:32400",
+        hint: "",
+        sensitive: false,
+        required: true,
+      },
+      {
+        key: "plex_token",
+        label: "Token",
+        type: "password",
+        placeholder: "Plex API token",
+        hint: "Find your token at plex.tv/api/v2/user",
+        sensitive: true,
+        required: true,
+      },
+    ],
+  },
+  {
+    id: "Jellyfin",
+    name: "Jellyfin",
+    display_name: "Jellyfin",
+    required_keys: ["jellyfin_server_url", "jellyfin_api_key", "jellyfin_user_id"],
+    sensitive_keys: ["jellyfin_api_key"],
+    config_fields: [
+      {
+        key: "jellyfin_server_url",
+        label: "Server URL",
+        type: "url",
+        placeholder: "http://jellyfin.lan:8096",
+        hint: "",
+        sensitive: false,
+        required: true,
+      },
+      {
+        key: "jellyfin_api_key",
+        label: "API Key",
+        type: "password",
+        placeholder: "API key or access token",
+        hint: "",
+        sensitive: true,
+        required: true,
+      },
+      {
+        key: "jellyfin_user_id",
+        label: "User ID",
+        type: "text",
+        placeholder: "Jellyfin user ID",
+        hint: "Leave empty to use the API key's associated user",
+        sensitive: false,
+        required: false,
+      },
+    ],
+  },
+];
 
 const SECRET_KEY = "s".repeat(32);
 
@@ -64,6 +134,7 @@ describe("UnifiedSetupPage (shared first-run shell)", () => {
     getPlexResources.mockResolvedValue({ servers: [] });
     setupPlexTarget.mockResolvedValue(undefined as never);
     updateSettings.mockResolvedValue({ secret_key_set: true } as never);
+    listTargets.mockResolvedValue(TARGET_INFOS as never);
   });
 
   it("renders the system step on FirstRunShell with wizard indicator semantics", () => {
@@ -226,7 +297,7 @@ describe("UnifiedSetupPage (shared first-run shell)", () => {
     fireEvent.click(screen.getByText("Jellyfin"));
     // Back to the target-type chooser, then pick Jellyfin again.
     fireEvent.click(screen.getByRole("button", { name: /back to target selection/i }));
-    expect(screen.queryByLabelText(/jellyfin server url/i)).not.toBeInTheDocument();
+    expect(screen.queryByLabelText(/server url/i)).not.toBeInTheDocument();
     fireEvent.click(screen.getByText("Jellyfin"));
 
     const primary = screen.getByRole("button", { name: "Continue" });
@@ -234,15 +305,15 @@ describe("UnifiedSetupPage (shared first-run shell)", () => {
     fireEvent.click(primary);
 
     expect(updateSettings).not.toHaveBeenCalled();
-    expect(screen.getAllByText("Jellyfin server URL is required").length).toBeGreaterThan(0);
-    expect(screen.getAllByText("Jellyfin API key is required").length).toBeGreaterThan(0);
+    expect(screen.getAllByText("Server URL is required").length).toBeGreaterThan(0);
+    expect(screen.getAllByText("API Key is required").length).toBeGreaterThan(0);
     const summary = errorSummary();
     await waitFor(() => expect(summary).toHaveFocus());
 
-    fireEvent.change(screen.getByLabelText(/jellyfin server url/i), {
+    fireEvent.change(screen.getByLabelText(/server url/i), {
       target: { value: "http://192.168.1.100:8096" },
     });
-    fireEvent.change(screen.getByLabelText(/jellyfin api key/i), {
+    fireEvent.change(screen.getByLabelText(/api key/i), {
       target: { value: "jellyfin-key" },
     });
     fireEvent.click(screen.getByRole("button", { name: "Continue" }));
@@ -268,10 +339,10 @@ describe("UnifiedSetupPage (shared first-run shell)", () => {
     await screen.findByRole("heading", { name: "Set up your sync target" });
 
     fireEvent.click(screen.getByText("Plex"));
-    fireEvent.change(screen.getByLabelText(/plex host/i), {
+    fireEvent.change(screen.getByLabelText(/host url/i), {
       target: { value: "192.168.1.100:32400" },
     });
-    fireEvent.change(screen.getByLabelText(/plex api token/i), {
+    fireEvent.change(screen.getByLabelText(/token/i), {
       target: { value: "plex-token-value" },
     });
     fireEvent.click(screen.getByRole("button", { name: "Continue" }));

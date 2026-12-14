@@ -28,16 +28,14 @@ describe("page error states (inline banner + retry)", () => {
   it("Targets surfaces the poll error with a retry that refreshes", () => {
     const refresh = vi.fn(async () => null);
     useTargetsMock.mockReturnValue({
+      targets: [],
       values: {},
       original: {},
       loading: false,
       saving: false,
-      plexConfigured: false,
-      jellyfinConfigured: false,
-      plexTesting: false,
-      plexTestResult: null,
-      jellyfinTesting: false,
-      jellyfinTestResult: null,
+      configuredById: {},
+      testingById: {},
+      testResultById: {},
       setField: vi.fn(),
       testConnection: vi.fn(async () => {}),
       save: vi.fn(async () => {}),

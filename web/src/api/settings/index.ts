@@ -32,12 +32,28 @@ export interface AppSettings {
   secret_key_set: boolean;
 }
 
-export type SettingsUpdate = Partial<AppSettings> & {
-  plex_token?: string;
-  jellyfin_api_key?: string;
-  ytmusic_auth?: string;
-  trusted_proxies?: string[];
-};
+export type SettingsUpdate = Partial<AppSettings> & Record<string, unknown>;
+
+/** One configured field of a sync target, projected from factory metadata. */
+export interface TargetConfigField {
+  key: string;
+  label: string;
+  type: string;
+  placeholder?: string;
+  hint?: string;
+  sensitive: boolean;
+  required: boolean;
+}
+
+/** Generic sync-target metadata served by ``GET /v1/targets/``. */
+export interface TargetInfo {
+  id: string;
+  name: string;
+  display_name?: string;
+  required_keys: string[];
+  sensitive_keys: string[];
+  config_fields: TargetConfigField[];
+}
 
 export interface SetupRequest {
   secret_key: string;
@@ -212,6 +228,8 @@ export const settingsAPI = {
 
   getConfiguredTargets: () => apiGet<string[]>("/v1/targets/configured"),
 
+  listTargets: () => apiGet<TargetInfo[]>("/v1/targets/"),
+
   testTarget: (targetId: string, config: Record<string, string>) =>
     apiPost<TargetTestResult>("/v1/targets/test", { target_id: targetId, config }),
 
@@ -230,6 +248,7 @@ export const settingsAPI = {
 export const getSettings = settingsAPI.getSettings;
 export const updateSettings = settingsAPI.updateSettings;
 export const getConfiguredTargets = settingsAPI.getConfiguredTargets;
+export const listTargets = settingsAPI.listTargets;
 export const testTarget = settingsAPI.testTarget;
 export const getPlexResources = settingsAPI.getPlexResources;
 export const setupPlexTarget = settingsAPI.setupPlexTarget;

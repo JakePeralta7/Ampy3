@@ -2,17 +2,16 @@ import { Button, Card, FormField, PageLayout, Skeleton, StatusBadge } from "@ui"
 import { CheckCircle, Plug, Save, Server, XCircle } from "lucide-react";
 import { ErrorBanner } from "../components/ui/ErrorBanner";
 import { useTargets } from "../hooks/useTargets";
-import { TARGET_JELLYFIN, TARGET_PLEX } from "../lib/constants";
 import { ICONS } from "../lib/icons";
 
-function PlexIcon({ size = 20 }: { size?: number }) {
-  return <img src={ICONS.plex} alt="Plex" width={size} height={size} className="shrink-0" />;
-}
+const ICONS_BY_ID = ICONS as Record<string, string>;
 
-function JellyfinIcon({ size = 20 }: { size?: number }) {
-  return (
-    <img src={ICONS.jellyfin} alt="Jellyfin" width={size} height={size} className="shrink-0" />
-  );
+function TargetIcon({ targetId, size = 20 }: { targetId: string; size?: number }) {
+  const src = ICONS_BY_ID[targetId.toLowerCase()];
+  if (!src) {
+    return <Server size={size} className="shrink-0" />;
+  }
+  return <img src={src} alt={targetId} width={size} height={size} className="shrink-0" />;
 }
 
 function TargetSection({
@@ -106,16 +105,14 @@ function TargetSection({
 
 export function TargetsPage() {
   const {
+    targets,
     values,
     original,
     loading,
     saving,
-    plexConfigured,
-    jellyfinConfigured,
-    plexTesting,
-    plexTestResult,
-    jellyfinTesting,
-    jellyfinTestResult,
+    configuredById,
+    testingById,
+    testResultById,
     setField,
     testConnection,
     save,
@@ -140,70 +137,37 @@ export function TargetsPage() {
     >
       <div className="space-y-8">
         <ErrorBanner error={error} onRetry={() => void refresh()} />
-        <TargetSection
-          title="Plex Media Server"
-          icon={<PlexIcon />}
-          targetId={TARGET_PLEX}
-          configured={plexConfigured}
-          fields={[
-            { key: "plex_host", label: "Host URL", placeholder: "http://plex.lan:32400" },
-            {
-              key: "plex_token",
-              label: "Token",
-              type: "password",
-              placeholder: "Plex API token",
-              secretSet: plexConfigured,
-            },
-          ]}
-          values={values}
-          onFieldChange={setField}
-          onTest={() => testConnection(TARGET_PLEX)}
-          onSubmit={() => save(TARGET_PLEX)}
-          testing={plexTesting}
-          testingResult={plexTestResult}
-          saving={saving}
-          hasChanges={!!(values.plex_host !== original.plex_host || values.plex_token)}
-        />
-
-        <TargetSection
-          title="Jellyfin"
-          icon={<JellyfinIcon />}
-          targetId={TARGET_JELLYFIN}
-          configured={jellyfinConfigured}
-          fields={[
-            {
-              key: "jellyfin_server_url",
-              label: "Server URL",
-              placeholder: "http://jellyfin.lan:8096",
-            },
-            {
-              key: "jellyfin_api_key",
-              label: "API Key",
-              type: "password",
-              placeholder: "API key or access token",
-              secretSet: jellyfinConfigured,
-            },
-            {
-              key: "jellyfin_user_id",
-              label: "User ID",
-              placeholder: "Jellyfin user ID",
-            },
-          ]}
-          values={values}
-          onFieldChange={setField}
-          onTest={() => testConnection(TARGET_JELLYFIN)}
-          onSubmit={() => save(TARGET_JELLYFIN)}
-          testing={jellyfinTesting}
-          testingResult={jellyfinTestResult}
-          saving={saving}
-          hasChanges={
-            !!(
-              values.jellyfin_server_url !== original.jellyfin_server_url ||
-              values.jellyfin_api_key ||
-              values.jellyfin_user_id !== original.jellyfin_user_id
-            )
-          }
-        />
+        {(targets ?? []).map((target) => {
+          const configured = Boolean(configuredById?.[target.id]);
+          return (
+            <TargetSection
+              key={target.id}
+              title={target.display_name || target.name || target.id}
+              icon={<TargetIcon targetId={target.id} />}
+              targetId={target.id}
+              configured={configured}
+              fields={target.config_fields.map((field) => ({
+                key: field.key,
+                label: field.label,
+                type: field.type === "password" ? ("password" as const) : ("text" as const),
+                placeholder: field.placeholder || undefined,
+                secretSet: field.sensitive ? configured : undefined,
+              }))}
+              values={values}
+              onFieldChange={setField}
+              onTest={() => testConnection(target.id)}
+              onSubmit={() => save(target.id)}
+              testing={Boolean(testingById?.[target.id])}
+              testingResult={testResultById?.[target.id] ?? null}
+              saving={saving}
+              hasChanges={target.config_fields.some((field) =>
+                field.sensitive
+                  ? Boolean(values[field.key])
+                  : values[field.key] !== original[field.key],
+              )}
+            />
+          );
+        })}
       </div>
     </PageLayout>
   );

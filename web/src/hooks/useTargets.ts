@@ -1,20 +1,19 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
-import { settingsAPI } from "../api/settings";
+import { type AppSettings, settingsAPI, type TargetInfo } from "../api/settings";
 import { getErrorMessage } from "../lib/utils";
 import { usePolledResource } from "./usePolledResource";
 
 export interface UseTargetsReturn {
+  /** Target metadata projected from the factories (see GET /v1/targets/). */
+  targets: TargetInfo[];
   values: Record<string, string>;
   original: Record<string, string>;
   loading: boolean;
   saving: boolean;
-  plexConfigured: boolean;
-  jellyfinConfigured: boolean;
-  plexTesting: boolean;
-  plexTestResult: "pass" | "fail" | null;
-  jellyfinTesting: boolean;
-  jellyfinTestResult: "pass" | "fail" | null;
+  configuredById: Record<string, boolean>;
+  testingById: Record<string, boolean>;
+  testResultById: Record<string, "pass" | "fail" | null>;
   setField: (key: string, val: string) => void;
   testConnection: (targetId: string) => Promise<void>;
   save: (targetId: string) => Promise<void>;
@@ -24,47 +23,77 @@ export interface UseTargetsReturn {
   refresh: () => Promise<unknown>;
 }
 
+function isConfigured(target: TargetInfo, data: AppSettings): boolean {
+  const record = data as unknown as Record<string, unknown>;
+  if (target.sensitive_keys.length > 0) {
+    return target.sensitive_keys.every((key) => Boolean(record[`${key}_set`]));
+  }
+  return target.required_keys.every((key) => Boolean(String(record[key] ?? "")));
+}
+
 export function useTargets(): UseTargetsReturn {
+  const [targets, setTargets] = useState<TargetInfo[]>([]);
   const [values, setValues] = useState<Record<string, string>>({});
   const [original, setOriginal] = useState<Record<string, string>>({});
   const [saving, setSaving] = useState(false);
-  const [plexConfigured, setPlexConfigured] = useState(false);
-  const [jellyfinConfigured, setJellyfinConfigured] = useState(false);
-  const [plexTesting, setPlexTesting] = useState(false);
-  const [plexTestResult, setPlexTestResult] = useState<"pass" | "fail" | null>(null);
-  const [jellyfinTesting, setJellyfinTesting] = useState(false);
-  const [jellyfinTestResult, setJellyfinTestResult] = useState<"pass" | "fail" | null>(null);
+  const [configuredById, setConfiguredById] = useState<Record<string, boolean>>({});
+  const [testingById, setTestingById] = useState<Record<string, boolean>>({});
+  const [testResultById, setTestResultById] = useState<Record<string, "pass" | "fail" | null>>({});
 
   const valuesRef = useRef(values);
   const originalRef = useRef(original);
+  const targetsRef = useRef<TargetInfo[]>([]);
+  const lastSettingsRef = useRef<AppSettings | null>(null);
 
-  const applySettings = useCallback((data: Awaited<ReturnType<typeof settingsAPI.getSettings>>) => {
-    const flat: Record<string, string> = {
-      plex_host: data.plex_host,
-      plex_token: "",
-      jellyfin_server_url: data.jellyfin_server_url,
-      jellyfin_api_key: "",
-      jellyfin_user_id: data.jellyfin_user_id,
-    };
+  const applySettings = useCallback((data: AppSettings) => {
+    lastSettingsRef.current = data;
+    const flat: Record<string, string> = {};
+    const configured: Record<string, boolean> = {};
+    for (const target of targetsRef.current) {
+      configured[target.id] = isConfigured(target, data);
+      for (const field of target.config_fields) {
+        flat[field.key] = field.sensitive
+          ? ""
+          : String((data as unknown as Record<string, unknown>)[field.key] ?? "");
+      }
+    }
     // Only replace the form when it has no unsaved edits.
     const current = valuesRef.current;
     const previous = originalRef.current;
+    const dirty = targetsRef.current.some((target) =>
+      target.config_fields.some((field) =>
+        field.sensitive ? Boolean(current[field.key]) : current[field.key] !== previous[field.key],
+      ),
+    );
     setOriginal(flat);
     originalRef.current = flat;
-    setPlexConfigured(data.plex_token_set);
-    setJellyfinConfigured(data.jellyfin_api_key_set);
-
-    if (
-      !current.plex_token &&
-      !current.jellyfin_api_key &&
-      current.plex_host === previous.plex_host &&
-      current.jellyfin_server_url === previous.jellyfin_server_url &&
-      current.jellyfin_user_id === previous.jellyfin_user_id
-    ) {
+    setConfiguredById(configured);
+    if (!dirty) {
       setValues(flat);
       valuesRef.current = flat;
     }
   }, []);
+
+  // Load the target metadata projection once; re-apply the last settings
+  // snapshot when it arrives so the form populates whichever loads second.
+  useEffect(() => {
+    let cancelled = false;
+    settingsAPI
+      .listTargets()
+      .then((list) => {
+        if (cancelled) return;
+        targetsRef.current = list;
+        setTargets(list);
+        if (lastSettingsRef.current) applySettings(lastSettingsRef.current);
+      })
+      .catch(() => {
+        // Sections simply do not render; the settings poll error (if any)
+        // is surfaced by the page banner.
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [applySettings]);
 
   const { loading, lastUpdated, error, refresh } = usePolledResource(
     () => settingsAPI.getSettings(),
@@ -77,92 +106,78 @@ export function useTargets(): UseTargetsReturn {
     },
   );
 
-  const setField = useCallback((key: string, val: string) => {
-    setValues((prev) => {
-      const next = { ...prev, [key]: val };
-      valuesRef.current = next;
-      return next;
-    });
-    if (key.startsWith("plex_")) setPlexTestResult(null);
-    if (key.startsWith("jellyfin_")) setJellyfinTestResult(null);
+  const targetForKey = useCallback((key: string) => {
+    return targetsRef.current.find((target) =>
+      target.config_fields.some((field) => field.key === key),
+    );
   }, []);
 
+  const setField = useCallback(
+    (key: string, val: string) => {
+      setValues((prev) => {
+        const next = { ...prev, [key]: val };
+        valuesRef.current = next;
+        return next;
+      });
+      const owner = targetForKey(key);
+      if (owner) {
+        setTestResultById((prev) => ({ ...prev, [owner.id]: null }));
+      }
+    },
+    [targetForKey],
+  );
+
   const testConnection = useCallback(async (targetId: string) => {
-    const setTesting = targetId === "Plex" ? setPlexTesting : setJellyfinTesting;
-    const setResult = targetId === "Plex" ? setPlexTestResult : setJellyfinTestResult;
-    setTesting(true);
-    setResult(null);
+    setTestingById((prev) => ({ ...prev, [targetId]: true }));
+    setTestResultById((prev) => ({ ...prev, [targetId]: null }));
     try {
+      const target = targetsRef.current.find((t) => t.id === targetId);
       const config: Record<string, string> = {};
-      const current = valuesRef.current;
-      if (targetId === "Plex") {
-        config.plex_host = current.plex_host ?? "";
-        config.plex_token = current.plex_token ?? "";
-      } else {
-        config.jellyfin_server_url = current.jellyfin_server_url ?? "";
-        config.jellyfin_api_key = current.jellyfin_api_key ?? "";
-        config.jellyfin_user_id = current.jellyfin_user_id ?? "";
+      for (const field of target?.config_fields ?? []) {
+        config[field.key] = valuesRef.current[field.key] ?? "";
       }
       const result = await settingsAPI.testTarget(targetId, config);
-      setResult(result.ok ? "pass" : "fail");
+      setTestResultById((prev) => ({ ...prev, [targetId]: result.ok ? "pass" : "fail" }));
       if (!result.ok) toast.error(result.error ?? "Connection failed");
     } catch (err) {
-      setResult("fail");
+      setTestResultById((prev) => ({ ...prev, [targetId]: "fail" }));
       toast.error(getErrorMessage(err, "Test failed"));
     } finally {
-      setTesting(false);
+      setTestingById((prev) => ({ ...prev, [targetId]: false }));
     }
   }, []);
 
   const save = useCallback(async (targetId: string) => {
     setSaving(true);
     try {
+      const target = targetsRef.current.find((t) => t.id === targetId);
       const payload: Record<string, unknown> = {};
       const current = valuesRef.current;
       const originalValues = originalRef.current;
-      if (targetId === "Plex") {
-        if (current.plex_host !== originalValues.plex_host) payload.plex_host = current.plex_host;
-        if (current.plex_token) payload.plex_token = current.plex_token;
-      } else {
-        if (current.jellyfin_server_url !== originalValues.jellyfin_server_url) {
-          payload.jellyfin_server_url = current.jellyfin_server_url;
-        }
-        if (current.jellyfin_api_key) payload.jellyfin_api_key = current.jellyfin_api_key;
-        if (current.jellyfin_user_id !== originalValues.jellyfin_user_id) {
-          payload.jellyfin_user_id = current.jellyfin_user_id;
+      for (const field of target?.config_fields ?? []) {
+        if (field.sensitive) {
+          if (current[field.key]) payload[field.key] = current[field.key];
+        } else if (current[field.key] !== originalValues[field.key]) {
+          payload[field.key] = current[field.key];
         }
       }
       const result = await settingsAPI.updateSettings(payload);
-      setValues((prev) => {
-        const next = { ...prev };
-        if (targetId === "Plex") {
-          next.plex_host = result.plex_host;
-          next.plex_token = "";
-          setPlexConfigured(result.plex_token_set);
-        } else {
-          next.jellyfin_server_url = result.jellyfin_server_url;
-          next.jellyfin_api_key = "";
-          next.jellyfin_user_id = result.jellyfin_user_id;
-          setJellyfinConfigured(result.jellyfin_api_key_set);
-        }
-        valuesRef.current = next;
-        return next;
-      });
-      setOriginal((prev) => {
-        const next = { ...prev };
-        if (targetId === "Plex") {
-          next.plex_host = result.plex_host;
-          next.plex_token = "";
-        } else {
-          next.jellyfin_server_url = result.jellyfin_server_url;
-          next.jellyfin_api_key = "";
-          next.jellyfin_user_id = result.jellyfin_user_id;
-        }
-        originalRef.current = next;
-        return next;
-      });
-      if (targetId === "Plex") setPlexTestResult(null);
-      else setJellyfinTestResult(null);
+      const nextValues = { ...valuesRef.current };
+      const nextOriginal = { ...originalRef.current };
+      const record = result as unknown as Record<string, unknown>;
+      for (const field of target?.config_fields ?? []) {
+        const applied = field.sensitive ? "" : String(record[field.key] ?? "");
+        nextValues[field.key] = applied;
+        nextOriginal[field.key] = applied;
+      }
+      valuesRef.current = nextValues;
+      originalRef.current = nextOriginal;
+      setValues(nextValues);
+      setOriginal(nextOriginal);
+      if (target) {
+        setConfiguredById((prev) => ({ ...prev, [target.id]: isConfigured(target, result) }));
+      }
+      setTestResultById((prev) => ({ ...prev, [targetId]: null }));
       toast.success(`${targetId} settings saved`);
     } catch (err) {
       toast.error(getErrorMessage(err, "Failed to save settings"));
@@ -172,16 +187,14 @@ export function useTargets(): UseTargetsReturn {
   }, []);
 
   return {
+    targets,
     values,
     original,
     loading,
     saving,
-    plexConfigured,
-    jellyfinConfigured,
-    plexTesting,
-    plexTestResult,
-    jellyfinTesting,
-    jellyfinTestResult,
+    configuredById,
+    testingById,
+    testResultById,
     setField,
     testConnection,
     save,

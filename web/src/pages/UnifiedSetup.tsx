@@ -18,8 +18,9 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { Navigate, useNavigate, useSearchParams } from "react-router-dom";
 import { toast } from "sonner";
 import { ApiError, isUnauthorizedError } from "../api/client";
-import { type PlexResource, settingsAPI } from "../api/settings";
+import { type PlexResource, settingsAPI, type TargetInfo } from "../api/settings";
 import { Ampy3Icon } from "../components/ui/Ampy3Icon";
+import { ICONS } from "../lib/icons";
 import { getErrorMessage } from "../lib/utils";
 
 type WizardStage = "system" | "target" | "complete";
@@ -76,14 +77,12 @@ export function UnifiedSetupPage() {
   } | null>(null);
   const [servers, setServers] = useState<PlexResource[]>([]);
   const [manualMode, setManualMode] = useState(false);
-  const [targetType, setTargetType] = useState<"plex" | "jellyfin">("plex");
-  const [manualConfig, setManualConfig] = useState({
-    plex_host: "",
-    plex_token: "",
-    jellyfin_server_url: "",
-    jellyfin_api_key: "",
-    jellyfin_user_id: "",
-  });
+  // Manual-mode target selection comes from the factory metadata payload
+  // (GET /v1/targets/), so a new target appears here with no page edits.
+  const [targetInfos, setTargetInfos] = useState<TargetInfo[]>([]);
+  const [targetType, setTargetType] = useState<string>("");
+  const [manualConfig, setManualConfig] = useState<Record<string, string>>({});
+  const selectedTargetInfo = targetInfos.find((target) => target.id === targetType);
 
   const serversRequested = useRef(false);
   const completionHeadingRef = useRef<HTMLHeadingElement>(null);
@@ -152,6 +151,36 @@ export function UnifiedSetupPage() {
       setStep("target");
     }
   }, [searchParams, step]);
+
+  // Load the target metadata projection at mount and again on entering
+  // the manual target step if the first attempt failed (the endpoint may
+  // be unauthenticated before system setup creates the local session).
+  // The first listed target becomes the preselected type.
+  useEffect(() => {
+    if (step !== "target" && targetInfos.length > 0) {
+      return;
+    }
+    if (step === "target" && systemConfig.require_auth) {
+      return;
+    }
+    if (step !== "target" && targetType) {
+      return;
+    }
+    let cancelled = false;
+    settingsAPI
+      .listTargets?.()
+      .then((list) => {
+        if (cancelled || !list) return;
+        setTargetInfos(list);
+        setTargetType((prev) => prev || list[0]?.id || "");
+      })
+      .catch(() => {
+        // No manual choices render without metadata; the wizard stays put.
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [step, systemConfig.require_auth, targetInfos.length, targetType]);
 
   // Fetch servers once when entering the target step with auth enabled.
   useEffect(() => {
@@ -272,65 +301,41 @@ export function UnifiedSetupPage() {
         setSavingTarget(false);
       }
     } else if (manualMode) {
-      // Manual mode: Plex or Jellyfin config
-      if (targetType === "plex") {
-        const newErrors: Record<string, string> = {};
-        if (!manualConfig.plex_host.trim()) {
-          newErrors.plex_host = "Plex host is required";
+      // Manual mode: fields are projected from the selected target's
+      // factory metadata — required fields validate, every declared key
+      // is submitted (empty optional keys included, as before).
+      const target = targetInfos.find((entry) => entry.id === targetType);
+      if (!target) {
+        return;
+      }
+      const newErrors: Record<string, string> = {};
+      for (const field of target.config_fields) {
+        if (field.required && !(manualConfig[field.key] ?? "").trim()) {
+          newErrors[field.key] = `${field.label} is required`;
         }
-        if (!manualConfig.plex_token.trim()) {
-          newErrors.plex_token = "Plex token is required";
-        }
-        if (Object.keys(newErrors).length > 0) {
-          setTargetErrors(newErrors);
-          return;
-        }
+      }
+      if (Object.keys(newErrors).length > 0) {
+        setTargetErrors(newErrors);
+        return;
+      }
 
-        setSavingTarget(true);
-        try {
-          const updated = await settingsAPI.updateSettings({
-            plex_host: manualConfig.plex_host,
-            plex_token: manualConfig.plex_token,
-          });
-          settingsAPI.primeCachedSettings(updated);
+      setSavingTarget(true);
+      try {
+        const payload: Record<string, string> = {};
+        for (const field of target.config_fields) {
+          payload[field.key] = manualConfig[field.key] ?? "";
+        }
+        const updated = await settingsAPI.updateSettings(payload);
+        settingsAPI.primeCachedSettings(updated);
 
-          toast.success("Plex server configured successfully!");
-          finishSetup();
-        } catch (err) {
-          setFormError(getErrorMessage(err, "Failed to configure Plex server"));
-        } finally {
-          setSavingTarget(false);
-        }
-      } else {
-        // Jellyfin
-        const newErrors: Record<string, string> = {};
-        if (!manualConfig.jellyfin_server_url.trim()) {
-          newErrors.jellyfin_server_url = "Jellyfin server URL is required";
-        }
-        if (!manualConfig.jellyfin_api_key.trim()) {
-          newErrors.jellyfin_api_key = "Jellyfin API key is required";
-        }
-        if (Object.keys(newErrors).length > 0) {
-          setTargetErrors(newErrors);
-          return;
-        }
-
-        setSavingTarget(true);
-        try {
-          const updated = await settingsAPI.updateSettings({
-            jellyfin_server_url: manualConfig.jellyfin_server_url,
-            jellyfin_api_key: manualConfig.jellyfin_api_key,
-            jellyfin_user_id: manualConfig.jellyfin_user_id,
-          });
-          settingsAPI.primeCachedSettings(updated);
-
-          toast.success("Jellyfin server configured successfully!");
-          finishSetup();
-        } catch (err) {
-          setFormError(getErrorMessage(err, "Failed to configure Jellyfin server"));
-        } finally {
-          setSavingTarget(false);
-        }
+        toast.success(
+          `${target.display_name || target.name || target.id} configured successfully!`,
+        );
+        finishSetup();
+      } catch (err) {
+        setFormError(getErrorMessage(err, `Failed to configure ${target.id} server`));
+      } finally {
+        setSavingTarget(false);
       }
     }
     // No target type chosen yet: the primary action stays disabled until a
@@ -350,23 +355,10 @@ export function UnifiedSetupPage() {
       summaryErrors.push({ fieldId: "secret-key", message: errors.secret_key });
     }
   } else if (step === "target") {
-    if (targetErrors.plex_host) {
-      summaryErrors.push({ fieldId: "plex-host", message: targetErrors.plex_host });
-    }
-    if (targetErrors.plex_token) {
-      summaryErrors.push({ fieldId: "plex-token", message: targetErrors.plex_token });
-    }
-    if (targetErrors.jellyfin_server_url) {
-      summaryErrors.push({
-        fieldId: "jellyfin-server-url",
-        message: targetErrors.jellyfin_server_url,
-      });
-    }
-    if (targetErrors.jellyfin_api_key) {
-      summaryErrors.push({
-        fieldId: "jellyfin-api-key",
-        message: targetErrors.jellyfin_api_key,
-      });
+    for (const [fieldId, message] of Object.entries(targetErrors)) {
+      if (message) {
+        summaryErrors.push({ fieldId, message });
+      }
     }
   }
   if (formError) {
@@ -618,189 +610,65 @@ export function UnifiedSetupPage() {
                 <div className="space-y-4">
                   {!manualMode ? (
                     <div className="flex gap-4 mb-4">
-                      <Button
-                        type="button"
-                        variant={targetType === "plex" ? "primary" : "secondary"}
-                        onClick={() => {
-                          setTargetType("plex");
-                          setManualMode(true);
-                        }}
-                        className="flex-1 h-auto py-2"
-                      >
-                        <span className="flex flex-col items-center gap-1">
-                          <Server className="h-4 w-4" />
-                          Plex
-                        </span>
-                      </Button>
-                      <Button
-                        type="button"
-                        variant={targetType === "jellyfin" ? "primary" : "secondary"}
-                        onClick={() => {
-                          setTargetType("jellyfin");
-                          setManualMode(true);
-                        }}
-                        className="flex-1 h-auto py-2"
-                      >
-                        <span className="flex flex-col items-center gap-1">
-                          <svg
-                            className="h-4 w-4"
-                            viewBox="0 0 24 24"
-                            fill="currentColor"
-                            aria-label="Jellyfin"
+                      {targetInfos.map((target) => {
+                        const iconSrc = (ICONS as Record<string, string>)[target.id.toLowerCase()];
+                        return (
+                          <Button
+                            key={target.id}
+                            type="button"
+                            variant={targetType === target.id ? "primary" : "secondary"}
+                            onClick={() => {
+                              setTargetType(target.id);
+                              setManualMode(true);
+                            }}
+                            className="flex-1 h-auto py-2"
                           >
-                            <path
-                              d="M12 2L2 7l10 5 10-5-10-5zM2 17l10 5 10-5M2 12l10 5 10-5"
-                              stroke="currentColor"
-                              strokeWidth="2"
-                              strokeLinecap="round"
-                              strokeLinejoin="round"
-                            />
-                          </svg>
-                          Jellyfin
-                        </span>
-                      </Button>
+                            <span className="flex flex-col items-center gap-1">
+                              {iconSrc ? (
+                                <img src={iconSrc} alt="" width={16} height={16} />
+                              ) : (
+                                <Server className="h-4 w-4" />
+                              )}
+                              {target.name}
+                            </span>
+                          </Button>
+                        );
+                      })}
                     </div>
                   ) : (
                     <div className="space-y-4 animate-fade-in">
-                      {targetType === "plex" && (
-                        <div className="space-y-4">
+                      <div className="space-y-4">
+                        {selectedTargetInfo?.config_fields.map((field) => (
                           <Field
-                            id="plex-host"
+                            key={field.key}
+                            id={field.key}
                             label={
                               <>
-                                Plex Host <span className="text-danger-500">*</span>
+                                {field.label}
+                                {field.required && <span className="text-danger-500"> *</span>}
                               </>
                             }
-                            error={targetErrors.plex_host}
+                            hint={field.hint || undefined}
+                            error={targetErrors[field.key]}
                           >
                             <Input
-                              id="plex-host"
-                              type="text"
-                              placeholder="192.168.1.100:32400"
-                              value={manualConfig.plex_host}
+                              id={field.key}
+                              type={field.type}
+                              placeholder={field.placeholder || undefined}
+                              value={manualConfig[field.key] ?? ""}
                               onChange={(e) => {
-                                setManualConfig({ ...manualConfig, plex_host: e.target.value });
-                                if (targetErrors.plex_host) {
-                                  setTargetErrors({ ...targetErrors, plex_host: "" });
+                                setManualConfig((prev) => ({
+                                  ...prev,
+                                  [field.key]: e.target.value,
+                                }));
+                                if (targetErrors[field.key]) {
+                                  setTargetErrors((prev) => ({ ...prev, [field.key]: "" }));
                                 }
                               }}
                             />
                           </Field>
-
-                          <Field
-                            id="plex-token"
-                            label={
-                              <>
-                                Plex API Token <span className="text-danger-500">*</span>
-                              </>
-                            }
-                            hint={
-                              <>
-                                Find your token at{" "}
-                                <a
-                                  href="https://www.plex.tv/api/v2/user"
-                                  target="_blank"
-                                  rel="noopener noreferrer"
-                                  className="text-accent-500 hover:underline"
-                                >
-                                  plex.tv/api/v2/user
-                                </a>
-                              </>
-                            }
-                            error={targetErrors.plex_token}
-                          >
-                            <Input
-                              id="plex-token"
-                              type="password"
-                              placeholder="Your Plex API token"
-                              value={manualConfig.plex_token}
-                              onChange={(e) => {
-                                setManualConfig({ ...manualConfig, plex_token: e.target.value });
-                                if (targetErrors.plex_token) {
-                                  setTargetErrors({ ...targetErrors, plex_token: "" });
-                                }
-                              }}
-                            />
-                          </Field>
-                        </div>
-                      )}
-
-                      {targetType === "jellyfin" && (
-                        <div className="space-y-4">
-                          <Field
-                            id="jellyfin-server-url"
-                            label={
-                              <>
-                                Jellyfin Server URL <span className="text-danger-500">*</span>
-                              </>
-                            }
-                            error={targetErrors.jellyfin_server_url}
-                          >
-                            <Input
-                              id="jellyfin-server-url"
-                              type="url"
-                              placeholder="http://192.168.1.100:8096"
-                              value={manualConfig.jellyfin_server_url}
-                              onChange={(e) => {
-                                setManualConfig({
-                                  ...manualConfig,
-                                  jellyfin_server_url: e.target.value,
-                                });
-                                if (targetErrors.jellyfin_server_url) {
-                                  setTargetErrors({
-                                    ...targetErrors,
-                                    jellyfin_server_url: "",
-                                  });
-                                }
-                              }}
-                            />
-                          </Field>
-                          <Field
-                            id="jellyfin-api-key"
-                            label={
-                              <>
-                                Jellyfin API Key <span className="text-danger-500">*</span>
-                              </>
-                            }
-                            error={targetErrors.jellyfin_api_key}
-                          >
-                            <Input
-                              id="jellyfin-api-key"
-                              type="password"
-                              placeholder="Your Jellyfin API key"
-                              value={manualConfig.jellyfin_api_key}
-                              onChange={(e) => {
-                                setManualConfig({
-                                  ...manualConfig,
-                                  jellyfin_api_key: e.target.value,
-                                });
-                                if (targetErrors.jellyfin_api_key) {
-                                  setTargetErrors({ ...targetErrors, jellyfin_api_key: "" });
-                                }
-                              }}
-                            />
-                          </Field>
-                          <Field
-                            id="jellyfin-user-id"
-                            label="Jellyfin User ID"
-                            hint="Leave empty to use the API key's associated user"
-                          >
-                            <Input
-                              id="jellyfin-user-id"
-                              type="text"
-                              placeholder="Optional: specific user ID"
-                              value={manualConfig.jellyfin_user_id}
-                              onChange={(e) =>
-                                setManualConfig({
-                                  ...manualConfig,
-                                  jellyfin_user_id: e.target.value,
-                                })
-                              }
-                            />
-                          </Field>
-                        </div>
-                      )}
-
+                        ))}
+                      </div>
                       <Button
                         type="button"
                         variant="ghost"
