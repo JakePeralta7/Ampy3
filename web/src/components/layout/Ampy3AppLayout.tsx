@@ -120,9 +120,23 @@ function RouteErrorFallback() {
   );
 }
 
+/**
+ * Pathname-keyed boundary around the routed pages (the G/A pattern):
+ * a render error in a page shows the reload/home fallback instead of a
+ * blank screen, and navigating to a new pathname remounts the boundary
+ * so the fallback never sticks.
+ */
+export function RouteBoundary() {
+  const { pathname } = useLocation();
+  return (
+    <ErrorBoundary key={pathname} fallback={<RouteErrorFallback />}>
+      <Outlet />
+    </ErrorBoundary>
+  );
+}
+
 export function Ampy3AppLayout() {
   const { user, logout, requireAuth } = useAuth();
-  const { pathname } = useLocation();
   const { version, repositoryUrl } = useVersion();
   const safeRepositoryUrl = isSafeHttpUrl(repositoryUrl) ? repositoryUrl : null;
   const userAvatar = safeImageUrl(user?.thumb ?? undefined);
@@ -157,11 +171,7 @@ export function Ampy3AppLayout() {
       }
       toaster={<ThemedToaster position="bottom-right" richColors closeButton duration={4000} />}
     >
-      {/* Keyed by pathname: navigating away from a crashed page resets the
-          boundary instead of leaving the fallback stuck on screen. */}
-      <ErrorBoundary key={pathname} fallback={<RouteErrorFallback />}>
-        <Outlet />
-      </ErrorBoundary>
+      <RouteBoundary />
     </AppLayout>
   );
 }

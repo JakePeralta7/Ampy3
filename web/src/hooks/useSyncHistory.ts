@@ -5,6 +5,7 @@ import {
   type SyncRun,
   syncsAPI,
 } from "../api/syncs";
+import { POLLING_CONFIG } from "../lib/pollingConfig";
 
 function hasRunningTarget(pipeline: PipelineStatusResponse | null): boolean {
   return pipeline?.targets.some((target) => target.status === "running") ?? false;
@@ -183,7 +184,13 @@ export function useSyncHistory(syncId: number) {
         }
       }
 
-      if (!cancelled) timeout = window.setTimeout(tick, active ? 2000 : 10000);
+      if (!cancelled)
+        timeout = window.setTimeout(
+          tick,
+          active
+            ? POLLING_CONFIG.SYNC_HISTORY_ACTIVE_INTERVAL
+            : POLLING_CONFIG.SYNC_HISTORY_IDLE_INTERVAL,
+        );
     };
 
     setLoading(true);

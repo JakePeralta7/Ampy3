@@ -9,6 +9,7 @@ import {
   scheduledSyncsAPI,
   type UpdateScheduledSyncInput,
 } from "../api/schedules";
+import { POLLING_CONFIG } from "../lib/pollingConfig";
 import { getErrorMessage } from "../lib/utils";
 
 interface UseScheduledSyncsReturn {
@@ -26,8 +27,6 @@ interface UseScheduledSyncsReturn {
   bulkDelete: (ids: number[]) => Promise<void>;
   lastUpdated: Date | null;
 }
-
-const POLL_INTERVAL_MS = 30000;
 
 export function useScheduledSyncs(): UseScheduledSyncsReturn {
   const [syncs, setSyncs] = useState<ScheduledSync[]>([]);
@@ -189,9 +188,12 @@ export function useScheduledSyncs(): UseScheduledSyncsReturn {
         } catch {
           stopFastPoll();
         }
-      }, 3000);
+      }, POLLING_CONFIG.SCHEDULED_FAST_POLL_INTERVAL);
 
-      fastPollTimeoutRef.current = setTimeout(() => stopFastPoll(), 60000);
+      fastPollTimeoutRef.current = setTimeout(
+        () => stopFastPoll(),
+        POLLING_CONFIG.SCHEDULED_FAST_POLL_WINDOW,
+      );
 
       return result.task_id;
     },
@@ -226,7 +228,7 @@ export function useScheduledSyncs(): UseScheduledSyncsReturn {
 
   // Set up polling
   useEffect(() => {
-    const interval = setInterval(() => refetch(true), POLL_INTERVAL_MS);
+    const interval = setInterval(() => refetch(true), POLLING_CONFIG.DEFAULT_INTERVAL);
     return () => clearInterval(interval);
   }, [refetch]);
 
