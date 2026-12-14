@@ -68,7 +68,13 @@ COMMANDS: list[tuple[str, ...]] = [
     ("Ruff check", "ruff check src/ tests/ bump_version.py migrate.py docker/"),
     ("Ruff format check", "ruff format --check src/ tests/ bump_version.py migrate.py docker/"),
     ("Verify version files agree", "python bump_version.py check"),
+    ("API schema used by the UI is current", "python tools/export_openapi.py --check"),
     ("Install dependencies", "web", "pnpm install --frozen-lockfile"),
+    (
+        "Generated API types are current",
+        "web",
+        "pnpm run gen:api\ngit diff --exit-code src/api/schema.d.ts",
+    ),
     ("Biome check", "web", "pnpm run lint"),
     ("Token check", "web", "pnpm run check:tokens"),
     ("Contrast check", "web", "pnpm run check:contrast"),

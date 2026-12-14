@@ -1,0 +1,5084 @@
+{
+  "components": {
+    "schemas": {
+      "AuditLogListResponse": {
+        "description": "Paginated audit log list.",
+        "properties": {
+          "limit": {
+            "title": "Limit",
+            "type": "integer"
+          },
+          "logs": {
+            "items": {
+              "$ref": "#/components/schemas/AuditLogOut"
+            },
+            "title": "Logs",
+            "type": "array"
+          },
+          "offset": {
+            "title": "Offset",
+            "type": "integer"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "logs",
+          "total",
+          "limit",
+          "offset"
+        ],
+        "title": "AuditLogListResponse",
+        "type": "object"
+      },
+      "AuditLogOut": {
+        "description": "Single audit log entry.",
+        "properties": {
+          "actor_user_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Actor User Id"
+          },
+          "created_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created At"
+          },
+          "details": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Details"
+          },
+          "event_type": {
+            "title": "Event Type",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "resource_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Resource Id"
+          },
+          "resource_type": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Resource Type"
+          },
+          "summary": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Summary"
+          }
+        },
+        "required": [
+          "id",
+          "event_type"
+        ],
+        "title": "AuditLogOut",
+        "type": "object"
+      },
+      "BulkDeleteInput": {
+        "description": "Input for bulk delete action.",
+        "properties": {
+          "ids": {
+            "description": "Schedule IDs to delete",
+            "items": {
+              "type": "integer"
+            },
+            "maxItems": 100,
+            "minItems": 1,
+            "title": "Ids",
+            "type": "array"
+          }
+        },
+        "required": [
+          "ids"
+        ],
+        "title": "BulkDeleteInput",
+        "type": "object"
+      },
+      "BulkResponse": {
+        "description": "Response after a bulk action.",
+        "properties": {
+          "processed": {
+            "title": "Processed",
+            "type": "integer"
+          },
+          "skipped_ids": {
+            "default": [],
+            "items": {
+              "type": "integer"
+            },
+            "title": "Skipped Ids",
+            "type": "array"
+          },
+          "task_ids": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Task Ids"
+          }
+        },
+        "required": [
+          "processed"
+        ],
+        "title": "BulkResponse",
+        "type": "object"
+      },
+      "BulkSyncNowInput": {
+        "description": "Input for bulk sync-now action.",
+        "properties": {
+          "ids": {
+            "description": "Schedule IDs to sync",
+            "items": {
+              "type": "integer"
+            },
+            "maxItems": 100,
+            "minItems": 1,
+            "title": "Ids",
+            "type": "array"
+          }
+        },
+        "required": [
+          "ids"
+        ],
+        "title": "BulkSyncNowInput",
+        "type": "object"
+      },
+      "BulkToggleActiveInput": {
+        "description": "Input for bulk toggle-active action.",
+        "properties": {
+          "ids": {
+            "description": "Schedule IDs to update",
+            "items": {
+              "type": "integer"
+            },
+            "maxItems": 100,
+            "minItems": 1,
+            "title": "Ids",
+            "type": "array"
+          },
+          "is_active": {
+            "description": "New active state",
+            "title": "Is Active",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "ids",
+          "is_active"
+        ],
+        "title": "BulkToggleActiveInput",
+        "type": "object"
+      },
+      "ChartsBundleOut": {
+        "properties": {
+          "top_artists": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/ExploreItemOut"
+            },
+            "title": "Top Artists",
+            "type": "array"
+          },
+          "top_songs": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/ExploreItemOut"
+            },
+            "title": "Top Songs",
+            "type": "array"
+          },
+          "top_videos": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/ExploreItemOut"
+            },
+            "title": "Top Videos",
+            "type": "array"
+          }
+        },
+        "title": "ChartsBundleOut",
+        "type": "object"
+      },
+      "CreateScheduledSyncInput": {
+        "description": "Input schema for creating a scheduled sync.",
+        "properties": {
+          "schedule_interval": {
+            "description": "Sync interval (e.g. daily, weekly, every_6h)",
+            "maxLength": 20,
+            "title": "Schedule Interval",
+            "type": "string"
+          },
+          "source": {
+            "description": "Source platform (e.g. youtube_music)",
+            "maxLength": 50,
+            "title": "Source",
+            "type": "string"
+          },
+          "source_url": {
+            "description": "URL of the source playlist",
+            "maxLength": 2048,
+            "title": "Source Url",
+            "type": "string"
+          },
+          "target_ids": {
+            "default": [
+              "Plex"
+            ],
+            "description": "Target platforms (e.g. ['Plex', 'Jellyfin'])",
+            "items": {
+              "type": "string"
+            },
+            "minItems": 1,
+            "title": "Target Ids",
+            "type": "array"
+          },
+          "target_playlist_name": {
+            "description": "Name for the playlist",
+            "maxLength": 255,
+            "minLength": 1,
+            "title": "Target Playlist Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "source",
+          "source_url",
+          "target_playlist_name",
+          "schedule_interval"
+        ],
+        "title": "CreateScheduledSyncInput",
+        "type": "object"
+      },
+      "DeleteResponse": {
+        "description": "Standard response after a successful delete.",
+        "properties": {
+          "id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "title": "Id"
+          },
+          "success": {
+            "default": true,
+            "title": "Success",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "title": "DeleteResponse",
+        "type": "object"
+      },
+      "ExploreHomeOut": {
+        "properties": {
+          "sections": {
+            "items": {
+              "$ref": "#/components/schemas/ExploreSectionOut"
+            },
+            "title": "Sections",
+            "type": "array"
+          }
+        },
+        "required": [
+          "sections"
+        ],
+        "title": "ExploreHomeOut",
+        "type": "object"
+      },
+      "ExploreItemOut": {
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "item_type": {
+            "title": "Item Type",
+            "type": "string"
+          },
+          "source_id": {
+            "default": "",
+            "title": "Source Id",
+            "type": "string"
+          },
+          "subtitle": {
+            "title": "Subtitle",
+            "type": "string"
+          },
+          "thumbnail_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Thumbnail Url"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          },
+          "url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Url"
+          }
+        },
+        "required": [
+          "id",
+          "title",
+          "subtitle",
+          "item_type"
+        ],
+        "title": "ExploreItemOut",
+        "type": "object"
+      },
+      "ExploreProviderOut": {
+        "properties": {
+          "anonymous": {
+            "default": true,
+            "title": "Anonymous",
+            "type": "boolean"
+          },
+          "auth_required": {
+            "default": false,
+            "title": "Auth Required",
+            "type": "boolean"
+          },
+          "display_name": {
+            "title": "Display Name",
+            "type": "string"
+          },
+          "provider_id": {
+            "title": "Provider Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "provider_id",
+          "display_name"
+        ],
+        "title": "ExploreProviderOut",
+        "type": "object"
+      },
+      "ExploreSectionOut": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/ExploreItemOut"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "see_all_link": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "See All Link"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "title",
+          "items"
+        ],
+        "title": "ExploreSectionOut",
+        "type": "object"
+      },
+      "HTTPValidationError": {
+        "properties": {
+          "detail": {
+            "items": {
+              "$ref": "#/components/schemas/ValidationError"
+            },
+            "title": "Detail",
+            "type": "array"
+          }
+        },
+        "title": "HTTPValidationError",
+        "type": "object"
+      },
+      "MatchRuleClone": {
+        "description": "Input schema for cloning a default rule.",
+        "properties": {
+          "name": {
+            "anyOf": [
+              {
+                "maxLength": 100,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          }
+        },
+        "title": "MatchRuleClone",
+        "type": "object"
+      },
+      "MatchRuleCreate": {
+        "description": "Input schema for creating a new user-defined match rule.",
+        "properties": {
+          "name": {
+            "maxLength": 100,
+            "title": "Name",
+            "type": "string"
+          },
+          "yaml_content": {
+            "maxLength": 100000,
+            "title": "Yaml Content",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "yaml_content"
+        ],
+        "title": "MatchRuleCreate",
+        "type": "object"
+      },
+      "MatchRuleDeleteResponse": {
+        "description": "Response after deleting a match rule.",
+        "properties": {
+          "success": {
+            "title": "Success",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "success"
+        ],
+        "title": "MatchRuleDeleteResponse",
+        "type": "object"
+      },
+      "MatchRuleNodesResponse": {
+        "description": "Node types available for building rules.",
+        "properties": {
+          "nodes": {
+            "items": {
+              "$ref": "#/components/schemas/NodeTypeOut"
+            },
+            "title": "Nodes",
+            "type": "array"
+          }
+        },
+        "required": [
+          "nodes"
+        ],
+        "title": "MatchRuleNodesResponse",
+        "type": "object"
+      },
+      "MatchRuleOut": {
+        "description": "Output schema for a match rule.",
+        "properties": {
+          "canvas": {
+            "additionalProperties": true,
+            "title": "Canvas",
+            "type": "object"
+          },
+          "created_at": {
+            "title": "Created At",
+            "type": "string"
+          },
+          "description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "errors": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Errors",
+            "type": "array"
+          },
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "is_active": {
+            "title": "Is Active",
+            "type": "boolean"
+          },
+          "is_default": {
+            "title": "Is Default",
+            "type": "boolean"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "priority": {
+            "title": "Priority",
+            "type": "integer"
+          },
+          "updated_at": {
+            "title": "Updated At",
+            "type": "string"
+          },
+          "yaml_content": {
+            "title": "Yaml Content",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "priority",
+          "is_active",
+          "is_default",
+          "yaml_content",
+          "canvas",
+          "created_at",
+          "updated_at"
+        ],
+        "title": "MatchRuleOut",
+        "type": "object"
+      },
+      "MatchRuleTemplateResponse": {
+        "description": "A valid starter rule, generated by the backend.",
+        "properties": {
+          "yaml_content": {
+            "title": "Yaml Content",
+            "type": "string"
+          }
+        },
+        "required": [
+          "yaml_content"
+        ],
+        "title": "MatchRuleTemplateResponse",
+        "type": "object"
+      },
+      "MatchRuleTestResponse": {
+        "description": "Response from testing match rules.",
+        "properties": {
+          "match_results": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Match Results",
+            "type": "array"
+          },
+          "matches": {
+            "items": {
+              "$ref": "#/components/schemas/MatchRuleTestResult"
+            },
+            "title": "Matches",
+            "type": "array"
+          },
+          "traces": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Traces",
+            "type": "array"
+          }
+        },
+        "required": [
+          "traces",
+          "matches",
+          "match_results"
+        ],
+        "title": "MatchRuleTestResponse",
+        "type": "object"
+      },
+      "MatchRuleTestResult": {
+        "description": "Result of testing a track against match rules.",
+        "properties": {
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "matched": {
+            "title": "Matched",
+            "type": "boolean"
+          },
+          "result": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Result"
+          },
+          "rule_id": {
+            "title": "Rule Id",
+            "type": "integer"
+          },
+          "rule_name": {
+            "title": "Rule Name",
+            "type": "string"
+          },
+          "rule_priority": {
+            "title": "Rule Priority",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "rule_id",
+          "rule_name",
+          "rule_priority",
+          "matched"
+        ],
+        "title": "MatchRuleTestResult",
+        "type": "object"
+      },
+      "MatchRuleUpdate": {
+        "description": "Input schema for updating a match rule.\n\nDefault rules can only toggle ``is_active``; all other fields\nare blocked for default rules.",
+        "properties": {
+          "is_active": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Is Active"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "maxLength": 100,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "yaml_content": {
+            "anyOf": [
+              {
+                "maxLength": 100000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Yaml Content"
+          }
+        },
+        "title": "MatchRuleUpdate",
+        "type": "object"
+      },
+      "MatchTrackInput": {
+        "description": "Input for matching a track to a target library.",
+        "properties": {
+          "album_name": {
+            "anyOf": [
+              {
+                "maxLength": 255,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Album Name"
+          },
+          "artist_name": {
+            "default": "",
+            "maxLength": 255,
+            "title": "Artist Name",
+            "type": "string"
+          },
+          "title": {
+            "maxLength": 255,
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "title"
+        ],
+        "title": "MatchTrackInput",
+        "type": "object"
+      },
+      "MatchTrackResponse": {
+        "description": "Response after matching a track.",
+        "properties": {
+          "matched": {
+            "title": "Matched",
+            "type": "boolean"
+          },
+          "message": {
+            "title": "Message",
+            "type": "string"
+          },
+          "task_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Task Id"
+          },
+          "track": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Track"
+          }
+        },
+        "required": [
+          "matched",
+          "message"
+        ],
+        "title": "MatchTrackResponse",
+        "type": "object"
+      },
+      "MoodCategoryOut": {
+        "properties": {
+          "icon": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Icon"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "playlist_count": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Playlist Count"
+          }
+        },
+        "required": [
+          "id",
+          "name"
+        ],
+        "title": "MoodCategoryOut",
+        "type": "object"
+      },
+      "NodeTypeOut": {
+        "description": "A node type the backend registry can execute.",
+        "properties": {
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "type": {
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "type",
+          "name"
+        ],
+        "title": "NodeTypeOut",
+        "type": "object"
+      },
+      "PipelineStatusResponse": {
+        "description": "Full pipeline view for a single sync execution.",
+        "properties": {
+          "orchestrator": {
+            "$ref": "#/components/schemas/PipelineTaskStatus"
+          },
+          "playlist_title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Playlist Title"
+          },
+          "source": {
+            "title": "Source",
+            "type": "string"
+          },
+          "sync_id": {
+            "title": "Sync Id",
+            "type": "integer"
+          },
+          "targets": {
+            "items": {
+              "$ref": "#/components/schemas/PipelineTargetStatus"
+            },
+            "title": "Targets",
+            "type": "array"
+          },
+          "track_count": {
+            "default": 0,
+            "title": "Track Count",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "sync_id",
+          "source",
+          "orchestrator",
+          "targets"
+        ],
+        "title": "PipelineStatusResponse",
+        "type": "object"
+      },
+      "PipelineTargetStatus": {
+        "description": "Per-target pipeline status (match + finalize stage).",
+        "properties": {
+          "created_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created At"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "failed_count": {
+            "default": 0,
+            "title": "Failed Count",
+            "type": "integer"
+          },
+          "matched_count": {
+            "default": 0,
+            "title": "Matched Count",
+            "type": "integer"
+          },
+          "run_id": {
+            "title": "Run Id",
+            "type": "integer"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "target_id": {
+            "title": "Target Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "run_id",
+          "target_id",
+          "status"
+        ],
+        "title": "PipelineTargetStatus",
+        "type": "object"
+      },
+      "PipelineTaskStatus": {
+        "description": "Pipeline phase status for the fetch (orchestrator) stage.",
+        "properties": {
+          "completed_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Completed At"
+          },
+          "detail": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Detail"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "started_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Started At"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "task_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Task Id"
+          }
+        },
+        "required": [
+          "status",
+          "label"
+        ],
+        "title": "PipelineTaskStatus",
+        "type": "object"
+      },
+      "PlaylistSearchResponse": {
+        "description": "Response from playlist search.",
+        "properties": {
+          "message": {
+            "title": "Message",
+            "type": "string"
+          },
+          "playlists": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Playlists",
+            "type": "array"
+          }
+        },
+        "required": [
+          "message",
+          "playlists"
+        ],
+        "title": "PlaylistSearchResponse",
+        "type": "object"
+      },
+      "PlexResource": {
+        "properties": {
+          "client_identifier": {
+            "title": "Client Identifier",
+            "type": "string"
+          },
+          "connections": {
+            "items": {
+              "$ref": "#/components/schemas/PlexResourceConnection"
+            },
+            "title": "Connections",
+            "type": "array"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "owned": {
+            "default": false,
+            "title": "Owned",
+            "type": "boolean"
+          },
+          "product": {
+            "default": "",
+            "title": "Product",
+            "type": "string"
+          },
+          "product_version": {
+            "default": "",
+            "title": "Product Version",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "client_identifier",
+          "connections"
+        ],
+        "title": "PlexResource",
+        "type": "object"
+      },
+      "PlexResourceConnection": {
+        "properties": {
+          "local": {
+            "default": false,
+            "title": "Local",
+            "type": "boolean"
+          },
+          "relay": {
+            "default": false,
+            "title": "Relay",
+            "type": "boolean"
+          },
+          "status": {
+            "default": 0,
+            "title": "Status",
+            "type": "integer"
+          },
+          "uri": {
+            "title": "Uri",
+            "type": "string"
+          }
+        },
+        "required": [
+          "uri"
+        ],
+        "title": "PlexResourceConnection",
+        "type": "object"
+      },
+      "PlexResourcesResponse": {
+        "properties": {
+          "servers": {
+            "items": {
+              "$ref": "#/components/schemas/PlexResource"
+            },
+            "title": "Servers",
+            "type": "array"
+          }
+        },
+        "required": [
+          "servers"
+        ],
+        "title": "PlexResourcesResponse",
+        "type": "object"
+      },
+      "PlexSetupRequest": {
+        "properties": {
+          "client_identifier": {
+            "maxLength": 256,
+            "title": "Client Identifier",
+            "type": "string"
+          },
+          "server_url": {
+            "maxLength": 2048,
+            "title": "Server Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "server_url",
+          "client_identifier"
+        ],
+        "title": "PlexSetupRequest",
+        "type": "object"
+      },
+      "ReorderInput": {
+        "description": "Input schema for reordering match rules.\n\nOnly the id is read: the new priority is the item's position in the\nsubmitted list. A ``priority`` field is deliberately not accepted, because\na value the server recomputes would be silently ignored.",
+        "properties": {
+          "id": {
+            "minimum": 1.0,
+            "title": "Id",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "title": "ReorderInput",
+        "type": "object"
+      },
+      "ScheduledSyncOut": {
+        "description": "Output schema for a scheduled sync.",
+        "properties": {
+          "created_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created At"
+          },
+          "error_message": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error Message"
+          },
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "is_active": {
+            "title": "Is Active",
+            "type": "boolean"
+          },
+          "last_synced_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Synced At"
+          },
+          "next_sync_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Sync At"
+          },
+          "schedule_interval": {
+            "title": "Schedule Interval",
+            "type": "string"
+          },
+          "source": {
+            "title": "Source",
+            "type": "string"
+          },
+          "source_url": {
+            "title": "Source Url",
+            "type": "string"
+          },
+          "status": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Status"
+          },
+          "target_ids": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Target Ids",
+            "type": "array"
+          },
+          "target_playlist_name": {
+            "title": "Target Playlist Name",
+            "type": "string"
+          },
+          "updated_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Updated At"
+          }
+        },
+        "required": [
+          "id",
+          "source",
+          "target_ids",
+          "source_url",
+          "target_playlist_name",
+          "schedule_interval",
+          "is_active"
+        ],
+        "title": "ScheduledSyncOut",
+        "type": "object"
+      },
+      "SchedulerReloadResponse": {
+        "description": "Response after reloading the scheduler.",
+        "properties": {
+          "message": {
+            "title": "Message",
+            "type": "string"
+          }
+        },
+        "required": [
+          "message"
+        ],
+        "title": "SchedulerReloadResponse",
+        "type": "object"
+      },
+      "SecretKeyRotateRequest": {
+        "description": "Request to rotate the secret key.",
+        "properties": {
+          "new_secret_key": {
+            "anyOf": [
+              {
+                "maxLength": 512,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "New Secret Key"
+          }
+        },
+        "title": "SecretKeyRotateRequest",
+        "type": "object"
+      },
+      "SecretKeyRotateResponse": {
+        "description": "Response after rotating the secret key.",
+        "properties": {
+          "message": {
+            "title": "Message",
+            "type": "string"
+          },
+          "new_secret_key": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "New Secret Key"
+          },
+          "success": {
+            "title": "Success",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "success",
+          "message"
+        ],
+        "title": "SecretKeyRotateResponse",
+        "type": "object"
+      },
+      "SettingsOut": {
+        "description": "Static settings fields plus per-target credential projections.",
+        "properties": {
+          "app_url": {
+            "title": "App Url",
+            "type": "string"
+          },
+          "behind_proxy": {
+            "title": "Behind Proxy",
+            "type": "boolean"
+          },
+          "celery_log_level": {
+            "title": "Celery Log Level",
+            "type": "string"
+          },
+          "explore_cache_ttl_seconds": {
+            "title": "Explore Cache Ttl Seconds",
+            "type": "integer"
+          },
+          "jellyfin_api_key_set": {
+            "default": false,
+            "title": "Jellyfin Api Key Set",
+            "type": "boolean"
+          },
+          "jellyfin_server_url": {
+            "default": "",
+            "title": "Jellyfin Server Url",
+            "type": "string"
+          },
+          "jellyfin_user_id": {
+            "default": "",
+            "title": "Jellyfin User Id",
+            "type": "string"
+          },
+          "log_format": {
+            "title": "Log Format",
+            "type": "string"
+          },
+          "plex_client_id": {
+            "title": "Plex Client Id",
+            "type": "string"
+          },
+          "plex_host": {
+            "default": "",
+            "title": "Plex Host",
+            "type": "string"
+          },
+          "plex_token_set": {
+            "default": false,
+            "title": "Plex Token Set",
+            "type": "boolean"
+          },
+          "require_auth": {
+            "title": "Require Auth",
+            "type": "boolean"
+          },
+          "secret_key_set": {
+            "title": "Secret Key Set",
+            "type": "boolean"
+          },
+          "session_ttl_hours": {
+            "title": "Session Ttl Hours",
+            "type": "integer"
+          },
+          "source_playlist_cache_ttl_seconds": {
+            "title": "Source Playlist Cache Ttl Seconds",
+            "type": "integer"
+          },
+          "trusted_proxies": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Trusted Proxies",
+            "type": "array"
+          },
+          "yt_dlp_timeout": {
+            "title": "Yt Dlp Timeout",
+            "type": "integer"
+          },
+          "ytmusic_auth_set": {
+            "title": "Ytmusic Auth Set",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "ytmusic_auth_set",
+          "yt_dlp_timeout",
+          "celery_log_level",
+          "log_format",
+          "source_playlist_cache_ttl_seconds",
+          "explore_cache_ttl_seconds",
+          "session_ttl_hours",
+          "behind_proxy",
+          "trusted_proxies",
+          "require_auth",
+          "app_url",
+          "plex_client_id",
+          "secret_key_set"
+        ],
+        "title": "SettingsOut",
+        "type": "object"
+      },
+      "SettingsUpdate": {
+        "additionalProperties": true,
+        "description": "Static settings fields plus per-target credential fields.",
+        "properties": {
+          "app_url": {
+            "anyOf": [
+              {
+                "maxLength": 2048,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "App Url"
+          },
+          "behind_proxy": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Behind Proxy"
+          },
+          "celery_log_level": {
+            "anyOf": [
+              {
+                "pattern": "^(debug|info|warning|error|critical)$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Celery Log Level"
+          },
+          "explore_cache_ttl_seconds": {
+            "anyOf": [
+              {
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Explore Cache Ttl Seconds"
+          },
+          "jellyfin_api_key": {
+            "anyOf": [
+              {
+                "maxLength": 4096,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Jellyfin Api Key"
+          },
+          "jellyfin_server_url": {
+            "anyOf": [
+              {
+                "maxLength": 2048,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Jellyfin Server Url"
+          },
+          "jellyfin_user_id": {
+            "anyOf": [
+              {
+                "maxLength": 2048,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Jellyfin User Id"
+          },
+          "log_format": {
+            "anyOf": [
+              {
+                "pattern": "^(json|console)$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Log Format"
+          },
+          "plex_client_id": {
+            "anyOf": [
+              {
+                "maxLength": 256,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Plex Client Id"
+          },
+          "plex_host": {
+            "anyOf": [
+              {
+                "maxLength": 2048,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Plex Host"
+          },
+          "plex_token": {
+            "anyOf": [
+              {
+                "maxLength": 4096,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Plex Token"
+          },
+          "require_auth": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Require Auth"
+          },
+          "session_ttl_hours": {
+            "anyOf": [
+              {
+                "maximum": 8760.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Session Ttl Hours"
+          },
+          "source_playlist_cache_ttl_seconds": {
+            "anyOf": [
+              {
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Playlist Cache Ttl Seconds"
+          },
+          "trusted_proxies": {
+            "anyOf": [
+              {
+                "items": {
+                  "maxLength": 128,
+                  "type": "string"
+                },
+                "maxItems": 100,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Trusted Proxies"
+          },
+          "yt_dlp_timeout": {
+            "anyOf": [
+              {
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Yt Dlp Timeout"
+          },
+          "ytmusic_auth": {
+            "anyOf": [
+              {
+                "maxLength": 1048576,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ytmusic Auth"
+          }
+        },
+        "title": "SettingsUpdate",
+        "type": "object"
+      },
+      "SetupRequest": {
+        "description": "Setup wizard initial configuration.",
+        "properties": {
+          "require_auth": {
+            "title": "Require Auth",
+            "type": "boolean"
+          },
+          "secret_key": {
+            "maxLength": 512,
+            "title": "Secret Key",
+            "type": "string"
+          },
+          "setup_token": {
+            "anyOf": [
+              {
+                "maxLength": 512,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Setup Token"
+          }
+        },
+        "required": [
+          "secret_key",
+          "require_auth"
+        ],
+        "title": "SetupRequest",
+        "type": "object"
+      },
+      "SetupResponse": {
+        "description": "Setup completion response.",
+        "properties": {
+          "message": {
+            "title": "Message",
+            "type": "string"
+          },
+          "success": {
+            "title": "Success",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "success",
+          "message"
+        ],
+        "title": "SetupResponse",
+        "type": "object"
+      },
+      "SetupStatusResponse": {
+        "description": "Minimal public setup-state probe (row existence only, no secret material).",
+        "properties": {
+          "secret_key_set": {
+            "title": "Secret Key Set",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "secret_key_set"
+        ],
+        "title": "SetupStatusResponse",
+        "type": "object"
+      },
+      "SourceTestRequest": {
+        "properties": {
+          "auth": {
+            "anyOf": [
+              {
+                "maxLength": 1048576,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Auth"
+          },
+          "source_id": {
+            "maxLength": 50,
+            "title": "Source Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "source_id"
+        ],
+        "title": "SourceTestRequest",
+        "type": "object"
+      },
+      "SourceTestResponse": {
+        "properties": {
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "ok": {
+            "title": "Ok",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "ok"
+        ],
+        "title": "SourceTestResponse",
+        "type": "object"
+      },
+      "SyncDiffItem": {
+        "description": "A single track in a sync diff.",
+        "properties": {
+          "source_album": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Album"
+          },
+          "source_artist": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Artist"
+          },
+          "source_title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Title"
+          },
+          "targets": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/TrackTarget"
+            },
+            "title": "Targets",
+            "type": "array"
+          }
+        },
+        "title": "SyncDiffItem",
+        "type": "object"
+      },
+      "SyncDiffResponse": {
+        "description": "Diff between two sync runs.",
+        "properties": {
+          "added": {
+            "items": {
+              "$ref": "#/components/schemas/SyncDiffItem"
+            },
+            "title": "Added",
+            "type": "array"
+          },
+          "from_run_id": {
+            "title": "From Run Id",
+            "type": "integer"
+          },
+          "removed": {
+            "items": {
+              "$ref": "#/components/schemas/SyncDiffItem"
+            },
+            "title": "Removed",
+            "type": "array"
+          },
+          "to_run_id": {
+            "title": "To Run Id",
+            "type": "integer"
+          },
+          "unchanged": {
+            "items": {
+              "$ref": "#/components/schemas/SyncDiffItem"
+            },
+            "title": "Unchanged",
+            "type": "array"
+          }
+        },
+        "required": [
+          "added",
+          "removed",
+          "unchanged",
+          "from_run_id",
+          "to_run_id"
+        ],
+        "title": "SyncDiffResponse",
+        "type": "object"
+      },
+      "SyncNowResponse": {
+        "description": "Response after manually triggering a sync.",
+        "properties": {
+          "message": {
+            "title": "Message",
+            "type": "string"
+          },
+          "task_id": {
+            "title": "Task Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "task_id",
+          "message"
+        ],
+        "title": "SyncNowResponse",
+        "type": "object"
+      },
+      "SyncRunOut": {
+        "description": "A single sync run record.",
+        "properties": {
+          "created_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created At"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "failed_count": {
+            "title": "Failed Count",
+            "type": "integer"
+          },
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "matched_count": {
+            "title": "Matched Count",
+            "type": "integer"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "sync_id": {
+            "title": "Sync Id",
+            "type": "integer"
+          },
+          "target_id": {
+            "title": "Target Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "sync_id",
+          "target_id",
+          "status",
+          "matched_count",
+          "failed_count"
+        ],
+        "title": "SyncRunOut",
+        "type": "object"
+      },
+      "SyncTracksResponse": {
+        "description": "Full track listing for a sync record.",
+        "properties": {
+          "failed_count": {
+            "title": "Failed Count",
+            "type": "integer"
+          },
+          "match_percentage": {
+            "title": "Match Percentage",
+            "type": "integer"
+          },
+          "match_rate": {
+            "title": "Match Rate",
+            "type": "string"
+          },
+          "matched_count": {
+            "title": "Matched Count",
+            "type": "integer"
+          },
+          "matched_tracks": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Matched Tracks",
+            "type": "array"
+          },
+          "playlist_id": {
+            "title": "Playlist Id",
+            "type": "string"
+          },
+          "source": {
+            "title": "Source",
+            "type": "string"
+          },
+          "total_count": {
+            "title": "Total Count",
+            "type": "integer"
+          },
+          "total_source_tracks": {
+            "title": "Total Source Tracks",
+            "type": "integer"
+          },
+          "track_details": {
+            "items": {},
+            "title": "Track Details",
+            "type": "array"
+          },
+          "tracks": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Tracks",
+            "type": "array"
+          },
+          "unmatched_tracks": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Unmatched Tracks",
+            "type": "array"
+          }
+        },
+        "required": [
+          "playlist_id",
+          "source",
+          "tracks",
+          "matched_tracks",
+          "unmatched_tracks",
+          "track_details",
+          "total_count",
+          "matched_count",
+          "failed_count",
+          "total_source_tracks",
+          "match_rate",
+          "match_percentage"
+        ],
+        "title": "SyncTracksResponse",
+        "type": "object"
+      },
+      "SyncTriggerRequest": {
+        "description": "Request body for triggering a sync.",
+        "properties": {
+          "execution_id": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Idempotency key (UUID). If provided with same user, returns existing sync (200 OK). Omit to auto-generate.",
+            "title": "Execution Id"
+          },
+          "playlist_url": {
+            "description": "URL of the source playlist",
+            "maxLength": 2048,
+            "title": "Playlist Url",
+            "type": "string"
+          },
+          "schedule_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Link result to an existing scheduled sync record",
+            "title": "Schedule Id"
+          },
+          "source": {
+            "default": "youtube_music",
+            "description": "Source platform",
+            "maxLength": 50,
+            "title": "Source",
+            "type": "string"
+          },
+          "target_id": {
+            "default": "Plex",
+            "description": "Target platform",
+            "maxLength": 50,
+            "title": "Target Id",
+            "type": "string"
+          },
+          "target_playlist_name": {
+            "anyOf": [
+              {
+                "maxLength": 255,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Name for the target playlist",
+            "title": "Target Playlist Name"
+          }
+        },
+        "required": [
+          "playlist_url"
+        ],
+        "title": "SyncTriggerRequest",
+        "type": "object"
+      },
+      "SyncTriggerResponse": {
+        "description": "Response after triggering a sync.",
+        "properties": {
+          "message": {
+            "title": "Message",
+            "type": "string"
+          },
+          "status_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Status Url"
+          },
+          "sync_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sync Id"
+          },
+          "task_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Task Id"
+          }
+        },
+        "required": [
+          "message"
+        ],
+        "title": "SyncTriggerResponse",
+        "type": "object"
+      },
+      "TargetOpenUrlResponse": {
+        "description": "URL to open a synced playlist in the target's web app.",
+        "properties": {
+          "url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Url"
+          }
+        },
+        "title": "TargetOpenUrlResponse",
+        "type": "object"
+      },
+      "TargetTestRequest": {
+        "properties": {
+          "config": {
+            "additionalProperties": {
+              "maxLength": 4096,
+              "type": "string"
+            },
+            "maxProperties": 50,
+            "propertyNames": {
+              "maxLength": 128
+            },
+            "title": "Config",
+            "type": "object"
+          },
+          "target_id": {
+            "maxLength": 50,
+            "title": "Target Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "target_id",
+          "config"
+        ],
+        "title": "TargetTestRequest",
+        "type": "object"
+      },
+      "TargetTestResponse": {
+        "properties": {
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "ok": {
+            "title": "Ok",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "ok"
+        ],
+        "title": "TargetTestResponse",
+        "type": "object"
+      },
+      "TestRequest": {
+        "description": "Input schema for testing match rules.",
+        "properties": {
+          "rule_ids": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "integer"
+                },
+                "maxItems": 1000,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rule Ids"
+          },
+          "target_id": {
+            "anyOf": [
+              {
+                "maxLength": 50,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Target Id"
+          },
+          "track": {
+            "$ref": "#/components/schemas/TrackTestInput"
+          }
+        },
+        "required": [
+          "track"
+        ],
+        "title": "TestRequest",
+        "type": "object"
+      },
+      "TrackTarget": {
+        "description": "Matched track in a target media library.",
+        "properties": {
+          "album_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Album Name"
+          },
+          "artist_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Artist Name"
+          },
+          "duration": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Duration"
+          },
+          "item_id": {
+            "title": "Item Id",
+            "type": "string"
+          },
+          "score": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Score"
+          },
+          "target_id": {
+            "title": "Target Id",
+            "type": "string"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title"
+          }
+        },
+        "required": [
+          "target_id",
+          "item_id"
+        ],
+        "title": "TrackTarget",
+        "type": "object"
+      },
+      "TrackTestInput": {
+        "description": "Input schema for a track to test against rules.",
+        "properties": {
+          "album_name": {
+            "anyOf": [
+              {
+                "maxLength": 512,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Album Name"
+          },
+          "artist_name": {
+            "anyOf": [
+              {
+                "maxLength": 512,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Artist Name"
+          },
+          "duration_ms": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Duration Ms"
+          },
+          "isrc": {
+            "anyOf": [
+              {
+                "maxLength": 32,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Isrc"
+          },
+          "provider_ids": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "title": "Provider Ids",
+            "type": "object"
+          },
+          "source_id": {
+            "anyOf": [
+              {
+                "maxLength": 255,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Id"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "maxLength": 512,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title"
+          }
+        },
+        "title": "TrackTestInput",
+        "type": "object"
+      },
+      "UnmatchedTrackOut": {
+        "description": "An unmatched track from a recent sync.",
+        "properties": {
+          "source_album": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Album"
+          },
+          "source_artist": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Artist"
+          },
+          "source_duration_ms": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Duration Ms"
+          },
+          "source_title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Title"
+          },
+          "sync_id": {
+            "title": "Sync Id",
+            "type": "integer"
+          },
+          "sync_name": {
+            "title": "Sync Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "sync_id",
+          "sync_name"
+        ],
+        "title": "UnmatchedTrackOut",
+        "type": "object"
+      },
+      "UpdateScheduledSyncInput": {
+        "description": "Input schema for updating a scheduled sync.\n\n``target_ids`` must not be empty: an empty list would delete every target\nrow and silently fall back to the default target at sync time.",
+        "properties": {
+          "is_active": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Is Active"
+          },
+          "schedule_interval": {
+            "anyOf": [
+              {
+                "maxLength": 20,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Schedule Interval"
+          },
+          "target_ids": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "minItems": 1,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Target Ids"
+          },
+          "target_playlist_name": {
+            "anyOf": [
+              {
+                "maxLength": 255,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Target Playlist Name"
+          }
+        },
+        "title": "UpdateScheduledSyncInput",
+        "type": "object"
+      },
+      "ValidationError": {
+        "properties": {
+          "ctx": {
+            "title": "Context",
+            "type": "object"
+          },
+          "input": {
+            "title": "Input"
+          },
+          "loc": {
+            "items": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "integer"
+                }
+              ]
+            },
+            "title": "Location",
+            "type": "array"
+          },
+          "msg": {
+            "title": "Message",
+            "type": "string"
+          },
+          "type": {
+            "title": "Error Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "loc",
+          "msg",
+          "type"
+        ],
+        "title": "ValidationError",
+        "type": "object"
+      }
+    }
+  },
+  "info": {
+    "description": "Sync playlists from YouTube Music (and other sources) to Plex/Jellyfin using configurable match rules.",
+    "title": "Ampy3 Sync API",
+    "version": "0.1.35"
+  },
+  "openapi": "3.1.0",
+  "paths": {
+    "/api/auth/logout": {
+      "post": {
+        "description": "Revoke the session server-side and clear the cookie.",
+        "operationId": "auth_logout_api_auth_logout_post",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Auth Logout",
+        "tags": [
+          "auth"
+        ]
+      }
+    },
+    "/api/auth/me": {
+      "get": {
+        "description": "Return the current authenticated user.",
+        "operationId": "auth_me_api_auth_me_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Auth Me",
+        "tags": [
+          "auth"
+        ]
+      }
+    },
+    "/api/auth/plex/callback": {
+      "get": {
+        "description": "Handle the OAuth callback from plex.tv.",
+        "operationId": "plex_callback_api_auth_plex_callback_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Plex Callback",
+        "tags": [
+          "auth"
+        ]
+      }
+    },
+    "/api/auth/plex/login": {
+      "get": {
+        "description": "Begin Plex OAuth: create a PIN and redirect the user to plex.tv.\n\nRate-limited to prevent PIN enumeration attacks: max 10 PIN requests per IP per 5 minutes.\n\nAccepts `?setup=true` query parameter to indicate this is part of initial setup.",
+        "operationId": "plex_login_api_auth_plex_login_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Plex Login",
+        "tags": [
+          "auth"
+        ]
+      }
+    },
+    "/api/auth/plex/resources": {
+      "get": {
+        "description": "Discover the authenticated user's Plex Media Servers.\n\nCalls the Plex.tv resources API to list servers the user has access to.",
+        "operationId": "plex_resources_api_auth_plex_resources_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlexResourcesResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Plex Resources",
+        "tags": [
+          "auth"
+        ]
+      }
+    },
+    "/api/auth/plex/setup": {
+      "post": {
+        "description": "Configure the Plex target from a discovered server.\n\nSaves the selected server URL and token so the PlexTarget factory\ncan connect without manual configuration.",
+        "operationId": "plex_setup_api_auth_plex_setup_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PlexSetupRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Plex Setup",
+        "tags": [
+          "auth"
+        ]
+      }
+    },
+    "/api/v1/audit/logs": {
+      "get": {
+        "description": "List audit log entries with optional filtering and pagination.",
+        "operationId": "list_audit_logs_api_v1_audit_logs_get",
+        "parameters": [
+          {
+            "description": "Number of logs to return",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "description": "Number of logs to return",
+              "maximum": 500,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Number of logs to skip",
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "description": "Number of logs to skip",
+              "minimum": 0,
+              "title": "Offset",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Filter by event type",
+            "in": "query",
+            "name": "event_type",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Filter by event type",
+              "title": "Event Type"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuditLogListResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Audit Logs",
+        "tags": [
+          "audit"
+        ]
+      }
+    },
+    "/api/v1/explore/charts": {
+      "get": {
+        "description": "Return the provider's chart bundle (empty for playlist-only providers).",
+        "operationId": "get_charts_api_v1_explore_charts_get",
+        "parameters": [
+          {
+            "description": "Provider ID",
+            "in": "query",
+            "name": "provider",
+            "required": false,
+            "schema": {
+              "default": "youtube_music",
+              "description": "Provider ID",
+              "title": "Provider",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Bypass the shared client cache",
+            "in": "query",
+            "name": "refresh",
+            "required": false,
+            "schema": {
+              "default": false,
+              "description": "Bypass the shared client cache",
+              "title": "Refresh",
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChartsBundleOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Charts",
+        "tags": [
+          "explore"
+        ]
+      }
+    },
+    "/api/v1/explore/home": {
+      "get": {
+        "description": "Return the main Explore page (sections of mixed content).",
+        "operationId": "get_home_api_v1_explore_home_get",
+        "parameters": [
+          {
+            "description": "Provider ID",
+            "in": "query",
+            "name": "provider",
+            "required": false,
+            "schema": {
+              "default": "youtube_music",
+              "description": "Provider ID",
+              "title": "Provider",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Bypass the shared client cache",
+            "in": "query",
+            "name": "refresh",
+            "required": false,
+            "schema": {
+              "default": false,
+              "description": "Bypass the shared client cache",
+              "title": "Refresh",
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExploreHomeOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Home",
+        "tags": [
+          "explore"
+        ]
+      }
+    },
+    "/api/v1/explore/moods": {
+      "get": {
+        "description": "Return available mood / genre categories.",
+        "operationId": "get_moods_api_v1_explore_moods_get",
+        "parameters": [
+          {
+            "description": "Provider ID",
+            "in": "query",
+            "name": "provider",
+            "required": false,
+            "schema": {
+              "default": "youtube_music",
+              "description": "Provider ID",
+              "title": "Provider",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Bypass the shared client cache",
+            "in": "query",
+            "name": "refresh",
+            "required": false,
+            "schema": {
+              "default": false,
+              "description": "Bypass the shared client cache",
+              "title": "Refresh",
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/MoodCategoryOut"
+                  },
+                  "title": "Response Get Moods Api V1 Explore Moods Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Moods",
+        "tags": [
+          "explore"
+        ]
+      }
+    },
+    "/api/v1/explore/moods/{mood_id}/playlists": {
+      "get": {
+        "description": "Return playlists for a given mood or genre category.",
+        "operationId": "get_mood_playlists_api_v1_explore_moods__mood_id__playlists_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "mood_id",
+            "required": true,
+            "schema": {
+              "title": "Mood Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Provider ID",
+            "in": "query",
+            "name": "provider",
+            "required": false,
+            "schema": {
+              "default": "youtube_music",
+              "description": "Provider ID",
+              "title": "Provider",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Bypass the shared client cache",
+            "in": "query",
+            "name": "refresh",
+            "required": false,
+            "schema": {
+              "default": false,
+              "description": "Bypass the shared client cache",
+              "title": "Refresh",
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/ExploreItemOut"
+                  },
+                  "title": "Response Get Mood Playlists Api V1 Explore Moods  Mood Id  Playlists Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Mood Playlists",
+        "tags": [
+          "explore"
+        ]
+      }
+    },
+    "/api/v1/explore/providers": {
+      "get": {
+        "description": "List all registered Explore providers.",
+        "operationId": "list_providers_api_v1_explore_providers_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/ExploreProviderOut"
+                  },
+                  "title": "Response List Providers Api V1 Explore Providers Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "List Providers",
+        "tags": [
+          "explore"
+        ]
+      }
+    },
+    "/api/v1/explore/search": {
+      "get": {
+        "description": "Search a provider for playlists matching *q*.",
+        "operationId": "search_playlists_api_v1_explore_search_get",
+        "parameters": [
+          {
+            "description": "Search query",
+            "in": "query",
+            "name": "q",
+            "required": true,
+            "schema": {
+              "description": "Search query",
+              "minLength": 1,
+              "title": "Q",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Provider ID",
+            "in": "query",
+            "name": "provider",
+            "required": false,
+            "schema": {
+              "default": "youtube_music",
+              "description": "Provider ID",
+              "title": "Provider",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Bypass the shared client cache",
+            "in": "query",
+            "name": "refresh",
+            "required": false,
+            "schema": {
+              "default": false,
+              "description": "Bypass the shared client cache",
+              "title": "Refresh",
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/ExploreItemOut"
+                  },
+                  "title": "Response Search Playlists Api V1 Explore Search Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Search Playlists",
+        "tags": [
+          "explore"
+        ]
+      }
+    },
+    "/api/v1/match-rules": {
+      "get": {
+        "description": "List all match rules ordered by priority.",
+        "operationId": "list_rules_api_v1_match_rules_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/MatchRuleOut"
+                  },
+                  "title": "Response List Rules Api V1 Match Rules Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "List Rules",
+        "tags": [
+          "match-rules"
+        ]
+      },
+      "post": {
+        "description": "Create a new user-defined match rule from a YAML definition.",
+        "operationId": "create_rule_api_v1_match_rules_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MatchRuleCreate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MatchRuleOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Create Rule",
+        "tags": [
+          "match-rules"
+        ]
+      }
+    },
+    "/api/v1/match-rules/nodes": {
+      "get": {
+        "description": "List the node types the backend can execute.\n\nThe canvas must not offer a type the validator rejects: an unregistered\ntype makes rule creation fail with a 422.",
+        "operationId": "list_nodes_api_v1_match_rules_nodes_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MatchRuleNodesResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "List Nodes",
+        "tags": [
+          "match-rules"
+        ]
+      }
+    },
+    "/api/v1/match-rules/reorder": {
+      "put": {
+        "description": "Reorder match rules by updating their priorities.\n\nDefault rules keep their original priorities. Non-default rules are assigned\nsequential priorities starting after the highest default priority, in the\norder they appear in the request.",
+        "operationId": "reorder_rules_api_v1_match_rules_reorder_put",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "items": {
+                  "$ref": "#/components/schemas/ReorderInput"
+                },
+                "maxItems": 1000,
+                "title": "Body",
+                "type": "array"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/MatchRuleOut"
+                  },
+                  "title": "Response Reorder Rules Api V1 Match Rules Reorder Put",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Reorder Rules",
+        "tags": [
+          "match-rules"
+        ]
+      }
+    },
+    "/api/v1/match-rules/template": {
+      "get": {
+        "description": "Return a valid starter rule for a new rule.",
+        "operationId": "get_rule_template_api_v1_match_rules_template_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MatchRuleTemplateResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Get Rule Template",
+        "tags": [
+          "match-rules"
+        ]
+      }
+    },
+    "/api/v1/match-rules/test": {
+      "post": {
+        "description": "Test match rules against a track to preview matching behavior.",
+        "operationId": "test_rules_api_v1_match_rules_test_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TestRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MatchRuleTestResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Test Rules",
+        "tags": [
+          "match-rules"
+        ]
+      }
+    },
+    "/api/v1/match-rules/{rule_id}": {
+      "delete": {
+        "description": "Delete a match rule (default rules cannot be deleted).",
+        "operationId": "delete_rule_api_v1_match_rules__rule_id__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "rule_id",
+            "required": true,
+            "schema": {
+              "title": "Rule Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MatchRuleDeleteResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Delete Rule",
+        "tags": [
+          "match-rules"
+        ]
+      },
+      "get": {
+        "description": "Get a specific match rule by ID.",
+        "operationId": "get_rule_api_v1_match_rules__rule_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "rule_id",
+            "required": true,
+            "schema": {
+              "title": "Rule Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MatchRuleOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Rule",
+        "tags": [
+          "match-rules"
+        ]
+      },
+      "put": {
+        "description": "Update a match rule's name, active state, or YAML definition.\n\nDefault rules are immutable \u2014 only ``is_active`` can be toggled.\nClone them to create an editable copy.",
+        "operationId": "update_rule_api_v1_match_rules__rule_id__put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "rule_id",
+            "required": true,
+            "schema": {
+              "title": "Rule Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MatchRuleUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MatchRuleOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Update Rule",
+        "tags": [
+          "match-rules"
+        ]
+      }
+    },
+    "/api/v1/match-rules/{rule_id}/clone": {
+      "post": {
+        "description": "Clone any rule (especially useful for immutable default rules).\n\nThe clone is a new user-owned rule with the same YAML definition.",
+        "operationId": "clone_rule_api_v1_match_rules__rule_id__clone_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "rule_id",
+            "required": true,
+            "schema": {
+              "title": "Rule Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MatchRuleClone"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MatchRuleOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Clone Rule",
+        "tags": [
+          "match-rules"
+        ]
+      }
+    },
+    "/api/v1/playlists/": {
+      "get": {
+        "description": "List all playlists the user owns in the selected target.\n\nAn unknown target is a client error (422, raised by ``get_sync_target``);\na target failure propagates as a 5xx instead of being flattened.",
+        "operationId": "list_user_playlists_api_v1_playlists__get",
+        "parameters": [
+          {
+            "description": "Target platform ID",
+            "in": "query",
+            "name": "target_id",
+            "required": false,
+            "schema": {
+              "default": "Plex",
+              "description": "Target platform ID",
+              "title": "Target Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List User Playlists",
+        "tags": [
+          "playlists"
+        ]
+      }
+    },
+    "/api/v1/playlists/search": {
+      "get": {
+        "description": "Search target playlists by title or keywords.\n\n\"No matches\" is a successful empty result, not a 404: the query ran fine,\nthere is simply nothing to show.",
+        "operationId": "search_playlists_api_v1_playlists_search_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "query",
+            "required": true,
+            "schema": {
+              "title": "Query",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Target platform ID",
+            "in": "query",
+            "name": "target_id",
+            "required": false,
+            "schema": {
+              "default": "Plex",
+              "description": "Target platform ID",
+              "title": "Target Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlaylistSearchResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Search Playlists",
+        "tags": [
+          "playlists"
+        ]
+      }
+    },
+    "/api/v1/playlists/sources": {
+      "get": {
+        "description": "List all available playlist source adapters.",
+        "operationId": "list_sources_api_v1_playlists_sources_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "List Sources",
+        "tags": [
+          "playlists"
+        ]
+      }
+    },
+    "/api/v1/schedules/": {
+      "get": {
+        "description": "List all scheduled syncs for the current user, optionally filtered to active only.",
+        "operationId": "list_scheduled_syncs_api_v1_schedules__get",
+        "parameters": [
+          {
+            "description": "Filter by active schedules only",
+            "in": "query",
+            "name": "active_only",
+            "required": false,
+            "schema": {
+              "default": false,
+              "description": "Filter by active schedules only",
+              "title": "Active Only",
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/ScheduledSyncOut"
+                  },
+                  "title": "Response List Scheduled Syncs Api V1 Schedules  Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Scheduled Syncs",
+        "tags": [
+          "schedules"
+        ]
+      },
+      "post": {
+        "description": "Create a new scheduled playlist sync.",
+        "operationId": "create_scheduled_sync_api_v1_schedules__post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateScheduledSyncInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ScheduledSyncOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Create Scheduled Sync",
+        "tags": [
+          "schedules"
+        ]
+      }
+    },
+    "/api/v1/schedules/bulk/delete": {
+      "post": {
+        "description": "Delete multiple scheduled syncs.",
+        "operationId": "bulk_delete_api_v1_schedules_bulk_delete_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BulkDeleteInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BulkResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Bulk Delete",
+        "tags": [
+          "schedules"
+        ]
+      }
+    },
+    "/api/v1/schedules/bulk/sync-now": {
+      "post": {
+        "description": "Trigger an immediate sync for multiple scheduled syncs.",
+        "operationId": "bulk_sync_now_api_v1_schedules_bulk_sync_now_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BulkSyncNowInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BulkResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Bulk Sync Now",
+        "tags": [
+          "schedules"
+        ]
+      }
+    },
+    "/api/v1/schedules/bulk/toggle-active": {
+      "post": {
+        "description": "Pause or resume multiple scheduled syncs.",
+        "operationId": "bulk_toggle_active_api_v1_schedules_bulk_toggle_active_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BulkToggleActiveInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BulkResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Bulk Toggle Active",
+        "tags": [
+          "schedules"
+        ]
+      }
+    },
+    "/api/v1/schedules/scheduler/reload": {
+      "post": {
+        "description": "Reload APScheduler with the latest schedule configuration.",
+        "operationId": "reload_scheduler_api_v1_schedules_scheduler_reload_post",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SchedulerReloadResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Reload Scheduler",
+        "tags": [
+          "schedules"
+        ]
+      }
+    },
+    "/api/v1/schedules/{sync_id}": {
+      "delete": {
+        "description": "Delete a scheduled sync.",
+        "operationId": "delete_scheduled_sync_api_v1_schedules__sync_id__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "sync_id",
+            "required": true,
+            "schema": {
+              "title": "Sync Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeleteResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Delete Scheduled Sync",
+        "tags": [
+          "schedules"
+        ]
+      },
+      "get": {
+        "description": "Get a specific scheduled sync by ID.",
+        "operationId": "get_scheduled_sync_api_v1_schedules__sync_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "sync_id",
+            "required": true,
+            "schema": {
+              "title": "Sync Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ScheduledSyncOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Scheduled Sync",
+        "tags": [
+          "schedules"
+        ]
+      },
+      "put": {
+        "description": "Update a scheduled sync's configuration.",
+        "operationId": "update_scheduled_sync_api_v1_schedules__sync_id__put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "sync_id",
+            "required": true,
+            "schema": {
+              "title": "Sync Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateScheduledSyncInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ScheduledSyncOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Update Scheduled Sync",
+        "tags": [
+          "schedules"
+        ]
+      }
+    },
+    "/api/v1/schedules/{sync_id}/sync-now": {
+      "post": {
+        "description": "Manually trigger an immediate sync for a scheduled sync.",
+        "operationId": "trigger_sync_now_api_v1_schedules__sync_id__sync_now_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "sync_id",
+            "required": true,
+            "schema": {
+              "title": "Sync Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SyncNowResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Trigger Sync Now",
+        "tags": [
+          "schedules"
+        ]
+      }
+    },
+    "/api/v1/settings/": {
+      "get": {
+        "description": "Return current settings (env defaults merged with DB overrides).",
+        "operationId": "get_settings_api_v1_settings__get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SettingsOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Get Settings",
+        "tags": [
+          "settings"
+        ]
+      },
+      "put": {
+        "description": "Update settings and persist to database.",
+        "operationId": "put_settings_api_v1_settings__put",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SettingsUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SettingsOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Put Settings",
+        "tags": [
+          "settings"
+        ]
+      }
+    },
+    "/api/v1/settings/rotate-secret-key": {
+      "post": {
+        "description": "Rotate the secret key and re-encrypt all sensitive config values.\n\nIf new_secret_key is not provided, a secure random key is generated.\nThe new key must be at least 32 characters.\n\nEvery sensitive value must decrypt under the current key before anything\nis changed. Values and the master key are committed in one transaction,\nand only then does the working key switch. Old keys are not stored.",
+        "operationId": "rotate_secret_key_api_v1_settings_rotate_secret_key_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SecretKeyRotateRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SecretKeyRotateResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Rotate Secret Key",
+        "tags": [
+          "settings"
+        ]
+      }
+    },
+    "/api/v1/settings/setup": {
+      "post": {
+        "description": "Configure initial system settings (first boot only).\n\nThis endpoint is public (no auth required) and only works if secret_key\nis not yet configured. While unconfigured it additionally requires the\none-time setup bootstrap token (X-Setup-Token header or setup_token\nfield; printed to the server log at startup, never returned here).\nThe already-configured check runs first so repeat setup stays a 409\nand the token is effectively burned by a completed setup.",
+        "operationId": "setup_initial_config_api_v1_settings_setup_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SetupRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SetupResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Setup Initial Config",
+        "tags": [
+          "settings"
+        ]
+      }
+    },
+    "/api/v1/settings/setup-status": {
+      "get": {
+        "description": "Report whether initial setup has completed, to unauthenticated callers.\n\nThis is the one settings fact the SPA needs before it has a session:\nwhile unconfigured every other ``/api`` route (including the full\nsettings GET) is denied, so the fresh-boot redirect to ``/setup`` cannot\nbe driven from it. ``resolve_configured`` reads the verdict the lifespan\nrecorded on ``app.state`` from secret_key *row existence* (never the\nstored value), and the setup POST flips it in-process, so the answer\ntracks setup completion without ever returning secret material. The\nroute is public in every state (see ``PUBLIC_PATHS``/the unconfigured\nallowlist in ``main.py``).",
+        "operationId": "get_setup_status_api_v1_settings_setup_status_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SetupStatusResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Get Setup Status",
+        "tags": [
+          "settings"
+        ]
+      }
+    },
+    "/api/v1/sources/": {
+      "get": {
+        "description": "List all available sources with their authentication requirements.",
+        "operationId": "get_sources_api_v1_sources__get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Get Sources",
+        "tags": [
+          "sources"
+        ]
+      }
+    },
+    "/api/v1/sources/test": {
+      "post": {
+        "description": "Test a source with the provided auth payload.\n\nThe payload is transient \u2014 used only for the test and never persisted.\nAnonymous sources trivially pass.",
+        "operationId": "test_source_api_v1_sources_test_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SourceTestRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SourceTestResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Test Source",
+        "tags": [
+          "sources"
+        ]
+      }
+    },
+    "/api/v1/syncs/": {
+      "post": {
+        "description": "Initiate a background sync job for a playlist.\n\nSupports idempotency via execution_id parameter:\n- If execution_id provided and sync exists, returns 200 OK with existing sync\n- If execution_id provided but sync doesn't exist, creates new sync\n- If execution_id omitted, auto-generates UUID\n\nThe key is scoped to the request target: a request carrying ``schedule_id``\nresolves against that schedule, an ad-hoc request against the ad-hoc sync\nit created. The same key can therefore be reused for a second schedule.",
+        "operationId": "trigger_sync_api_v1_syncs__post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SyncTriggerRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SyncTriggerResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Trigger Sync",
+        "tags": [
+          "syncs"
+        ]
+      }
+    },
+    "/api/v1/syncs/status/{task_id}": {
+      "get": {
+        "description": "Poll the Celery backend for sync job status and result.",
+        "operationId": "get_sync_status_api_v1_syncs_status__task_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "task_id",
+            "required": true,
+            "schema": {
+              "title": "Task Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Sync Status",
+        "tags": [
+          "syncs"
+        ]
+      }
+    },
+    "/api/v1/syncs/unmatched-tracks": {
+      "get": {
+        "description": "Get unmatched tracks from recent syncs for use in match rule testing.",
+        "operationId": "get_unmatched_tracks_api_v1_syncs_unmatched_tracks_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/UnmatchedTrackOut"
+                  },
+                  "title": "Response Get Unmatched Tracks Api V1 Syncs Unmatched Tracks Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Unmatched Tracks",
+        "tags": [
+          "syncs"
+        ]
+      }
+    },
+    "/api/v1/syncs/{sync_id}/diff": {
+      "get": {
+        "description": "Compute the diff between two sync runs.",
+        "operationId": "get_sync_diff_api_v1_syncs__sync_id__diff_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "sync_id",
+            "required": true,
+            "schema": {
+              "title": "Sync Id",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Previous run ID to diff from",
+            "in": "query",
+            "name": "from_run",
+            "required": true,
+            "schema": {
+              "description": "Previous run ID to diff from",
+              "title": "From Run",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Current run ID to diff to",
+            "in": "query",
+            "name": "to_run",
+            "required": true,
+            "schema": {
+              "description": "Current run ID to diff to",
+              "title": "To Run",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SyncDiffResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Sync Diff",
+        "tags": [
+          "syncs"
+        ]
+      }
+    },
+    "/api/v1/syncs/{sync_id}/history": {
+      "get": {
+        "description": "Get sync run history for a scheduled sync (newest first, paginated).",
+        "operationId": "get_sync_history_api_v1_syncs__sync_id__history_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "sync_id",
+            "required": true,
+            "schema": {
+              "title": "Sync Id",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Max runs to return, newest first",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 200,
+              "description": "Max runs to return, newest first",
+              "maximum": 1000,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Runs to skip (pagination)",
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "description": "Runs to skip (pagination)",
+              "minimum": 0,
+              "title": "Offset",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/SyncRunOut"
+                  },
+                  "title": "Response Get Sync History Api V1 Syncs  Sync Id  History Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Sync History",
+        "tags": [
+          "syncs"
+        ]
+      }
+    },
+    "/api/v1/syncs/{sync_id}/match-track": {
+      "post": {
+        "description": "Dispatch a match task for a track via sync ID, running in a Celery worker.",
+        "operationId": "match_track_api_v1_syncs__sync_id__match_track_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "sync_id",
+            "required": true,
+            "schema": {
+              "title": "Sync Id",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Target platform ID",
+            "in": "query",
+            "name": "target_id",
+            "required": false,
+            "schema": {
+              "default": "Plex",
+              "description": "Target platform ID",
+              "title": "Target Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Source track item ID",
+            "in": "query",
+            "name": "item_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Source track item ID",
+              "title": "Item Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MatchTrackInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MatchTrackResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Match Track",
+        "tags": [
+          "syncs"
+        ]
+      }
+    },
+    "/api/v1/syncs/{sync_id}/open-url": {
+      "get": {
+        "description": "Return the target web-app URL to open the synced playlist.",
+        "operationId": "get_sync_open_url_api_v1_syncs__sync_id__open_url_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "sync_id",
+            "required": true,
+            "schema": {
+              "title": "Sync Id",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "target_id",
+            "required": false,
+            "schema": {
+              "default": "Plex",
+              "title": "Target Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TargetOpenUrlResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Sync Open Url",
+        "tags": [
+          "syncs"
+        ]
+      }
+    },
+    "/api/v1/syncs/{sync_id}/pipeline": {
+      "get": {
+        "description": "Return the pipeline for a sync execution.",
+        "operationId": "get_sync_pipeline_api_v1_syncs__sync_id__pipeline_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "sync_id",
+            "required": true,
+            "schema": {
+              "title": "Sync Id",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Sync run ID whose execution pipeline to show",
+            "in": "query",
+            "name": "run_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Sync run ID whose execution pipeline to show",
+              "title": "Run Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PipelineStatusResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Sync Pipeline",
+        "tags": [
+          "syncs"
+        ]
+      }
+    },
+    "/api/v1/syncs/{sync_id}/tracks": {
+      "get": {
+        "description": "Get tracks for a sync record by sync ID.\n\nWithout ``limit`` the full listing is returned (the shape the UI\nconsumes). With ``limit``/``offset`` only that page (by position,\nSQL LIMIT/OFFSET) is loaded; the aggregate counts still describe\nthe whole playlist.",
+        "operationId": "get_sync_tracks_api_v1_syncs__sync_id__tracks_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "sync_id",
+            "required": true,
+            "schema": {
+              "title": "Sync Id",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Page size by track position; omit for the full listing",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maximum": 5000,
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Page size by track position; omit for the full listing",
+              "title": "Limit"
+            }
+          },
+          {
+            "description": "Tracks to skip (pagination)",
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "description": "Tracks to skip (pagination)",
+              "minimum": 0,
+              "title": "Offset",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SyncTracksResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Sync Tracks",
+        "tags": [
+          "syncs"
+        ]
+      }
+    },
+    "/api/v1/system/version": {
+      "get": {
+        "description": "Return the running application version.",
+        "operationId": "get_version_api_v1_system_version_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Get Version",
+        "tags": [
+          "system"
+        ]
+      }
+    },
+    "/api/v1/targets/": {
+      "get": {
+        "description": "List all available sync targets.",
+        "operationId": "get_targets_api_v1_targets__get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Get Targets",
+        "tags": [
+          "targets"
+        ]
+      }
+    },
+    "/api/v1/targets/configured": {
+      "get": {
+        "description": "Return list of configured targets (only includes Plex/Jellyfin if configured).",
+        "operationId": "get_configured_targets_endpoint_api_v1_targets_configured_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "title": "Response Get Configured Targets Endpoint Api V1 Targets Configured Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Get Configured Targets Endpoint",
+        "tags": [
+          "targets"
+        ]
+      }
+    },
+    "/api/v1/targets/test": {
+      "post": {
+        "description": "Test connectivity to a target with the provided credentials.\n\nCredentials are transient \u2014 they are used only for the test and never persisted.",
+        "operationId": "test_target_api_v1_targets_test_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TargetTestRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TargetTestResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Test Target",
+        "tags": [
+          "targets"
+        ]
+      }
+    },
+    "/health": {
+      "get": {
+        "description": "Liveness probe for container healthchecks.",
+        "operationId": "health_health_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Health"
+      }
+    },
+    "/health/ready": {
+      "get": {
+        "description": "Readiness probe: report OK only when the database is reachable.\n\n``/readyz`` is the canonical alias siblinged to the liveness path\n``/health``; ``/health/ready`` is kept verbatim as the legacy alias.\nBoth return the same typed body at 200/503, never raise, and carry\n``Cache-Control: no-store``.",
+        "operationId": "health_ready_health_ready_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Health Ready"
+      }
+    },
+    "/readyz": {
+      "get": {
+        "description": "Readiness probe: report OK only when the database is reachable.\n\n``/readyz`` is the canonical alias siblinged to the liveness path\n``/health``; ``/health/ready`` is kept verbatim as the legacy alias.\nBoth return the same typed body at 200/503, never raise, and carry\n``Cache-Control: no-store``.",
+        "operationId": "health_ready_readyz_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Health Ready"
+      }
+    }
+  },
+  "tags": [
+    {
+      "description": "Plex SSO authentication",
+      "name": "auth"
+    },
+    {
+      "description": "Target playlist listing, search, sync, and track management",
+      "name": "playlists"
+    },
+    {
+      "description": "Scheduled sync CRUD and manual trigger actions",
+      "name": "scheduled-syncs"
+    },
+    {
+      "description": "Music matching rule configuration and testing",
+      "name": "match-rules"
+    },
+    {
+      "description": "Runtime configuration (Plex, Jellyfin, YouTube Music)",
+      "name": "settings"
+    },
+    {
+      "description": "Available sync target platforms",
+      "name": "targets"
+    },
+    {
+      "description": "Available sync source platforms and auth testing",
+      "name": "sources"
+    },
+    {
+      "description": "Audit log querying",
+      "name": "audit"
+    }
+  ]
+}

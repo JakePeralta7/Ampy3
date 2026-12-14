@@ -8,7 +8,9 @@
       "!**/node_modules",
       "!**/ui-components",
       "!**/icons",
-      "!**/coverage"
+      "!**/coverage",
+      "!**/src/api/openapi.json",
+      "!**/src/api/schema.d.ts"
     ]
   },
   "linter": {

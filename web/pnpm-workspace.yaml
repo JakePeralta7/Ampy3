@@ -1,3 +1,7 @@
+packages:
+  - .
+  - gen-api
+
 allowBuilds:
   esbuild: true
   msw: true
