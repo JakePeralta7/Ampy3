@@ -83,7 +83,7 @@ async def get_sync_target(target_id: str = "Plex") -> Any:
         ) from e
 
 
-async def list_sync_targets() -> list[dict[str, str]]:
+async def list_sync_targets() -> list[dict[str, Any]]:
     """Return all registered sync targets."""
     import src.app.core.targets  # noqa: F401
     from src.app.core.targets.registry import TargetRegistry

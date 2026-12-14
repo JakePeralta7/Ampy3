@@ -73,6 +73,16 @@ class TargetRegistry(TypeRegistry["BaseTarget"]):
         return sorted(cls._factories)
 
     @classmethod
+    def factory_classes(cls) -> dict[str, type]:
+        """Return a copy of the id → factory-class mapping.
+
+        The factory classes carry the configuration metadata
+        (``REQUIRED_KEYS``/``SENSITIVE_KEYS``) settings and frontend
+        projections derive from.
+        """
+        return dict(cls._factory_classes)
+
+    @classmethod
     def clear(cls) -> None:
         """Remove every registration, including factories (for test isolation)."""
         super().clear()
@@ -80,15 +90,44 @@ class TargetRegistry(TypeRegistry["BaseTarget"]):
         cls._factory_classes.clear()
 
     @classmethod
-    def list_targets(cls) -> list[dict[str, str]]:
-        """Return metadata for all registered targets."""
-        return [
-            {
-                "id": target_class.target_id,
-                "name": target_class.display_name,
-            }
-            for target_class in cls.classes()
-        ]
+    def list_target_metadata(cls) -> list[dict[str, Any]]:
+        """Return the generic settings/frontend projection for every target.
+
+        One payload per registered target (registration order): identity
+        plus the factory's required/sensitive config keys and the
+        per-field presentation metadata. Key *names* and metadata only —
+        never config values, so sensitive keys stay server-side.
+        """
+        payload: list[dict[str, Any]] = []
+        for target_class in cls.classes():
+            target_id = target_class.target_id
+            factory_class = cls._factory_classes.get(target_id)
+            required_keys = list(getattr(factory_class, "REQUIRED_KEYS", []) or [])
+            sensitive_keys = [
+                key
+                for key in required_keys
+                if key in (getattr(factory_class, "SENSITIVE_KEYS", set()) or set())
+            ]
+            config_fields: list[dict[str, Any]] = []
+            if factory_class is not None and hasattr(factory_class, "config_fields_metadata"):
+                config_fields = factory_class.config_fields_metadata()
+            payload.append(
+                {
+                    "id": target_id,
+                    "name": target_class.display_name,
+                    "display_name": getattr(factory_class, "display_name", None)
+                    or target_class.display_name,
+                    "required_keys": required_keys,
+                    "sensitive_keys": sensitive_keys,
+                    "config_fields": config_fields,
+                }
+            )
+        return payload
+
+    @classmethod
+    def list_targets(cls) -> list[dict[str, Any]]:
+        """Return metadata for all registered targets (see list_target_metadata)."""
+        return cls.list_target_metadata()
 
 
 def register_target(

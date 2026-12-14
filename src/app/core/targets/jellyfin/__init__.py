@@ -187,6 +187,28 @@ class JellyfinTarget(BaseTarget):
 class JellyfinTargetFactory(TargetFactory):
     REQUIRED_KEYS = ["jellyfin_server_url", "jellyfin_api_key", "jellyfin_user_id"]
     SENSITIVE_KEYS = {"jellyfin_api_key"}
+    CONFIG_FIELDS = [
+        {
+            "key": "jellyfin_server_url",
+            "label": "Server URL",
+            "type": "url",
+            "placeholder": "http://jellyfin.lan:8096",
+        },
+        {
+            "key": "jellyfin_api_key",
+            "label": "API Key",
+            "type": "password",
+            "placeholder": "API key or access token",
+        },
+        {
+            "key": "jellyfin_user_id",
+            "label": "User ID",
+            "type": "text",
+            "placeholder": "Jellyfin user ID",
+            "hint": "Leave empty to use the API key's associated user",
+            "required": False,
+        },
+    ]
     target_class = JellyfinTarget
 
     @classmethod

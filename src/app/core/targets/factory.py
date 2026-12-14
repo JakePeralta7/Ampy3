@@ -13,7 +13,6 @@ if TYPE_CHECKING:
 from src.app.core.errors import TargetNotConfiguredError
 from src.app.core.registry import bind_id
 from src.app.core.targets.registry import TargetRegistry
-from src.app.services.crypto import decrypt_token
 
 
 class TargetFactory(ABC):
@@ -30,6 +29,16 @@ class TargetFactory(ABC):
 
     SENSITIVE_KEYS: ClassVar[set[str]] = set()
     """Subset of REQUIRED_KEYS that are encrypted in the database."""
+
+    CONFIG_FIELDS: ClassVar[list[dict[str, Any]]] = []
+    """Optional per-key presentation metadata keyed by config key.
+
+    Each entry declares ``key`` plus any of ``label``, ``type`` (``text`` /
+    ``password`` / ``url``), ``placeholder``, ``hint`` and ``required``.
+    Keys not declared here are still projected (see
+    :meth:`config_fields_metadata`), so a factory that only declares
+    ``REQUIRED_KEYS``/``SENSITIVE_KEYS`` gains a full settings surface.
+    """
 
     target_class: ClassVar[type[BaseTarget]]
     """The BaseTarget subclass this factory produces."""
@@ -75,6 +84,13 @@ class TargetFactory(ABC):
         """
         from src.app.db import AsyncSessionLocal
 
+        # Imported here, not at module scope: importing the crypto service
+        # at module scope pulls in the services package (and through it the
+        # DB/settings singletons), which made ``import src.app.core.targets``
+        # unusable as a first import and blocked settings from deriving
+        # its fields from factory metadata at import time.
+        from src.app.services.crypto import decrypt_token
+
         overrides = overrides or {}
         async with AsyncSessionLocal() as session:
             from sqlalchemy import select
@@ -106,6 +122,44 @@ class TargetFactory(ABC):
     async def load_config(cls, overrides: dict[str, str] | None = None) -> dict[str, str]:
         """Public shared loader (see :meth:`_load_config`)."""
         return await cls._load_config(overrides)
+
+    @classmethod
+    def config_fields_metadata(cls) -> list[dict[str, Any]]:
+        """Project ``REQUIRED_KEYS`` into settings/frontend field metadata.
+
+        One entry per required key, in declaration order. Presentation
+        details come from ``CONFIG_FIELDS`` when the subclass declares
+        them; otherwise they are synthesized (password type for sensitive
+        keys, a label derived from the key name), so any factory gains a
+        settings surface with no further code changes. Values are never
+        included — only key names and metadata.
+        """
+        declared = {
+            str(entry.get("key")): entry
+            for entry in cls.CONFIG_FIELDS
+            if isinstance(entry, dict) and entry.get("key")
+        }
+        prefix = f"{cls.target_id.lower()}_" if getattr(cls, "target_id", "") else ""
+        fields: list[dict[str, Any]] = []
+        for key in cls.REQUIRED_KEYS:
+            meta = declared.get(key, {})
+            sensitive = key in cls.SENSITIVE_KEYS
+            label = meta.get("label")
+            if not label:
+                stem = key[len(prefix) :] if prefix and key.startswith(prefix) else key
+                label = stem.replace("_", " ").title()
+            fields.append(
+                {
+                    "key": key,
+                    "label": label,
+                    "type": meta.get("type") or ("password" if sensitive else "text"),
+                    "placeholder": meta.get("placeholder", ""),
+                    "hint": meta.get("hint", ""),
+                    "sensitive": sensitive,
+                    "required": bool(meta.get("required", True)),
+                }
+            )
+        return fields
 
     @classmethod
     async def is_configured(cls) -> bool:
