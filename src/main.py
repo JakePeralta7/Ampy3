@@ -1,5 +1,6 @@
 """Main entry point for the Ampy3 API."""
 
+import asyncio
 import logging
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -415,20 +416,61 @@ async def health():
     return {"status": "ok"}
 
 
-@app.get("/health/ready")
-async def health_ready():
-    """Readiness probe: report OK only when the database is reachable."""
+_READINESS_TIMEOUT_SECONDS = 2.0
+
+
+async def _database_readiness_check() -> str:
+    """Bounded database leg of the readiness probe; never raises.
+
+    Returns one of the closed literals ``ok`` / ``unavailable`` /
+    ``not_configured``. ``asyncio.CancelledError`` is a ``BaseException``
+    on Python 3.14, so ``except Exception`` does not swallow caller
+    cancellation; timeouts surface here as ``TimeoutError`` from
+    ``wait_for`` and become ``unavailable`` rather than hanging until
+    the pool timeout (previously the only bound).
+    """
     from sqlalchemy import text
 
     from src.app.db import async_engine
 
-    try:
+    if async_engine is None:
+        return "not_configured"
+
+    async def _ping() -> None:
         async with async_engine.connect() as conn:
             await conn.execute(text("SELECT 1"))
+
+    try:
+        await asyncio.wait_for(_ping(), timeout=_READINESS_TIMEOUT_SECONDS)
+    except TimeoutError:
+        logger.warning("Readiness probe timed out after %ss", _READINESS_TIMEOUT_SECONDS)
+        return "unavailable"
     except Exception as e:
         logger.error("Readiness probe failed: %s", e, exc_info=True)
-        return JSONResponse(status_code=503, content={"status": "not_ready"})
-    return {"status": "ready"}
+        return "unavailable"
+    return "ok"
+
+
+@app.get("/health/ready")
+@app.get("/readyz")
+async def health_ready():
+    """Readiness probe: report OK only when the database is reachable.
+
+    ``/readyz`` is the canonical alias siblinged to the liveness path
+    ``/health``; ``/health/ready`` is kept verbatim as the legacy alias.
+    Both return the same typed body at 200/503, never raise, and carry
+    ``Cache-Control: no-store``.
+    """
+    database = await _database_readiness_check()
+    ready = database == "ok"
+    return JSONResponse(
+        status_code=200 if ready else 503,
+        content={
+            "status": "ready" if ready else "not_ready",
+            "checks": {"database": database},
+        },
+        headers={"Cache-Control": "no-store"},
+    )
 
 
 # ── Static files / SPA ──────────────────────────────────────────────────
@@ -439,8 +481,20 @@ if web_dist_path.exists():
 
     @app.get("/{path:path}")
     async def serve_spa(path: str):
-        """Serve SPA - return index.html for any non-API routes."""
-        if path.startswith("api/"):
+        """Serve SPA - return index.html for browser (non-API) routes.
+
+        Unknown API-space and probe-shaped paths are machine paths:
+        they answer JSON 404, never SPA HTML, so no checker probing
+        an unregistered ops path can mistake the shell for health.
+        The real probe routes (/health, /health/ready, /readyz) are
+        registered above and never reach this catch-all on GET.
+        """
+        first_segment = path.split("/", 1)[0]
+        if (
+            path == "api"
+            or path.startswith("api/")
+            or first_segment in {"health", "healthz", "ready", "readyz", "livez", "healthcheck"}
+        ):
             return JSONResponse(status_code=404, content={"detail": "Not found"})
         # Confine file serving to the web dist directory to prevent path traversal
         web_dist_resolved = web_dist_path.resolve()
