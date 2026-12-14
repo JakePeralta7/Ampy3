@@ -71,10 +71,15 @@ def sensitive_config_keys() -> frozenset[str]:
     return _STATIC_SENSITIVE_CONFIG_KEYS | derived
 
 
-try:
-    SENSITIVE_CONFIG_KEYS: frozenset[str] = sensitive_config_keys()
-except Exception:  # pragma: no cover — guarded again inside the function
-    SENSITIVE_CONFIG_KEYS = _STATIC_SENSITIVE_CONFIG_KEYS
+def __getattr__(name: str) -> frozenset[str]:
+    # PEP 562: SENSITIVE_CONFIG_KEYS is derived at access time, not frozen
+    # at import. This module can be imported while target registration is
+    # still in flight (a target module importing TARGET_* constants), so
+    # an import-time snapshot could miss factory-owned keys. Runtime code
+    # should prefer sensitive_config_keys() directly.
+    if name == "SENSITIVE_CONFIG_KEYS":
+        return sensitive_config_keys()
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 # Deployment-only settings: read from the environment at process start and used
 # to construct clients before the DB overrides are available. Writing these to
