@@ -98,6 +98,10 @@ The bootstrap logic in `init_db()`:
 1. If the DB is **not** Alembic-managed → `Base.metadata.create_all()` + `alembic stamp head`
 2. If it **is** Alembic-managed → `alembic upgrade head`
 
+Every path that can migrate the schema — `init_db()` (API startup and `python migrate.py bootstrap`) and `python migrate.py upgrade` — serialises its baseline-stamp + upgrade + recovery decision with a PostgreSQL session-level advisory lock on a dedicated connection: `MIGRATION_ADVISORY_LOCK_KEY = -0x416D70334C4F434B` (the ASCII bytes of `Amp3LOCK` as a signed 64-bit integer, negated). The key is negative because the only other advisory lock in Ampy3, the per-sync stat lock in `src/app/worker/phases.py`, passes `hash(sync_id) & 0x7FFFFFFFFFFFFFFF` and is therefore always non-negative, so the two lock spaces cannot collide. The lock is released in `finally` on success and failure (connection loss also ends the session lock server-side), so concurrent web/worker/`migrate.py` starters wait for the first migrator and then proceed at head. The Celery worker runs the same locked `upgrade_to_head()` at startup only for a configured instance (`src/app/worker/app.py`); fresh/unreadable states keep the existing safety valve (web owns fresh bootstrap, and the worker entrypoint waits for the configured database before starting Celery in compose).
+
+Revision history must stay linear with a single head; `tests/test_migration_heads.py` asserts `ScriptDirectory.get_heads()` has exactly one entry and verifies the guard fails on a temporary two-head fixture.
+
 In a development environment you usually want `python migrate.py bootstrap` (creates + stamps) or `python migrate.py upgrade` (applies pending).
 
 ## AsyncCelery

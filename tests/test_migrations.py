@@ -21,7 +21,10 @@ is unsupported by design (001 is a no-op baseline, fresh databases are
 """
 
 import ast
+import asyncio
 import os
+import threading
+import time
 from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace
@@ -271,17 +274,21 @@ def test_populated_baseline_upgrade_to_head_postgres(monkeypatch):
         engine.dispose()
 
 
-async def _init_db_against_pg(monkeypatch, sync_url: str) -> None:
+def _patch_init_db_for_pg(monkeypatch, sync_url: str, async_engine) -> None:
     async def _seed_rules() -> None:
         return None
 
     fake_settings = SimpleNamespace(require_auth=True, sync_database_url=sync_url)
-    async_engine = create_async_engine(_pg_async_url(sync_url))
     monkeypatch.setattr(dbmod, "_alembic_config", lambda: _alembic_config_for(sync_url))
     monkeypatch.setattr(dbmod, "async_engine", async_engine)
     monkeypatch.setattr(dbmod, "settings", fake_settings)
     monkeypatch.setattr("src.app.settings.settings", fake_settings)
     monkeypatch.setattr("src.app.match_rules.loader.seed_default_rules", _seed_rules)
+
+
+async def _init_db_against_pg(monkeypatch, sync_url: str) -> None:
+    async_engine = create_async_engine(_pg_async_url(sync_url))
+    _patch_init_db_for_pg(monkeypatch, sync_url, async_engine)
     try:
         await dbmod.init_db()
     finally:
@@ -320,6 +327,133 @@ async def test_unmanaged_tables_boot_upgrades_instead_of_stamping_head_postgres(
         assert versions == [head]
         _assert_schema_matches_metadata(engine)
     finally:
+        engine.dispose()
+
+
+def _wait_for_advisory_waiter(sync_url: str, timeout: float = 15.0) -> None:
+    """Block until PostgreSQL reports an ungranted advisory lock waiter."""
+    probe = create_engine(sync_url)
+    try:
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            with probe.connect() as conn:
+                waiting = conn.execute(
+                    text(
+                        "SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND NOT granted"
+                    )
+                ).scalar_one()
+            if waiting:
+                return
+            time.sleep(0.05)
+    finally:
+        probe.dispose()
+    raise AssertionError("timed out waiting for init_db to block on the migration lock")
+
+
+async def test_concurrent_init_db_serializes_on_migration_lock_postgres(monkeypatch):
+    sync_url = _pg_sync_url()
+    head = _head_revision(sync_url)
+    engine = create_engine(sync_url)
+    async_engine = create_async_engine(_pg_async_url(sync_url))
+    try:
+        _reset_engine(engine)
+        _create_baseline_era_schema(engine)
+        with engine.begin() as conn:
+            conn.execute(
+                text(
+                    """
+                    INSERT INTO user_sessions
+                        (id, plex_user_id, username, plex_token, expires_at)
+                    VALUES ('sess1', 'user1', 'User One', 'token', :exp)
+                    """
+                ),
+                {"exp": datetime(2099, 1, 1, tzinfo=UTC)},
+            )
+            ids = _seed_populated_baseline(conn)
+
+        _patch_init_db_for_pg(monkeypatch, sync_url, async_engine)
+        original_state = dbmod._alembic_state
+        first_entered = threading.Event()
+        release_first = threading.Event()
+        state_calls = 0
+        state_calls_lock = threading.Lock()
+
+        async def gated_state():
+            nonlocal state_calls
+            with state_calls_lock:
+                state_calls += 1
+                call_number = state_calls
+            if call_number == 1:
+                first_entered.set()
+                released = await asyncio.to_thread(release_first.wait, 30)
+                assert released, "test did not release the first init_db"
+            return await original_state()
+
+        monkeypatch.setattr(dbmod, "_alembic_state", gated_state)
+
+        first = asyncio.create_task(dbmod.init_db())
+        assert await asyncio.to_thread(first_entered.wait, 30)
+        second = asyncio.create_task(dbmod.init_db())
+        await asyncio.to_thread(_wait_for_advisory_waiter, sync_url)
+
+        # The second starter is blocked on the advisory lock and has not read
+        # Alembic state while the first still owns the migration critical section.
+        assert state_calls == 1
+        assert not second.done()
+        release_first.set()
+        await asyncio.wait_for(asyncio.gather(first, second), timeout=60)
+
+        assert state_calls == 2
+        with engine.connect() as conn:
+            versions = [
+                row[0] for row in conn.execute(text("SELECT version_num FROM alembic_version"))
+            ]
+            assert versions == [head]
+            remaining_tracks = (
+                conn.execute(text("SELECT id FROM playlist_tracks WHERE position = 1"))
+                .scalars()
+                .all()
+            )
+            assert remaining_tracks == [ids["track_b"]]
+        _assert_schema_matches_metadata(engine)
+    finally:
+        await async_engine.dispose()
+        engine.dispose()
+
+
+async def test_migration_lock_released_after_upgrade_failure_postgres(monkeypatch):
+    sync_url = _pg_sync_url()
+    engine = create_engine(sync_url)
+    async_engine = create_async_engine(_pg_async_url(sync_url))
+    try:
+        _reset_engine(engine)
+        _create_baseline_era_schema(engine)
+        _patch_init_db_for_pg(monkeypatch, sync_url, async_engine)
+
+        def _fail_upgrade(cfg, revision):  # noqa: ANN001
+            raise RuntimeError("synthetic migration failure")
+
+        monkeypatch.setattr(dbmod.command, "upgrade", _fail_upgrade)
+        with pytest.raises(RuntimeError, match="synthetic migration failure"):
+            await dbmod.init_db()
+
+        probe = create_engine(sync_url)
+        try:
+            with probe.connect() as conn:
+                acquired = conn.execute(
+                    text("SELECT pg_try_advisory_lock(:key)"),
+                    {"key": dbmod.MIGRATION_ADVISORY_LOCK_KEY},
+                ).scalar_one()
+                assert acquired is True
+                conn.execute(
+                    text("SELECT pg_advisory_unlock(:key)"),
+                    {"key": dbmod.MIGRATION_ADVISORY_LOCK_KEY},
+                )
+                conn.commit()
+        finally:
+            probe.dispose()
+    finally:
+        await async_engine.dispose()
         engine.dispose()
 
 

@@ -75,7 +75,7 @@ python migrate.py bootstrap
 python migrate.py autogen
 ```
 
-`bootstrap` is what runs automatically at API startup via [`init_db()`][app.db.init_db] — see [`src/app/db.py`][app.db] for the exact behaviour. In a fresh DB it creates the schema from the ORM models and stamps it at head. In an existing DB it runs `upgrade()`.
+`bootstrap` is what runs automatically at API startup via [`init_db()`][app.db.init_db] — see [`src/app/db.py`][app.db] for the exact behaviour. In a fresh DB it creates the schema from the ORM models and stamps it at head. In an existing DB it runs `upgrade()`. Both `init_db()` and `migrate.py upgrade` take the PostgreSQL session-level migration advisory lock (`MIGRATION_ADVISORY_LOCK_KEY = -0x416D70334C4F434B`, a fixed negative key disjoint from the non-negative per-sync worker lock), so concurrent starters wait instead of racing Alembic and the lock is released on success or failure. Revision history must remain single-headed (`tests/test_migration_heads.py`).
 
 !!! warning "Downgrading after a bad release"
     `migrate.py` has no `downgrade` command, and the web service upgrades the schema to head on every startup — so never run old code against a schema it doesn't understand, and never downgrade while `web` is running (startup would immediately re-upgrade). To roll back:

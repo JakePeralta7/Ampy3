@@ -18,7 +18,7 @@ from alembic.config import Config
 from sqlalchemy import create_engine, text
 
 from alembic import command
-from src.app.db import init_db
+from src.app.db import init_db, upgrade_to_head
 from src.app.settings import settings
 
 
@@ -69,7 +69,7 @@ def _existing_app_tables() -> list[str]:
 def upgrade() -> None:
     """Apply pending migrations to an Alembic-managed database."""
     print(f"Current revision: {_current_revision()}")
-    command.upgrade(_alembic_cfg(), "head")
+    asyncio.run(upgrade_to_head())
     print(f"New revision:     {_current_revision()}")
 
 

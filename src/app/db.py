@@ -3,6 +3,7 @@
 import logging
 import secrets
 from collections.abc import AsyncGenerator, Generator
+from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 
 from alembic.config import Config
@@ -27,6 +28,14 @@ _ASYNC_POOL_SIZE = 20
 _ASYNC_MAX_OVERFLOW = 10
 _SYNC_POOL_SIZE = 20
 _SYNC_MAX_OVERFLOW = 10
+
+# Fixed PostgreSQL session-level advisory lock key serialising schema
+# bootstrap/upgrade/recovery across processes. It is the ASCII string
+# "Amp3LOCK" interpreted as a signed 64-bit integer and negated. The only
+# other advisory lock in Ampy3 is the per-sync stat lock in
+# ``src/app/worker/phases.py`` (``hash(sync_id) & 0x7FFFFFFFFFFFFFFF``),
+# which is always non-negative, so this negative key cannot collide with it.
+MIGRATION_ADVISORY_LOCK_KEY = -0x416D70334C4F434B
 
 
 def _statement_timeout_ms() -> int:
@@ -183,6 +192,49 @@ async def _is_alembic_managed() -> bool:
     return bool(versions)
 
 
+@asynccontextmanager
+async def _migration_advisory_lock():
+    """Hold the PostgreSQL session advisory lock across migration work.
+
+    A dedicated pooled connection owns the session-level lock for the whole
+    baseline-stamp + upgrade + recovery decision, so concurrent starters are
+    serialised instead of racing Alembic. The lock is released in ``finally``
+    on success and failure; if the unlock itself fails the connection is
+    invalidated so PostgreSQL drops the lock when the session ends.
+    """
+    async with async_engine.connect() as lock_conn:
+        await lock_conn.execute(
+            text("SELECT pg_advisory_lock(:key)"),
+            {"key": MIGRATION_ADVISORY_LOCK_KEY},
+        )
+        # End the autobegun transaction; the session-level lock persists until
+        # pg_advisory_unlock or the session ends.
+        await lock_conn.commit()
+        try:
+            yield
+        finally:
+            try:
+                await lock_conn.execute(
+                    text("SELECT pg_advisory_unlock(:key)"),
+                    {"key": MIGRATION_ADVISORY_LOCK_KEY},
+                )
+                await lock_conn.commit()
+            except Exception:
+                logger.exception(
+                    "Failed to release migration advisory lock %s; invalidating the "
+                    "lock connection so PostgreSQL drops the lock with the session.",
+                    MIGRATION_ADVISORY_LOCK_KEY,
+                )
+                await lock_conn.invalidate()
+
+
+async def upgrade_to_head() -> None:
+    """Apply pending Alembic migrations under the migration advisory lock."""
+    cfg = _alembic_config()
+    async with _migration_advisory_lock():
+        command.upgrade(cfg, "head")
+
+
 async def init_db() -> None:
     """Bootstrap fresh databases and upgrade Alembic-managed databases.
 
@@ -204,37 +256,38 @@ async def init_db() -> None:
     import src.app.models  # noqa: F401
 
     cfg = _alembic_config()
-    _has_version_table, versions = await _alembic_state()
+    async with _migration_advisory_lock():
+        _has_version_table, versions = await _alembic_state()
 
-    if versions:
-        unknown = sorted(set(versions) - _known_revisions(cfg))
-        if unknown:
-            logger.error(
-                "Database is stamped at unknown Alembic revision(s) %s (not present in "
-                "alembic/versions/); restamping to %s and upgrading to head. Verify the "
-                "schema afterwards with `python migrate.py status`.",
-                unknown,
-                BASELINE_REVISION,
-            )
-            await _restamp_to_baseline()
-        command.upgrade(cfg, "head")
-    else:
-        app_tables = await _existing_app_tables()
-        if app_tables:
-            logger.error(
-                "Database has application tables %s but no Alembic version stamp; "
-                "stamping baseline %s and upgrading to head instead of silently "
-                "stamping head. If this schema is already at head, stamp it at "
-                "head manually (see `python migrate.py status`).",
-                app_tables,
-                BASELINE_REVISION,
-            )
-            command.stamp(cfg, BASELINE_REVISION)
+        if versions:
+            unknown = sorted(set(versions) - _known_revisions(cfg))
+            if unknown:
+                logger.error(
+                    "Database is stamped at unknown Alembic revision(s) %s (not present in "
+                    "alembic/versions/); restamping to %s and upgrading to head. Verify the "
+                    "schema afterwards with `python migrate.py status`.",
+                    unknown,
+                    BASELINE_REVISION,
+                )
+                await _restamp_to_baseline()
             command.upgrade(cfg, "head")
         else:
-            async with async_engine.begin() as conn:
-                await conn.run_sync(Base.metadata.create_all, checkfirst=True)
-            command.stamp(cfg, "head")
+            app_tables = await _existing_app_tables()
+            if app_tables:
+                logger.error(
+                    "Database has application tables %s but no Alembic version stamp; "
+                    "stamping baseline %s and upgrading to head instead of silently "
+                    "stamping head. If this schema is already at head, stamp it at "
+                    "head manually (see `python migrate.py status`).",
+                    app_tables,
+                    BASELINE_REVISION,
+                )
+                command.stamp(cfg, BASELINE_REVISION)
+                command.upgrade(cfg, "head")
+            else:
+                async with async_engine.begin() as conn:
+                    await conn.run_sync(Base.metadata.create_all, checkfirst=True)
+                command.stamp(cfg, "head")
 
     from src.app.match_rules.loader import seed_default_rules
 

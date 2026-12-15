@@ -8,6 +8,15 @@ class FakeConnection:
     async def run_sync(self, function, *args, **kwargs):
         self.function = function
 
+    async def execute(self, statement, parameters=None):
+        return None
+
+    async def commit(self):
+        return None
+
+    async def invalidate(self):
+        return None
+
 
 class FakeBeginContext:
     def __init__(self, connection):
@@ -27,6 +36,9 @@ class FakeAsyncEngine:
 
     def begin(self):
         self.begin_called = True
+        return FakeBeginContext(self.connection)
+
+    def connect(self):
         return FakeBeginContext(self.connection)
 
 

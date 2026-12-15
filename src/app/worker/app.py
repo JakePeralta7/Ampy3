@@ -1,5 +1,6 @@
 """Celery application configuration."""
 
+import asyncio
 from typing import Any
 
 from celery import Celery
@@ -35,6 +36,17 @@ def _on_worker_init(**kwargs: Any) -> None:
     # Load settings from DB (worker only starts after app:configured signal)
     configured = _load_db_settings_overrides()
     _validate_startup(configured)
+
+    # A configured instance's schema is Alembic-managed, so bring it to head
+    # under the same session advisory lock web startup uses (init_db);
+    # concurrent web/worker/migrate.py starters serialise instead of racing.
+    # Fresh (False) and unreadable-DB (None) states keep the existing
+    # safety valve: web owns fresh bootstrap, and the entrypoint gates
+    # Celery on a configured database in compose.
+    if configured:
+        from src.app.db import upgrade_to_head
+
+        asyncio.run(upgrade_to_head())
 
     # Reconfigure logging now that celery_log_level may have changed
     setup_logging(level=settings.celery_log_level, log_format=settings.log_format)
