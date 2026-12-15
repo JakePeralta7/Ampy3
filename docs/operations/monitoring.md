@@ -21,6 +21,26 @@ docker compose exec worker celery -A app.worker.app inspect ping
 # -> pong
 ```
 
+## Prometheus metrics (/metrics)
+
+The web service serves a [Prometheus](https://prometheus.io/) scrape endpoint at `GET /metrics` (job-scrape shape: a Prometheus `scrape_configs` entry pointing at `http://<web-host>:8000/metrics` with job name `ampy3` works as-is). **No Prometheus or Alertmanager is shipped by this repo** (fleet ruling DP9): the endpoint is collector-ready/scrape-only, and any collector you point at it is yours to run.
+
+!!! warning "Unauthenticated by design -- restrict at the proxy"
+    `/metrics` requires no session, including when `REQUIRE_AUTH=true` and before setup completes (the auth gate only applies to `/api/*`). That is deliberate fleet precedent so scrapes need no credentials, but the response discloses process and usage metadata. Restrict it with your reverse proxy (allowlist the collector's source/address on this path only) or a network ACL, and never expose it beyond your scrape network. The default compose bind is loopback (`APP_BIND=127.0.0.1`), which already keeps it off the LAN unless you widen the bind.
+
+Series served on one registry:
+
+| Series | Labels | Meaning |
+|--------|--------|---------|
+| `ampy3_http_requests_total` | `method`, `endpoint`, `status` | HTTP requests completed, counted (RED rate/errors) |
+| `ampy3_http_request_duration_seconds` | `method`, `endpoint` | HTTP latency histogram — time to first byte (response start), buckets 1ms–5s |
+| `process_*`, `python_*` | (collector-owned) | Process/platform/GC collectors for the **web process** |
+| `ampy3_sync_runs` | `status` (`pending`/`running` only) | Domain gauge: sync runs claimed but not terminal |
+
+Cardinality discipline: `endpoint` is always the matched **route template** (e.g. `/api/v1/syncs/{sync_id}`), never a raw path, id, or query string; unmatched, and requests rejected before routing collapse to the bounded `unmatched` fallback (or the SPA catch-all template where built). `/metrics` scrapes and `/assets/` static files are not counted. WebSocket connections are not recorded (long-lived; `websocket` scopes pass through). Recording is fail-open: a metrics error never breaks a request.
+
+Process disposition: only the **web** service serves `/metrics` (single uvicorn process; the collectors describe that process). The Celery **worker** has no HTTP listener, so worker-process metrics are not exposed — exposing them would need a multiprocess/push redesign, deliberately out of scope. The `ampy3_sync_runs` gauge is not worker-local: the web process refreshes it lazily on each scrape with one grouped `COUNT` over `sync_runs` (bounded to 2s; on database failure the scrape still returns 200 with the last known values).
+
 ## Logs
 
 ```bash

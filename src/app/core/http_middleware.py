@@ -1,5 +1,5 @@
 """Pure-ASGI HTTP middleware: request-ID correlation, security headers,
-body-size cap.
+body-size cap, RED metrics.
 
 All middlewares here are plain ASGI (no ``BaseHTTPMiddleware`` response
 streaming tricks) and only act on ``http`` scopes.
@@ -11,12 +11,15 @@ session middleware's early 401/403 responses and the body-limit 413
 carry the headers. ``RequestBodyLimitMiddleware`` buffers the request
 body (bounded by the cap itself) and replays it downstream, rejecting
 oversized bodies with 413 before authentication or routing run.
+``MetricsMiddleware`` sits just inside ``RequestIdMiddleware`` and counts
+every HTTP response (see its docstring) with fail-open collection.
 """
 
 from __future__ import annotations
 
 import json
 import logging
+import time
 import uuid
 from urllib.parse import urlsplit
 
@@ -24,6 +27,7 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from src.app.core.trusted_proxies import forwarded_proto
 from src.app.log_config import request_id_var
+from src.app.metrics import record_http_request
 from src.app.settings import settings
 
 logger = logging.getLogger(__name__)
@@ -73,7 +77,8 @@ def _is_no_store(scope: Scope) -> bool:
 
 
 def _header_value(scope: Scope, name: bytes) -> str:
-    for key, value in scope.get("headers") or []:
+    headers: list[tuple[bytes, bytes]] = scope.get("headers") or []
+    for key, value in headers:
         if key.lower() == name:
             return value.decode("latin-1", "ignore")
     return ""
@@ -223,6 +228,82 @@ class RequestBodyLimitMiddleware:
             return await receive()
 
         await self.app(scope, replay_receive, send)
+
+
+def _endpoint_label(scope: Scope) -> str:
+    """Route template for the request, or the bounded 'unmatched' fallback.
+
+    Starlette stores the matched route on the scope during routing, so
+    by response-start the template (e.g. /api/v1/syncs/{sync_id}) is
+    available; raw paths and ids never reach the label. Requests rejected
+    before routing (auth/CSRF/body-limit) and unknown paths have no route
+    and collapse to 'unmatched'.
+    """
+    route = scope.get("route")
+    path = getattr(route, "path", None)
+    return path if isinstance(path, str) and path else "unmatched"
+
+
+class MetricsMiddleware:
+    """Record HTTP RED metrics with bounded labels; collection is fail-open.
+
+    Pure ASGI (no BaseHTTPMiddleware response streaming), registered in
+    main.py just inside RequestIdMiddleware and outside the security,
+    body-limit, CORS, and session middlewares, so even their early
+    401/403/413 responses are counted (as 'unmatched' when routing
+    never ran). Latency is measured until the response starts (time to
+    first byte), which keeps long-lived streams from skewing the
+    histogram for their whole duration; Ampy3 has no SSE/StreamingResponse
+    endpoints, and WebSocket scopes (type != http) pass through unrecorded.
+
+    Scrapes of /metrics itself and the /assets/ static mount are excluded
+    so instrumentation cannot feed on its own traffic. Any failure inside
+    recording is swallowed (debug-logged) -- metrics must never break a
+    request. A downstream exception before response-start is recorded as
+    status 500 and re-raised unchanged.
+    """
+
+    def __init__(self, app: ASGIApp) -> None:
+        self.app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+
+        path = str(scope.get("path") or "")
+        if path == "/metrics" or path.startswith("/assets/"):
+            await self.app(scope, receive, send)
+            return
+
+        started = time.perf_counter()
+        recorded = False
+
+        def _record(status: int) -> None:
+            try:
+                record_http_request(
+                    str(scope.get("method") or ""),
+                    _endpoint_label(scope),
+                    status,
+                    time.perf_counter() - started,
+                )
+            except Exception as exc:  # noqa: BLE001 - fail open by design
+                logger.debug("HTTP metrics recording failed: %s", exc)
+
+        async def send_wrapper(message: Message) -> None:
+            nonlocal recorded
+            if message["type"] == "http.response.start" and not recorded:
+                recorded = True
+                _record(int(message["status"]))
+            await send(message)
+
+        try:
+            await self.app(scope, receive, send_wrapper)
+        except Exception:
+            if not recorded:
+                recorded = True
+                _record(500)
+            raise
 
 
 class RequestIdMiddleware:

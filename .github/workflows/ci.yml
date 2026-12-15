@@ -334,7 +334,9 @@ jobs:
             src/app/services/schedule_service.py \
             src/app/services/sync_errors.py \
             src/app/services/sync_presenters.py \
-            src/app/api/error_handlers.py
+            src/app/api/error_handlers.py \
+            src/app/core/http_middleware.py \
+            src/app/metrics.py
 
   dependency-audit:
     name: Dependency audit

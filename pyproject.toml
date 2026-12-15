@@ -24,6 +24,7 @@ dependencies = [
     "alembic>=1.20.1",
     "python-json-logger>=4.2.0",
     "pyyaml>=6.0.3",
+    "prometheus-client>=0.26.0,<1",
 ]
 
 [project.optional-dependencies]
@@ -87,4 +88,6 @@ mypy_ratchet = [
     "src/app/services/schedule_service.py",
     "src/app/services/sync_errors.py",
     "src/app/services/sync_presenters.py",
+    "src/app/core/http_middleware.py",
+    "src/app/metrics.py",
 ]

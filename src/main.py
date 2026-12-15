@@ -24,6 +24,7 @@ from src.app.auth.router import _cookie_secure
 from src.app.auth.tokens import purge_expired_sessions, verify_session
 from src.app.core.cors import DynamicCORSMiddleware, validate_cors_settings
 from src.app.core.http_middleware import (
+    MetricsMiddleware,
     RequestBodyLimitMiddleware,
     RequestIdMiddleware,
     SecurityHeadersMiddleware,
@@ -39,6 +40,7 @@ from src.app.core.startup import (
 )
 from src.app.db import close_db, ensure_local_stub_session, init_db, revoke_local_stub_session
 from src.app.log_config import setup_logging
+from src.app.metrics import metrics_endpoint
 from src.app.services import get_sync_target
 from src.app.services.audit import log_security_event, set_audit_actor
 from src.app.services.crypto import get_session_signing_key
@@ -402,12 +404,17 @@ def _ensure_csrf_cookie(response, request: Request):  # noqa: ANN001, ANN202
 # CORS (oversized bodies are rejected before any routing/auth work) and
 # the security-headers middleware sits outside that so even early
 # 401/403/413 responses carry the security headers.
-# RequestIdMiddleware is outermost of all (added last): it binds the
-# correlation ID before any of the above run (so their rejection logs
-# carry it) and stamps X-Request-ID onto every response they produce.
+# MetricsMiddleware sits just inside RequestIdMiddleware (so the
+# request-id test's outermost fact is unchanged) but outside the
+# security/body-limit/CORS/session chain, so even their early
+# 401/403/413 responses are counted. RequestIdMiddleware is outermost
+# of all (added last): it binds the correlation ID before any of the
+# above run (so their rejection logs carry it) and stamps X-Request-ID
+# onto every response they produce.
 app.add_middleware(DynamicCORSMiddleware)
 app.add_middleware(RequestBodyLimitMiddleware)
 app.add_middleware(SecurityHeadersMiddleware)
+app.add_middleware(MetricsMiddleware)
 app.add_middleware(RequestIdMiddleware)
 
 # ── Routers ─────────────────────────────────────────────────────────────
@@ -422,6 +429,16 @@ register_exception_handlers(app)
 async def health():
     """Liveness probe for container healthchecks."""
     return {"status": "ok"}
+
+
+# Prometheus scrape endpoint (DP9: collector-ready only, no Prometheus
+# shipped by this repo). Plain Starlette route -- deliberately not an
+# APIRoute, so it stays out of the generated OpenAPI/SPA schema.
+# Unauthenticated by design: the session gate only applies to /api/*,
+# so /metrics stays reachable for scrapes with REQUIRE_AUTH on (and
+# before setup completes). Restrict it at the reverse proxy / network
+# ACL -- see docs/operations/monitoring.md.
+app.add_route("/metrics", metrics_endpoint, methods=["GET"])
 
 
 _READINESS_TIMEOUT_SECONDS = 2.0
