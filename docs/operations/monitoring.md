@@ -41,6 +41,8 @@ Cardinality discipline: `endpoint` is always the matched **route template** (e.g
 
 Process disposition: only the **web** service serves `/metrics` (single uvicorn process; the collectors describe that process). The Celery **worker** has no HTTP listener, so worker-process metrics are not exposed — exposing them would need a multiprocess/push redesign, deliberately out of scope. The `ampy3_sync_runs` gauge is not worker-local: the web process refreshes it lazily on each scrape with one grouped `COUNT` over `sync_runs` (bounded to 2s; on database failure the scrape still returns 200 with the last known values).
 
+Symptom alert rules and runbooks for an operator-provided Prometheus over these series live in [Alerting and runbooks](alerting.md); this repo ships no Prometheus/Alertmanager (DP9).
+
 ## Logs
 
 ```bash
@@ -201,6 +203,8 @@ All pools set `pool_timeout` (`DB_POOL_TIMEOUT_SECONDS`, default 30s): borrowers
 - Safety rails: only terminal (`completed`/`failed`/…) runs are deleted — never `running`/`pending`; the newest run per `(sync, target)` is always kept even when older than the cutoff; deletes run in committed batches of `RETENTION_BATCH_SIZE` with child rows removed by the `ON DELETE CASCADE` foreign keys. Each batch commits separately, so a large first-run backlog is deleted batch-by-batch rather than in one long transaction; if the task time limit interrupts the loop, already-committed batches stay deleted and the next daily run continues with the remainder.
 
 Deleted history is gone for good (the diff/history endpoints will no longer see those runs) — back up first if you need it, see [Backup & restore](backup-restore.md).
+
+There is deliberately no Prometheus alert for the sweep itself — no metric is exported for its outcome, only log lines — so a missing sweep is a manual check, not an alert; see the prune gap and its manual check in [Alerting and runbooks](alerting.md#known-signal-gaps).
 
 ## Security headers
 

@@ -116,6 +116,7 @@ nav:
   - Operations:
       - operations/docker.md
       - operations/monitoring.md
+      - operations/alerting.md
       - operations/backup-restore.md
   - Development:
       - development/local-setup.md
