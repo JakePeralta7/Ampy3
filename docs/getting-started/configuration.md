@@ -29,6 +29,10 @@ Docker Compose forwards all of the above (plus the Celery, pool, and retention v
 | `CELERY_BROKER_URL` | `redis://valkey:6379/0` | Celery broker (Valkey/Redis). Env-only; restart required. |
 | `CELERY_RESULT_BACKEND` | `redis://valkey:6379/1` | Celery result backend. Env-only; restart required. |
 | `CELERY_WORKER_CONCURRENCY` | `1` | Worker prefork count. ≥1. Env-only; restart required. |
+| `HISTORY_RETENTION_ENABLED` | `true` | Daily retention sweep of old sync-run/audit history (the web APScheduler enqueues the worker task). Set `false` to disable. Env-only; restart required. See [Monitoring](../operations/monitoring.md#retention). |
+| `SYNC_RUN_RETENTION_DAYS` | `365` | Delete terminal sync runs older than this many days (newest per sync/target always kept). Env-only. |
+| `AUDIT_LOG_RETENTION_DAYS` | `365` | Delete audit rows older than this many days. Env-only. |
+| `RETENTION_BATCH_SIZE` | `500` | Rows deleted per committed batch in the retention sweep. Env-only. |
 | `CELERY_LOG_LEVEL` | `info` | Worker log level (`debug`/`info`/`warning`/`error`/`critical`). |
 | `LOG_FORMAT` | `json` | Log output format, `json` (python-json-logger) or `console`. |
 | `SOURCE_PLAYLIST_CACHE_TTL_SECONDS` | `300` | TTL for cached source playlist fetches (syncs). ≥1. |

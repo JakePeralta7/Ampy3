@@ -4,7 +4,9 @@
 grow without bound in a long-lived deployment. :func:`run_retention_sweep`
 deletes terminal rows older than the configured ages in bounded batches
 (one DELETE per batch, committed per batch) so a large backlog never
-holds a long-running transaction or lock.
+holds a long-running transaction or lock. The loop drains a backlog
+batch by batch; if the Celery task time limit interrupts it, committed
+batches stay deleted and the remainder is picked up on the next run.
 
 T61b census disposition: those per-batch commits are the named
 PER-BATCH DURABLE CHECKPOINT for this sweep — preserved by design, not
@@ -23,8 +25,9 @@ Safety rails:
   through the database ``ON DELETE CASCADE`` foreign keys.
 
 The sweep is gated by ``settings.history_retention_enabled`` (default
-off) and runs from the ``prune_history_task`` Celery task; it can also be
-called directly by an operator. See docs/operations/monitoring.md.
+on; HISTORY_RETENTION_ENABLED=false disables) and runs daily from the
+``prune_history_task`` Celery task (enqueued by the web-process
+SchedulerService); it can also be called directly by an operator. See docs/operations/monitoring.md.
 """
 
 from __future__ import annotations

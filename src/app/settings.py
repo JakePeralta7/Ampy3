@@ -116,12 +116,15 @@ class Settings(_TargetConfigBase):  # type: ignore[misc]
     db_pool_timeout_seconds: int = Field(default=30, ge=1)
     db_statement_timeout_ms: int = Field(default=60_000, ge=0)
 
-    # Retention sweep (worker maintenance task, disabled by default). When
-    # enabled, terminal sync runs / audit rows older than these ages are
-    # deleted in bounded batches; the newest run per (sync, target) is
-    # always kept. See services/retention.py.
-    history_retention_enabled: bool = False
-    sync_run_retention_days: int = Field(default=180, ge=1)
+    # Retention sweep (worker maintenance task, enabled by default).
+    # Scheduled daily by the web process APScheduler (SchedulerService),
+    # which enqueues prune_history_task; set HISTORY_RETENTION_ENABLED=false
+    # to disable (deployment env var, restart required). Terminal sync
+    # runs / audit rows older than these ages are deleted in bounded
+    # batches; the newest run per (sync, target) is always kept. See
+    # services/retention.py.
+    history_retention_enabled: bool = True
+    sync_run_retention_days: int = Field(default=365, ge=1)
     audit_log_retention_days: int = Field(default=365, ge=1)
     retention_batch_size: int = Field(default=500, ge=1, le=10_000)
 

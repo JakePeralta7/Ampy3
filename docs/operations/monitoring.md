@@ -109,7 +109,7 @@ docker compose exec postgres psql -U "${DATABASE_USERNAME:-ampy3}" ampy3 -c \
   "SELECT event_type, summary, created_at FROM audit_log ORDER BY created_at DESC LIMIT 20;"
 ```
 
-The audit log is append-only from the application's point of view; an optional bounded retention sweep can prune it (and old sync-run history) — see [Retention](#retention) below.
+The audit log is append-only from the application's point of view; a bounded daily retention sweep prunes it (and old sync-run history) — see [Retention](#retention) below.
 
 ## Scheduler
 
@@ -194,11 +194,11 @@ All pools set `pool_timeout` (`DB_POOL_TIMEOUT_SECONDS`, default 30s): borrowers
 
 ## Retention
 
-`sync_runs` history (with track snapshots) and `audit_log` grow monotonically. An opt-in, bounded sweep prunes them:
+`sync_runs` history (with track snapshots) and `audit_log` grow monotonically. The sweep is enabled by default and runs daily:
 
-- Enable with `HISTORY_RETENTION_ENABLED=true` (deployment env var, forwarded by `compose.yaml` to web/worker; **off by default** and unscheduled — nothing runs it automatically). Ages/batch size: `SYNC_RUN_RETENTION_DAYS` (180), `AUDIT_LOG_RETENTION_DAYS` (365), `RETENTION_BATCH_SIZE` (500).
-- Run it via the Celery maintenance task `prune_history_task` (dispatch manually, e.g. `celery -A app.worker.app call prune_history_task`, or from your own scheduler — the default compose topology has no Celery beat), or call `run_retention_sweep()` from `app.services.retention` in a worker shell.
-- Safety rails: only terminal (`completed`/`failed`/…) runs are deleted — never `running`/`pending`; the newest run per `(sync, target)` is always kept even when older than the cutoff; deletes run in committed batches of `RETENTION_BATCH_SIZE` with child rows removed by the `ON DELETE CASCADE` foreign keys.
+- **On by default**: the sweep runs unless `HISTORY_RETENTION_ENABLED=false` is set (deployment env var, forwarded by `compose.yaml` to web/worker; changing it requires recreating the containers). The web-process APScheduler enqueues `prune_history_task` daily — there is no Celery beat process in the default topology — and a worker runs the sweep. Ages/batch size: `SYNC_RUN_RETENTION_DAYS` (365), `AUDIT_LOG_RETENTION_DAYS` (365), `RETENTION_BATCH_SIZE` (500). An explicit host-environment value wins over the compose defaults; note that an existing deployment that pins `HISTORY_RETENTION_ENABLED=false` in its host environment stays disabled until that pin is removed (the deliberate per-deploy opt-out).
+- It runs automatically every day via the Celery maintenance task `prune_history_task`; you can also dispatch it manually (e.g. `celery -A app.worker.app call prune_history_task`) or call `run_retention_sweep()` from `app.services.retention` in a worker shell.
+- Safety rails: only terminal (`completed`/`failed`/…) runs are deleted — never `running`/`pending`; the newest run per `(sync, target)` is always kept even when older than the cutoff; deletes run in committed batches of `RETENTION_BATCH_SIZE` with child rows removed by the `ON DELETE CASCADE` foreign keys. Each batch commits separately, so a large first-run backlog is deleted batch-by-batch rather than in one long transaction; if the task time limit interrupts the loop, already-committed batches stay deleted and the next daily run continues with the remainder.
 
 Deleted history is gone for good (the diff/history endpoints will no longer see those runs) — back up first if you need it, see [Backup & restore](backup-restore.md).
 

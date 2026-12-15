@@ -26,7 +26,7 @@ from src.app.services.base import ServiceBase
 from src.app.services.sync_tasks import register_sync_task, register_sync_task_async
 from src.app.services.valkey import ValkeyService
 from src.app.settings import settings
-from src.app.worker.tasks import sync_playlists_task
+from src.app.worker.tasks import prune_history_task, sync_playlists_task
 
 logger = logging.getLogger(__name__)
 
@@ -44,6 +44,14 @@ _SCHEDULER_MAX_OVERFLOW = 3
 # ``release_dispatch_lock``); well above the worker soft time limit (~58 min)
 # yet below the shortest interval (6h) so a stale lock never blocks a tick.
 _DISPATCH_LOCK_TTL_SECONDS = 14_400
+
+# Daily retention-prune schedule. The id deliberately lacks the ``sync_``
+# prefix: reload_schedules purges only managed ``sync_`` jobs, so this
+# maintenance job survives sync reloads. The fixed start anchor keeps the
+# daily grid stable across restarts — re-registering on every start
+# (ConflictPolicy.replace) must not defer the tick to last-start + 24h.
+_PRUNE_HISTORY_SCHEDULE_ID = "prune_history"
+_PRUNE_HISTORY_START_TIME = datetime(2024, 1, 1, tzinfo=UTC)
 
 
 def _dispatch_lock_key(schedule_id: int) -> str:
@@ -411,6 +419,27 @@ def _dispatch_targets(
         )
 
 
+def _dispatch_prune_history() -> str | None:
+    """Enqueue ``prune_history_task`` — module-level for APScheduler serialization.
+
+    Runs in the web-process scheduler; the sweep itself executes on a
+    Celery worker (sync engine). A disabled retention setting makes this
+    a logged no-op (the worker task re-checks the same gate). Broker
+    failures are logged and swallowed so the scheduler loop and the next
+    daily tick are unaffected.
+    """
+    if not settings.history_retention_enabled:
+        logger.info("History retention disabled — skipping scheduled prune dispatch")
+        return None
+    try:
+        result = prune_history_task.delay()
+    except Exception:
+        logger.error("Failed to enqueue prune_history_task", exc_info=True)
+        return None
+    logger.info("Enqueued prune_history_task: %s", result.id)
+    return result.id
+
+
 class SchedulerService(ServiceBase):
     """Service for managing APScheduler instance and scheduled tasks.
 
@@ -510,6 +539,7 @@ class SchedulerService(ServiceBase):
 
         logger.info("APScheduler started")
         await cls.reload_schedules()
+        await cls._register_prune_history(scheduler)
         await cls._validate_schedules()
 
     @classmethod
@@ -678,6 +708,36 @@ class SchedulerService(ServiceBase):
         except Exception as e:
             logger.error("Failed to register sync %d: %s", sync.id, e)
             raise
+
+    @classmethod
+    def _prune_history_spec(cls) -> dict[str, Any]:
+        """Build the daily prune job specification without touching the scheduler."""
+        return {
+            "id": _PRUNE_HISTORY_SCHEDULE_ID,
+            "trigger": IntervalTrigger(days=1, start_time=_PRUNE_HISTORY_START_TIME),
+            "kwargs": {},
+        }
+
+    @classmethod
+    async def _register_prune_history(cls, scheduler: AsyncScheduler) -> None:
+        """Register the daily retention-prune job.
+
+        Logged-and-continued on failure: a maintenance-job registration
+        problem must not block scheduled syncs (the scheduler is already
+        running by the time this is called from ``start``).
+        """
+        spec = cls._prune_history_spec()
+        try:
+            await scheduler.add_schedule(
+                _dispatch_prune_history,
+                trigger=spec["trigger"],
+                id=spec["id"],
+                kwargs=spec["kwargs"],
+                conflict_policy=ConflictPolicy.replace,
+            )
+            logger.info("Registered job %s: daily retention prune", spec["id"])
+        except Exception:
+            logger.error("Failed to register daily prune_history job", exc_info=True)
 
     @classmethod
     async def trigger_sync_now(cls, sync: ScheduledPlaylistSync) -> Any:
