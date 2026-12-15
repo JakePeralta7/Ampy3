@@ -1,4 +1,5 @@
 import { fireEvent, render, screen } from "@testing-library/react";
+import { MemoryRouter } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { useAuditLogs } from "../hooks/useAuditLogs";
@@ -113,7 +114,11 @@ describe("page error states (inline banner + retry)", () => {
       lastUpdated: null,
     } as never);
 
-    render(<AuditLogPage />);
+    render(
+      <MemoryRouter>
+        <AuditLogPage />
+      </MemoryRouter>,
+    );
 
     expect(screen.getByText("Failed to load audit log")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: /retry/i }));

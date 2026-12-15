@@ -1,6 +1,7 @@
-import { Badge, Card, type Column, DataTable, PageLayout } from "@ui";
+import { Badge, Card, type Column, DataTable, Field, PageLayout, Select } from "@ui";
 import { ScrollText } from "lucide-react";
 import { useMemo } from "react";
+import { useSearchParams } from "react-router-dom";
 import type { AuditLogEntry } from "../api/audit";
 import { ErrorBanner } from "../components/ui/ErrorBanner";
 import { useAuditLogs } from "../hooks/useAuditLogs";
@@ -38,8 +39,29 @@ const EVENT_LABELS: Record<
   "match_rule.reordered": { label: "Match Rules Reordered", variant: "neutral" },
 };
 
-interface AuditLogPageProps {
-  limit?: number;
+/**
+ * Page-level list window, URL-backed per the SyncsPage idiom
+ * (?sync/?tab/?track): derived from search params on every render,
+ * absent = the pre-URL default with no mount-time writes. Supported
+ * values are the selector options (within the backend cap le=500);
+ * any other value derives to the default per-param, leaving the URL
+ * untouched until the user changes the selector. Discrete changes
+ * push a new history entry (default 100 is written as param absence,
+ * the canonical form), merging into the existing search string so
+ * unrelated params survive. There is no page-level text search, so
+ * no replace-history case exists here; the DataTable's own
+ * sort/filter/page state stays library-owned (ui-components).
+ */
+const DEFAULT_LIMIT = 100;
+const LIMIT_OPTIONS = [50, 100, 200, 500] as const;
+
+function limitFromSearchParams(searchParams: URLSearchParams): number {
+  const raw = searchParams.get("limit");
+  if (raw === null) return DEFAULT_LIMIT;
+  const value = Number(raw);
+  return Number.isInteger(value) && (LIMIT_OPTIONS as readonly number[]).includes(value)
+    ? value
+    : DEFAULT_LIMIT;
 }
 
 function eventInfo(eventType: string): {
@@ -53,8 +75,22 @@ function eventInfo(eventType: string): {
     : { label: eventType, variant: "neutral" };
 }
 
-export function AuditLogPage({ limit = 100 }: AuditLogPageProps) {
+export function AuditLogPage() {
+  const [searchParams, setSearchParams] = useSearchParams();
+  const limit = limitFromSearchParams(searchParams);
   const { logs, loading, total, error, refresh } = useAuditLogs(limit);
+
+  const handleLimitChange = (nextLimit: number) => {
+    setSearchParams((prev) => {
+      const next = new URLSearchParams(prev);
+      if (nextLimit === DEFAULT_LIMIT) {
+        next.delete("limit");
+      } else {
+        next.set("limit", String(nextLimit));
+      }
+      return next;
+    });
+  };
 
   const columns: Column<AuditLogEntry>[] = useMemo(
     () => [
@@ -104,6 +140,20 @@ export function AuditLogPage({ limit = 100 }: AuditLogPageProps) {
         </div>
       )}
       <Card padding="none">
+        <div className="flex justify-end p-4 pb-0">
+          <Field id="audit-limit" label="Show last" className="w-36">
+            <Select
+              value={String(limit)}
+              onChange={(e) => handleLimitChange(Number(e.target.value))}
+            >
+              {LIMIT_OPTIONS.map((option) => (
+                <option key={option} value={option}>
+                  {option}
+                </option>
+              ))}
+            </Select>
+          </Field>
+        </div>
         <div className="p-4 pb-0">
           <DataTable columns={columns} data={logs} keyExtractor={(r) => r.id} loading={loading} />
         </div>
