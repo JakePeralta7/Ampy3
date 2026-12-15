@@ -8,10 +8,10 @@ import {
   UpdateTimestamp,
 } from "@ui";
 import { Loader2, RefreshCw, Search, X } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import type { ExploreItemOut } from "../../api/explore";
-import { settingsAPI } from "../../api/settings";
 import { DeezerIcon, YouTubeMusicIcon } from "../../components/ui/SourceIcon";
+import { useSettingsQuery } from "../../hooks/useAppSettings";
 import { useExplore } from "../../hooks/useExplore";
 import { SOURCE_YOUTUBE_MUSIC } from "../../lib/constants";
 import { AuthNotice } from "./AuthNotice";
@@ -57,24 +57,14 @@ export function ExploreView({
 
   const [query, setQuery] = useState("");
   const [selectedItem, setSelectedItem] = useState<ExploreItemOut | null>(null);
-  const [ytmusicAuthSet, setYtmusicAuthSet] = useState(true);
   const [authNoticeDismissed, setAuthNoticeDismissed] = useState(false);
   const [visibleMoodCount, setVisibleMoodCount] = useState(MOOD_PAGE_SIZE);
 
-  useEffect(() => {
-    let cancelled = false;
-    settingsAPI
-      .getSettings()
-      .then((settings) => {
-        if (!cancelled) setYtmusicAuthSet(settings.ytmusic_auth_set);
-      })
-      .catch(() => {
-        if (!cancelled) setYtmusicAuthSet(false);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, []);
+  // Auth notice gate reads the shared settings query (one-shot): assume
+  // configured until the read settles, and treat a failed read as not
+  // configured, exactly as the old one-shot effect did.
+  const { data: settingsData, error: settingsError } = useSettingsQuery({ poll: false });
+  const ytmusicAuthSet = settingsData ? settingsData.ytmusic_auth_set : !settingsError;
 
   const handleSubmit = (event: React.FormEvent) => {
     event.preventDefault();

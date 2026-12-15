@@ -1,4 +1,33 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+/**
+ * Explore data on TanStack Query (see ../api/query-client conventions).
+ *
+ * One query per resource, keyed by provider (and by the submitted
+ * search/mood selection, which captures the provider at submit/select
+ * time exactly as the old generation-guarded fetches did):
+ * - providers list (failure renders no provider options, as before)
+ * - home/charts/moods bundle for the active provider, with
+ *   keepPreviousData so switching providers keeps the current content on
+ *   screen while the new bundle loads (the old fetch kept it too), and
+ *   the 60s idle poll as refetchInterval (off while a search or mood
+ *   selection is active, byte-identical value via POLLING_CONFIG)
+ * - mood playlists per selection, search results per submitted query;
+ *   key changes supersede in-flight predecessors, replacing the old
+ *   generation counters
+ *
+ * Manual refresh re-runs the bundle reads with refresh=1 through
+ * fetchQuery (staleTime 0 for that call only), preserving the old
+ * cache-busting read without changing the cached keys.
+ *
+ * Error composition: the bundle error is the old allSettled first error
+ * (moods, then home, then charts) and stays hidden while any bundle read
+ * is in flight - the old provider fetch cleared the error at start and
+ * only surfaced it once every read settled. A search in flight likewise
+ * hides errors (old runSearch cleared at submit). Successful retries
+ * clear the corresponding error.
+ */
+
+import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useCallback, useState } from "react";
 import {
   type ChartsBundleOut,
   type ExploreHomeOut,
@@ -7,280 +36,223 @@ import {
   exploreAPI,
   type MoodCategoryOut,
 } from "../api/explore";
+import { QUERY_KEYS } from "../api/query-keys";
 import { POLLING_CONFIG } from "../lib/pollingConfig";
 import { getErrorMessage } from "../lib/utils";
-
-interface ExploreState {
-  providers: ExploreProviderOut[];
-  activeProvider: string;
-  moods: MoodCategoryOut[] | null;
-  moodPlaylists: ExploreItemOut[] | null;
-  selectedMoodId: string | null;
-  home: ExploreHomeOut | null;
-  charts: ChartsBundleOut | null;
-  searchResults: ExploreItemOut[] | null;
-  searchQuery: string;
-  searching: boolean;
-  loading: boolean;
-  refreshing: boolean;
-  error: string | null;
-  lastUpdated: Date | null;
-}
 
 interface UseExploreOptions {
   initialProvider?: string;
 }
 
-const initialState: ExploreState = {
-  providers: [],
-  activeProvider: "youtube_music",
-  moods: null,
-  moodPlaylists: null,
-  selectedMoodId: null,
-  home: null,
-  charts: null,
-  searchResults: null,
-  searchQuery: "",
-  searching: false,
-  loading: true,
-  refreshing: false,
-  error: null,
-  lastUpdated: null,
-};
+interface MoodSelection {
+  moodId: string;
+  provider: string;
+}
+
+interface SearchSubmission {
+  query: string;
+  provider: string;
+}
 
 export function useExplore(options: UseExploreOptions = {}) {
-  const [state, setState] = useState<ExploreState>(() => {
-    const provider = options.initialProvider || "youtube_music";
-    return { ...initialState, activeProvider: provider };
+  const queryClient = useQueryClient();
+  const [activeProvider, setActiveProvider] = useState(
+    () => options.initialProvider || "youtube_music",
+  );
+  const [selection, setSelection] = useState<MoodSelection | null>(null);
+  const [submittedSearch, setSubmittedSearch] = useState<SearchSubmission | null>(null);
+  const [refreshing, setRefreshing] = useState(false);
+
+  const providersQuery = useQuery({
+    queryKey: QUERY_KEYS.exploreProviders,
+    queryFn: ({ signal }) => exploreAPI.listProviders(signal),
   });
 
-  const activeProviderRef = useRef(state.activeProvider);
-  // Monotonic counters so a slow response can never overwrite a newer one:
-  // search and mood selection can both be retriggered while in flight.
-  const searchGenerationRef = useRef(0);
-  const moodGenerationRef = useRef(0);
-  const pollIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
-  const isMountedRef = useRef(true);
+  const pollInterval = !submittedSearch && !selection ? POLLING_CONFIG.EXPLORE_CACHE_TTL : false;
 
-  const fetchProviderContent = useCallback(async (provider: string, refresh = false) => {
-    if (!isMountedRef.current) return;
-    activeProviderRef.current = provider;
-    setState((s) => ({
-      ...initialState,
-      activeProvider: provider,
-      providers: s.providers,
-      // Keep the current content on screen while refreshing or polling.
-      moods: s.moods,
-      home: s.home,
-      charts: s.charts,
-      // A refresh must not discard an active search or mood filter.
-      searchQuery: s.searchQuery,
-      searchResults: s.searchResults,
-      searching: s.searching,
-      selectedMoodId: s.selectedMoodId,
-      moodPlaylists: s.moodPlaylists,
-      refreshing: refresh,
-      loading: true,
-      lastUpdated: s.lastUpdated,
-    }));
+  const moodsQuery = useQuery({
+    queryKey: QUERY_KEYS.exploreMoods(activeProvider),
+    queryFn: ({ signal }) => exploreAPI.getMoods(activeProvider, false, signal),
+    placeholderData: keepPreviousData,
+    refetchInterval: pollInterval,
+  });
+  const homeQuery = useQuery({
+    queryKey: QUERY_KEYS.exploreHome(activeProvider),
+    queryFn: ({ signal }) => exploreAPI.getHome(activeProvider, false, signal),
+    placeholderData: keepPreviousData,
+    refetchInterval: pollInterval,
+  });
+  const chartsQuery = useQuery({
+    queryKey: QUERY_KEYS.exploreCharts(activeProvider),
+    queryFn: ({ signal }) => exploreAPI.getCharts(activeProvider, false, signal),
+    placeholderData: keepPreviousData,
+    refetchInterval: pollInterval,
+  });
 
-    const [moodsRes, homeRes, chartsRes] = await Promise.allSettled([
-      exploreAPI.getMoods(provider, refresh),
-      exploreAPI.getHome(provider, refresh),
-      exploreAPI.getCharts(provider, refresh),
-    ]);
+  const moodPlaylistsQuery = useQuery({
+    queryKey: QUERY_KEYS.exploreMoodPlaylists(selection?.provider ?? "", selection?.moodId ?? ""),
+    queryFn: ({ signal }) =>
+      exploreAPI.getMoodPlaylists(
+        selection?.moodId as string,
+        selection?.provider as string,
+        false,
+        signal,
+      ),
+    enabled: selection !== null,
+  });
 
-    if (activeProviderRef.current !== provider || !isMountedRef.current) return;
-
-    setState((s) => {
-      const errors: string[] = [];
-      const moods = moodsRes.status === "fulfilled" ? moodsRes.value : null;
-      const home = homeRes.status === "fulfilled" ? homeRes.value : null;
-      const charts = chartsRes.status === "fulfilled" ? chartsRes.value : null;
-      if (moodsRes.status === "rejected")
-        errors.push(getErrorMessage(moodsRes.reason, "Failed to load moods"));
-      if (homeRes.status === "rejected")
-        errors.push(getErrorMessage(homeRes.reason, "Failed to load home"));
-      if (chartsRes.status === "rejected")
-        errors.push(getErrorMessage(chartsRes.reason, "Failed to load charts"));
-      return {
-        ...s,
-        moods,
-        home,
-        charts,
-        loading: false,
-        refreshing: false,
-        error: errors.length ? errors[0] : null,
-        lastUpdated: new Date(),
-      };
-    });
-  }, []);
-
-  const selectMood = useCallback(async (moodId: string | null) => {
-    const currentProvider = activeProviderRef.current;
-    const generation = ++moodGenerationRef.current;
-    if (!moodId) {
-      setState((s) => ({ ...s, selectedMoodId: null, moodPlaylists: null, loading: false }));
-      return;
-    }
-    setState((s) => ({ ...s, selectedMoodId: moodId, moodPlaylists: null, loading: true }));
-    try {
-      const playlists = await exploreAPI.getMoodPlaylists(moodId, currentProvider);
-      if (
-        generation !== moodGenerationRef.current ||
-        activeProviderRef.current !== currentProvider ||
-        !isMountedRef.current
-      )
-        return;
-      setState((s) => ({
-        ...s,
-        moodPlaylists: playlists,
-        loading: false,
-      }));
-    } catch (e) {
-      if (
-        generation !== moodGenerationRef.current ||
-        activeProviderRef.current !== currentProvider ||
-        !isMountedRef.current
-      )
-        return;
-      setState((s) => ({
-        ...s,
-        loading: false,
-        error: getErrorMessage(e, "Failed to load playlists"),
-      }));
-    }
-  }, []);
-
-  const runSearch = useCallback(async (query: string) => {
-    const currentProvider = activeProviderRef.current;
-    const generation = ++searchGenerationRef.current;
-    const trimmed = query.trim();
-    if (!trimmed) {
-      setState((s) => ({ ...s, searchResults: null, searchQuery: "", searching: false }));
-      return;
-    }
-    setState((s) => ({
-      ...s,
-      loading: true,
-      searching: true,
-      searchQuery: trimmed,
-      searchResults: null,
-      error: null,
-    }));
-    try {
-      const results = await exploreAPI.searchPlaylists(trimmed, currentProvider);
-      if (
-        generation !== searchGenerationRef.current ||
-        activeProviderRef.current !== currentProvider ||
-        !isMountedRef.current
-      )
-        return;
-      setState((s) => ({
-        ...s,
-        searchResults: results,
-        loading: false,
-        searching: false,
-        error: null,
-      }));
-    } catch (e) {
-      if (
-        generation !== searchGenerationRef.current ||
-        activeProviderRef.current !== currentProvider ||
-        !isMountedRef.current
-      )
-        return;
-      setState((s) => ({
-        ...s,
-        searchResults: [],
-        loading: false,
-        searching: false,
-        error: getErrorMessage(e, "Failed to search playlists"),
-      }));
-    }
-  }, []);
-
-  useEffect(() => {
-    isMountedRef.current = true;
-    let cancelled = false;
-    exploreAPI
-      .listProviders()
-      .then((providers) => {
-        if (cancelled || !isMountedRef.current) return;
-        setState((s) => ({ ...s, providers }));
-      })
-      .catch(() => {
-        if (cancelled || !isMountedRef.current) return;
-        setState((s) => ({ ...s, providers: [] }));
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, []);
-
-  useEffect(() => {
-    isMountedRef.current = true;
-    fetchProviderContent(state.activeProvider);
-  }, [fetchProviderContent, state.activeProvider]);
-
-  // Set up auto-refresh polling
-  useEffect(() => {
-    isMountedRef.current = true;
-
-    // Auto-refresh every 60 seconds (when not searching or selecting moods)
-    const shouldPoll = !state.searchQuery && !state.selectedMoodId;
-    if (shouldPoll) {
-      pollIntervalRef.current = setInterval(() => {
-        if (isMountedRef.current) {
-          fetchProviderContent(activeProviderRef.current, false);
-        }
-      }, POLLING_CONFIG.EXPLORE_CACHE_TTL);
-    }
-
-    return () => {
-      if (pollIntervalRef.current) {
-        clearInterval(pollIntervalRef.current);
-      }
-    };
-  }, [fetchProviderContent, state.searchQuery, state.selectedMoodId]);
-
-  // Cleanup on unmount
-  useEffect(() => {
-    return () => {
-      isMountedRef.current = false;
-      if (pollIntervalRef.current) {
-        clearInterval(pollIntervalRef.current);
-      }
-    };
-  }, []);
+  const searchQuery = useQuery({
+    queryKey: QUERY_KEYS.exploreSearch(
+      submittedSearch?.provider ?? "",
+      submittedSearch?.query ?? "",
+    ),
+    queryFn: ({ signal }) =>
+      exploreAPI.searchPlaylists(
+        submittedSearch?.query as string,
+        submittedSearch?.provider as string,
+        false,
+        signal,
+      ),
+    enabled: submittedSearch !== null,
+  });
 
   const setProvider = useCallback(
     (provider: string) => {
-      if (provider !== state.activeProvider) {
-        fetchProviderContent(provider);
+      if (provider !== activeProvider) {
+        setActiveProvider(provider);
       }
     },
-    [fetchProviderContent, state.activeProvider],
+    [activeProvider],
+  );
+
+  const selectMood = useCallback(
+    async (moodId: string | null) => {
+      if (!moodId) {
+        setSelection(null);
+        return;
+      }
+      // Re-selecting the same mood refetched in the old hook; an unchanged
+      // key would not refetch on its own, so force it.
+      if (selection?.moodId === moodId && selection.provider === activeProvider) {
+        await moodPlaylistsQuery.refetch();
+        return;
+      }
+      setSelection({ moodId, provider: activeProvider });
+    },
+    [activeProvider, moodPlaylistsQuery.refetch, selection],
+  );
+
+  const runSearch = useCallback(
+    async (query: string) => {
+      const trimmed = query.trim();
+      if (!trimmed) {
+        setSubmittedSearch(null);
+        return;
+      }
+      // Re-submitting the same query refetched in the old hook; force the
+      // refetch an unchanged key would skip (also the error-recovery path).
+      if (submittedSearch?.query === trimmed && submittedSearch.provider === activeProvider) {
+        await searchQuery.refetch();
+        return;
+      }
+      setSubmittedSearch({ query: trimmed, provider: activeProvider });
+    },
+    [activeProvider, searchQuery.refetch, submittedSearch],
   );
 
   const clearSearch = useCallback(() => {
-    // Invalidate a search that is still in flight so its result cannot land.
-    searchGenerationRef.current += 1;
-    setState((s) => ({
-      ...s,
-      searchResults: null,
-      searchQuery: "",
-      searching: false,
-      loading: s.searching ? false : s.loading,
-    }));
+    setSubmittedSearch(null);
   }, []);
 
+  const refresh = useCallback(async () => {
+    setRefreshing(true);
+    const provider = activeProvider;
+    try {
+      await Promise.allSettled([
+        queryClient.fetchQuery({
+          queryKey: QUERY_KEYS.exploreMoods(provider),
+          queryFn: ({ signal }) => exploreAPI.getMoods(provider, true, signal),
+          staleTime: 0,
+        }),
+        queryClient.fetchQuery({
+          queryKey: QUERY_KEYS.exploreHome(provider),
+          queryFn: ({ signal }) => exploreAPI.getHome(provider, true, signal),
+          staleTime: 0,
+        }),
+        queryClient.fetchQuery({
+          queryKey: QUERY_KEYS.exploreCharts(provider),
+          queryFn: ({ signal }) => exploreAPI.getCharts(provider, true, signal),
+          staleTime: 0,
+        }),
+      ]);
+    } finally {
+      setRefreshing(false);
+    }
+  }, [activeProvider, queryClient]);
+
+  const bundleFetching = moodsQuery.isFetching || homeQuery.isFetching || chartsQuery.isFetching;
+  const bundleErrorRaw = moodsQuery.error
+    ? getErrorMessage(moodsQuery.error, "Failed to load moods")
+    : homeQuery.error
+      ? getErrorMessage(homeQuery.error, "Failed to load home")
+      : chartsQuery.error
+        ? getErrorMessage(chartsQuery.error, "Failed to load charts")
+        : null;
+  const bundleError = bundleFetching ? null : bundleErrorRaw;
+
+  const searchError =
+    submittedSearch && searchQuery.error && !searchQuery.isFetching
+      ? getErrorMessage(searchQuery.error, "Failed to search playlists")
+      : null;
+  const moodError =
+    selection && moodPlaylistsQuery.error && !moodPlaylistsQuery.isFetching
+      ? getErrorMessage(moodPlaylistsQuery.error, "Failed to load playlists")
+      : null;
+
+  const error =
+    submittedSearch && searchQuery.isFetching ? null : (searchError ?? moodError ?? bundleError);
+
+  const lastBundleUpdate = Math.max(
+    moodsQuery.dataUpdatedAt,
+    homeQuery.dataUpdatedAt,
+    chartsQuery.dataUpdatedAt,
+    moodsQuery.errorUpdatedAt,
+    homeQuery.errorUpdatedAt,
+    chartsQuery.errorUpdatedAt,
+  );
+
+  const searching = submittedSearch !== null && searchQuery.isFetching;
+
   return {
-    ...state,
+    providers: (providersQuery.data ?? []) as ExploreProviderOut[],
+    activeProvider,
+    moods: (moodsQuery.data ?? null) as MoodCategoryOut[] | null,
+    moodPlaylists: selection
+      ? ((moodPlaylistsQuery.data ?? null) as ExploreItemOut[] | null)
+      : null,
+    selectedMoodId: selection?.moodId ?? null,
+    home: (homeQuery.data ?? null) as ExploreHomeOut | null,
+    charts: (chartsQuery.data ?? null) as ChartsBundleOut | null,
+    searchResults: !submittedSearch
+      ? null
+      : searching
+        ? null
+        : ((searchQuery.data ?? []) as ExploreItemOut[]),
+    searchQuery: submittedSearch?.query ?? "",
+    searching,
+    loading:
+      moodsQuery.isLoading ||
+      homeQuery.isLoading ||
+      chartsQuery.isLoading ||
+      moodPlaylistsQuery.isLoading ||
+      searchQuery.isLoading,
+    refreshing,
+    error,
+    lastUpdated: lastBundleUpdate ? new Date(lastBundleUpdate) : null,
     selectMood,
     setProvider,
     runSearch,
     clearSearch,
-    refresh: () => fetchProviderContent(state.activeProvider, true),
+    refresh,
   };
 }

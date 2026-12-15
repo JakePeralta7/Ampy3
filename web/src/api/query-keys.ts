@@ -17,4 +17,12 @@ export const QUERY_KEYS = {
   matchRules: ["match-rules"] as const,
   matchRule: (id: number) => ["match-rules", id] as const,
   systemVersion: ["system-version"] as const,
+  exploreProviders: ["explore", "providers"] as const,
+  exploreHome: (provider: string) => ["explore", "home", provider] as const,
+  exploreCharts: (provider: string) => ["explore", "charts", provider] as const,
+  exploreMoods: (provider: string) => ["explore", "moods", provider] as const,
+  exploreMoodPlaylists: (provider: string, moodId: string) =>
+    ["explore", "mood-playlists", provider, moodId] as const,
+  exploreSearch: (provider: string, query: string) =>
+    ["explore", "search", provider, query] as const,
 } as const;
