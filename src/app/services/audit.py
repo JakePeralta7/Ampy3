@@ -5,7 +5,7 @@ import time
 from contextvars import ContextVar
 from typing import Any
 
-from src.app.db import AsyncSessionLocal, SessionLocal
+from src.app.db import AsyncSessionLocal
 from src.app.models import AuditLog
 
 logger = logging.getLogger(__name__)
@@ -173,10 +173,25 @@ def log_event_sync(
     details: dict[str, Any] | None = None,
     actor_user_id: Any = _ACTOR_UNSET,
 ) -> None:
+    """Write one audit row, participating in any active unit of work.
+
+    T61b: this sync helper now enters the shared worker boundary
+    (worker.session.unit_of_work, the generic name for pipeline_uow)
+    instead of opening a private SessionLocal and committing inline.
+    Inside an active pipeline UoW it joins through a savepoint and
+    flushes only — an audit row for writes that later roll back must
+    not survive as fact, and a failed audit flush rolls back to its
+    savepoint leaving the outer session usable (best-effort preserved:
+    failures are still logged and swallowed here). Standalone (the
+    task-level started/completed/failed call sites, which run outside
+    any UoW) it opens the boundary itself and commits exactly once,
+    as before.
+    """
     actor_user_id = _resolve_actor(actor_user_id)
     try:
-        db = SessionLocal()
-        try:
+        from src.app.worker.session import unit_of_work
+
+        with unit_of_work() as db:
             entry = AuditLog(
                 event_type=event_type,
                 resource_type=resource_type,
@@ -186,8 +201,6 @@ def log_event_sync(
                 details=details,
             )
             db.add(entry)
-            db.commit()
-        finally:
-            db.close()
+            db.flush()
     except Exception as e:
         logger.error("Failed to write audit log: %s", e)

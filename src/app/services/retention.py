@@ -6,6 +6,13 @@ deletes terminal rows older than the configured ages in bounded batches
 (one DELETE per batch, committed per batch) so a large backlog never
 holds a long-running transaction or lock.
 
+T61b census disposition: those per-batch commits are the named
+PER-BATCH DURABLE CHECKPOINT for this sweep — preserved by design, not
+converted to a flush-only UoW join. A sweep that rolled back as one
+transaction (or joined a caller's transaction and committed it per
+batch) would either hold locks for the whole backlog or commit work
+its caller did not own; the batch is the unit of durability here.
+
 Safety rails:
 
 * ``running``/``pending`` runs are never deleted — only terminal rows.

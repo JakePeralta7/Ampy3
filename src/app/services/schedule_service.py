@@ -28,6 +28,7 @@ from src.app.models import (
 )
 from src.app.schemas.schedules import ScheduledSyncOut
 from src.app.services import list_sync_targets
+from src.app.services.uow import active_service_session, has_active_service_uow, service_uow
 
 logger = logging.getLogger(__name__)
 
@@ -236,8 +237,7 @@ async def reload_scheduler() -> None:
         ) from e
 
 
-async def create_schedule(
-    db: AsyncSession,
+async def _create_schedule_flush(
     *,
     user_id: str,
     source: str,
@@ -245,8 +245,17 @@ async def create_schedule(
     target_playlist_name: str,
     schedule_interval: str,
     target_ids: list[str],
-) -> ScheduledPlaylistSync:
-    """Validate and persist a new scheduled sync, then arm the scheduler."""
+) -> int:
+    """Flush-only create: the schedule row plus its target rows.
+
+    Multi-step write (ScheduledPlaylistSync + ScheduleTarget rows) with no
+    commit of its own: the enclosing service_uow owns the boundary.
+    Calling this directly outside one raises via active_service_session
+    (the T61b tripwire) instead of writing through an unowned session.
+    Returns the new schedule id captured before any commit
+    (expire_on_commit would expire the row).
+    """
+    db = active_service_session()
     validate_source(source, source_url)
     validate_interval(schedule_interval)
     await validate_target_ids(target_ids)
@@ -265,9 +274,43 @@ async def create_schedule(
 
     for target_id in target_ids:
         db.add(ScheduleTarget(sync_id=sync_id, target_id=target_id))
-    await db.commit()
+    await db.flush()
+    return sync_id
 
-    sync = await fetch_schedule(db, sync_id)
+
+async def create_schedule(
+    db: AsyncSession,
+    *,
+    user_id: str,
+    source: str,
+    source_url: str,
+    target_playlist_name: str,
+    schedule_interval: str,
+    target_ids: list[str],
+) -> ScheduledPlaylistSync:
+    """Validate and persist a new scheduled sync, then arm the scheduler.
+
+    T61b: the DB write runs inside service_uow — standalone it commits
+    exactly once at the boundary; joined into an outer UoW it flushes only
+    and the outer owner commits (and arms external effects). Scheduler
+    reload/trigger are post-commit effects: they read the schedule through
+    fresh sessions, so they must run only after the durable boundary
+    commit, and only when this call owned that boundary.
+    """
+    joined = has_active_service_uow()
+    async with service_uow(db) as uow_db:
+        sync_id = await _create_schedule_flush(
+            user_id=user_id,
+            source=source,
+            source_url=source_url,
+            target_playlist_name=target_playlist_name,
+            schedule_interval=schedule_interval,
+            target_ids=target_ids,
+        )
+
+    sync = await fetch_schedule(uow_db, sync_id)
+    if joined:
+        return sync
 
     from src.app.services.scheduler import SchedulerService
 
@@ -285,8 +328,7 @@ async def create_schedule(
     return sync
 
 
-async def update_schedule(
-    db: AsyncSession,
+async def _update_schedule_flush(
     *,
     sync_id: int,
     user_id: str,
@@ -294,8 +336,14 @@ async def update_schedule(
     target_playlist_name: str | None = None,
     schedule_interval: str | None = None,
     is_active: bool | None = None,
-) -> ScheduledPlaylistSync:
-    """Apply an update to a user's schedule and reload the scheduler."""
+) -> int:
+    """Flush-only update: schedule fields plus target replacement.
+
+    Multi-step write (the schedule row and its ScheduleTarget children)
+    with no commit of its own: the enclosing service_uow owns the
+    boundary. Outside one, active_service_session raises (tripwire).
+    """
+    db = active_service_session()
     sync = await fetch_schedule(db, sync_id, user_id=user_id, with_runs=False)
 
     if schedule_interval is not None:
@@ -313,26 +361,83 @@ async def update_schedule(
     if is_active is not None:
         sync.is_active = is_active
 
-    await db.commit()
+    await db.flush()
+    return sync_id
 
-    updated = await fetch_schedule(db, sync_id)
-    await reload_scheduler()
+
+async def update_schedule(
+    db: AsyncSession,
+    *,
+    sync_id: int,
+    user_id: str,
+    target_ids: list[str] | None = None,
+    target_playlist_name: str | None = None,
+    schedule_interval: str | None = None,
+    is_active: bool | None = None,
+) -> ScheduledPlaylistSync:
+    """Apply an update to a user's schedule and reload the scheduler.
+
+    T61b: DB writes run inside service_uow (commit once standalone,
+    flush-only when joined); the scheduler reload is a post-commit
+    effect and runs only when this call owned the boundary.
+    """
+    joined = has_active_service_uow()
+    async with service_uow(db) as uow_db:
+        await _update_schedule_flush(
+            sync_id=sync_id,
+            user_id=user_id,
+            target_ids=target_ids,
+            target_playlist_name=target_playlist_name,
+            schedule_interval=schedule_interval,
+            is_active=is_active,
+        )
+
+    updated = await fetch_schedule(uow_db, sync_id)
+    if not joined:
+        await reload_scheduler()
     return updated
+
+
+async def _delete_schedule_flush(*, sync_id: int, user_id: str) -> str:
+    """Flush-only delete of one schedule row; returns its playlist name.
+
+    No commit and no task revocation of its own: the enclosing
+    service_uow owns the boundary, and the public entry revokes queued
+    tasks only after that boundary has durably committed. Outside a
+    boundary, active_service_session raises (tripwire).
+    """
+    db = active_service_session()
+    sync = await fetch_schedule(db, sync_id, user_id=user_id, with_targets=False, with_runs=False)
+    playlist_name = sync.target_playlist_name
+    await db.delete(sync)
+    await db.flush()
+    return playlist_name
 
 
 async def delete_schedule(db: AsyncSession, *, sync_id: int, user_id: str) -> str:
     """Delete a user's schedule and revoke its queued tasks.
 
     Returns the playlist name so the caller can write an audit entry.
+
+    T61b ordering change: the delete now commits at the service_uow
+    boundary before tasks are revoked. Previously revocation ran first,
+    so a failed delete commit left a live schedule whose tasks had
+    already been revoked; revocation is best-effort and never raises, so
+    running it after the durable delete cannot lose a needed revoke —
+    a still-running worker for the deleted id drops itself as missing.
+    When joined into an outer UoW, revocation and reload are skipped:
+    the outer boundary owner runs post-commit effects.
     """
+    joined = has_active_service_uow()
+    async with service_uow(db):
+        playlist_name = await _delete_schedule_flush(sync_id=sync_id, user_id=user_id)
+
+    if joined:
+        return playlist_name
+
     from src.app.services.sync_tasks import revoke_schedule_tasks
 
-    sync = await fetch_schedule(db, sync_id, user_id=user_id, with_targets=False, with_runs=False)
-    playlist_name = sync.target_playlist_name
     await revoke_schedule_tasks(sync_id)
-    await db.delete(sync)
-    await db.commit()
-
     await reload_scheduler()
     return playlist_name
 
@@ -361,44 +466,99 @@ async def bulk_sync_now(
     return task_ids, skipped_ids, syncs
 
 
-async def bulk_toggle_active(
-    db: AsyncSession, *, user_id: str, sync_ids: list[int], is_active: bool
-) -> list[ScheduledPlaylistSync]:
-    """Pause or resume several schedules; returns the affected rows."""
+async def _bulk_toggle_flush(*, user_id: str, sync_ids: list[int], is_active: bool) -> list[int]:
+    """Flush-only bulk toggle across several schedule roots.
+
+    No commit of its own: the enclosing service_uow owns the boundary, so
+    a failure mid-loop (or a later outer rollback) leaves every schedule
+    untouched. Outside a boundary, active_service_session raises.
+    """
+    db = active_service_session()
     syncs = await fetch_schedules(db, sync_ids, user_id=user_id)
     if not syncs:
         raise NotFoundError("No matching schedules found for the provided IDs")
 
-    # Capture IDs before commit: the production session factory expires
-    # instances on commit, so reading ``sync.id`` afterwards would need IO
+    # Capture IDs before any commit: the production session factory expires
+    # instances on commit, so reading sync.id afterwards would need IO
     # on an expired async object (MissingGreenlet).
     captured_ids = [sync.id for sync in syncs]
     for sync in syncs:
         sync.is_active = is_active
-    await db.commit()
+    await db.flush()
+    return captured_ids
 
-    await reload_scheduler()
-    # Refetch after commit (the create/update paths do the same) so callers
-    # receive live objects whose attributes — e.g. the playlist names the
-    # router writes to the audit log — are safe to read.
-    return await fetch_schedules(db, captured_ids, user_id=user_id)
+
+async def bulk_toggle_active(
+    db: AsyncSession, *, user_id: str, sync_ids: list[int], is_active: bool
+) -> list[ScheduledPlaylistSync]:
+    """Pause or resume several schedules; returns the affected rows.
+
+    T61b: the writes run inside service_uow (commit once standalone,
+    flush-only when joined); the scheduler reload is a post-commit
+    effect and runs only when this call owned the boundary.
+    """
+    joined = has_active_service_uow()
+    async with service_uow(db) as uow_db:
+        captured_ids = await _bulk_toggle_flush(
+            user_id=user_id, sync_ids=sync_ids, is_active=is_active
+        )
+
+    if not joined:
+        await reload_scheduler()
+    # Refetch after the boundary (the create/update paths do the same) so
+    # callers receive live objects whose attributes — e.g. the playlist
+    # names the router writes to the audit log — are safe to read.
+    return await fetch_schedules(uow_db, captured_ids, user_id=user_id)
+
+
+async def _bulk_delete_flush(
+    *, user_id: str, sync_ids: list[int]
+) -> tuple[list[int], list[ScheduledPlaylistSync]]:
+    """Flush-only bulk delete across several schedule roots.
+
+    No commit and no task revocation of its own: the enclosing
+    service_uow owns the boundary, and the public entry revokes tasks
+    and reloads the scheduler only after that boundary commits (the
+    same post-commit ordering rationale as delete_schedule). Returns
+    the captured ids plus the deleted rows for auditing. Outside a
+    boundary, active_service_session raises (tripwire).
+    """
+    db = active_service_session()
+    syncs = await fetch_schedules(db, sync_ids, user_id=user_id)
+    if not syncs:
+        raise NotFoundError("No matching schedules found for the provided IDs")
+
+    # Capture ids before the boundary commit expires instances on commit.
+    captured_ids = [sync.id for sync in syncs]
+    for sync in syncs:
+        await db.delete(sync)
+    await db.flush()
+    return captured_ids, syncs
 
 
 async def bulk_delete(
     db: AsyncSession, *, user_id: str, sync_ids: list[int]
 ) -> list[ScheduledPlaylistSync]:
-    """Delete several schedules; returns the deleted rows for auditing."""
+    """Delete several schedules; returns the deleted rows for auditing.
+
+    T61b: the deletes run inside service_uow (commit once standalone,
+    flush-only when joined); task revocation and the scheduler reload
+    are post-commit effects that run only when this call owned the
+    boundary. The deleted rows are returned as before: at the durable
+    commit they detach with their loaded attributes retained, which the
+    bulk-delete audit dereference in the router relies on.
+    """
+    joined = has_active_service_uow()
+    async with service_uow(db):
+        captured_ids, syncs = await _bulk_delete_flush(user_id=user_id, sync_ids=sync_ids)
+
+    if joined:
+        return syncs
+
     from src.app.services.sync_tasks import revoke_schedule_tasks
 
-    syncs = await fetch_schedules(db, sync_ids, user_id=user_id)
-    if not syncs:
-        raise NotFoundError("No matching schedules found for the provided IDs")
-
-    for sync in syncs:
-        await revoke_schedule_tasks(sync.id)
-        await db.delete(sync)
-    await db.commit()
-
+    for captured_id in captured_ids:
+        await revoke_schedule_tasks(captured_id)
     await reload_scheduler()
     return syncs
 

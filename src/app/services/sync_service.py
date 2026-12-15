@@ -625,6 +625,12 @@ class SyncService:
         constraint can be enforced in the API. If the publish fails the record
         would linger as a phantom sync: listed in the UI, never populated, never
         completed.
+
+        This compensation commit is the counterpart of trigger_sync's
+        PRE-ENQUEUE DURABLE CHECKPOINTs (T61b census): single-row undo
+        (delete the ad-hoc row, or restore the schedule's previous
+        execution_id), committed as its own boundary because the
+        checkpoint it undoes is already durable by design.
         """
         if sync_id is None:
             return
@@ -774,6 +780,13 @@ class SyncService:
                 # instead of triggering a second run. The id is read before the
                 # commit — expire_on_commit would otherwise turn the attribute
                 # access into an implicit (non-awaitable) IO in the async session.
+                # PRE-ENQUEUE DURABLE CHECKPOINT (T61b census, preserved by
+                # name): this commit must be durable before the broker
+                # publish below — the worker resolves the schedule and its
+                # execution_id by id the moment it picks the task up. It is
+                # deliberately NOT folded into a flush-only UoW;
+                # _discard_unenqueued_sync is the compensation boundary
+                # when the publish is refused.
                 try:
                     sync_id = schedule_record.id
                     previous_execution_id = schedule_record.execution_id
@@ -847,6 +860,10 @@ class SyncService:
                 # The session is closed when the block exits — without an
                 # explicit commit the INSERT would be rolled back and the
                 # worker would never find the record.
+                # PRE-ENQUEUE DURABLE CHECKPOINT (T61b census, preserved by
+                # name): same rationale as the scheduled branch above — the
+                # row must be visible to the worker before the broker
+                # publish, so this stays a commit, not a flush-only join.
                 await session.commit()
                 logger.info(
                     "Created ad-hoc sync record id=%s with execution_id=%s",

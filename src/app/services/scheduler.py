@@ -266,17 +266,28 @@ def _create_failed_run_sync(
     target_ids: list[str],
     execution_id: str,
     error_message: str,
+    *,
+    session_factory=None,  # noqa: ANN001
 ) -> None:
     """Create failed SyncRun entries for all targets when dispatch fails.
 
     The dispatch callable runs on its own thread, not on an event loop, so the
-    old ``asyncio.run(...)`` either raised "cannot be called from a running
+    old asyncio.run(...) either raised "cannot be called from a running
     event loop" or bound a pooled asyncpg connection to a throwaway loop. Using
     the synchronous engine avoids both.
-    """
-    from src.app.db import SessionLocal
 
-    with SessionLocal() as session:
+    T61b: the multi-target write runs inside the shared worker boundary
+    (worker.session.unit_of_work) instead of a private SessionLocal +
+    inline commit. Standalone — the only current call shape, from
+    _dispatch_targets on the dispatch thread — it opens the boundary and
+    commits all target rows exactly once; a failure adding any target
+    rolls the whole batch back (zero partial failed rows). Joined into
+    an outer UoW it would flush only. session_factory is injectable for
+    tests; the default resolves worker.session.SessionLocal at entry.
+    """
+    from src.app.worker.session import unit_of_work
+
+    with unit_of_work(session_factory) as session:
         for target_id in target_ids:
             session.add(
                 SyncRun(
@@ -289,7 +300,7 @@ def _create_failed_run_sync(
                     error_message=error_message[:2000],
                 )
             )
-        session.commit()
+        session.flush()
 
 
 def dispatch_sync_task(

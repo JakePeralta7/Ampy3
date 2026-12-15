@@ -175,6 +175,15 @@ def active_pipeline_session() -> Session:
     return session
 
 
+# Generic (non-pipeline) name for the same tripwire accessor: sync service
+# helpers that participate in a unit of work (services/audit.log_event_sync,
+# services/scheduler._create_failed_run_sync) resolve the bound session
+# through unit_of_work() below, whose generic name this mirrors. The
+# pipeline-specific names above stay as the canonical spellings for the
+# worker pipeline itself; behaviour is identical (T61b extraction-lite).
+active_uow_session = active_pipeline_session
+
+
 @contextmanager
 def pipeline_session() -> Iterator[Session]:
     """Join the active pipeline UoW: yield its shared session as-is.
