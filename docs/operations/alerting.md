@@ -98,9 +98,13 @@ groups:
       # 15m of pending-with-idle means the queue is not being consumed
       # (worker down or not yet consuming, broker trouble). Pending
       # behind a running run is normal and is covered by the next rule,
-      # not this one; 15m also absorbs restarts and deploys.
+      # not this one; 15m also absorbs restarts and deploys. The
+      # on()/sum() form is required: default `and` matching compares all
+      # labels, so pending-vs-running status labels would never match.
+      # sum() collapses running to one unlabeled sample, which the
+      # pre-seeded gauge always yields (0 when nothing is running).
       - alert: Ampy3PendingSyncsStuck
-        expr: ampy3_sync_runs{status="pending"} > 0 and ampy3_sync_runs{status="running"} == 0
+        expr: ampy3_sync_runs{status="pending"} > 0 and on() (sum(ampy3_sync_runs{status="running"}) == 0)
         for: 15m
         labels:
           severity: warning
