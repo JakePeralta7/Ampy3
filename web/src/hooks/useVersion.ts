@@ -1,23 +1,19 @@
-import { useCallback, useEffect, useState } from "react";
+import { useQuery } from "@tanstack/react-query";
+import { QUERY_KEYS } from "../api/query-keys";
 import { systemInfoAPI } from "../api/system";
 
+/**
+ * Sidebar version/repository: a plain query behind the same silent
+ * failure contract as before - an unreachable API renders nothing.
+ */
 export function useVersion() {
-  const [version, setVersion] = useState<string | null>(null);
-  const [repositoryUrl, setRepositoryUrl] = useState<string | null>(null);
+  const { data } = useQuery({
+    queryKey: QUERY_KEYS.systemVersion,
+    queryFn: ({ signal }) => systemInfoAPI.getVersion(signal),
+  });
 
-  const fetchVersion = useCallback(async () => {
-    try {
-      const resp = await systemInfoAPI.getVersion();
-      setVersion(resp.version);
-      setRepositoryUrl(resp.repository_url);
-    } catch {
-      // sidebar simply renders no version if the API is unreachable
-    }
-  }, []);
-
-  useEffect(() => {
-    fetchVersion();
-  }, [fetchVersion]);
-
-  return { version, repositoryUrl };
+  return {
+    version: data?.version ?? null,
+    repositoryUrl: data?.repository_url ?? null,
+  };
 }

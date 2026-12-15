@@ -1,8 +1,10 @@
+import { QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import type { ReactElement } from "react";
 import { createMemoryRouter, Link, Outlet, RouterProvider, useNavigate } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiError } from "../api/client";
+import { createQueryClient } from "../api/query-client";
 import { type MatchRule, matchRulesAPI } from "../api/rules";
 import { isNotFoundError, RuleProgramPage } from "./RuleProgram";
 
@@ -115,7 +117,19 @@ function renderPage(initialEntries: string[] = ["/settings/matching/1"], initial
     ],
     { initialEntries, initialIndex },
   );
-  return { router, ...render(<RouterProvider router={router} />) };
+  const client = createQueryClient();
+  client.setDefaultOptions({
+    queries: { staleTime: 30_000, refetchOnWindowFocus: false, retry: false },
+    mutations: { retry: false },
+  });
+  return {
+    router,
+    ...render(
+      <QueryClientProvider client={client}>
+        <RouterProvider router={router} />
+      </QueryClientProvider>,
+    ),
+  };
 }
 
 function deferred<T>() {
@@ -279,7 +293,7 @@ describe("RuleProgramPage save in flight", () => {
       target: { value: "Draft name" },
     });
     fireEvent.click(screen.getByRole("button", { name: /save stub/i }));
-    expect(updateMock).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(updateMock).toHaveBeenCalledTimes(1));
 
     const updated = makeRule({
       name: "Draft name",
@@ -311,7 +325,7 @@ describe("RuleProgramPage save in flight", () => {
       target: { value: "Draft name" },
     });
     fireEvent.click(screen.getByRole("button", { name: /save stub/i }));
-    expect(updateMock).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(updateMock).toHaveBeenCalledTimes(1));
 
     // Edit while the request is in flight.
     fireEvent.change(screen.getByLabelText("stub name input"), {

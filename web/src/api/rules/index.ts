@@ -88,7 +88,7 @@ export interface TrackTestInput {
 }
 
 export const matchRulesAPI = {
-  list: () => apiGet<MatchRule[]>("/v1/match-rules"),
+  list: (signal?: AbortSignal) => apiGet<MatchRule[]>("/v1/match-rules", { signal }),
 
   // Node types are owned by the backend registry, so the canvas cannot offer
   // a type the validator rejects.
@@ -97,7 +97,7 @@ export const matchRulesAPI = {
   // A valid starter rule, generated from the backend schema.
   getTemplate: () => apiGet<RuleTemplateResponse>("/v1/match-rules/template"),
 
-  get: (id: number) => apiGet<MatchRule>(`/v1/match-rules/${id}`),
+  get: (id: number, signal?: AbortSignal) => apiGet<MatchRule>(`/v1/match-rules/${id}`, { signal }),
 
   create: (data: { name: string; yaml_content: string }) =>
     apiPost<MatchRule>("/v1/match-rules", data),

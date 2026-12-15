@@ -3,11 +3,11 @@ import { AlertCircle, SlidersHorizontal } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import { toast } from "sonner";
-import { type MatchRule, type MatchRuleCanvas, matchRulesAPI } from "../api/rules";
+import type { MatchRule, MatchRuleCanvas } from "../api/rules";
 import { canvasToYaml } from "../features/rules/canvasToYaml";
 import { ProgramCanvas } from "../features/rules/ProgramCanvas";
 import { useUnsavedChangesGuard } from "../features/rules/useUnsavedChangesGuard";
-import { POLLING_CONFIG } from "../lib/pollingConfig";
+import { useCloneMatchRule, useMatchRule, useUpdateMatchRule } from "../hooks/useMatchRules";
 import { getErrorMessage } from "../lib/utils";
 
 /** True only for a genuine 404 — the one poll failure that leaves the page. */
@@ -21,11 +21,10 @@ export function RuleProgramPage() {
   const navigate = useNavigate();
 
   const [rule, setRule] = useState<MatchRule | null>(null);
-  const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [lastUpdated, setLastUpdated] = useState<Date | null>(null);
-  const [pollError, setPollError] = useState<string | null>(null);
   const [isDirty, setIsDirty] = useState(false);
+  const [retrying, setRetrying] = useState(false);
 
   const numericId = ruleId ? parseInt(ruleId, 10) : null;
   const isMountedRef = useRef(true);
@@ -35,6 +34,35 @@ export function RuleProgramPage() {
   // edits made during the in-flight request stay dirty instead of being wiped.
   const editGenerationRef = useRef(0);
 
+  // Rule detail on TanStack (30s poll owned by useMatchRule): the query
+  // replaces the old fetchRule + setInterval, and the merge effect below
+  // keeps its dirty-canvas preservation on top of the query data.
+  const {
+    data: remoteRule,
+    error: queryError,
+    dataUpdatedAt,
+    isLoading,
+    refetch: refetchRule,
+  } = useMatchRule(numericId);
+  const { mutateAsync: updateRuleAsync } = useUpdateMatchRule();
+  const { mutateAsync: cloneRuleAsync } = useCloneMatchRule();
+
+  // Reset local editor state when the route rule changes (the same reset
+  // the old mount effect performed for a new numericId).
+  const [prevNumericId, setPrevNumericId] = useState(numericId);
+  if (prevNumericId !== numericId) {
+    setPrevNumericId(numericId);
+    dirtyRef.current = false;
+    setIsDirty(false);
+    setRule(null);
+  }
+
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+    };
+  }, []);
   // Router-level block (data router): intercepts sidebar Links, browser
   // back/forward and programmatic navigate alike while dirty.
   const unsavedGuard = useUnsavedChangesGuard(isDirty && !(rule?.is_default ?? false));
@@ -50,77 +78,54 @@ export function RuleProgramPage() {
     setIsDirty(false);
   }, []);
 
-  const fetchRule = useCallback(async () => {
-    if (!numericId || !isMountedRef.current) return;
-    try {
-      const remote = await matchRulesAPI.get(numericId);
-      if (!isMountedRef.current) return;
-      // Polling refreshes server-owned metadata only. A rule with unsaved
-      // edits keeps its local name/canvas/YAML (and updated_at, which keys
-      // the canvas server-sync) until the user saves or resets.
-      setRule((prev) => {
-        if (!prev || !dirtyRef.current) return remote;
-        return {
-          ...remote,
-          name: prev.name,
-          description: prev.description,
-          yaml_content: prev.yaml_content,
-          canvas: prev.canvas,
-          updated_at: prev.updated_at,
-        };
-      });
-      setPollError(null);
-      setLastUpdated(new Date());
-    } catch (err) {
-      if (!isMountedRef.current) return;
-      if (isNotFoundError(err)) {
-        // The rule is gone: leaving is the only sensible action.
-        setPollError(null);
-        navigate("/settings/matching");
-        return;
-      }
-      // Transient failure: keep the editor (and any unsaved work) alive and
-      // surface a persistent inline error with a retry instead of ejecting
-      // the user to the rule list mid-edit.
-      setPollError(getErrorMessage(err, "Failed to reload rule"));
-    }
-  }, [numericId, navigate]);
+  // Poll merge: refreshes server-owned metadata only. A rule with unsaved
+  // edits keeps its local name/canvas/YAML (and updated_at, which keys the
+  // canvas server-sync) until the user saves or resets.
+  useEffect(() => {
+    if (!remoteRule) return;
+    setRule((prev) => {
+      if (!prev || !dirtyRef.current) return remoteRule;
+      return {
+        ...remoteRule,
+        name: prev.name,
+        description: prev.description,
+        yaml_content: prev.yaml_content,
+        canvas: prev.canvas,
+        updated_at: prev.updated_at,
+      };
+    });
+    setLastUpdated(dataUpdatedAt ? new Date(dataUpdatedAt) : new Date());
+  }, [remoteRule, dataUpdatedAt]);
+
+  // Genuine 404 leaves the page (the rule is gone); transient failures keep
+  // the editor and unsaved work alive behind the inline retry.
+  const pollError =
+    queryError && !isNotFoundError(queryError)
+      ? getErrorMessage(queryError, "Failed to reload rule")
+      : null;
 
   useEffect(() => {
-    isMountedRef.current = true;
-
-    if (!numericId) {
-      setLoading(false);
-      return;
+    if (queryError && isNotFoundError(queryError)) {
+      navigate("/settings/matching");
     }
+  }, [queryError, navigate]);
 
-    dirtyRef.current = false;
-    setIsDirty(false);
-    setLoading(true);
-    // One GET serves both first load and the first poll tick.
-    void fetchRule().finally(() => {
-      if (isMountedRef.current) setLoading(false);
-    });
-
-    const timer = setInterval(() => {
-      void fetchRule();
-    }, POLLING_CONFIG.DEFAULT_INTERVAL);
-
-    return () => {
-      isMountedRef.current = false;
-      clearInterval(timer);
-    };
-  }, [numericId, fetchRule]);
+  // Spinner while the first load is in flight, while a no-rule retry runs,
+  // and for the one commit between query data landing and the merge effect
+  // seeding local state (no error-panel flash).
+  const loading = !numericId
+    ? false
+    : isLoading || (retrying && !rule) || (remoteRule !== undefined && !rule);
 
   const handleRetry = useCallback(() => {
-    // Only spin when there is no editor on screen yet: flipping `loading`
+    // Only spin when there is no editor on screen yet: flipping loading
     // with a rule loaded would unmount ProgramCanvas and throw away the
     // unsaved canvas edits the retry is meant to preserve.
-    if (!rule) setLoading(true);
-    void fetchRule().finally(() => {
-      if (isMountedRef.current) setLoading(false);
+    if (!rule) setRetrying(true);
+    void refetchRule().finally(() => {
+      if (isMountedRef.current) setRetrying(false);
     });
-  }, [fetchRule, rule]);
+  }, [refetchRule, rule]);
 
   const handleCanvasChange = useCallback(
     (canvas: MatchRuleCanvas) => {
@@ -166,9 +171,9 @@ export function RuleProgramPage() {
       setSaving(true);
       try {
         const yamlContent = canvasToYaml(nameAtSave, canvas, descriptionAtSave);
-        const updated = await matchRulesAPI.update(numericId, {
-          name: nameAtSave,
-          yaml_content: yamlContent,
+        const updated = await updateRuleAsync({
+          id: numericId,
+          data: { name: nameAtSave, yaml_content: yamlContent },
         });
         setLastUpdated(new Date());
         if (editGenerationRef.current !== generationAtSave) {
@@ -186,19 +191,19 @@ export function RuleProgramPage() {
         setSaving(false);
       }
     },
-    [rule, numericId, clearPageDirty],
+    [rule, numericId, clearPageDirty, updateRuleAsync],
   );
 
   const handleClone = useCallback(async () => {
     if (!numericId) return;
     try {
-      const cloned = await matchRulesAPI.clone(numericId);
+      const cloned = await cloneRuleAsync({ id: numericId });
       toast.success(`Cloned as "${cloned.name}"`);
       navigate(`/settings/matching/${cloned.id}`);
     } catch (err) {
       toast.error(getErrorMessage(err, "Failed to clone rule"));
     }
-  }, [numericId, navigate]);
+  }, [cloneRuleAsync, numericId, navigate]);
 
   const handleBack = useCallback(() => {
     navigate("/settings/matching");

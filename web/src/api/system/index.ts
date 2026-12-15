@@ -10,5 +10,6 @@ export interface SystemInfo {
 }
 
 export const systemInfoAPI = {
-  getVersion: (): Promise<SystemInfo> => apiGet<SystemInfo>("/v1/system/version"),
+  getVersion: (signal?: AbortSignal): Promise<SystemInfo> =>
+    apiGet<SystemInfo>("/v1/system/version", { signal }),
 };

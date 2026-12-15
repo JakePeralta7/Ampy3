@@ -14,4 +14,7 @@ export const QUERY_KEYS = {
   targets: ["targets"] as const,
   configuredTargets: ["targets", "configured"] as const,
   auditLogs: (limit: number) => ["audit-logs", limit] as const,
+  matchRules: ["match-rules"] as const,
+  matchRule: (id: number) => ["match-rules", id] as const,
+  systemVersion: ["system-version"] as const,
 } as const;
