@@ -1,5 +1,5 @@
 import { QueryClientProvider } from "@tanstack/react-query";
-import { PageLayout } from "@ui";
+import { FirstRunShell, PageLayout } from "@ui";
 import { ReactRouterUiProvider } from "@ui/adapters/react-router";
 import { SlidersHorizontal } from "lucide-react";
 import { lazy, Suspense } from "react";
@@ -10,6 +10,7 @@ import { ProtectedRoute } from "./components/auth/ProtectedRoute";
 import { ExploreLayout } from "./components/Explore/ExploreLayout";
 import { Ampy3AppLayout } from "./components/layout/Ampy3AppLayout";
 import { SettingsLayout } from "./components/Settings/SettingsLayout";
+import { Ampy3Icon } from "./components/ui/Ampy3Icon";
 import { AuthProvider } from "./contexts/AuthContext";
 import { AuditLogPage } from "./pages/AuditLog";
 import { ExploreDeezerPage } from "./pages/ExploreDeezerPage";
@@ -24,7 +25,6 @@ import { ServerSettingsPage } from "./pages/ServerSettings";
 import { SourcesPage } from "./pages/Sources";
 import { SyncsPage } from "./pages/Syncs";
 import { TargetsPage } from "./pages/Targets";
-import { UnifiedSetupPage } from "./pages/UnifiedSetup";
 
 // The RuleProgram route is lazy-loaded: it statically pulls in
 // ProgramCanvas and with it @xyflow/react (plus its CSS), which would
@@ -40,6 +40,36 @@ import { UnifiedSetupPage } from "./pages/UnifiedSetup";
 const RuleProgramPage = lazy(() =>
   import("./pages/RuleProgram").then((module) => ({ default: module.RuleProgramPage })),
 );
+
+// The setup wizard route is lazy-loaded for the same reason: since the
+// RHF+zod pilot it is the only consumer of react-hook-form, zod, and
+// @hookform/resolvers, and statically importing it put all three in the
+// entry chunk (819.56 kB measured, over the 795 kB bundle budget, vs
+// 693.91 kB at the post-bump baseline). The dynamic import keeps them in
+// a setup-only chunk. Route path and ?step= semantics are unchanged -
+// only the seam moved; stale-chunk recovery is the same vite:preloadError
+// handler plus the routed Outlet boundary as for RuleProgram above.
+const UnifiedSetupPage = lazy(() =>
+  import("./pages/UnifiedSetup").then((module) => ({ default: module.UnifiedSetupPage })),
+);
+
+/**
+ * Route-level loading fallback for the lazy setup chunk: the real
+ * first-run shell (same brand row, title, and footer the wizard renders)
+ * with a bordered placeholder where the wizard body lands.
+ */
+function UnifiedSetupLoadingFallback() {
+  return (
+    <FirstRunShell
+      appName="Ampy3"
+      title="Welcome to Ampy3"
+      icon={<Ampy3Icon size={32} className="shrink-0" />}
+      footerMeta={<span>First access is protected by a single-use setup token.</span>}
+    >
+      <div className="min-h-40 border border-border bg-bg-muted" aria-hidden="true" />
+    </FirstRunShell>
+  );
+}
 
 /**
  * Route-level loading fallback for the lazy RuleProgram chunk: the real
@@ -81,7 +111,11 @@ const protectedServer = (element: React.ReactNode) => (
 export const routes: RouteObject[] = [
   {
     path: "/setup",
-    element: <UnifiedSetupPage />,
+    element: (
+      <Suspense fallback={<UnifiedSetupLoadingFallback />}>
+        <UnifiedSetupPage />
+      </Suspense>
+    ),
   },
   {
     path: "/login",

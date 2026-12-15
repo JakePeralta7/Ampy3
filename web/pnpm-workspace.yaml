@@ -7,3 +7,7 @@ allowBuilds:
   msw: true
 
 minimumReleaseAge: 1440
+# @hookform/resolvers 7.0.20 (bridge peer floor) was published 2026-12-15;
+# exclude the exact pin so the pilot install is not maturity-blocked.
+minimumReleaseAgeExclude:
+  - "@hookform/resolvers@7.0.20"

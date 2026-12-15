@@ -14,10 +14,13 @@ import {
   SetupWizard,
   type SetupWizardStep,
 } from "@ui";
+import { applyServerFieldErrors, formErrorsToSummaryItems, RhfField, zodResolver } from "@ui/forms";
 import { AlertCircle, Loader2, Server, Wifi, WifiOff } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
+import { useController, useForm, useFormState } from "react-hook-form";
 import { Navigate, useNavigate, useSearchParams } from "react-router-dom";
 import { toast } from "sonner";
+import { z } from "zod";
 import { ApiError, isUnauthorizedError } from "../api/client";
 import { QUERY_KEYS } from "../api/query-keys";
 import { type PlexResource, settingsAPI } from "../api/settings";
@@ -29,11 +32,27 @@ import { getErrorMessage } from "../lib/utils";
 
 type WizardStage = "system" | "target" | "complete";
 
-interface SystemConfig {
-  secret_key: string;
-  require_auth: boolean;
-  setup_token: string;
-}
+// Rule-by-rule mirror of the previous hand-rolled validateSystemConfig:
+// setup_token: trim-empty -> required (the submitted value itself is NOT
+// trimmed, exactly as before). secret_key: trim-empty -> required, else
+// raw length < 32 -> too short. require_auth: no rule (checkbox state).
+const systemSetupSchema = z.object({
+  setup_token: z
+    .string()
+    .refine(
+      (value) => value.trim().length > 0,
+      "Setup token is required (see docker compose logs)",
+    ),
+  secret_key: z.string().superRefine((value, ctx) => {
+    if (!value.trim()) {
+      ctx.addIssue({ code: "custom", message: "Secret key is required" });
+    } else if (value.length < 32) {
+      ctx.addIssue({ code: "custom", message: "Secret key must be at least 32 characters" });
+    }
+  }),
+  require_auth: z.boolean(),
+});
+type SystemSetupValues = z.infer<typeof systemSetupSchema>;
 
 const PAGE_TITLE = "Set up Ampy3";
 
@@ -73,13 +92,31 @@ export function UnifiedSetupPage() {
   const [fetchingServers, setFetchingServers] = useState(false);
   const [serversError, setServersError] = useState<string | null>(null);
 
-  // System config form state
-  const [systemConfig, setSystemConfig] = useState<SystemConfig>({
-    secret_key: "",
-    require_auth: false,
-    setup_token: "",
+  // System-step form (React Hook Form + zod via the ui-components forms
+  // bridge). The hook lives on the page, not inside the step, so values
+  // survive the step unmounting on step change exactly as the old
+  // page-level useState did; shouldUnregister:false keeps unmounted
+  // field values in the form store. shouldFocusError stays false: this
+  // wizard's failed-submit focus contract is the ErrorSummary
+  // empty->non-empty focus (see summaryErrors below), as before.
+  const systemForm = useForm<SystemSetupValues>({
+    resolver: zodResolver(systemSetupSchema),
+    defaultValues: { secret_key: "", require_auth: false, setup_token: "" },
+    mode: "onSubmit",
+    reValidateMode: "onChange",
+    shouldUnregister: false,
+    shouldFocusError: false,
   });
-  const [errors, setErrors] = useState<Record<string, string>>({});
+  const { clearErrors, getValues, setValue } = systemForm;
+  const { errors: systemFormErrors } = useFormState({ control: systemForm.control });
+  // The bridge has no checkbox field; this controller (kept on the page,
+  // so it stays registered across step changes) adapts CheckboxField's
+  // boolean onChange, per the bridge's custom-control guidance.
+  const requireAuthController = useController({
+    name: "require_auth",
+    control: systemForm.control,
+  });
+  const requireAuth = requireAuthController.field.value;
   const [targetErrors, setTargetErrors] = useState<Record<string, string>>({});
   const [formError, setFormError] = useState<string | null>(null);
 
@@ -144,11 +181,9 @@ export function UnifiedSetupPage() {
     if (data.secret_key_set) {
       // Restore auth mode across the full-page OAuth redirect so the
       // target step knows to show the Plex server picker.
-      setSystemConfig((prev) =>
-        prev.require_auth === data.require_auth
-          ? prev
-          : { ...prev, require_auth: data.require_auth },
-      );
+      if (getValues("require_auth") !== data.require_auth) {
+        setValue("require_auth", data.require_auth);
+      }
 
       if (step === "complete") {
         if (settingsProbe.dataUpdatedAt > completeAtRef.current) {
@@ -169,6 +204,8 @@ export function UnifiedSetupPage() {
     step,
     searchParams,
     navigate,
+    getValues,
+    setValue,
   ]);
 
   // Handle setup mode redirect from OAuth callback
@@ -193,18 +230,18 @@ export function UnifiedSetupPage() {
   // not retry), leaving manual choices empty for the whole wizard.
   // Entering the manual target step with no targets loaded re-attempts.
   useEffect(() => {
-    if (step === "target" && !systemConfig.require_auth && targetsQuery.data === undefined) {
+    if (step === "target" && !requireAuth && targetsQuery.data === undefined) {
       void targetsQuery.refetch();
     }
-  }, [step, systemConfig.require_auth, targetsQuery.data, targetsQuery.refetch]);
+  }, [step, requireAuth, targetsQuery.data, targetsQuery.refetch]);
 
   // Fetch servers once when entering the target step with auth enabled.
   useEffect(() => {
-    if (step === "target" && systemConfig.require_auth && !serversRequested.current) {
+    if (step === "target" && requireAuth && !serversRequested.current) {
       serversRequested.current = true;
       fetchPlexServers();
     }
-  }, [step, systemConfig.require_auth, fetchPlexServers]);
+  }, [step, requireAuth, fetchPlexServers]);
 
   // The wizard renders its own heading focus on step change; the completion
   // panel replaces the wizard, so move focus to its heading here.
@@ -228,49 +265,33 @@ export function UnifiedSetupPage() {
     return <Navigate to="/" replace />;
   }
 
-  const validateSystemConfig = (): boolean => {
-    const newErrors: Record<string, string> = {};
-
-    if (!systemConfig.setup_token.trim()) {
-      newErrors.setup_token = "Setup token is required (see docker compose logs)";
-    }
-
-    if (!systemConfig.secret_key.trim()) {
-      newErrors.secret_key = "Secret key is required";
-    } else if (systemConfig.secret_key.length < 32) {
-      newErrors.secret_key = "Secret key must be at least 32 characters";
-    }
-
-    setErrors(newErrors);
-    return Object.keys(newErrors).length === 0;
-  };
-
-  const handleSystemConfigSubmit = async () => {
-    setFormError(null);
-    if (!validateSystemConfig()) {
-      return;
-    }
-
+  const submitSystemConfig = async (values: SystemSetupValues) => {
     setSubmittingSystem(true);
     try {
-      await settingsAPI.setup(systemConfig);
+      await settingsAPI.setup(values);
       // The probes still hold the pre-setup answer; drop them (and the
       // regular settings key) so the next guard sees secret_key_set=true.
       invalidateSetupProbes(queryClient);
       void queryClient.invalidateQueries({ queryKey: QUERY_KEYS.settings });
 
-      if (systemConfig.require_auth) {
+      if (values.require_auth) {
         // Redirect to Plex OAuth with setup mode
         window.location.href = "/api/auth/plex/login?setup=true";
       } else {
-        setErrors({});
         setStep("target");
       }
     } catch (err) {
       if (isUnauthorizedError(err)) {
         // Preserved AT1 401: wrong or budget-exhausted setup token. Surface
-        // it on the token field with the restart recovery named.
-        setErrors((prev) => ({ ...prev, setup_token: TOKEN_INVALID_MESSAGE }));
+        // it on the token field with the restart recovery named, via the
+        // bridge server-error mapper. focusFirst stays false so the
+        // ErrorSummary empty->non-empty focus (unchanged) wins, matching
+        // the pre-migration focus contract.
+        applyServerFieldErrors(
+          systemForm,
+          { setup_token: TOKEN_INVALID_MESSAGE },
+          { order: ["setup_token"], focusFirst: false },
+        );
       } else if (err instanceof ApiError && err.status === 409) {
         setFormError("Setup is already complete. Reload the page or sign in.");
       } else {
@@ -279,6 +300,26 @@ export function UnifiedSetupPage() {
     } finally {
       setSubmittingSystem(false);
     }
+  };
+
+  const handleSystemConfigSubmit = () => {
+    // Every Save attempt clears the form-level error first, as before;
+    // client validation (the zod resolver) then decides whether the
+    // submit runs at all - invalid input never reaches the API.
+    setFormError(null);
+    void systemForm.handleSubmit(submitSystemConfig)();
+  };
+
+  const generateSecretKey = () => {
+    // Generate a 64-character hex string (32 random bytes = 64 hex chars)
+    const randomBytes = new Uint8Array(32);
+    crypto.getRandomValues(randomBytes);
+    const secretKey = Array.from(randomBytes)
+      .map((b) => b.toString(16).padStart(2, "0"))
+      .join("");
+    setValue("secret_key", secretKey);
+    // Mirrors the old clear-on-generate of the secret_key field error.
+    clearErrors("secret_key");
   };
 
   const finishSetup = () => {
@@ -294,7 +335,7 @@ export function UnifiedSetupPage() {
     setFormError(null);
     setTargetErrors({});
 
-    if (systemConfig.require_auth) {
+    if (requireAuth) {
       // Auth mode: select from discovered servers. The primary action is
       // disabled until a server/connection is selected, so this is only a
       // defensive guard.
@@ -366,12 +407,12 @@ export function UnifiedSetupPage() {
   // present and suppress that focus.
   const summaryErrors: ErrorSummaryItem[] = [];
   if (step === "system") {
-    if (errors.setup_token) {
-      summaryErrors.push({ fieldId: "setup-token", message: errors.setup_token });
-    }
-    if (errors.secret_key) {
-      summaryErrors.push({ fieldId: "secret-key", message: errors.secret_key });
-    }
+    summaryErrors.push(
+      ...formErrorsToSummaryItems(systemFormErrors, {
+        order: ["setup_token", "secret_key"],
+        fieldIdByName: { setup_token: "setup-token", secret_key: "secret-key" },
+      }),
+    );
   } else if (step === "target") {
     for (const [fieldId, message] of Object.entries(targetErrors)) {
       if (message) {
@@ -383,7 +424,7 @@ export function UnifiedSetupPage() {
     summaryErrors.push({ message: formError });
   }
 
-  const targetContinueDisabled = systemConfig.require_auth ? selectedTarget === null : !manualMode;
+  const targetContinueDisabled = requireAuth ? selectedTarget === null : !manualMode;
 
   return (
     <FirstRunShell
@@ -425,89 +466,85 @@ export function UnifiedSetupPage() {
           {step === "system" && (
             <SetupStep heading="Configure your system settings">
               <div className="space-y-4">
-                <Field
+                <RhfField
+                  name="setup_token"
+                  control={systemForm.control}
                   id="setup-token"
                   label={
                     <>
                       Setup Token <span className="text-danger-500">*</span>
                     </>
                   }
-                  error={errors.setup_token}
                 >
-                  <Input
-                    id="setup-token"
-                    type="password"
-                    autoComplete="off"
-                    placeholder="Token printed in the server log at startup"
-                    value={systemConfig.setup_token}
-                    onChange={(e) => {
-                      setSystemConfig({ ...systemConfig, setup_token: e.target.value });
-                      if (errors.setup_token) {
-                        setErrors({ ...errors, setup_token: "" });
-                      }
-                    }}
-                  />
-                  <p className="text-sm text-fg-muted">
-                    One-time token from the server log — run docker compose logs for this
-                    deployment. If it stops working after too many failed attempts, restart Ampy3 to
-                    mint a new one. It proves you control this deployment before setup is claimed.
-                  </p>
-                </Field>
+                  {(api) => (
+                    <>
+                      <Input
+                        ref={api.ref}
+                        id={api.id}
+                        name={api.name}
+                        type="password"
+                        autoComplete="off"
+                        placeholder="Token printed in the server log at startup"
+                        value={api.value}
+                        onChange={api.onChange}
+                        onBlur={api.onBlur}
+                        aria-invalid={api.invalid || undefined}
+                        aria-describedby={api.describedBy}
+                      />
+                      <p className="text-sm text-fg-muted">
+                        One-time token from the server log — run docker compose logs for this
+                        deployment. If it stops working after too many failed attempts, restart
+                        Ampy3 to mint a new one. It proves you control this deployment before setup
+                        is claimed.
+                      </p>
+                    </>
+                  )}
+                </RhfField>
 
-                <Field
+                <RhfField
+                  name="secret_key"
+                  control={systemForm.control}
                   id="secret-key"
                   label={
                     <>
                       Secret Key <span className="text-danger-500">*</span>
                     </>
                   }
-                  error={errors.secret_key}
                 >
-                  <div className="flex gap-2">
-                    <Input
-                      id="secret-key"
-                      type="password"
-                      autoComplete="new-password"
-                      placeholder="Min 32 characters (for encryption)"
-                      value={systemConfig.secret_key}
-                      onChange={(e) => {
-                        setSystemConfig({ ...systemConfig, secret_key: e.target.value });
-                        if (errors.secret_key) {
-                          setErrors({ ...errors, secret_key: "" });
-                        }
-                      }}
-                      className={`flex-1 ${errors.secret_key ? "border-danger-500" : ""}`}
-                    />
-                    <Button
-                      type="button"
-                      variant="secondary"
-                      size="sm"
-                      onClick={() => {
-                        // Generate a 64-character hex string (32 random bytes = 64 hex chars)
-                        const randomBytes = new Uint8Array(32);
-                        crypto.getRandomValues(randomBytes);
-                        const secretKey = Array.from(randomBytes)
-                          .map((b) => b.toString(16).padStart(2, "0"))
-                          .join("");
-                        setSystemConfig({ ...systemConfig, secret_key: secretKey });
-                        if (errors.secret_key) {
-                          setErrors({ ...errors, secret_key: "" });
-                        }
-                      }}
-                    >
-                      Generate
-                    </Button>
-                  </div>
-                </Field>
+                  {(api) => (
+                    <div className="flex gap-2">
+                      <Input
+                        ref={api.ref}
+                        id={api.id}
+                        name={api.name}
+                        type="password"
+                        autoComplete="new-password"
+                        placeholder="Min 32 characters (for encryption)"
+                        value={api.value}
+                        onChange={api.onChange}
+                        onBlur={api.onBlur}
+                        aria-invalid={api.invalid || undefined}
+                        aria-describedby={api.describedBy}
+                        className={`flex-1 ${api.invalid ? "border-danger-500" : ""}`}
+                      />
+                      <Button
+                        type="button"
+                        variant="secondary"
+                        size="sm"
+                        onClick={generateSecretKey}
+                      >
+                        Generate
+                      </Button>
+                    </div>
+                  )}
+                </RhfField>
 
                 <div className="pt-2">
                   <CheckboxField
                     id="require_auth"
                     label="Require authentication (Plex SSO login)"
-                    checked={systemConfig.require_auth}
-                    onChange={(checked) =>
-                      setSystemConfig({ ...systemConfig, require_auth: checked })
-                    }
+                    checked={requireAuth}
+                    onChange={(checked) => requireAuthController.field.onChange(checked)}
                   />
                 </div>
               </div>
@@ -519,12 +556,12 @@ export function UnifiedSetupPage() {
             <SetupStep
               heading="Set up your sync target"
               intro={
-                systemConfig.require_auth
+                requireAuth
                   ? "You're authenticated with Plex. Select the Media Server to sync to:"
                   : "Authentication is disabled. Configure your target server manually."
               }
             >
-              {systemConfig.require_auth ? (
+              {requireAuth ? (
                 // Auth mode: Select from discovered Plex servers
                 <div className="space-y-4">
                   {fetchingServers && (

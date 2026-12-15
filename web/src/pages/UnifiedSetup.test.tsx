@@ -188,7 +188,12 @@ describe("UnifiedSetupPage (shared first-run shell)", () => {
     fireEvent.click(screen.getByRole("button", { name: /save and continue/i }));
 
     expect(setup).not.toHaveBeenCalled();
-    expect(screen.getAllByText("Secret key is required").length).toBeGreaterThan(0);
+    // RHF validation is async (zod resolver), so the errors land after
+    // the click settles rather than synchronously as they did when the
+    // validation was hand-rolled.
+    await waitFor(() =>
+      expect(screen.getAllByText("Secret key is required").length).toBeGreaterThan(0),
+    );
 
     const summary = errorSummary();
     await waitFor(() => expect(summary).toHaveFocus());
@@ -202,13 +207,19 @@ describe("UnifiedSetupPage (shared first-run shell)", () => {
     renderSetup();
 
     fireEvent.click(screen.getByRole("button", { name: /save and continue/i }));
-    expect(screen.getAllByText(/setup token is required/i).length).toBeGreaterThan(0);
-    expect(screen.getAllByText("Secret key is required").length).toBeGreaterThan(0);
+    await waitFor(() =>
+      expect(screen.getAllByText(/setup token is required/i).length).toBeGreaterThan(0),
+    );
+    await waitFor(() =>
+      expect(screen.getAllByText("Secret key is required").length).toBeGreaterThan(0),
+    );
 
     fireEvent.change(screen.getByLabelText(/setup token/i), { target: { value: "tok" } });
 
     await waitFor(() => expect(screen.queryAllByText(/setup token is required/i)).toHaveLength(0));
-    expect(screen.getAllByText("Secret key is required").length).toBeGreaterThan(0);
+    await waitFor(() =>
+      expect(screen.getAllByText("Secret key is required").length).toBeGreaterThan(0),
+    );
   });
 
   it("submits the setup token in the request body and advances with heading focus", async () => {
@@ -402,5 +413,195 @@ describe("UnifiedSetupPage (shared first-run shell)", () => {
     expect(
       await screen.findByText("dashboard-home", undefined, { timeout: 4000 }),
     ).toBeInTheDocument();
+  });
+
+  it("RHF wiring: failed submit sets aria-invalid/describedby to the field error; summary links focus the field", async () => {
+    renderSetup();
+
+    fireEvent.click(screen.getByRole("button", { name: /save and continue/i }));
+
+    const tokenInput = screen.getByLabelText(/setup token/i);
+    const secretInput = screen.getByLabelText(/secret key/i);
+    await waitFor(() => expect(tokenInput).toHaveAttribute("aria-invalid", "true"));
+    expect(tokenInput).toHaveAttribute("aria-describedby", "setup-token-error");
+    expect(document.getElementById("setup-token-error")).toHaveTextContent(
+      "Setup token is required (see docker compose logs)",
+    );
+    await waitFor(() => expect(secretInput).toHaveAttribute("aria-invalid", "true"));
+    expect(secretInput).toHaveAttribute("aria-describedby", "secret-key-error");
+    expect(document.getElementById("secret-key-error")).toHaveTextContent("Secret key is required");
+
+    // Failed-submit focus remains the ErrorSummary (shouldFocusError:false),
+    // and activating a summary link moves focus to the errored field.
+    const summary = errorSummary();
+    await waitFor(() => expect(summary).toHaveFocus());
+    fireEvent.click(within(summary).getByRole("link", { name: /secret key is required/i }));
+    await waitFor(() => expect(secretInput).toHaveFocus());
+  });
+
+  it("schema mirrors the manual rules: whitespace-only token is required, short secret gets the min-length message", async () => {
+    renderSetup();
+
+    fireEvent.change(screen.getByLabelText(/setup token/i), { target: { value: "   " } });
+    fireEvent.change(screen.getByLabelText(/secret key/i), { target: { value: "short" } });
+    fireEvent.click(screen.getByRole("button", { name: /save and continue/i }));
+
+    await waitFor(() =>
+      expect(screen.getAllByText(/setup token is required/i).length).toBeGreaterThan(0),
+    );
+    await waitFor(() =>
+      expect(
+        screen.getAllByText("Secret key must be at least 32 characters").length,
+      ).toBeGreaterThan(0),
+    );
+    expect(setup).not.toHaveBeenCalled();
+    // The secret is non-empty after trim, so the required message never applies to it.
+    expect(screen.queryAllByText("Secret key is required")).toHaveLength(0);
+  });
+
+  it("RHF revalidation: a still-invalid edit keeps (and updates) the error; a corrected value clears only that field", async () => {
+    renderSetup();
+
+    fireEvent.click(screen.getByRole("button", { name: /save and continue/i }));
+    await waitFor(() =>
+      expect(screen.getAllByText("Secret key is required").length).toBeGreaterThan(0),
+    );
+
+    // Unlike the manual clear-on-any-edit, RHF reValidateMode:"onChange"
+    // re-runs the schema: "abc" is still invalid, now as too-short.
+    const secretInput = screen.getByLabelText(/secret key/i);
+    fireEvent.change(secretInput, { target: { value: "abc" } });
+    await waitFor(() =>
+      expect(
+        screen.getAllByText("Secret key must be at least 32 characters").length,
+      ).toBeGreaterThan(0),
+    );
+    expect(screen.getAllByText(/setup token is required/i).length).toBeGreaterThan(0);
+
+    fireEvent.change(secretInput, { target: { value: SECRET_KEY } });
+    await waitFor(() =>
+      expect(screen.queryAllByText("Secret key must be at least 32 characters")).toHaveLength(0),
+    );
+    expect(screen.queryAllByText("Secret key is required")).toHaveLength(0);
+    expect(screen.getAllByText(/setup token is required/i).length).toBeGreaterThan(0);
+  });
+
+  it("Generate fills a 64-char hex secret through the form store and clears its error", async () => {
+    renderSetup();
+    await waitFor(() =>
+      expect(clientHolder.current.getQueryState(QUERY_KEYS.settingsProbe)?.fetchStatus).toBe(
+        "idle",
+      ),
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: /save and continue/i }));
+    await waitFor(() =>
+      expect(screen.getAllByText("Secret key is required").length).toBeGreaterThan(0),
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Generate" }));
+    const secretInput = screen.getByLabelText(/secret key/i);
+    await waitFor(() => expect((secretInput as HTMLInputElement).value).toMatch(/^[0-9a-f]{64}$/));
+    await waitFor(() => expect(screen.queryAllByText("Secret key is required")).toHaveLength(0));
+
+    fireEvent.change(screen.getByLabelText(/setup token/i), {
+      target: { value: "setup-token-value" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: /save and continue/i }));
+
+    await waitFor(() =>
+      expect(setup).toHaveBeenCalledWith({
+        secret_key: expect.stringMatching(/^[0-9a-f]{64}$/),
+        require_auth: false,
+        setup_token: "setup-token-value",
+      }),
+    );
+    await screen.findByRole("heading", { name: "Set up your sync target" });
+  });
+
+  it("409 surfaces the form-level message and a successful retry clears it and advances", async () => {
+    setup.mockRejectedValueOnce(new ApiError("conflict", 409));
+    renderSetup();
+    await waitFor(() =>
+      expect(clientHolder.current.getQueryState(QUERY_KEYS.settingsProbe)?.fetchStatus).toBe(
+        "idle",
+      ),
+    );
+    fillSystemStep();
+
+    fireEvent.click(screen.getByRole("button", { name: /save and continue/i }));
+    expect(
+      (await screen.findAllByText("Setup is already complete. Reload the page or sign in.")).length,
+    ).toBeGreaterThan(0);
+    expect(
+      screen.getByRole("heading", { name: "Configure your system settings" }),
+    ).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: /save and continue/i }));
+    await screen.findByRole("heading", { name: "Set up your sync target" });
+    expect(setup).toHaveBeenCalledTimes(2);
+    expect(
+      screen.queryByText("Setup is already complete. Reload the page or sign in."),
+    ).not.toBeInTheDocument();
+  });
+
+  it("401 server field error clears on correction and the successful retry re-checks the setup probes", async () => {
+    setup.mockRejectedValueOnce(new ApiError("unauthenticated", 401));
+    renderSetup();
+    await waitFor(() =>
+      expect(clientHolder.current.getQueryState(QUERY_KEYS.settingsProbe)?.fetchStatus).toBe(
+        "idle",
+      ),
+    );
+    fillSystemStep("wrong-token");
+
+    fireEvent.click(screen.getByRole("button", { name: /save and continue/i }));
+    expect(
+      (await screen.findAllByText(/restart Ampy3 to mint a new one\./)).length,
+    ).toBeGreaterThan(0);
+
+    fireEvent.change(screen.getByLabelText(/setup token/i), {
+      target: { value: "correct-token" },
+    });
+    // The error sentence itself (unique to the 401 field error) clears on
+    // revalidation; the static help paragraph also mentions restarting, so
+    // it must not be the thing counted here.
+    await waitFor(() =>
+      expect(screen.queryAllByText(/That setup token isn't valid/)).toHaveLength(0),
+    );
+
+    const probeCallsBefore = getSettingsProbe.mock.calls.length;
+    fireEvent.click(screen.getByRole("button", { name: /save and continue/i }));
+    await waitFor(() =>
+      expect(setup).toHaveBeenLastCalledWith({
+        secret_key: SECRET_KEY,
+        require_auth: false,
+        setup_token: "correct-token",
+      }),
+    );
+    // Success path unchanged: invalidateSetupProbes resets the probes, so
+    // CheckSetup can never act on the stale pre-setup verdict.
+    await waitFor(() =>
+      expect(getSettingsProbe.mock.calls.length).toBeGreaterThan(probeCallsBefore),
+    );
+    await screen.findByRole("heading", { name: "Set up your sync target" });
+  });
+
+  it("require_auth checkbox lives in the form values: toggling it submits require_auth:true", async () => {
+    renderSetup();
+    fillSystemStep();
+
+    const checkbox = screen.getByLabelText(/require authentication/i);
+    fireEvent.click(checkbox);
+    await waitFor(() => expect(checkbox).toBeChecked());
+
+    fireEvent.click(screen.getByRole("button", { name: /save and continue/i }));
+    await waitFor(() =>
+      expect(setup).toHaveBeenCalledWith({
+        secret_key: SECRET_KEY,
+        require_auth: true,
+        setup_token: "setup-token-value",
+      }),
+    );
   });
 });
