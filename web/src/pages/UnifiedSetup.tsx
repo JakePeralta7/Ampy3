@@ -1,3 +1,4 @@
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Alert,
   Button,
@@ -18,8 +19,11 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { Navigate, useNavigate, useSearchParams } from "react-router-dom";
 import { toast } from "sonner";
 import { ApiError, isUnauthorizedError } from "../api/client";
-import { type PlexResource, settingsAPI, type TargetInfo } from "../api/settings";
+import { QUERY_KEYS } from "../api/query-keys";
+import { type PlexResource, settingsAPI } from "../api/settings";
 import { Ampy3Icon } from "../components/ui/Ampy3Icon";
+import { useUpdateSettings } from "../hooks/useAppSettings";
+import { invalidateSetupProbes, primeSetupProbes, useSettingsProbe } from "../hooks/useSetupProbes";
 import { ICONS } from "../lib/icons";
 import { getErrorMessage } from "../lib/utils";
 
@@ -52,7 +56,15 @@ const TOKEN_INVALID_MESSAGE =
 
 export function UnifiedSetupPage() {
   const navigate = useNavigate();
+  const queryClient = useQueryClient();
   const [searchParams] = useSearchParams();
+
+  const settingsProbe = useSettingsProbe();
+  const targetsQuery = useQuery({
+    queryKey: QUERY_KEYS.targets,
+    queryFn: ({ signal }) => settingsAPI.listTargets(signal),
+  });
+  const updateSettingsMutation = useUpdateSettings();
 
   const [step, setStep] = useState<WizardStage>("system");
   const [setupComplete, setSetupComplete] = useState(false);
@@ -79,7 +91,7 @@ export function UnifiedSetupPage() {
   const [manualMode, setManualMode] = useState(false);
   // Manual-mode target selection comes from the factory metadata payload
   // (GET /v1/targets/), so a new target appears here with no page edits.
-  const [targetInfos, setTargetInfos] = useState<TargetInfo[]>([]);
+  const targetInfos = targetsQuery.data ?? [];
   const [targetType, setTargetType] = useState<string>("");
   const [manualConfig, setManualConfig] = useState<Record<string, string>>({});
   const selectedTargetInfo = targetInfos.find((target) => target.id === targetType);
@@ -114,35 +126,50 @@ export function UnifiedSetupPage() {
     };
   }, []);
 
-  // Check if setup is already complete. Goes through the cached settings
-  // probe (suppressed 401 -> plain rejection here): any failure simply
-  // leaves the user on the wizard — a probe error is never treated as
-  // "setup complete" and never bounces them away from /setup.
+  // Check if setup is already complete via the settings probe query
+  // (suppressed 401 -> plain query error): any failure simply leaves the
+  // user on the wizard - a probe error is never treated as "setup
+  // complete" and never bounces them away from /setup. The complete-step
+  // redirect fires only when a probe result lands while the finished
+  // state shows (manual-branch priming lands before it, leaving the
+  // panel to its own auto-redirect, as before).
+  const completeAtRef = useRef(0);
   useEffect(() => {
-    const checkSetupStatus = async () => {
-      try {
-        const data = await settingsAPI.getCachedSettings();
-        if (data.secret_key_set) {
-          // Restore auth mode across the full-page OAuth redirect so the
-          // target step knows to show the Plex server picker.
-          setSystemConfig((prev) => ({ ...prev, require_auth: data.require_auth }));
+    if (step === "complete") completeAtRef.current = Date.now();
+  }, [step]);
+  useEffect(() => {
+    const data = settingsProbe.data;
+    if (!data) return;
+    if (settingsProbe.error) return;
+    if (data.secret_key_set) {
+      // Restore auth mode across the full-page OAuth redirect so the
+      // target step knows to show the Plex server picker.
+      setSystemConfig((prev) =>
+        prev.require_auth === data.require_auth
+          ? prev
+          : { ...prev, require_auth: data.require_auth },
+      );
 
-          if (step === "complete") {
-            // Setup finished — go to the app.
-            setSetupComplete(true);
-            navigate("/", { replace: true });
-          } else if (step === "system" && searchParams.get("step") !== "target") {
-            // Setup was already started in a previous visit and we are not
-            // returning from the OAuth callback — leave the wizard.
-            setSetupComplete(true);
-          }
+      if (step === "complete") {
+        if (settingsProbe.dataUpdatedAt > completeAtRef.current) {
+          // Setup finished — go to the app.
+          setSetupComplete(true);
+          navigate("/", { replace: true });
         }
-      } catch {
-        // Not set up yet (or probe failed): stay on the wizard.
+      } else if (step === "system" && searchParams.get("step") !== "target") {
+        // Setup was already started in a previous visit and we are not
+        // returning from the OAuth callback — leave the wizard.
+        setSetupComplete(true);
       }
-    };
-    checkSetupStatus();
-  }, [navigate, step, searchParams]);
+    }
+  }, [
+    settingsProbe.data,
+    settingsProbe.dataUpdatedAt,
+    settingsProbe.error,
+    step,
+    searchParams,
+    navigate,
+  ]);
 
   // Handle setup mode redirect from OAuth callback
   useEffect(() => {
@@ -152,35 +179,14 @@ export function UnifiedSetupPage() {
     }
   }, [searchParams, step]);
 
-  // Load the target metadata projection at mount and again on entering
-  // the manual target step if the first attempt failed (the endpoint may
-  // be unauthenticated before system setup creates the local session).
-  // The first listed target becomes the preselected type.
+  // Target metadata projection (shared targets query): the first listed
+  // target becomes the preselected type. A failed read renders no manual
+  // choices and leaves the wizard put, as the old effect did.
   useEffect(() => {
-    if (step !== "target" && targetInfos.length > 0) {
-      return;
+    if (targetsQuery.data?.length) {
+      setTargetType((prev) => prev || targetsQuery.data[0]?.id || "");
     }
-    if (step === "target" && systemConfig.require_auth) {
-      return;
-    }
-    if (step !== "target" && targetType) {
-      return;
-    }
-    let cancelled = false;
-    settingsAPI
-      .listTargets?.()
-      .then((list) => {
-        if (cancelled || !list) return;
-        setTargetInfos(list);
-        setTargetType((prev) => prev || list[0]?.id || "");
-      })
-      .catch(() => {
-        // No manual choices render without metadata; the wizard stays put.
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [step, systemConfig.require_auth, targetInfos.length, targetType]);
+  }, [targetsQuery.data]);
 
   // Fetch servers once when entering the target step with auth enabled.
   useEffect(() => {
@@ -238,9 +244,10 @@ export function UnifiedSetupPage() {
     setSubmittingSystem(true);
     try {
       await settingsAPI.setup(systemConfig);
-      // The cached probe still holds the pre-setup answer; drop it so the
-      // next CheckSetup/UnifiedSetup probe sees secret_key_set=true.
-      settingsAPI.invalidateCachedSettings();
+      // The probes still hold the pre-setup answer; drop them (and the
+      // regular settings key) so the next guard sees secret_key_set=true.
+      invalidateSetupProbes(queryClient);
+      void queryClient.invalidateQueries({ queryKey: QUERY_KEYS.settings });
 
       if (systemConfig.require_auth) {
         // Redirect to Plex OAuth with setup mode
@@ -291,7 +298,8 @@ export function UnifiedSetupPage() {
         const conn = server.connections[selectedTarget.connIdx];
 
         await settingsAPI.setupPlexTarget(conn.uri, server.client_identifier);
-        settingsAPI.invalidateCachedSettings();
+        invalidateSetupProbes(queryClient);
+        void queryClient.invalidateQueries({ queryKey: QUERY_KEYS.settings });
 
         toast.success("Plex server configured successfully!");
         finishSetup();
@@ -325,8 +333,8 @@ export function UnifiedSetupPage() {
         for (const field of target.config_fields) {
           payload[field.key] = manualConfig[field.key] ?? "";
         }
-        const updated = await settingsAPI.updateSettings(payload);
-        settingsAPI.primeCachedSettings(updated);
+        const updated = await updateSettingsMutation.mutateAsync(payload);
+        primeSetupProbes(queryClient, updated);
 
         toast.success(
           `${target.display_name || target.name || target.id} configured successfully!`,

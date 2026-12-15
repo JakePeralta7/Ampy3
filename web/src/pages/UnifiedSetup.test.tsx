@@ -1,21 +1,23 @@
+import { QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { ApiError } from "../api/client";
+import { createQueryClient } from "../api/query-client";
+import { QUERY_KEYS } from "../api/query-keys";
 import { settingsAPI } from "../api/settings";
 import { UnifiedSetupPage } from "./UnifiedSetup";
 
 vi.mock("../api/settings", () => ({
   settingsAPI: {
-    getCachedSettings: vi.fn(),
+    getSettingsProbe: vi.fn(),
+    getSetupStatus: vi.fn(),
     setup: vi.fn(),
-    invalidateCachedSettings: vi.fn(),
     getPlexResources: vi.fn(),
     setupPlexTarget: vi.fn(),
     listTargets: vi.fn(),
     updateSettings: vi.fn(),
-    primeCachedSettings: vi.fn(),
   },
 }));
 
@@ -23,13 +25,24 @@ vi.mock("sonner", () => ({
   toast: { success: vi.fn(), error: vi.fn() },
 }));
 
-const getCachedSettings = vi.mocked(settingsAPI.getCachedSettings);
+function createTestClient() {
+  const client = createQueryClient();
+  client.setDefaultOptions({
+    queries: { staleTime: 30_000, refetchOnWindowFocus: false, retry: false },
+    mutations: { retry: false },
+  });
+  return client;
+}
+
+const clientHolder: { current: ReturnType<typeof createTestClient> } = {
+  current: createTestClient(),
+};
+
+const getSettingsProbe = vi.mocked(settingsAPI.getSettingsProbe);
 const setup = vi.mocked(settingsAPI.setup);
-const invalidateCachedSettings = vi.mocked(settingsAPI.invalidateCachedSettings);
 const getPlexResources = vi.mocked(settingsAPI.getPlexResources);
 const setupPlexTarget = vi.mocked(settingsAPI.setupPlexTarget);
 const updateSettings = vi.mocked(settingsAPI.updateSettings);
-const primeCachedSettings = vi.mocked(settingsAPI.primeCachedSettings);
 const listTargets = vi.mocked(settingsAPI.listTargets);
 
 // Factory-metadata projection for the two shipped targets, as served by
@@ -104,12 +117,14 @@ const SECRET_KEY = "s".repeat(32);
 
 function renderSetup(path = "/setup") {
   return render(
-    <MemoryRouter initialEntries={[path]}>
-      <Routes>
-        <Route path="/setup" element={<UnifiedSetupPage />} />
-        <Route path="/" element={<div>dashboard-home</div>} />
-      </Routes>
-    </MemoryRouter>,
+    <QueryClientProvider client={clientHolder.current}>
+      <MemoryRouter initialEntries={[path]}>
+        <Routes>
+          <Route path="/setup" element={<UnifiedSetupPage />} />
+          <Route path="/" element={<div>dashboard-home</div>} />
+        </Routes>
+      </MemoryRouter>
+    </QueryClientProvider>,
   );
 }
 
@@ -127,9 +142,10 @@ function fillSystemStep(token = "setup-token-value", secretKey = SECRET_KEY) {
 describe("UnifiedSetupPage (shared first-run shell)", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    clientHolder.current = createTestClient();
     document.title = "Ampy3";
     // Fresh install: the settings probe rejects, so the wizard stays put.
-    getCachedSettings.mockRejectedValue(new Error("not set up"));
+    getSettingsProbe.mockRejectedValue(new Error("not set up"));
     setup.mockResolvedValue({ success: true, message: "configured" });
     getPlexResources.mockResolvedValue({ servers: [] });
     setupPlexTarget.mockResolvedValue(undefined as never);
@@ -197,6 +213,13 @@ describe("UnifiedSetupPage (shared first-run shell)", () => {
 
   it("submits the setup token in the request body and advances with heading focus", async () => {
     renderSetup();
+    // Let the mount probe settle first (an in-flight probe would dedup
+    // the completion invalidation onto itself instead of refetching).
+    await waitFor(() =>
+      expect(clientHolder.current.getQueryState(QUERY_KEYS.settingsProbe)?.fetchStatus).toBe(
+        "idle",
+      ),
+    );
     fillSystemStep();
 
     fireEvent.click(screen.getByRole("button", { name: /save and continue/i }));
@@ -208,7 +231,8 @@ describe("UnifiedSetupPage (shared first-run shell)", () => {
         setup_token: "setup-token-value",
       }),
     );
-    expect(invalidateCachedSettings).toHaveBeenCalled();
+    // Setup completion invalidates the probes: the probe refetches.
+    await waitFor(() => expect(getSettingsProbe.mock.calls.length).toBeGreaterThanOrEqual(2));
 
     const targetHeading = await screen.findByRole("heading", { name: "Set up your sync target" });
     await waitFor(() => expect(targetHeading).toHaveFocus());
@@ -247,9 +271,9 @@ describe("UnifiedSetupPage (shared first-run shell)", () => {
     // Only the mount probe resolves configured; later probes (step changes)
     // reject so the probe's complete-step redirect does not pre-empt the
     // completion panel under test.
-    getCachedSettings.mockReset();
-    getCachedSettings.mockResolvedValueOnce({ secret_key_set: true, require_auth: true } as never);
-    getCachedSettings.mockRejectedValue(new Error("not set up"));
+    getSettingsProbe.mockReset();
+    getSettingsProbe.mockResolvedValueOnce({ secret_key_set: true, require_auth: true } as never);
+    getSettingsProbe.mockRejectedValue(new Error("not set up"));
     getPlexResources.mockResolvedValue({
       servers: [
         {
@@ -325,7 +349,13 @@ describe("UnifiedSetupPage (shared first-run shell)", () => {
         jellyfin_user_id: "",
       }),
     );
-    expect(primeCachedSettings).toHaveBeenCalled();
+    // Manual completion primes both probe caches from the saved settings.
+    expect(clientHolder.current.getQueryData(QUERY_KEYS.settingsProbe)).toMatchObject({
+      secret_key_set: true,
+    });
+    expect(clientHolder.current.getQueryData(QUERY_KEYS.setupStatus)).toMatchObject({
+      secret_key_set: true,
+    });
 
     await screen.findByRole("heading", { name: "Setup complete!" });
     fireEvent.click(screen.getByRole("button", { name: "Open Ampy3" }));

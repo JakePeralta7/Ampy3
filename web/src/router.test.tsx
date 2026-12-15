@@ -3,7 +3,6 @@ import { RouterProvider } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { ApiError, apiGet } from "./api/client";
-import { settingsAPI } from "./api/settings";
 import { createAppBrowserRouter, routes } from "./router";
 
 vi.mock("./api/client", async (importOriginal) => {
@@ -36,8 +35,8 @@ function renderAppAtRoot() {
 describe("app router", () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    settingsAPI.invalidateCachedSettings();
-    settingsAPI.invalidateCachedSetupStatus();
+    // Fresh routers below each build a fresh QueryClient, so probe
+    // caches never leak between tests.
   });
 
   it("builds a data router rooted at the app layout with all page routes as children", () => {

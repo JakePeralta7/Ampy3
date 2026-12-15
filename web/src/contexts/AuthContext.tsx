@@ -1,6 +1,8 @@
-import { createContext, type ReactNode, useContext, useEffect, useState } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { createContext, type ReactNode, useContext, useEffect } from "react";
 import { useNavigate } from "react-router-dom";
 import { apiGet, apiPost } from "../api/client";
+import { QUERY_KEYS } from "../api/query-keys";
 import {
   onUnauthorized,
   RETURN_TO_KEY,
@@ -14,6 +16,8 @@ export interface AuthUser {
   email: string | null;
   thumb: string | null;
 }
+
+type MeResponse = AuthUser & { require_auth?: boolean };
 
 interface AuthContextValue {
   user: AuthUser | null;
@@ -35,38 +39,44 @@ export function useAuth() {
   return useContext(AuthContext);
 }
 
+/**
+ * Session probe on TanStack Query (last, with the setup probes). The
+ * /auth/me read suppresses the global unauthorized redirect so
+ * ProtectedRoute (with its `from` state) owns the bounce to /login.
+ * retry: false preserves the old one-shot probe: a 401 is the ordinary
+ * not-logged-in outcome, and any other failure fails closed exactly
+ * once. The user derives from the cached /me payload regardless of a
+ * later refetch error - a failed re-probe must never nullify an
+ * authenticated cache (T40 lesson); only the 401 handler and logout
+ * clear it.
+ */
 export function AuthProvider({ children }: { children: ReactNode }) {
   const navigate = useNavigate();
-  const [user, setUser] = useState<AuthUser | null>(null);
-  const [requireAuth, setRequireAuth] = useState(true);
-  const [loading, setLoading] = useState(true);
+  const queryClient = useQueryClient();
+
+  const { data, isLoading } = useQuery({
+    queryKey: QUERY_KEYS.authMe,
+    queryFn: ({ signal }) => apiGet<MeResponse>("/auth/me", { suppressUnauthorized: true, signal }),
+    staleTime: Infinity,
+    retry: false,
+  });
+
+  const user = data ?? null;
+  const requireAuth = data?.require_auth ?? true;
+  const loading = isLoading;
 
   useEffect(
     () =>
       onUnauthorized(({ from }) => {
-        setUser(null);
+        queryClient.setQueryData<MeResponse | null>(QUERY_KEYS.authMe, null);
         navigate("/login", { replace: true, state: { from } });
       }),
-    [navigate],
+    [navigate, queryClient],
   );
 
   useEffect(() => {
     if (user) resetUnauthorized();
   }, [user]);
-
-  useEffect(() => {
-    // Session probe: a 401 here is the ordinary "not logged in" outcome on
-    // every fresh load. Suppress the global unauthorized redirect so
-    // ProtectedRoute (with its `from` state) owns the bounce to /login —
-    // including on /setup, which must never be yanked to /login.
-    apiGet<{ require_auth?: boolean }>("/auth/me", { suppressUnauthorized: true })
-      .then((data) => {
-        setUser(data as AuthUser);
-        setRequireAuth(data.require_auth ?? true);
-      })
-      .catch(() => setUser(null))
-      .finally(() => setLoading(false));
-  }, []);
 
   useEffect(() => {
     if (loading || !user) return;
@@ -93,7 +103,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     } catch {
       // cookie may already be cleared
     }
-    setUser(null);
+    queryClient.setQueryData<MeResponse | null>(QUERY_KEYS.authMe, null);
     window.location.href = "/login";
   };
 

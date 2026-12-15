@@ -5,8 +5,10 @@
  * target. Keys are hierarchical - invalidating ['scheduled-syncs'] also
  * refreshes a future ['scheduled-syncs', id] detail query.
  *
- * Only keys for migrated features are declared; remaining features add
- * theirs here as they migrate (see the checklist in ./query-client.ts).
+ * All Wave 4 features are migrated; new reads declare their key here
+ * first (see the coverage notes in ./query-client.ts). Probe keys
+ * (authMe, setupStatus, settingsProbe) deliberately sit outside the
+ * ['settings'] prefix - see hooks/useSetupProbes.ts.
  */
 export const QUERY_KEYS = {
   scheduledSyncs: ["scheduled-syncs"] as const,
@@ -34,4 +36,7 @@ export const QUERY_KEYS = {
     ["sync-history", syncId, "diff", fromRunId, toRunId] as const,
   syncTracks: (syncId: number) => ["sync-tracks", syncId] as const,
   syncOpenUrl: (syncId: number, targetId: string) => ["sync-open-url", syncId, targetId] as const,
+  authMe: ["auth", "me"] as const,
+  setupStatus: ["setup-status"] as const,
+  settingsProbe: ["settings-probe"] as const,
 } as const;
