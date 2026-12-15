@@ -47,13 +47,14 @@ Set `CELERY_LOG_LEVEL=debug` for noisier (more diagnostic) worker output, and `L
 Both services log one JSON object per line (unless `LOG_FORMAT=console`), so they're safe to feed straight into a log aggregator. Every line carries the worker/request context:
 
 ```json
-{"time": "2026-09-10T12:00:00Z", "level": "INFO", "logger": "src.app.worker.tasks",
+{"timestamp": "2026-09-10T12:00:00.000Z", "level": "INFO", "logger": "src.app.worker.tasks",
+ "service": "ampy3", "version": "0.1.35",
  "message": "Target sync completed: sync_id=17 target=Plex matched=82 failed=3 (12.41s)",
  "task_id": "b2f4…", "task_name": "src.app.worker.tasks.sync_target_task",
  "sync_id": "17", "target_id": "Plex", "exc_info": null}
 ```
 
-- `time`, `level`, `logger`, `message`, `exc_info` — standard fields (traceback text is embedded in `exc_info` when present).
+- `timestamp` (RFC 3339, UTC), `level`, `logger`, `service`, `version`, `message`, `exc_info` — the shared fleet vocabulary (traceback text is embedded in `exc_info` when present; it is `null` otherwise). API lines additionally carry `request_id` while a request is being handled. Credential-shaped values (tokens, passwords, Authorization headers, DSN userinfo) are redacted at emission; the one exception is the per-boot setup token printed at unconfigured startup, which the operator retrieves from exactly this log.
 - `task_id` / `task_name` — the Celery task that produced the line.
 - `sync_id` / `target_id` — the sync execution and target platform, set while a sync task runs.
 - Exception handlers log with tracebacks at `WARNING` (retries, expected errors) or `ERROR` (permanent failure).
