@@ -24,12 +24,13 @@ export interface AuditLogResponse {
 export const auditLogsAPI = {
   list: (
     params: { limit?: number; offset?: number; event_type?: string } = {},
+    signal?: AbortSignal,
   ): Promise<AuditLogResponse> => {
     const query = new URLSearchParams();
     if (params.limit) query.set("limit", String(params.limit));
     if (params.offset) query.set("offset", String(params.offset));
     if (params.event_type) query.set("event_type", params.event_type);
     const qs = query.toString();
-    return apiGet<AuditLogResponse>(`/v1/audit/logs${qs ? `?${qs}` : ""}`);
+    return apiGet<AuditLogResponse>(`/v1/audit/logs${qs ? `?${qs}` : ""}`, { signal });
   },
 };

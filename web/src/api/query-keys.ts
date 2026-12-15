@@ -10,4 +10,8 @@
  */
 export const QUERY_KEYS = {
   scheduledSyncs: ["scheduled-syncs"] as const,
+  settings: ["settings"] as const,
+  targets: ["targets"] as const,
+  configuredTargets: ["targets", "configured"] as const,
+  auditLogs: (limit: number) => ["audit-logs", limit] as const,
 } as const;

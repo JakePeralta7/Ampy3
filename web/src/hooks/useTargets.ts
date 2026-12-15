@@ -1,11 +1,26 @@
+/**
+ * Targets settings on the shared app-settings query (see useAppSettings).
+ *
+ * The settings read polls on the 30s cadence with the same dirty guard as
+ * before (a poll result only replaces the form when nothing is edited);
+ * the target metadata list (GET /v1/targets/) is its own query, and the
+ * last settings snapshot is re-applied when the list arrives second, so
+ * the form populates whichever loads last. Load failures surface via the
+ * returned error (page banner owns them - no toast), clearing on the
+ * next successful poll/refresh. Saves go through the shared update
+ * mutation; the post-success local patch is kept. testConnection stays a
+ * direct one-shot action.
+ */
+
+import { useQuery } from "@tanstack/react-query";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
+import { QUERY_KEYS } from "../api/query-keys";
 import { type AppSettings, settingsAPI, type TargetInfo } from "../api/settings";
 import { getErrorMessage } from "../lib/utils";
-import { usePolledResource } from "./usePolledResource";
+import { useSettingsQuery, useUpdateSettings } from "./useAppSettings";
 
 export interface UseTargetsReturn {
-  /** Target metadata projected from the factories (see GET /v1/targets/). */
   targets: TargetInfo[];
   values: Record<string, string>;
   original: Record<string, string>;
@@ -18,7 +33,6 @@ export interface UseTargetsReturn {
   testConnection: (targetId: string) => Promise<void>;
   save: (targetId: string) => Promise<void>;
   lastUpdated: Date | null;
-  /** Load failure for the settings poll; the page surfaces it inline. */
   error: string | null;
   refresh: () => Promise<unknown>;
 }
@@ -32,7 +46,6 @@ function isConfigured(target: TargetInfo, data: AppSettings): boolean {
 }
 
 export function useTargets(): UseTargetsReturn {
-  const [targets, setTargets] = useState<TargetInfo[]>([]);
   const [values, setValues] = useState<Record<string, string>>({});
   const [original, setOriginal] = useState<Record<string, string>>({});
   const [saving, setSaving] = useState(false);
@@ -57,7 +70,6 @@ export function useTargets(): UseTargetsReturn {
           : String((data as unknown as Record<string, unknown>)[field.key] ?? "");
       }
     }
-    // Only replace the form when it has no unsaved edits.
     const current = valuesRef.current;
     const previous = originalRef.current;
     const dirty = targetsRef.current.some((target) =>
@@ -74,37 +86,37 @@ export function useTargets(): UseTargetsReturn {
     }
   }, []);
 
-  // Load the target metadata projection once; re-apply the last settings
-  // snapshot when it arrives so the form populates whichever loads second.
-  useEffect(() => {
-    let cancelled = false;
-    settingsAPI
-      .listTargets()
-      .then((list) => {
-        if (cancelled) return;
-        targetsRef.current = list;
-        setTargets(list);
-        if (lastSettingsRef.current) applySettings(lastSettingsRef.current);
-      })
-      .catch(() => {
-        // Sections simply do not render; the settings poll error (if any)
-        // is surfaced by the page banner.
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [applySettings]);
+  const targetsQuery = useQuery({
+    queryKey: QUERY_KEYS.targets,
+    queryFn: ({ signal }) => settingsAPI.listTargets(signal),
+  });
 
-  const { loading, lastUpdated, error, refresh } = usePolledResource(
-    () => settingsAPI.getSettings(),
-    {
-      errorMessage: "Failed to load settings",
-      onLoad: applySettings,
-      // The Targets page renders an inline banner + retry for this error;
-      // it must not also toast (single owner per failure).
-      notifyOnError: false,
-    },
-  );
+  // Keep the ref current and re-apply the last settings snapshot so the
+  // form populates whichever of the two reads lands second. Declared
+  // before the settings effect so a same-commit pair applies in order.
+  useEffect(() => {
+    if (!targetsQuery.data) return;
+    targetsRef.current = targetsQuery.data;
+    if (lastSettingsRef.current) applySettings(lastSettingsRef.current);
+  }, [targetsQuery.data, applySettings]);
+
+  const {
+    data,
+    error: queryError,
+    isLoading,
+    dataUpdatedAt,
+    refetch,
+  } = useSettingsQuery({ poll: true });
+
+  useEffect(() => {
+    if (data) applySettings(data);
+  }, [data, applySettings]);
+
+  const refresh = useCallback(async (): Promise<unknown> => {
+    return refetch();
+  }, [refetch]);
+
+  const updateSettings = useUpdateSettings();
 
   const targetForKey = useCallback((key: string) => {
     return targetsRef.current.find((target) =>
@@ -147,50 +159,53 @@ export function useTargets(): UseTargetsReturn {
     }
   }, []);
 
-  const save = useCallback(async (targetId: string) => {
-    setSaving(true);
-    try {
-      const target = targetsRef.current.find((t) => t.id === targetId);
-      const payload: Record<string, unknown> = {};
-      const current = valuesRef.current;
-      const originalValues = originalRef.current;
-      for (const field of target?.config_fields ?? []) {
-        if (field.sensitive) {
-          if (current[field.key]) payload[field.key] = current[field.key];
-        } else if (current[field.key] !== originalValues[field.key]) {
-          payload[field.key] = current[field.key];
+  const save = useCallback(
+    async (targetId: string) => {
+      setSaving(true);
+      try {
+        const target = targetsRef.current.find((t) => t.id === targetId);
+        const payload: Record<string, unknown> = {};
+        const current = valuesRef.current;
+        const originalValues = originalRef.current;
+        for (const field of target?.config_fields ?? []) {
+          if (field.sensitive) {
+            if (current[field.key]) payload[field.key] = current[field.key];
+          } else if (current[field.key] !== originalValues[field.key]) {
+            payload[field.key] = current[field.key];
+          }
         }
+        const result = await updateSettings.mutateAsync(payload);
+        const nextValues = { ...valuesRef.current };
+        const nextOriginal = { ...originalRef.current };
+        const record = result as unknown as Record<string, unknown>;
+        for (const field of target?.config_fields ?? []) {
+          const applied = field.sensitive ? "" : String(record[field.key] ?? "");
+          nextValues[field.key] = applied;
+          nextOriginal[field.key] = applied;
+        }
+        valuesRef.current = nextValues;
+        originalRef.current = nextOriginal;
+        setValues(nextValues);
+        setOriginal(nextOriginal);
+        if (target) {
+          setConfiguredById((prev) => ({ ...prev, [target.id]: isConfigured(target, result) }));
+        }
+        setTestResultById((prev) => ({ ...prev, [targetId]: null }));
+        toast.success(`${targetId} settings saved`);
+      } catch (err) {
+        toast.error(getErrorMessage(err, "Failed to save settings"));
+      } finally {
+        setSaving(false);
       }
-      const result = await settingsAPI.updateSettings(payload);
-      const nextValues = { ...valuesRef.current };
-      const nextOriginal = { ...originalRef.current };
-      const record = result as unknown as Record<string, unknown>;
-      for (const field of target?.config_fields ?? []) {
-        const applied = field.sensitive ? "" : String(record[field.key] ?? "");
-        nextValues[field.key] = applied;
-        nextOriginal[field.key] = applied;
-      }
-      valuesRef.current = nextValues;
-      originalRef.current = nextOriginal;
-      setValues(nextValues);
-      setOriginal(nextOriginal);
-      if (target) {
-        setConfiguredById((prev) => ({ ...prev, [target.id]: isConfigured(target, result) }));
-      }
-      setTestResultById((prev) => ({ ...prev, [targetId]: null }));
-      toast.success(`${targetId} settings saved`);
-    } catch (err) {
-      toast.error(getErrorMessage(err, "Failed to save settings"));
-    } finally {
-      setSaving(false);
-    }
-  }, []);
+    },
+    [updateSettings],
+  );
 
   return {
-    targets,
+    targets: targetsQuery.data ?? [],
     values,
     original,
-    loading,
+    loading: isLoading,
     saving,
     configuredById,
     testingById,
@@ -198,23 +213,17 @@ export function useTargets(): UseTargetsReturn {
     setField,
     testConnection,
     save,
-    lastUpdated,
-    error,
+    lastUpdated: dataUpdatedAt ? new Date(dataUpdatedAt) : null,
+    error: queryError ? getErrorMessage(queryError, "Failed to load settings") : null,
     refresh,
   };
 }
 
 export function useConfiguredTargets() {
-  const [targets, setTargets] = useState<string[]>([]);
-  const [loading, setLoading] = useState(true);
+  const { data, isLoading } = useQuery({
+    queryKey: QUERY_KEYS.configuredTargets,
+    queryFn: ({ signal }) => settingsAPI.getConfiguredTargets(signal),
+  });
 
-  useEffect(() => {
-    settingsAPI
-      .getConfiguredTargets()
-      .then(setTargets)
-      .catch(() => setTargets([]))
-      .finally(() => setLoading(false));
-  }, []);
-
-  return { targets, loading };
+  return { targets: data ?? [], loading: isLoading };
 }

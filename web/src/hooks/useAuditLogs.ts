@@ -1,5 +1,7 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useQuery } from "@tanstack/react-query";
+import { useCallback } from "react";
 import { type AuditLogEntry, auditLogsAPI } from "../api/audit";
+import { QUERY_KEYS } from "../api/query-keys";
 import { POLLING_CONFIG } from "../lib/pollingConfig";
 import { getErrorMessage } from "../lib/utils";
 
@@ -12,66 +14,31 @@ export interface UseAuditLogsReturn {
   lastUpdated: Date | null;
 }
 
+/**
+ * Audit log list on the shared settings query pattern: one query keyed by
+ * limit, refreshed on the 30s poll cadence (byte-identical to the old
+ * setInterval). No mutations: audit entries are written server-side by
+ * other features and arrive via the poll. The load error clears on the
+ * next successful fetch and persists during a refetch, exactly as the
+ * old fetchLogs behaved (it cleared error only on success).
+ */
 export function useAuditLogs(limit = 100): UseAuditLogsReturn {
-  const [logs, setLogs] = useState<AuditLogEntry[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [total, setTotal] = useState(0);
-  const [error, setError] = useState<string | null>(null);
-  const [lastUpdated, setLastUpdated] = useState<Date | null>(null);
+  const { data, error, isLoading, dataUpdatedAt, refetch } = useQuery({
+    queryKey: QUERY_KEYS.auditLogs(limit),
+    queryFn: ({ signal }) => auditLogsAPI.list({ limit }, signal),
+    refetchInterval: POLLING_CONFIG.DEFAULT_INTERVAL,
+  });
 
-  const pollIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
-  const isMountedRef = useRef(true);
-  const inFlightRef = useRef<Promise<void> | null>(null);
+  const refresh = useCallback(async () => {
+    await refetch();
+  }, [refetch]);
 
-  const fetchLogs = useCallback(async () => {
-    // In-flight dedup, matching usePolledResource: a poll tick that lands
-    // while a manual refresh is running joins it instead of re-requesting.
-    if (inFlightRef.current) return inFlightRef.current;
-    if (!isMountedRef.current) return;
-    const run = (async () => {
-      try {
-        const resp = await auditLogsAPI.list({ limit });
-        if (isMountedRef.current) {
-          setLogs(resp.logs);
-          setTotal(resp.total);
-          setError(null);
-          setLastUpdated(new Date());
-        }
-      } catch (err) {
-        // Surfaced inline by the page (banner + retry), not swallowed into
-        // an ambiguous empty table.
-        if (isMountedRef.current) {
-          setError(getErrorMessage(err, "Failed to load audit log"));
-        }
-      } finally {
-        inFlightRef.current = null;
-        if (isMountedRef.current) {
-          setLoading(false);
-        }
-      }
-    })();
-    inFlightRef.current = run;
-    return run;
-  }, [limit]);
-
-  useEffect(() => {
-    isMountedRef.current = true;
-
-    // Initial fetch
-    fetchLogs();
-
-    // Set up polling
-    pollIntervalRef.current = setInterval(() => {
-      fetchLogs();
-    }, POLLING_CONFIG.DEFAULT_INTERVAL);
-
-    return () => {
-      isMountedRef.current = false;
-      if (pollIntervalRef.current) {
-        clearInterval(pollIntervalRef.current);
-      }
-    };
-  }, [fetchLogs]);
-
-  return { logs, loading, total, error, refresh: fetchLogs, lastUpdated };
+  return {
+    logs: data?.logs ?? [],
+    loading: isLoading,
+    total: data?.total ?? 0,
+    error: error ? getErrorMessage(error, "Failed to load audit log") : null,
+    refresh,
+    lastUpdated: dataUpdatedAt ? new Date(dataUpdatedAt) : null,
+  };
 }

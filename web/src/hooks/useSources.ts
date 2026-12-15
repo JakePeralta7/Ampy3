@@ -1,9 +1,23 @@
-import { useCallback, useRef, useState } from "react";
+/**
+ * Sources settings on the shared app-settings query (see useAppSettings).
+ *
+ * The 30s poll and the dirty guard are preserved: a poll result only
+ * replaces the form when the user has no unsaved edits (no auth text
+ * typed and the timeout unchanged since the last applied snapshot).
+ * Load failures surface via the returned error (the page inline banner
+ * owns them - no toast), clearing on the next successful poll or manual
+ * refresh, as the old usePolledResource loader behaved. Saves go through
+ * the shared update mutation (which invalidates the settings key); the
+ * post-success local patch from the result is kept, so the form timing
+ * is unchanged. testAuth stays a direct one-shot action.
+ */
+
+import { useCallback, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
-import { settingsAPI } from "../api/settings";
+import { type AppSettings, settingsAPI } from "../api/settings";
 import { SOURCE_YOUTUBE_MUSIC } from "../lib/constants";
 import { getErrorMessage } from "../lib/utils";
-import { usePolledResource } from "./usePolledResource";
+import { useSettingsQuery, useUpdateSettings } from "./useAppSettings";
 
 export interface UseSourcesReturn {
   values: Record<string, string>;
@@ -18,7 +32,6 @@ export interface UseSourcesReturn {
   testAuth: () => Promise<void>;
   save: () => Promise<void>;
   lastUpdated: Date | null;
-  /** Load failure for the settings poll; the page surfaces it inline. */
   error: string | null;
   refresh: () => Promise<unknown>;
 }
@@ -34,7 +47,7 @@ export function useSources(): UseSourcesReturn {
   const valuesRef = useRef(values);
   const originalRef = useRef(original);
 
-  const applySettings = useCallback((data: Awaited<ReturnType<typeof settingsAPI.getSettings>>) => {
+  const applySettings = useCallback((data: AppSettings) => {
     const flat: Record<string, string> = {
       ytmusic_auth: "",
       yt_dlp_timeout: String(data.yt_dlp_timeout),
@@ -53,16 +66,23 @@ export function useSources(): UseSourcesReturn {
     }
   }, []);
 
-  const { loading, lastUpdated, error, refresh } = usePolledResource(
-    () => settingsAPI.getSettings(),
-    {
-      errorMessage: "Failed to load source settings",
-      onLoad: applySettings,
-      // The Sources page renders an inline banner + retry for this error;
-      // it must not also toast (single owner per failure).
-      notifyOnError: false,
-    },
-  );
+  const {
+    data,
+    error: queryError,
+    isLoading,
+    dataUpdatedAt,
+    refetch,
+  } = useSettingsQuery({ poll: true });
+
+  useEffect(() => {
+    if (data) applySettings(data);
+  }, [data, applySettings]);
+
+  const refresh = useCallback(async (): Promise<unknown> => {
+    return refetch();
+  }, [refetch]);
+
+  const updateSettings = useUpdateSettings();
 
   const hasChanges =
     (values.yt_dlp_timeout ?? "") !== (original.yt_dlp_timeout ?? "") ||
@@ -105,7 +125,7 @@ export function useSources(): UseSourcesReturn {
       if ((current.yt_dlp_timeout ?? "") !== (previous.yt_dlp_timeout ?? "")) {
         payload.yt_dlp_timeout = Number(current.yt_dlp_timeout);
       }
-      const result = await settingsAPI.updateSettings(payload);
+      const result = await updateSettings.mutateAsync(payload);
       const flat: Record<string, string> = {
         ytmusic_auth: "",
         yt_dlp_timeout: String(result.yt_dlp_timeout),
@@ -122,13 +142,13 @@ export function useSources(): UseSourcesReturn {
     } finally {
       setSaving(false);
     }
-  }, []);
+  }, [updateSettings]);
 
   return {
     values,
     original,
     authSet,
-    loading,
+    loading: isLoading,
     saving,
     testing,
     testResult,
@@ -136,8 +156,8 @@ export function useSources(): UseSourcesReturn {
     setField,
     testAuth,
     save,
-    lastUpdated,
-    error,
+    lastUpdated: dataUpdatedAt ? new Date(dataUpdatedAt) : null,
+    error: queryError ? getErrorMessage(queryError, "Failed to load source settings") : null,
     refresh,
   };
 }

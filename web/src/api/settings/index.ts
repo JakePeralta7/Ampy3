@@ -136,7 +136,7 @@ function invalidateSetupStatusCache(): void {
 }
 
 export const settingsAPI = {
-  getSettings: () => apiGet<AppSettings>("/v1/settings/"),
+  getSettings: (signal?: AbortSignal) => apiGet<AppSettings>("/v1/settings/", { signal }),
 
   /**
    * Setup-state probe: deduped + cached on success, suppressed from the
@@ -226,9 +226,10 @@ export const settingsAPI = {
   rotateSecretKey: (input: { new_secret_key?: string } = {}) =>
     apiPost<SecretKeyRotateResponse>("/v1/settings/rotate-secret-key", input),
 
-  getConfiguredTargets: () => apiGet<string[]>("/v1/targets/configured"),
+  getConfiguredTargets: (signal?: AbortSignal) =>
+    apiGet<string[]>("/v1/targets/configured", { signal }),
 
-  listTargets: () => apiGet<TargetInfo[]>("/v1/targets/"),
+  listTargets: (signal?: AbortSignal) => apiGet<TargetInfo[]>("/v1/targets/", { signal }),
 
   testTarget: (targetId: string, config: Record<string, string>) =>
     apiPost<TargetTestResult>("/v1/targets/test", { target_id: targetId, config }),

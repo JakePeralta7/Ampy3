@@ -1,0 +1,155 @@
+import { QueryClientProvider } from "@tanstack/react-query";
+import { act, renderHook, waitFor } from "@testing-library/react";
+import type { ReactNode } from "react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import { createQueryClient } from "../api/query-client";
+import { settingsAPI } from "../api/settings";
+import { useSettingsForm } from "./useSettingsForm";
+
+vi.mock("../api/settings", () => ({
+  settingsAPI: {
+    getSettings: vi.fn(),
+    updateSettings: vi.fn(),
+  },
+}));
+
+const getSettings = vi.mocked(settingsAPI.getSettings);
+const updateSettings = vi.mocked(settingsAPI.updateSettings);
+
+const SETTINGS = {
+  app_url: "https://ampy3.example.com",
+  plex_client_id: "client",
+} as Awaited<ReturnType<typeof settingsAPI.getSettings>>;
+
+function createTestClient() {
+  const client = createQueryClient();
+  client.setDefaultOptions({
+    queries: { staleTime: 30_000, refetchOnWindowFocus: false, retry: false },
+    mutations: { retry: false },
+  });
+  return client;
+}
+
+const clientHolder: { current: ReturnType<typeof createTestClient> } = {
+  current: createTestClient(),
+};
+
+function Wrapper({ children }: { children: ReactNode }) {
+  return <QueryClientProvider client={clientHolder.current}>{children}</QueryClientProvider>;
+}
+
+function freshWrapper() {
+  clientHolder.current = createTestClient();
+  return Wrapper;
+}
+
+describe("useSettingsForm", () => {
+  beforeEach(() => {
+    getSettings.mockReset().mockResolvedValue(SETTINGS);
+    updateSettings.mockReset();
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("loads the picked fields", async () => {
+    const { result } = renderHook(
+      () => useSettingsForm({ pick: (data) => ({ app_url: data.app_url }) }),
+      { wrapper: freshWrapper() },
+    );
+    await waitFor(() => expect(result.current.loading).toBe(false));
+    expect(result.current.values).toEqual({ app_url: "https://ampy3.example.com" });
+  });
+
+  it("saves the built payload and flashes success", async () => {
+    vi.useFakeTimers();
+    updateSettings.mockResolvedValue(SETTINGS);
+    const { result } = renderHook(
+      () => useSettingsForm({ pick: (data) => ({ app_url: data.app_url }) }),
+      { wrapper: freshWrapper() },
+    );
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
+
+    act(() => result.current.setField("app_url", "https://new.example.com"));
+    expect(result.current.values?.app_url).toBe("https://new.example.com");
+
+    let saved = false;
+    await act(async () => {
+      saved = await result.current.save((values) => ({
+        app_url: String(values.app_url),
+      }));
+    });
+
+    expect(saved).toBe(true);
+    expect(updateSettings).toHaveBeenCalledWith({ app_url: "https://new.example.com" });
+    expect(result.current.success).toBe(true);
+
+    // The success banner clears itself.
+    await act(async () => {
+      vi.advanceTimersByTime(3000);
+    });
+    expect(result.current.success).toBe(false);
+  });
+
+  it("keeps the form usable and reports the error when saving fails", async () => {
+    updateSettings.mockRejectedValue(new Error("backend down"));
+    const { result } = renderHook(
+      () => useSettingsForm({ pick: (data) => ({ app_url: data.app_url }) }),
+      { wrapper: freshWrapper() },
+    );
+    await waitFor(() => expect(result.current.values?.app_url).toBe("https://ampy3.example.com"));
+
+    let saved = true;
+    await act(async () => {
+      saved = await result.current.save(() => ({ app_url: "x" }));
+    });
+
+    expect(saved).toBe(false);
+    expect(result.current.error).toContain("backend down");
+    expect(result.current.values?.app_url).toBe("https://ampy3.example.com");
+  });
+
+  it("clears a load error when reload succeeds", async () => {
+    getSettings.mockRejectedValueOnce(new Error("backend down"));
+    const { result } = renderHook(
+      () => useSettingsForm({ pick: (data) => ({ app_url: data.app_url }) }),
+      { wrapper: freshWrapper() },
+    );
+    await waitFor(() => expect(result.current.error).toContain("backend down"));
+    expect(result.current.values).toBeNull();
+
+    await act(async () => {
+      await result.current.reload();
+    });
+
+    await waitFor(() => expect(result.current.error).toBeNull());
+    expect(result.current.values).toEqual({ app_url: "https://ampy3.example.com" });
+  });
+
+  it("clears a save error when a retry save succeeds", async () => {
+    updateSettings.mockRejectedValueOnce(new Error("backend down"));
+    const { result } = renderHook(
+      () => useSettingsForm({ pick: (data) => ({ app_url: data.app_url }) }),
+      { wrapper: freshWrapper() },
+    );
+    await waitFor(() => expect(result.current.values?.app_url).toBe("https://ampy3.example.com"));
+
+    let saved = false;
+    await act(async () => {
+      saved = await result.current.save(() => ({ app_url: "x" }));
+    });
+    expect(saved).toBe(false);
+    expect(result.current.error).toContain("backend down");
+
+    updateSettings.mockResolvedValue(SETTINGS);
+    await act(async () => {
+      saved = await result.current.save(() => ({ app_url: "https://ampy3.example.com" }));
+    });
+    expect(saved).toBe(true);
+    expect(result.current.error).toBeNull();
+  });
+});

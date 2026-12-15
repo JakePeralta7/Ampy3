@@ -1,13 +1,25 @@
+/**
+ * Load/save/dirty-feedback plumbing shared by the settings screens, on
+ * the shared app-settings query (see useAppSettings). The query is
+ * one-shot here (no poll): values seed from each successful read, the
+ * load error is the query error (clears on the next successful fetch,
+ * persists during a refetch - the old reload behaved the same), and
+ * save errors keep the old single-error-state semantics: cleared at
+ * save start, set on failure. The success flash timer is owned and
+ * cleared here, as before.
+ */
+
+import { useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { type AppSettings, type SettingsUpdate, settingsAPI } from "../api/settings";
+import { QUERY_KEYS } from "../api/query-keys";
+import type { AppSettings, SettingsUpdate } from "../api/settings";
 import { getErrorMessage } from "../lib/utils";
+import { useSettingsQuery, useUpdateSettings } from "./useAppSettings";
 
 export type SettingsFormValue = string | number | boolean;
 
 export interface UseSettingsFormOptions<K extends string> {
-  /** Pick the editable fields out of the settings payload. */
   pick: (settings: AppSettings) => Record<K, SettingsFormValue>;
-  /** Error text used when saving fails and the API gave no detail. */
   saveErrorMessage?: string;
 }
 
@@ -25,62 +37,45 @@ export interface UseSettingsFormReturn<K extends string> {
   reload: () => Promise<void>;
 }
 
-/**
- * Load/save/dirty-feedback plumbing shared by the settings screens.
- *
- * The screens had three near-identical copies of this state machine, each with
- * its own `setTimeout(() => setSuccess(false), 3000)` that could fire after the
- * component unmounted. The timer is owned and cleared here.
- */
 export function useSettingsForm<K extends string>({
   pick,
   saveErrorMessage = "Failed to save settings",
 }: UseSettingsFormOptions<K>): UseSettingsFormReturn<K> {
+  const queryClient = useQueryClient();
   const [values, setValues] = useState<Record<K, SettingsFormValue> | null>(null);
-  const [settings, setSettings] = useState<AppSettings | null>(null);
-  const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
+  const [loadErrorSuppressed, setLoadErrorSuppressed] = useState(false);
   const [success, setSuccess] = useState(false);
 
   const successTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const mountedRef = useRef(true);
   const pickRef = useRef(pick);
   pickRef.current = pick;
 
-  const apply = useCallback((data: AppSettings) => {
-    setSettings(data);
+  const { data, error: queryError, isLoading, refetch } = useSettingsQuery({ poll: false });
+  const updateSettings = useUpdateSettings();
+
+  useEffect(() => {
+    if (!data) return;
     setValues(pickRef.current(data));
+    setLoadErrorSuppressed(false);
+  }, [data]);
+
+  useEffect(() => {
+    return () => {
+      if (successTimer.current) clearTimeout(successTimer.current);
+    };
   }, []);
 
   const reload = useCallback(async () => {
-    try {
-      const data = await settingsAPI.getSettings();
-      if (!mountedRef.current) return;
-      apply(data);
-      setError(null);
-    } catch (err) {
-      if (!mountedRef.current) return;
-      setError(getErrorMessage(err));
-    } finally {
-      if (mountedRef.current) setLoading(false);
-    }
-  }, [apply]);
-
-  useEffect(() => {
-    mountedRef.current = true;
-    void reload();
-    return () => {
-      mountedRef.current = false;
-      if (successTimer.current) clearTimeout(successTimer.current);
-    };
-  }, [reload]);
+    await refetch();
+  }, [refetch]);
 
   const flashSuccess = useCallback(() => {
     setSuccess(true);
     if (successTimer.current) clearTimeout(successTimer.current);
     successTimer.current = setTimeout(() => {
-      if (mountedRef.current) setSuccess(false);
+      setSuccess(false);
     }, 3000);
   }, []);
 
@@ -91,32 +86,43 @@ export function useSettingsForm<K extends string>({
   const save = useCallback(
     async (build: (values: Record<K, SettingsFormValue>) => SettingsUpdate) => {
       if (!values) return false;
-      setError(null);
+      setActionError(null);
+      setLoadErrorSuppressed(true);
       setSuccess(false);
       setSaving(true);
       try {
-        const updated = await settingsAPI.updateSettings(build(values));
-        if (mountedRef.current) {
-          apply(updated);
-          flashSuccess();
-        }
+        const updated = await updateSettings.mutateAsync(build(values));
+        queryClient.setQueryData(QUERY_KEYS.settings, updated);
+        setValues(pickRef.current(updated));
+        flashSuccess();
         return true;
       } catch (err) {
-        if (mountedRef.current) setError(getErrorMessage(err, saveErrorMessage));
+        setActionError(getErrorMessage(err, saveErrorMessage));
         return false;
       } finally {
-        if (mountedRef.current) setSaving(false);
+        setSaving(false);
       }
     },
-    [apply, flashSuccess, saveErrorMessage, values],
+    [flashSuccess, queryClient, saveErrorMessage, updateSettings, values],
   );
+
+  const setError = useCallback((message: string | null) => {
+    if (message === null) {
+      setActionError(null);
+      setLoadErrorSuppressed(true);
+    } else {
+      setActionError(message);
+    }
+  }, []);
+
+  const loadError = queryError ? getErrorMessage(queryError) : null;
 
   return {
     values,
-    settings,
-    loading,
+    settings: data ?? null,
+    loading: isLoading,
     saving,
-    error,
+    error: actionError ?? (loadErrorSuppressed ? null : loadError),
     success,
     setField,
     save,
