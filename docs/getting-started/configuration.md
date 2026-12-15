@@ -19,6 +19,8 @@ On first boot, the setup wizard walks you through initial security configuration
 | `APP_ENV` | No | Environment label (`production` or `development`). Default: `production` (the Docker image sets it; local runs default to `development`). |
 | `SECRET_KEY` | **Yes** (once configured) | Master key for session signing and at-rest token encryption, ≥32 chars. The DB-stored `secret_key` row takes precedence over this env value once setup has completed; the env value is the fallback that lets a configured instance boot. |
 | `AMPY3_SECRET_WRAP_KEY` | No | Optional deployment-only key that wraps the DB-stored `secret_key` at rest (`wrapped:v1:`). With it set, a database backup alone cannot recover the master key. |
+| `AMPY3_BACKUP_DIR` | No | Output directory for the backup producer (`python -m src.app.backup`); `--output-dir` overrides it. Defaults to `<cwd>/data/backups`. See [Backup & restore](../operations/backup-restore.md). |
+| `AMPY3_PG_DUMP_BIN` | No | `pg_dump` binary for the backup producer (major must be >= the server major); `--pg-dump-bin` overrides it. Defaults to `pg_dump` on `PATH`. |
 
 Docker Compose forwards all of the above (plus the Celery, pool, and retention variables below) from the host environment to the `web` and `worker` services, defaulting to the values in `src/app/settings.py` when unset.
 

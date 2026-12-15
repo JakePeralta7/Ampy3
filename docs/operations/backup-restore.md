@@ -1,61 +1,104 @@
 # Backup & restore
 
-Two things to protect: the **Postgres database** (the source of truth for sync state, match rules, audit log, sessions, **and YouTube Music auth**), and any **custom match rules or schedules** you have (those live in the DB but are worth naming explicitly).
+Two things to protect: the **Postgres database** (the source of truth for sync state, match rules, audit log, sessions, **and YouTube Music auth**), and — when the master key is wrapped — the **deployment wrap key** that makes the credential table decryptable (see [The wrap-key pair rule](#the-wrap-key-pair-rule)). Everything else the app needs is either in the database, re-derivable (Valkey broker/cache), or versioned in this repository (source code, match-rule defaults).
 
-## Postgres backup
+## Backup producer
 
-The database container exposes `pg_dump` / `pg_restore`. The simplest approach:
+The supported way to take a backup is the in-repo producer, which runs `pg_dump -Fc` (custom format) against the configured database and writes one timestamped backup set: a dump file plus a JSON manifest.
 
 ```bash
-# Logical backup — works across Postgres major versions
-docker compose exec -T postgres pg_dump -U "${DATABASE_USERNAME:-ampy3}" -Fc ampy3 > backup-$(date +%F).dump
+# From a checkout (needs a pg_dump with major >= the server major on PATH,
+# or AMPY3_PG_DUMP_BIN pointing at one):
+python -m src.app.backup --output-dir /path/to/backups
 
-# Restore (DESTRUCTIVE — wipes existing DB)
-docker compose exec -T postgres dropdb -U "${DATABASE_USERNAME:-ampy3}" ampy3 --if-exists
-docker compose exec -T postgres createdb -U "${DATABASE_USERNAME:-ampy3}" ampy3
-docker compose exec -T postgres pg_restore -U "${DATABASE_USERNAME:-ampy3}" -d ampy3 --no-owner < backup-YYYY-MM-DD.dump
+# In the app image (mount the output directory; --entrypoint overrides the
+# web entrypoint, exactly as for the Alembic downgrade runbook below):
+docker compose run --rm --no-deps -v "$PWD/backups:/backups" --entrypoint python web -m src.app.backup --output-dir /backups
 ```
 
-!!! tip "Schedule it"
-    Run this from a cron job on the host, or from a separate "backup" container, with daily retention. The audit log table grows monotonically — most users want at least 30 days of history, with a longer cold-storage tier.
+Configuration, in precedence order:
 
-!!! danger "A database backup may contain the master key itself"
-    Sensitive config values are Fernet-encrypted under the deployment's master key (`secret_key`), which lives in the same `config` table. When `AMPY3_SECRET_WRAP_KEY` is **not** set, the stored `secret_key` is legacy plaintext — so a `pg_dump` alone contains the master key and every credential encrypted under it. Treat such backups as secrets (encrypt at rest, restrict access). When `AMPY3_SECRET_WRAP_KEY` **is** set, the stored key is only usable wrapped under that env-only key (`wrapped:v1:`), so a leaked dump alone cannot decrypt the credential table — but you must then back up the wrap key separately, or the instance cannot be restored from the dump.
+| Setting | CLI | Environment | Default |
+|---------|-----|-------------|---------|
+| Output directory | `--output-dir` | `AMPY3_BACKUP_DIR` | `<cwd>/data/backups` |
+| `pg_dump` binary | `--pg-dump-bin` | `AMPY3_PG_DUMP_BIN` | `pg_dump` on `PATH` |
+| Database connection | — | `DATABASE_HOST` / `DATABASE_PORT` / `DATABASE_NAME` / `DATABASE_USERNAME` / `DATABASE_PASSWORD` | `src/app/settings.py` |
 
-## Continuous WAL archiving (advanced)
+The database password is passed to `pg_dump` via the `PGPASSWORD` environment variable — never on the command line, in the manifest, or in logs.
 
-For point-in-time recovery, enable Postgres WAL archiving in a custom override of `compose.yaml`:
+!!! warning "`pg_dump` major version must be >= the server major"
+    `pg_dump` refuses to dump a server newer than itself ("server version mismatch"). The app image ships `postgresql-client` from its Python base image, whose major may lag the Postgres major pinned in `compose.yaml` — check with `pg_dump --version` against the server version, and if they mismatch, point `--pg-dump-bin` / `AMPY3_PG_DUMP_BIN` at a matching binary (run the producer operator-side, or use the database container's own tools). The producer does not care which compatible binary you supply; it fails fast with a clear error when none is found.
 
-```yaml
-services:
-  postgres:
-    command: >
-      postgres
-      -c archive_mode=on
-      -c archive_command='test ! -f /var/lib/postgresql/wal/%f && cp %p /var/lib/postgresql/wal/%f'
-    volumes:
-      - postgres_wal:/var/lib/postgresql/wal
+A finished set looks like:
+
+```text
+20261215T161939-237747Z-ampy3.dump      # pg_dump custom-format dump
+20261215T161939-237747Z-manifest.json   # written last — see below
 ```
 
-Combined with a daily logical backup, this gives you both PITR and simple restores.
+The manifest records the dump SHA-256 and byte size, a UTC timestamp, the database name (never credentials), the Alembic version stamp read from the database, the app version, whether the stored master key is wrapped, and the separate-custody items the set depends on (by name only — see below).
+
+**Atomicity:** each file is staged under a temporary name and renamed into place, with the manifest renamed **last**. A set without a manifest is incomplete — do not restore from it. A failed run (non-zero `pg_dump`, missing binary, unreadable version stamp) exits non-zero and leaves no publishable files behind. Re-runs never overwrite earlier sets; same-second runs get a `-N` suffix.
+
+**Consistency:** `pg_dump` takes a single-transaction snapshot (repeatable read), so the dump is internally consistent at one point in time and the app may stay live while it runs — concurrent writes appear whole or not at all. The trade-off is duration: a long dump holds its snapshot open for the whole run (delaying vacuum cleanup of rows deleted mid-dump), and table sizes dominate the cost on large databases. There is no separate file state to skew against the dump: the app writes no local files (all state is in Postgres; Valkey holds only re-derivable broker/cache data).
+
+## What's in / what's out
+
+| Data | In the backup set? | Notes |
+|------|-------------------|-------|
+| Sync state, match rules, schedules, audit log, sessions, owner token | Yes — in the dump | The database is the source of truth |
+| YouTube Music auth (`ytmusic_auth`) | Yes — in the dump | Encrypted at rest; see the pair rule below |
+| Encrypted credentials (`plex_token`, `jellyfin_api_key`, target secrets) | Yes — in the dump | Ciphertext only; decryptable only with the master key |
+| Stored master key (`secret_key` config row) | Yes — in the dump | Wrapped (`wrapped:v1:`) or legacy plaintext, per below |
+| `AMPY3_SECRET_WRAP_KEY` | **No — separate custody** | Env-only by design; the producer never reads or copies it. Back it up separately from the dump |
+| Database credentials for the restored instance | No | Operator connection config (`DATABASE_*` env), set again on the restored instance |
+| Valkey broker/cache state | No | Tasks re-enqueue on the next scheduler tick; caches rebuild |
+| Source code, match-rule default YAML | No | Versioned in git; defaults re-seed into the DB at startup |
+
+## The wrap-key pair rule
+
+!!! danger "A dump without its wrap key cannot decrypt the credential table"
+    Sensitive config values are Fernet-encrypted under the deployment master key (`secret_key`). When `AMPY3_SECRET_WRAP_KEY` is set, the stored master key is wrapped (`wrapped:v1:`) under that env-only key, so a leaked dump alone cannot decrypt anything — but the dump is then **unrestorable on its own**: without the separately custodied wrap key, startup fails closed (the wrapped master key cannot be unwrapped, so encrypted credentials, session signing and CSRF signing are all unavailable). When the wrap key is **not** set, the stored `secret_key` is legacy plaintext, so the dump alone contains the master key and every credential encrypted under it — restorable from the dump alone, but the backup set must then be treated as a secret. The manifest's `master_key_wrapped` boolean tells you which case a given set is in; the producer warns on stderr for the unwrapped case.
+
+## Restore procedure
+
+1. **Verify the set.** Check the dump against its manifest (a set without a manifest is incomplete):
+
+    ```bash
+    sha256sum <stamp>-ampy3.dump   # compare with dump.sha256 in <stamp>-manifest.json
+    ```
+
+2. **Restore into a fresh database** (destructive to any existing database of the same name in the target instance):
+
+    ```bash
+    docker compose exec postgres createdb -U "${DATABASE_USERNAME:-ampy3}" ampy3   # if the DB does not exist yet
+    docker compose exec -T postgres pg_restore -U "${DATABASE_USERNAME:-ampy3}" -d ampy3 --no-owner < <stamp>-ampy3.dump
+    ```
+
+    (`pg_restore` major must also be >= the dump's server major — for a dump taken per the version rule above, any current `pg_restore` from a matching-or-newer client works.)
+
+3. **Place the wrap key.** If the manifest says `master_key_wrapped: true`, set `AMPY3_SECRET_WRAP_KEY` in the restored instance's environment to the separately custodied value before starting the app. Skip this only when it is `false` (legacy plaintext — and treat the set as a secret).
+
+4. **Check the migration head.** `python migrate.py status` should show the manifest's `alembic_version` (or newer). On startup the app upgrades an older stamp to head automatically ([`init_db()`][app.db.init_db]); a stamp newer than the deployed code expects means you restored onto older code — deploy matching code first.
+
+5. **Boot and verify.** Start the stack, then:
+
+    - `curl http://localhost:8000/health/ready` is green;
+    - sign in and confirm Settings shows your credentials as saved (the UI only ever shows `*_set` booleans, never values);
+    - confirm sync history / audit entries from before the backup are present;
+    - optionally trigger a manual sync and watch it complete.
+
+## Scheduling, encryption, shipping
+
+The producer deliberately stops at writing one finished, timestamped set (dump + manifest) to a directory you choose. Scheduling it, encrypting the set at rest, copying it off the host, and alerting on missing or stale sets are operator tooling concerns that wrap the producer from the outside — the set format (manifest last, hash-verified, never overwritten) is the contract such tooling picks up, and a restore drill like the one above is how you prove the whole chain works. Nothing in the committed code names a scheduler, encryption tool, or destination.
 
 ## Valkey
 
-Valkey is configured with **RDB snapshots every 60s + AOF everysec**, so it can lose at most ~1 second of broker state on a crash. For most Ampy3 deployments this is fine — tasks re-enqueue on the next scheduler tick or manual run.
-
-If you want zero broker loss, configure replication (`--replicaof ...`) or run a managed Redis-compatible service.
-
-```bash
-# Manual RDB snapshot
-docker compose exec valkey redis-cli BGSAVE
-
-# List RDB files
-docker compose exec valkey ls -la /data
-```
+Valkey is configured with **RDB snapshots every 60s + AOF everysec**, so it can lose at most ~1 second of broker state on a crash. It is not part of the backup set: tasks re-enqueue on the next scheduler tick or manual run, and caches rebuild. For most Ampy3 deployments this is fine.
 
 ## YouTube Music auth
 
-YouTube Music authentication is stored in the Postgres `config` table (key `ytmusic_auth`) — it is automatically covered by the database backups above. No separate cookie file to protect.
+YouTube Music authentication is stored in the Postgres `config` table (key `ytmusic_auth`) — it is automatically covered by the backup producer. No separate cookie file to protect.
 
 ## Migration workflow
 
@@ -79,41 +122,42 @@ python migrate.py autogen
 
 New revisions must also pass the expand/contract migration lint (`scripts/migration_lint.py`, exercised service-free by `tests/test_migration_expand_contract.py` under `pytest`): destructive or write-blocking DDL in `upgrade()` is contract-stage only, and indexes on pre-existing tables must be built with `postgresql_concurrently=True` inside an autocommit block. The few pre-lint shipped revisions are dispositioned in `alembic/migration_lint_exemptions.toml`, each with a stated reason. See the expand/contract migration lint section of the [architecture documentation](../development/architecture.md).
 
-
 !!! warning "Downgrading after a bad release"
     `migrate.py` has no `downgrade` command, and the web service upgrades the schema to head on every startup — so never run old code against a schema it doesn't understand, and never downgrade while `web` is running (startup would immediately re-upgrade). To roll back:
 
     1. Stop the app: `docker compose stop web worker`
-    2. Downgrade one step (or to the release you are rolling back to) with Alembic in a one-off web container. The web image's entrypoint (`docker/entrypoint.py`) ignores its arguments and starts Uvicorn, so a plain `docker compose run … web python -m alembic …` would boot the server instead of running Alembic — override the entrypoint: `docker compose run --rm --no-deps --entrypoint python web -m alembic -c alembic/alembic.ini downgrade -1`. This resolves in-image because the image's `WORKDIR` is `/app` with `alembic/` copied in, `PYTHONPATH=/app/src` is set, and Docker Compose forwards `DATABASE_USERNAME`/`DATABASE_PASSWORD` (plus the `AMPY3_*` vars) to the web service; Alembic takes its URL from `settings.sync_database_url` at runtime
-    3. Deploy the old code/images (`AMPY3_IMAGE_TAG=<previous-release> docker compose up -d --build` or checkout the previous tag) and start the stack
-    4. Verify `python migrate.py status` shows the expected revision and `/health/ready` is green
+    2. Downgrade one step (or to the release you are rolling back to) with Alembic in a one-off web container. The web image's entrypoint (`docker/entrypoint.py`) ignores its arguments and starts Uvicorn, so a plain `docker compose run … web python -m alembic …` would boot the server instead of running Alembic — override the entrypoint: `docker compose run --rm --no-deps --entrypoint python web -m alembic -c alembic/alembic.ini downgrade -1`. This resolves in-image because the image's `WORKDIR` is `/app` with `alembic/` copied in, `PYTHONPATH=/app/src` is set, and Docker Compose forwards `DATABASE_USERNAME`/`DATABASE_PASSWORD` (plus the `AMPY3_*` vars) to the web service; Alembic takes its URL from `settings.sync_database_url` at runtime.
+    3. Deploy the old code/images (`AMPY3_IMAGE_TAG=<previous-release> docker compose up -d --build` or checkout the previous tag) and start the stack.
+    4. Verify `python migrate.py status` shows the expected revision and `/health/ready` is green.
 
-    Prefer restoring the pre-upgrade `pg_dump` when the bad release may have written data the downgrade migrations don't reverse.
+    Prefer restoring a pre-upgrade backup set (matched by its manifest's `alembic_version`) when the bad release may have written data the downgrade migrations don't reverse.
 
 !!! warning "Don't edit `alembic.ini`'s `sqlalchemy.url`"
     The placeholder URL is overridden at runtime from `settings.sync_database_url`. Editing the ini directly is a no-op at best, breakage at worst.
 
 ## Restore-from-zero procedure
 
-Total loss (new VM, empty disks):
+Total loss (new host, empty disks):
 
 1. `git clone --recurse-submodules https://github.com/JakePeralta7/Ampy3 && cd Ampy3`
-2. Restore Postgres: `docker compose up -d postgres && docker compose exec -T postgres pg_restore ...` (this restores your YouTube Music auth too)
+2. Restore Postgres from your newest complete set (dump + manifest) — see [Restore procedure](#restore-procedure) (this restores your YouTube Music auth too). If the manifest says the master key is wrapped, set `AMPY3_SECRET_WRAP_KEY` from separate custody first.
 3. `docker compose up --build -d`
-4. Verify: `curl http://localhost:8000/health`
+4. Verify: `curl http://localhost:8000/health/ready`
 
 ## What to back up
 
 | Data | Where | Backup method |
 |------|-------|---------------|
-| Sync state, match rules, schedules, audit log, sessions, owner token | Postgres | `pg_dump` (above) |
-| YouTube Music auth | Postgres `Config` table (`ytmusic_auth`) | Covered by `pg_dump` |
-| Plex SSO owner token | Postgres `Config` table | Covered by `pg_dump` — *but rotating your Plex password invalidates it* |
+| Sync state, match rules, schedules, audit log, sessions, owner token | Postgres | Backup producer (`python -m src.app.backup`) above |
+| YouTube Music auth | Postgres `Config` table (`ytmusic_auth`) | Covered by the dump |
+| Plex SSO owner token | Postgres `Config` table | Covered by the dump — *but rotating your Plex password invalidates it* |
+| Wrap key (`AMPY3_SECRET_WRAP_KEY`) | Deployment environment | **Separate custody** — backed up independently of the dump, never inside it |
 | Custom node handlers / source adapters | Source code in this repo | Git, not Postgres |
-| Custom match-rule canvases | Postgres | Covered by `pg_dump` |
+| Custom match-rule canvases | Postgres | Covered by the dump |
 
 ## Where to look next
 
 - [Docker](docker.md) — service topology
 - [Monitoring](monitoring.md) — verify your backups with the audit log query
 - [`migrate.py`](https://github.com/JakePeralta7/Ampy3/blob/main/migrate.py) — migration CLI source
+- [`src/app/backup.py`](https://github.com/JakePeralta7/Ampy3/blob/main/src/app/backup.py) — backup producer source

@@ -124,7 +124,8 @@ COMMANDS: list[tuple[str, ...]] = [
         "  src/app/services/sync_presenters.py \\\n"
         "  src/app/api/error_handlers.py \\\n"
         "  src/app/core/http_middleware.py \\\n"
-        "  src/app/metrics.py\n",
+        "  src/app/metrics.py \\\n"
+        "  src/app/backup.py\n",
     ),
     (
         "Audit locked dependencies",

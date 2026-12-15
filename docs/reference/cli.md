@@ -1,6 +1,6 @@
 # CLI
 
-Ampy3 ships with a small command-line tool: `migrate.py`. It manages database schema migrations and is what runs automatically at API startup.
+Ampy3 ships with two command-line tools: `migrate.py` manages database schema migrations (and is what runs automatically at API startup), and `python -m src.app.backup` is the backup producer (see [Backup & restore](../operations/backup-restore.md)).
 
 ## Commands
 
@@ -10,6 +10,7 @@ Ampy3 ships with a small command-line tool: `migrate.py`. It manages database sc
 | `python migrate.py upgrade` | Apply pending Alembic migrations. |
 | `python migrate.py status` | Print the current Alembic revision + recent history. |
 | `python migrate.py autogen` | Interactively generate a new Alembic migration from ORM changes. |
+| `python -m src.app.backup` | Write a `pg_dump -Fc` dump of the configured database plus a JSON manifest to the output directory (`--output-dir` / `AMPY3_BACKUP_DIR`; `pg_dump` via `--pg-dump-bin` / `AMPY3_PG_DUMP_BIN`). |
 
 ## Examples
 
