@@ -1,6 +1,9 @@
+import { QueryClientProvider } from "@tanstack/react-query";
 import { act, renderHook } from "@testing-library/react";
+import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { createQueryClient } from "../api/query-client";
 import { type SyncTracksResponse, syncsAPI } from "../api/syncs";
 import { usePlaylistDetails } from "./usePlaylistDetails";
 
@@ -12,6 +15,28 @@ vi.mock("../api/syncs", () => ({
     getSyncOpenUrl: vi.fn(),
   },
 }));
+
+function createTestClient() {
+  const client = createQueryClient();
+  client.setDefaultOptions({
+    queries: { staleTime: 30_000, refetchOnWindowFocus: false, retry: false },
+    mutations: { retry: false },
+  });
+  return client;
+}
+
+const clientHolder: { current: ReturnType<typeof createTestClient> } = {
+  current: createTestClient(),
+};
+
+function Wrapper({ children }: { children: ReactNode }) {
+  return <QueryClientProvider client={clientHolder.current}>{children}</QueryClientProvider>;
+}
+
+function freshWrapper() {
+  clientHolder.current = createTestClient();
+  return Wrapper;
+}
 
 const getSyncTracks = vi.mocked(syncsAPI.getSyncTracks);
 const matchTrackApi = vi.mocked(syncsAPI.matchTrack);
@@ -53,7 +78,7 @@ describe("usePlaylistDetails", () => {
     getSyncTracks.mockImplementationOnce(() => slow.promise);
     getSyncTracks.mockResolvedValueOnce(details("2"));
 
-    const { result } = renderHook(() => usePlaylistDetails());
+    const { result } = renderHook(() => usePlaylistDetails(), { wrapper: freshWrapper() });
 
     await act(async () => {
       void result.current.fetchPlaylistTracks(1);
@@ -78,7 +103,7 @@ describe("usePlaylistDetails", () => {
     const slow = deferred<SyncTracksResponse>();
     getSyncTracks.mockImplementationOnce(() => slow.promise);
 
-    const { result } = renderHook(() => usePlaylistDetails());
+    const { result } = renderHook(() => usePlaylistDetails(), { wrapper: freshWrapper() });
     await act(async () => {
       void result.current.fetchPlaylistTracks(1);
     });
@@ -92,16 +117,43 @@ describe("usePlaylistDetails", () => {
   });
 
   it("surfaces a fetch failure as hook error only", async () => {
-    getSyncTracks.mockRejectedValueOnce(new Error("boom"));
+    getSyncTracks.mockRejectedValue(new Error("boom"));
 
-    const { result } = renderHook(() => usePlaylistDetails());
+    const { result } = renderHook(() => usePlaylistDetails(), { wrapper: freshWrapper() });
     await act(async () => {
       await result.current.fetchPlaylistTracks(1);
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
     });
 
     expect(result.current.playlistDetails).toBeNull();
     expect(result.current.error).toBe("boom");
     expect(result.current.loading).toBe(false);
+  });
+
+  it("clears a tracks load error when a retry fetch succeeds", async () => {
+    getSyncTracks.mockRejectedValue(new Error("boom"));
+
+    const { result } = renderHook(() => usePlaylistDetails(), { wrapper: freshWrapper() });
+    await act(async () => {
+      await result.current.fetchPlaylistTracks(1);
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    expect(result.current.error).toBe("boom");
+    expect(result.current.playlistDetails).toBeNull();
+
+    getSyncTracks.mockResolvedValue(details("1"));
+    await act(async () => {
+      await result.current.fetchPlaylistTracks(1);
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    expect(result.current.playlistDetails?.playlist_id).toBe("1");
+    expect(result.current.error).toBeNull();
   });
 
   function mockDispatch() {
@@ -118,7 +170,7 @@ describe("usePlaylistDetails", () => {
       result: "matcher exploded",
     });
 
-    const { result } = renderHook(() => usePlaylistDetails());
+    const { result } = renderHook(() => usePlaylistDetails(), { wrapper: freshWrapper() });
     let outcome: Awaited<ReturnType<typeof result.current.matchTrack>> | undefined;
     await act(async () => {
       void result.current.matchTrack(1, "k", { title: "Song" }).then((o) => {
@@ -142,7 +194,7 @@ describe("usePlaylistDetails", () => {
       result: null,
     });
 
-    const { result } = renderHook(() => usePlaylistDetails());
+    const { result } = renderHook(() => usePlaylistDetails(), { wrapper: freshWrapper() });
     let outcome: Awaited<ReturnType<typeof result.current.matchTrack>> | undefined;
     await act(async () => {
       void result.current.matchTrack(1, "k", { title: "Song" }).then((o) => {
@@ -164,7 +216,7 @@ describe("usePlaylistDetails", () => {
       result: { status: "RULE_CONFIG_ERROR", sync_id: 1 },
     });
 
-    const { result } = renderHook(() => usePlaylistDetails());
+    const { result } = renderHook(() => usePlaylistDetails(), { wrapper: freshWrapper() });
     let outcome: Awaited<ReturnType<typeof result.current.matchTrack>> | undefined;
     await act(async () => {
       void result.current.matchTrack(1, "k", { title: "Song" }).then((o) => {
@@ -202,7 +254,7 @@ describe("usePlaylistDetails", () => {
         },
       });
 
-    const { result } = renderHook(() => usePlaylistDetails());
+    const { result } = renderHook(() => usePlaylistDetails(), { wrapper: freshWrapper() });
     let settled = false;
     let outcome: Awaited<ReturnType<typeof result.current.matchTrack>> | undefined;
     await act(async () => {
@@ -235,7 +287,7 @@ describe("usePlaylistDetails", () => {
         result: { matched: true, message: "found it", score: 0.9 },
       });
 
-    const { result } = renderHook(() => usePlaylistDetails());
+    const { result } = renderHook(() => usePlaylistDetails(), { wrapper: freshWrapper() });
     let outcome: Awaited<ReturnType<typeof result.current.matchTrack>> | undefined;
     await act(async () => {
       void result.current.matchTrack(1, "k", { title: "Song" }).then((o) => {
@@ -251,7 +303,7 @@ describe("usePlaylistDetails", () => {
     mockDispatch();
     getTaskStatus.mockRejectedValue(new Error("status endpoint down"));
 
-    const { result } = renderHook(() => usePlaylistDetails());
+    const { result } = renderHook(() => usePlaylistDetails(), { wrapper: freshWrapper() });
     let outcome: Awaited<ReturnType<typeof result.current.matchTrack>> | undefined;
     await act(async () => {
       void result.current.matchTrack(1, "k", { title: "Song" }).then((o) => {
@@ -273,7 +325,7 @@ describe("usePlaylistDetails", () => {
       result: null,
     });
 
-    const { result } = renderHook(() => usePlaylistDetails());
+    const { result } = renderHook(() => usePlaylistDetails(), { wrapper: freshWrapper() });
     let outcome: Awaited<ReturnType<typeof result.current.matchTrack>> | undefined;
     await act(async () => {
       void result.current.matchTrack(1, "k", { title: "Song" }).then((o) => {
@@ -289,7 +341,7 @@ describe("usePlaylistDetails", () => {
   it("does not set hook error for a match API failure (single toast owner upstream)", async () => {
     matchTrackApi.mockRejectedValue(new Error("dispatch failed"));
 
-    const { result } = renderHook(() => usePlaylistDetails());
+    const { result } = renderHook(() => usePlaylistDetails(), { wrapper: freshWrapper() });
     let outcome: Awaited<ReturnType<typeof result.current.matchTrack>> | undefined;
     await act(async () => {
       outcome = await result.current.matchTrack(1, "k", { title: "Song" });
@@ -323,7 +375,7 @@ describe("usePlaylistDetails", () => {
     );
     getSyncTracks.mockResolvedValue(details("1"));
 
-    const { result } = renderHook(() => usePlaylistDetails());
+    const { result } = renderHook(() => usePlaylistDetails(), { wrapper: freshWrapper() });
     let outcomeA: Awaited<ReturnType<typeof result.current.matchTrack>> | undefined;
     let outcomeB: Awaited<ReturnType<typeof result.current.matchTrack>> | undefined;
     await act(async () => {
@@ -359,7 +411,7 @@ describe("usePlaylistDetails", () => {
     });
     getSyncTracks.mockResolvedValue(details("1"));
 
-    const { result } = renderHook(() => usePlaylistDetails());
+    const { result } = renderHook(() => usePlaylistDetails(), { wrapper: freshWrapper() });
     let first: Awaited<ReturnType<typeof result.current.matchTrack>> | undefined;
     let second: Awaited<ReturnType<typeof result.current.matchTrack>> | undefined;
     await act(async () => {
@@ -399,7 +451,7 @@ describe("usePlaylistDetails", () => {
     });
     getSyncTracks.mockImplementation(async (syncId) => details(String(syncId)));
 
-    const { result } = renderHook(() => usePlaylistDetails());
+    const { result } = renderHook(() => usePlaylistDetails(), { wrapper: freshWrapper() });
     let outcome: Awaited<ReturnType<typeof result.current.matchTrack>> | undefined;
     await act(async () => {
       void result.current.matchTrack(1, "key-a", { title: "Song A" }).then((o) => {
@@ -432,7 +484,7 @@ describe("usePlaylistDetails", () => {
       result: null,
     });
 
-    const { result } = renderHook(() => usePlaylistDetails());
+    const { result } = renderHook(() => usePlaylistDetails(), { wrapper: freshWrapper() });
     let outcome: Awaited<ReturnType<typeof result.current.matchTrack>> | undefined;
     await act(async () => {
       void result.current.matchTrack(1, "key-a", { title: "Song A" }).then((o) => {

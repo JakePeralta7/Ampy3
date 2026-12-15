@@ -1,7 +1,10 @@
+import { QueryClientProvider } from "@tanstack/react-query";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import type { ComponentProps, ReactElement } from "react";
 import { toast } from "sonner";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
+import { createQueryClient } from "../../api/query-client";
 import type { ScheduledSync } from "../../api/schedules";
 import { type SyncTracksResponse, syncsAPI } from "../../api/syncs";
 import { PlaylistDetails } from "./PlaylistDetails";
@@ -15,6 +18,27 @@ vi.mock("../../api/syncs", () => ({
 vi.mock("sonner", () => ({
   toast: { error: vi.fn(), success: vi.fn() },
 }));
+
+function createTestClient() {
+  const client = createQueryClient();
+  client.setDefaultOptions({
+    queries: { staleTime: 30_000, refetchOnWindowFocus: false, retry: false },
+    mutations: { retry: false },
+  });
+  return client;
+}
+
+const clientHolder: { current: ReturnType<typeof createTestClient> } = {
+  current: createTestClient(),
+};
+
+function wrapUi(ui: ReactElement) {
+  return <QueryClientProvider client={clientHolder.current}>{ui}</QueryClientProvider>;
+}
+
+function WrappedPlaylistDetails(props: ComponentProps<typeof PlaylistDetails>) {
+  return wrapUi(<PlaylistDetails {...props} />);
+}
 
 const getSyncOpenUrl = vi.mocked(syncsAPI.getSyncOpenUrl);
 const toastError = vi.mocked(toast.error);
@@ -65,7 +89,7 @@ const tracks: SyncTracksResponse = {
 
 function renderDetails(syncProp: ScheduledSync, activeTab: string) {
   return render(
-    <PlaylistDetails
+    <WrappedPlaylistDetails
       sync={syncProp}
       isOpen={true}
       onClose={vi.fn()}
@@ -85,6 +109,7 @@ function renderDetails(syncProp: ScheduledSync, activeTab: string) {
 describe("PlaylistDetails open-in-target URL race", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    clientHolder.current = createTestClient();
   });
 
   it("a slow URL response for the previous (sync,target) never overwrites the current one", async () => {
@@ -96,7 +121,7 @@ describe("PlaylistDetails open-in-target URL race", () => {
     const { rerender } = renderDetails(sync(1), "Plex");
     // Switch to a different sync + target before A's URL resolves.
     rerender(
-      <PlaylistDetails
+      <WrappedPlaylistDetails
         sync={sync(2)}
         isOpen={true}
         onClose={vi.fn()}
@@ -137,7 +162,7 @@ describe("PlaylistDetails open-in-target URL race", () => {
     getSyncOpenUrl.mockResolvedValue({ url: null });
     const onRetryDetails = vi.fn();
     render(
-      <PlaylistDetails
+      <WrappedPlaylistDetails
         sync={sync(1)}
         isOpen={true}
         onClose={vi.fn()}
@@ -168,7 +193,7 @@ describe("PlaylistDetails open-in-target URL race", () => {
     ];
     const onMatchTrack = vi.fn(async () => outcomes.shift() ?? { matched: false, message: "x" });
     render(
-      <PlaylistDetails
+      <WrappedPlaylistDetails
         sync={sync(1)}
         isOpen={true}
         onClose={vi.fn()}

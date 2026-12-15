@@ -1,7 +1,9 @@
+import { useQuery } from "@tanstack/react-query";
 import { Button, type Column, CopyButton, DataTable, Slideover, Tabs } from "@ui";
 import { ExternalLink, Loader2, RotateCw } from "lucide-react";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
+import { QUERY_KEYS } from "../../api/query-keys";
 import type { ScheduledSync } from "../../api/schedules";
 import type { SyncTracksResponse, TrackDetail } from "../../api/syncs";
 import { syncsAPI } from "../../api/syncs";
@@ -93,8 +95,6 @@ export function PlaylistDetails({
     () => activeTab ?? targetIds[0] ?? "history",
   );
 
-  const [openUrl, setOpenUrl] = useState<string | null>(null);
-
   // Sync selectedTab changes to URL
   const handleTabChangeLocal = useCallback(
     (tabId: string) => {
@@ -104,41 +104,18 @@ export function PlaylistDetails({
     [onTabChange],
   );
 
-  // Fetch the open URL when tab changes (and it's not "history").
-  // Generation-guarded and keyed by (syncId, targetId): a slow response for
-  // the previous sync/target must never overwrite the current link, and the
-  // stale link is cleared immediately on switch so a wrong-target URL is
-  // never shown.
-  const openUrlGenerationRef = useRef(0);
   const syncId = sync?.id;
-  useEffect(() => {
-    openUrlGenerationRef.current += 1;
-    const generation = openUrlGenerationRef.current;
-    if (syncId === undefined || selectedTab === "history") {
-      setOpenUrl(null);
-      return;
-    }
-
-    const controller = new AbortController();
-    setOpenUrl(null);
-    const fetchOpenUrl = async () => {
-      try {
-        const response = await syncsAPI.getSyncOpenUrl(syncId, selectedTab, controller.signal);
-        if (generation !== openUrlGenerationRef.current || controller.signal.aborted) return;
-        setOpenUrl(isSafeHttpUrl(response.url) ? response.url : null);
-      } catch (_err) {
-        if (generation !== openUrlGenerationRef.current) return;
-        // Silently fail; if the URL fails to load, we just don't show the link
-        setOpenUrl(null);
-      }
-    };
-
-    void fetchOpenUrl();
-    return () => {
-      openUrlGenerationRef.current += 1;
-      controller.abort();
-    };
-  }, [syncId, selectedTab]);
+  // Fetch the open URL when tab changes (and it's not "history"). Keyed by
+  // (syncId, targetId): a slow response for the previous sync/target can
+  // never overwrite the current link, and no stale link shows on switch.
+  // Failures stay silent (no link shown), as the old effect behaved.
+  const openUrlQuery = useQuery({
+    queryKey: QUERY_KEYS.syncOpenUrl(syncId ?? 0, selectedTab),
+    queryFn: ({ signal }) => syncsAPI.getSyncOpenUrl(syncId as number, selectedTab, signal),
+    enabled: syncId !== undefined && selectedTab !== "history",
+  });
+  const openUrl =
+    openUrlQuery.data && isSafeHttpUrl(openUrlQuery.data.url) ? openUrlQuery.data.url : null;
 
   // Update local state when URL tab param changes (e.g., browser back/forward)
   useEffect(() => {

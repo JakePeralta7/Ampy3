@@ -1,6 +1,9 @@
+import { QueryClientProvider } from "@tanstack/react-query";
 import { act, renderHook } from "@testing-library/react";
+import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { createQueryClient } from "../api/query-client";
 import { type SyncRun, syncsAPI } from "../api/syncs";
 import { useSyncHistory } from "./useSyncHistory";
 
@@ -11,6 +14,28 @@ vi.mock("../api/syncs", () => ({
     getSyncDiff: vi.fn(),
   },
 }));
+
+function createTestClient() {
+  const client = createQueryClient();
+  client.setDefaultOptions({
+    queries: { staleTime: 30_000, refetchOnWindowFocus: false, retry: false },
+    mutations: { retry: false },
+  });
+  return client;
+}
+
+const clientHolder: { current: ReturnType<typeof createTestClient> } = {
+  current: createTestClient(),
+};
+
+function Wrapper({ children }: { children: ReactNode }) {
+  return <QueryClientProvider client={clientHolder.current}>{children}</QueryClientProvider>;
+}
+
+function freshWrapper() {
+  clientHolder.current = createTestClient();
+  return Wrapper;
+}
 
 const getSyncHistory = vi.mocked(syncsAPI.getSyncHistory);
 const getSyncPipeline = vi.mocked(syncsAPI.getSyncPipeline);
@@ -35,9 +60,7 @@ function makeDataset(count: number): SyncRun[] {
 
 async function flushMicrotasks() {
   await act(async () => {
-    for (let i = 0; i < 10; i++) {
-      await Promise.resolve();
-    }
+    await vi.advanceTimersByTimeAsync(1);
   });
 }
 
@@ -69,25 +92,29 @@ describe("useSyncHistory pagination", () => {
   it("reports hasMoreRuns only when a full first page was returned", async () => {
     getSyncHistory.mockResolvedValue(makeDataset(250).slice(0, 200));
 
-    const { result } = renderHook(() => useSyncHistory(1));
+    const { result } = renderHook(() => useSyncHistory(1), { wrapper: freshWrapper() });
     await flushMicrotasks();
 
     expect(result.current.runs).toHaveLength(200);
     expect(result.current.hasMoreRuns).toBe(true);
-    expect(getSyncHistory).toHaveBeenCalledWith(1, { limit: 200, offset: 0 });
+    expect(getSyncHistory).toHaveBeenCalledWith(
+      1,
+      { limit: 200, offset: 0 },
+      expect.any(AbortSignal),
+    );
   });
 
   it("hides older-run paging for a short first page (<= 200 runs unchanged)", async () => {
     getSyncHistory.mockResolvedValue(makeDataset(3));
 
-    const { result } = renderHook(() => useSyncHistory(1));
+    const { result } = renderHook(() => useSyncHistory(1), { wrapper: freshWrapper() });
     await flushMicrotasks();
 
     expect(result.current.runs).toHaveLength(3);
     expect(result.current.hasMoreRuns).toBe(false);
   });
 
-  it("loadOlderRuns appends the next offset page and clears hasMoreRuns", async () => {
+  it("loadOlderRuns grows the window and clears hasMoreRuns", async () => {
     const dataset = makeDataset(250);
     getSyncHistory.mockImplementation(async (_syncId, options) => {
       const offset = options?.offset ?? 0;
@@ -95,7 +122,7 @@ describe("useSyncHistory pagination", () => {
       return dataset.slice(offset, offset + limit);
     });
 
-    const { result } = renderHook(() => useSyncHistory(1));
+    const { result } = renderHook(() => useSyncHistory(1), { wrapper: freshWrapper() });
     await flushMicrotasks();
     expect(result.current.hasMoreRuns).toBe(true);
 
@@ -103,7 +130,12 @@ describe("useSyncHistory pagination", () => {
       await result.current.loadOlderRuns();
     });
 
-    expect(getSyncHistory).toHaveBeenLastCalledWith(1, { limit: 200, offset: 200 });
+    // Window refetch from offset 0 (chunked at the backend cap).
+    expect(getSyncHistory).toHaveBeenCalledWith(
+      1,
+      { limit: 400, offset: 0 },
+      expect.any(AbortSignal),
+    );
     expect(result.current.runs).toHaveLength(250);
     expect(result.current.hasMoreRuns).toBe(false);
     expect(result.current.loadingOlderRuns).toBe(false);
@@ -113,38 +145,44 @@ describe("useSyncHistory pagination", () => {
     expect(new Set(result.current.runs.map((run) => run.id)).size).toBe(250);
   });
 
-  it("loadOlderRuns dedupes runs that shifted into the next page", async () => {
-    const initial = makeDataset(200);
-    getSyncHistory
-      .mockResolvedValueOnce(initial)
-      // A new run landed meanwhile, shifting the offset window by one:
-      // the page starts with the last already-loaded run again.
-      .mockResolvedValueOnce(makeDataset(51));
+  it("loadOlderRuns dedupes runs that shifted into the window", async () => {
+    let dataset = makeDataset(200);
+    getSyncHistory.mockImplementation(async (_syncId, options) => {
+      const offset = options?.offset ?? 0;
+      const limit = options?.limit ?? 200;
+      return dataset.slice(offset, offset + limit);
+    });
 
-    const { result } = renderHook(() => useSyncHistory(1));
+    const { result } = renderHook(() => useSyncHistory(1), { wrapper: freshWrapper() });
     await flushMicrotasks();
     expect(result.current.runs).toHaveLength(200);
 
+    // A new run landed meanwhile, shifting the offset window by one: the
+    // grown-window refetch re-reads from offset 0, so shifted runs are
+    // deduped and newest-first order is preserved.
+    dataset = [makeRun(201), ...makeDataset(250)];
     await act(async () => {
       await result.current.loadOlderRuns();
     });
 
     const ids = result.current.runs.map((run) => run.id);
     expect(new Set(ids).size).toBe(ids.length);
+    expect(ids[0]).toBe(201);
     expect(ids).toContain(1);
     expect(result.current.hasMoreRuns).toBe(false);
   });
 
   it("loadOlderRuns failure keeps loaded runs and surfaces an inline error", async () => {
     getSyncHistory.mockResolvedValue(makeDataset(200));
-    const { result } = renderHook(() => useSyncHistory(1));
+    const { result } = renderHook(() => useSyncHistory(1), { wrapper: freshWrapper() });
     await flushMicrotasks();
     expect(result.current.hasMoreRuns).toBe(true);
 
-    getSyncHistory.mockRejectedValueOnce(new Error("boom"));
+    getSyncHistory.mockRejectedValue(new Error("boom"));
     await act(async () => {
       await result.current.loadOlderRuns();
     });
+    await flushMicrotasks();
 
     expect(result.current.runs).toHaveLength(200);
     expect(result.current.hasMoreRuns).toBe(true);
@@ -172,7 +210,7 @@ describe("useSyncHistory pagination", () => {
   it("polls a >1000 loaded window in capped chunks and retains all runs", async () => {
     const calls = mockCappedHistory(makeDataset(1250));
 
-    const { result } = renderHook(() => useSyncHistory(1));
+    const { result } = renderHook(() => useSyncHistory(1), { wrapper: freshWrapper() });
     await flushMicrotasks();
     for (let i = 0; i < 5; i++) {
       await act(async () => {
@@ -208,7 +246,7 @@ describe("useSyncHistory pagination", () => {
       failLateChunks ? offset >= 1000 : false,
     );
 
-    const { result } = renderHook(() => useSyncHistory(1));
+    const { result } = renderHook(() => useSyncHistory(1), { wrapper: freshWrapper() });
     await flushMicrotasks();
     for (let i = 0; i < 5; i++) {
       await act(async () => {
@@ -242,5 +280,57 @@ describe("useSyncHistory pagination", () => {
       { limit: 1000, offset: 0 },
       { limit: 200, offset: 1000 },
     ]);
+  });
+
+  it("surfaces an initial load failure and recovers on the next poll", async () => {
+    getSyncHistory.mockRejectedValueOnce(new Error("boom"));
+
+    const { result } = renderHook(() => useSyncHistory(1), { wrapper: freshWrapper() });
+    await flushMicrotasks();
+
+    expect(result.current.error).toBe("Failed to load sync history");
+    expect(result.current.loading).toBe(false);
+
+    getSyncHistory.mockResolvedValue(makeDataset(3));
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(10_000);
+    });
+    await flushMicrotasks();
+    await flushMicrotasks();
+
+    expect(result.current.error).toBeNull();
+    expect(result.current.runs).toHaveLength(3);
+  });
+
+  it("loads pipeline and diff for a selected run and clears on toggle", async () => {
+    getSyncHistory.mockResolvedValue(makeDataset(3));
+    const getSyncDiff = vi.mocked(syncsAPI.getSyncDiff);
+    getSyncDiff.mockResolvedValue({
+      added: [],
+      removed: [],
+      unchanged: [],
+      from_run_id: 2,
+      to_run_id: 3,
+    });
+
+    const { result } = renderHook(() => useSyncHistory(1), { wrapper: freshWrapper() });
+    await flushMicrotasks();
+
+    await act(async () => {
+      await result.current.selectRun(makeRun(3));
+    });
+    await flushMicrotasks();
+
+    expect(result.current.selectedRunId).toBe(3);
+    expect(result.current.pipeline).not.toBeNull();
+    expect(result.current.diff?.from_run_id).toBe(2);
+    expect(getSyncDiff).toHaveBeenCalledWith(1, 2, 3, expect.any(AbortSignal));
+
+    await act(async () => {
+      await result.current.selectRun(makeRun(3));
+    });
+    expect(result.current.selectedRunId).toBeNull();
+    expect(result.current.pipeline).toBeNull();
+    expect(result.current.diff).toBeNull();
   });
 });

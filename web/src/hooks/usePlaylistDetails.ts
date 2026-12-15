@@ -1,9 +1,9 @@
 /**
  * Hook for managing playlist tracks and details
  *
- * Race safety: tracks fetches carry a monotonic generation counter plus an
- * AbortController (the pattern from useSyncHistory) so a slow response for a
- * previously selected sync can never overwrite the current one. Manual
+ * Race safety: tracks are a query keyed by sync id (see below), so a slow
+ * response for a previously selected sync can never overwrite the current
+ * one. Manual
  * matches are tracked **per trackKey** (a Map of generation+controller), so
  * matches for different tracks proceed independently — only a re-match of
  * the same track supersedes itself. Switching syncs or clearing details
@@ -14,11 +14,12 @@
  * generic "Match completed".
  */
 
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useCallback, useRef, useState } from "react";
+import { QUERY_KEYS } from "../api/query-keys";
 import {
   type MatchTrackInput,
   type MatchTrackResponse,
-  type SyncTracksResponse,
   syncsAPI,
   type TaskStatusResponse,
 } from "../api/syncs";
@@ -66,15 +67,37 @@ function sleep(ms: number): Promise<void> {
 }
 
 export function usePlaylistDetails() {
-  const [playlistDetails, setPlaylistDetails] = useState<SyncTracksResponse | null>(null);
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const queryClient = useQueryClient();
+  // Tracks are a TanStack query keyed by the requested sync: switching
+  // syncs changes the key (superseding the previous fetch, whose signal
+  // cancelQueries aborts), and fetchPlaylistTracks drives the load
+  // through fetchQuery so callers that awaited the old imperative fetch
+  // still settle after the tracks land. Same-sync refetches force a
+  // fetch (staleTime 0 for that call) without touching in-flight matches.
+  const [requestedSyncId, setRequestedSyncId] = useState<number | null>(null);
   const [matchingTracks, setMatchingTracks] = useState<Set<string>>(new Set());
 
-  // Tracks-fetch generation (separate from matches: refetching tracks for
-  // the same sync must not cancel in-flight matches).
-  const generationRef = useRef(0);
-  const tracksAbortRef = useRef<AbortController | null>(null);
+  const requestedSyncIdRef = useRef<number | null>(null);
+  // Tracks errors clear at fetch/match start (the old setError(null));
+  // remember the error timestamp at clear time so a prior error stays
+  // hidden while a later failure (new timestamp) surfaces again.
+  const tracksErrorUpdatedAtRef = useRef(0);
+  const clearedTracksErrorAtRef = useRef(0);
+  const clearTracksError = useCallback(() => {
+    clearedTracksErrorAtRef.current = tracksErrorUpdatedAtRef.current;
+  }, []);
+
+  const tracksQuery = useQuery({
+    queryKey: QUERY_KEYS.syncTracks(requestedSyncId ?? 0),
+    queryFn: ({ signal }) => syncsAPI.getSyncTracks(requestedSyncId as number, signal),
+    enabled: requestedSyncId !== null,
+    // fetchPlaylistTracks drives fetches imperatively (fetchQuery); the
+    // observer must not mount-refetch a just-settled fetchQuery result
+    // when data is already cached.
+    refetchOnMount: false,
+  });
+  tracksErrorUpdatedAtRef.current = tracksQuery.errorUpdatedAt;
+
   // Per-trackKey match records; a match is current only while its own record
   // is still registered for its key, its context generation is unchanged,
   // and its controller has not been aborted.
@@ -100,27 +123,27 @@ export function usePlaylistDetails() {
 
   const fetchPlaylistTracks = useCallback(
     async (syncId: number) => {
-      const generation = ++generationRef.current;
-      tracksAbortRef.current?.abort();
+      clearTracksError();
       // Sync switch: matches belonging to another sync are stale — drop them
       // silently. Same-sync refetches (e.g. a poll refresh) leave matches be.
       invalidateMatches(syncId);
-      const controller = new AbortController();
-      tracksAbortRef.current = controller;
-      setLoading(true);
-      setError(null);
+      const previousSyncId = requestedSyncIdRef.current;
+      if (previousSyncId !== null && previousSyncId !== syncId) {
+        void queryClient.cancelQueries({ queryKey: QUERY_KEYS.syncTracks(previousSyncId) });
+      }
+      requestedSyncIdRef.current = syncId;
+      setRequestedSyncId(syncId);
       try {
-        const details = await syncsAPI.getSyncTracks(syncId, controller.signal);
-        if (generation !== generationRef.current) return;
-        setPlaylistDetails(details);
-      } catch (err) {
-        if (generation !== generationRef.current || controller.signal.aborted) return;
-        setError(getErrorMessage(err, "Failed to load playlist tracks"));
-      } finally {
-        if (generation === generationRef.current) setLoading(false);
+        await queryClient.fetchQuery({
+          queryKey: QUERY_KEYS.syncTracks(syncId),
+          queryFn: ({ signal }) => syncsAPI.getSyncTracks(syncId, signal),
+          staleTime: 0,
+        });
+      } catch {
+        // Surfaced through the tracks query error (see the return below).
       }
     },
-    [invalidateMatches],
+    [clearTracksError, invalidateMatches, queryClient],
   );
 
   const pollTask = useCallback(
@@ -281,7 +304,7 @@ export function usePlaylistDetails() {
       };
 
       setMatchingTracks((prev) => new Set(prev).add(trackKey));
-      setError(null);
+      clearTracksError();
       try {
         const result = await syncsAPI.matchTrack(
           syncId,
@@ -314,25 +337,35 @@ export function usePlaylistDetails() {
         }
       }
     },
-    [pollTask],
+    [clearTracksError, pollTask],
   );
 
   const clearPlaylistDetails = useCallback(() => {
-    generationRef.current += 1;
-    tracksAbortRef.current?.abort();
+    clearTracksError();
+    const currentSyncId = requestedSyncIdRef.current;
+    if (currentSyncId !== null) {
+      void queryClient.cancelQueries({ queryKey: QUERY_KEYS.syncTracks(currentSyncId) });
+    }
+    requestedSyncIdRef.current = null;
     // Drop every in-flight match silently: their attempts resolve as
     // superseded and must not toast into the (now closed) context.
     matchContextGenerationRef.current += 1;
     invalidateMatches(null);
-    setPlaylistDetails(null);
-    setError(null);
-    setLoading(false);
-  }, [invalidateMatches]);
+    setRequestedSyncId(null);
+  }, [clearTracksError, invalidateMatches, queryClient]);
+
+  const playlistDetails = requestedSyncId !== null ? (tracksQuery.data ?? null) : null;
+  const tracksError =
+    tracksQuery.error &&
+    !tracksQuery.isFetching &&
+    tracksQuery.errorUpdatedAt !== clearedTracksErrorAtRef.current
+      ? getErrorMessage(tracksQuery.error, "Failed to load playlist tracks")
+      : null;
 
   return {
     playlistDetails,
-    loading,
-    error,
+    loading: requestedSyncId !== null && tracksQuery.isFetching,
+    error: tracksError,
     matchingTracks,
     fetchPlaylistTracks,
     matchTrack,

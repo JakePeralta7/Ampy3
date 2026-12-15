@@ -25,4 +25,13 @@ export const QUERY_KEYS = {
     ["explore", "mood-playlists", provider, moodId] as const,
   exploreSearch: (provider: string, query: string) =>
     ["explore", "search", provider, query] as const,
+  syncHistory: (syncId: number, windowSize: number) =>
+    ["sync-history", syncId, "window", windowSize] as const,
+  syncHistoryPipeline: (syncId: number) => ["sync-history", syncId, "pipeline"] as const,
+  syncHistoryRunPipeline: (syncId: number, runId: number) =>
+    ["sync-history", syncId, "pipeline", "run", runId] as const,
+  syncHistoryDiff: (syncId: number, fromRunId: number, toRunId: number) =>
+    ["sync-history", syncId, "diff", fromRunId, toRunId] as const,
+  syncTracks: (syncId: number) => ["sync-tracks", syncId] as const,
+  syncOpenUrl: (syncId: number, targetId: string) => ["sync-open-url", syncId, targetId] as const,
 } as const;

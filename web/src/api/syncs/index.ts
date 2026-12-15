@@ -181,6 +181,7 @@ export const syncsAPI = {
   getSyncHistory: (
     syncId: number,
     options?: { limit?: number; offset?: number },
+    signal?: AbortSignal,
   ): Promise<SyncRun[]> => {
     const params = new URLSearchParams();
     if (options?.limit !== undefined) params.set("limit", String(options.limit));
@@ -188,12 +189,19 @@ export const syncsAPI = {
     const qs = params.toString() ? `?${params.toString()}` : "";
     return apiRequest<SyncRun[]>(`/v1/syncs/${syncId}/history${qs}`, {
       method: "GET",
+      signal,
     });
   },
 
-  getSyncDiff: (syncId: number, fromRun: number, toRun: number): Promise<SyncDiffResponse> =>
+  getSyncDiff: (
+    syncId: number,
+    fromRun: number,
+    toRun: number,
+    signal?: AbortSignal,
+  ): Promise<SyncDiffResponse> =>
     apiRequest<SyncDiffResponse>(`/v1/syncs/${syncId}/diff?from_run=${fromRun}&to_run=${toRun}`, {
       method: "GET",
+      signal,
     }),
 
   getTaskStatus: (taskId: string, signal?: AbortSignal): Promise<TaskStatusResponse> =>
@@ -212,9 +220,13 @@ export const syncsAPI = {
       },
     ),
 
-  getSyncPipeline: (syncId: number, runId?: number): Promise<PipelineStatusResponse> =>
+  getSyncPipeline: (
+    syncId: number,
+    runId?: number,
+    signal?: AbortSignal,
+  ): Promise<PipelineStatusResponse> =>
     apiRequest<PipelineStatusResponse>(
       `/v1/syncs/${syncId}/pipeline${runId !== undefined ? `?run_id=${runId}` : ""}`,
-      { method: "GET" },
+      { method: "GET", signal },
     ),
 };
