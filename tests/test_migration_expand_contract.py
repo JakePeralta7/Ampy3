@@ -838,3 +838,149 @@ def test_real_registry_covers_only_expected_shipped_revisions() -> None:
     assert all(
         isinstance(entry["reason"], str) and entry["reason"].strip() for entry in data["exemptions"]
     )
+
+
+def test_non_column_container_from_get_table_names_still_fails(tmp_path: Path) -> None:
+    issues = _lint_fixture(
+        tmp_path,
+        """
+import sqlalchemy as sa
+
+
+def upgrade() -> None:
+    inspector = sa.inspect(op.get_bind())
+    existing = {name for name in inspector.get_table_names()}
+    if "source_mbid" in existing:
+        op.drop_column("sync_run_tracks", "source_mbid")
+""",
+    )
+    assert _codes(issues) == ["MIG001"]
+
+
+def test_bare_inspector_object_still_fails(tmp_path: Path) -> None:
+    issues = _lint_fixture(
+        tmp_path,
+        """
+import sqlalchemy as sa
+
+
+def upgrade() -> None:
+    inspector = sa.inspect(op.get_bind())
+    existing = inspector
+    if "source_mbid" in existing:
+        op.drop_column("sync_run_tracks", "source_mbid")
+""",
+    )
+    assert _codes(issues) == ["MIG001"]
+
+
+def test_assignment_after_guard_still_fails(tmp_path: Path) -> None:
+    issues = _lint_fixture(
+        tmp_path,
+        _GUARDED_HELPER
+        + """
+def upgrade() -> None:
+    if "source_mbid" in existing:
+        op.drop_column(_TABLE, "source_mbid")
+    existing = _existing_columns()
+""",
+    )
+    assert _codes(issues) == ["MIG001"]
+
+
+def test_reassigned_to_literal_before_guard_still_fails(tmp_path: Path) -> None:
+    issues = _lint_fixture(
+        tmp_path,
+        _GUARDED_HELPER
+        + """
+def upgrade() -> None:
+    existing = _existing_columns()
+    existing = {"source_mbid"}
+    if "source_mbid" in existing:
+        op.drop_column(_TABLE, "source_mbid")
+""",
+    )
+    assert _codes(issues) == ["MIG001"]
+
+
+def test_dead_code_helper_returning_literal_still_fails(tmp_path: Path) -> None:
+    issues = _lint_fixture(
+        tmp_path,
+        """
+import sqlalchemy as sa
+
+_TABLE = "sync_run_tracks"
+
+
+def _existing_columns() -> set[str]:
+    inspector = sa.inspect(op.get_bind())
+    inspector.get_columns(_TABLE)
+    return {"source_mbid"}
+
+
+def upgrade() -> None:
+    existing = _existing_columns()
+    if "source_mbid" in existing:
+        op.drop_column(_TABLE, "source_mbid")
+""",
+    )
+    assert _codes(issues) == ["MIG001"]
+
+
+def test_wrong_table_inline_guard_still_fails(tmp_path: Path) -> None:
+    issues = _lint_fixture(
+        tmp_path,
+        """
+import sqlalchemy as sa
+
+
+def upgrade() -> None:
+    inspector = sa.inspect(op.get_bind())
+    existing = {column["name"] for column in inspector.get_columns("other_table")}
+    if "source_mbid" in existing:
+        op.drop_column("sync_run_tracks", "source_mbid")
+""",
+    )
+    assert _codes(issues) == ["MIG001"]
+
+
+def test_wrong_table_via_helper_still_fails(tmp_path: Path) -> None:
+    issues = _lint_fixture(
+        tmp_path,
+        """
+import sqlalchemy as sa
+
+
+def _existing_columns(table: str) -> set[str]:
+    inspector = sa.inspect(op.get_bind())
+    return {column["name"] for column in inspector.get_columns(table)}
+
+
+def upgrade() -> None:
+    existing = _existing_columns("other_table")
+    if "source_mbid" in existing:
+        op.drop_column("sync_run_tracks", "source_mbid")
+""",
+    )
+    assert _codes(issues) == ["MIG001"]
+
+
+def test_helper_with_correct_table_argument_passes(tmp_path: Path) -> None:
+    issues = _lint_fixture(
+        tmp_path,
+        """
+import sqlalchemy as sa
+
+
+def _existing_columns(table: str) -> set[str]:
+    inspector = sa.inspect(op.get_bind())
+    return {column["name"] for column in inspector.get_columns(table)}
+
+
+def upgrade() -> None:
+    existing = _existing_columns("sync_run_tracks")
+    if "source_mbid" in existing:
+        op.drop_column("sync_run_tracks", "source_mbid")
+""",
+    )
+    assert issues == []

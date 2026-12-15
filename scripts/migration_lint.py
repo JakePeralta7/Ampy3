@@ -36,23 +36,31 @@ each rule needs its own matching waiver.
 
 Existence-guarded drop_column exemption (MIG001 only, non-batch
 op.drop_column only): the call is not flagged when it executes only
-after SQLAlchemy's inspector confirms the column exists -- inside the
-positive branch of a membership test on the very column being dropped
-against an inspector-derived value (if column in existing:), in the else
-branch of the corresponding absence test
-(if column not in existing: ... else:), or after an early-exit guard
-whose test proves the dropped column's absence (if "col" not in existing: return). A value is
-inspector-derived when it is assigned from sqlalchemy.inspect(...),
-from an expression over such a value (e.g. a comprehension over
-inspector.get_columns(...)), or by calling a module helper that itself
-calls both inspect(...) and get_columns(...). Anything else -- a
-parameter, a literal set, a helper that never inspects, an unrelated
-if -- does not qualify. The guard makes the drop idempotent when the
-revision is replayed against a database already at the current schema;
-it does not exempt any other rule. In particular an existence guard does
-NOT exempt create_index (MIG009): when the guarded index really is
-created on a pre-existing table it still blocks writes in transaction, so
-the concurrent pattern (or a registry entry for a shipped revision) is
+after a membership test on the very column being dropped, against a
+container that is get_columns-derived for the drop's table at the guard.
+Concretely, the container's reaching definition at the test -- its latest
+assignment before the test in source order, with a reassignment before
+the guard killing the earlier value and an assignment after the guard
+not counting -- must be an inspector.get_columns(...) result (directly
+or via a comprehension/call over it, where the inspector itself reaches
+that expression from sqlalchemy.inspect(...)), or the return value of a
+module helper whose every non-None return is derived from its own
+inspector.get_columns(...) result under the same rule. Helper table
+parameters resolve from the call site; table arguments resolve from
+literals and string constants/locals, and where both the container's
+table and the drop's table resolve they must be equal. Positive-branch,
+else-of-absence, and early-exit-absence membership shapes qualify;
+nothing else does. Non-column containers (get_table_names() or
+get_indexes() results, the bare inspector object), literal sets,
+parameters, assignments after the guard or reassigned away from a
+columns container before it, dead-code inspect()/get_columns() calls in
+a helper that returns something else, and wrong-table containers never
+qualify. The guard makes the drop idempotent when the revision is
+replayed against a database already at the current schema; it does not
+exempt any other rule. In particular an existence guard does NOT exempt
+create_index (MIG009): when the guarded index really is created on a
+pre-existing table it still blocks writes in transaction, so the
+concurrent pattern (or a registry entry for a shipped revision) is
 still required.
 
 Exemption registry: shipped revisions cannot be edited, so a host repo
@@ -85,6 +93,7 @@ import tomllib
 from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
 from pathlib import Path
+from typing import TypeGuard
 
 # Rule id -> rationale. Keep ids stable: committed waivers reference them.
 RULES: dict[str, str] = {
@@ -351,96 +360,271 @@ def _is_inspect_call(node: ast.AST, module_names: set[str], inspect_names: set[s
     return isinstance(func, ast.Name) and func.id in inspect_names
 
 
-def _column_inspector_helpers(
+def _module_string_globals(tree: ast.Module) -> dict[str, str]:
+    """Module-level names bound to a string literal (e.g. a table constant)."""
+    globals_map: dict[str, str] = {}
+    for node in tree.body:
+        if (
+            isinstance(node, ast.Assign)
+            and len(node.targets) == 1
+            and isinstance(node.targets[0], ast.Name)
+            and isinstance(node.value, ast.Constant)
+            and isinstance(node.value.value, str)
+        ):
+            globals_map[node.targets[0].id] = node.value.value
+    return globals_map
+
+
+def _is_columns_state(state: object) -> TypeGuard[tuple[str, str | tuple[str, str] | None]]:
+    return isinstance(state, tuple) and len(state) == 2 and state[0] == "columns"
+
+
+def _resolve_table_name(
+    node: ast.AST | None, env: dict[str, object], globals_map: dict[str, str]
+) -> str | tuple[str, str] | None:
+    """Resolve a table argument to a literal name where statically possible.
+
+    Returns the string for literals and for names whose reaching
+    definition in env (or a module-level string global) is that literal,
+    ("param", name) for a bare function parameter, or None when the table
+    cannot be resolved at this point.
+    """
+    if isinstance(node, ast.Constant) and isinstance(node.value, str):
+        return node.value
+    if isinstance(node, ast.Name):
+        state = env.get(node.id)
+        if (
+            isinstance(state, tuple)
+            and len(state) == 2
+            and state[0] == "literal"
+            and isinstance(state[1], str)
+        ):
+            return state[1]
+        if isinstance(state, tuple) and len(state) == 2 and state[0] == "param":
+            return ("param", node.id)
+        return globals_map.get(node.id)
+    return None
+
+
+@dataclass(frozen=True)
+class _GuardContext:
+    module_names: set[str]
+    inspect_names: set[str]
+    # Qualifying helper name -> (return-state template, positional param names).
+    # The template is a ("columns", table-key) state whose table key may be
+    # ("param", name) when the helper's get_columns call uses its parameter.
+    helper_returns: dict[str, tuple[object, list[str]]]
+    globals_map: dict[str, str]
+
+
+def _param_names(function: ast.FunctionDef) -> list[str]:
+    return [arg.arg for arg in (*function.args.posonlyargs, *function.args.args)]
+
+
+def _resolve_helper_call_table(
+    call: ast.Call, env: dict[str, object], ctx: _GuardContext
+) -> str | tuple[str, str] | None:
+    """Table key a qualifying helper call's result was built from, or None."""
+    if not isinstance(call.func, ast.Name):
+        return None
+    entry = ctx.helper_returns.get(call.func.id)
+    if entry is None:
+        return None
+    template, params = entry
+    if not _is_columns_state(template):
+        return None
+    table = template[1]
+    if not (isinstance(table, tuple) and len(table) == 2 and table[0] == "param"):
+        return table
+    param_name = table[1]
+    arg_node: ast.AST | None = None
+    for keyword in call.keywords:
+        if keyword.arg == param_name:
+            arg_node = keyword.value
+            break
+    if arg_node is None and param_name in params:
+        index = params.index(param_name)
+        if index < len(call.args):
+            arg_node = call.args[index]
+    if arg_node is None:
+        return None
+    return _resolve_table_name(arg_node, env, ctx.globals_map)
+
+
+def _expr_state(node: ast.AST | None, env: dict[str, object], ctx: _GuardContext) -> object:
+    """Provenance state of an expression under the reaching env at its point.
+
+    States: "inspector" (assigned from sqlalchemy.inspect(...)), ("columns",
+    table-key) (derived from an inspector get_columns(...) call for that
+    table -- directly, via a comprehension/call over such a result, or via
+    a qualifying helper call), ("literal", text), ("param", name), the
+    "none_return" marker (None constant / bare return), or None for
+    anything else. A container built from get_table_names()/get_indexes(),
+    the bare inspector object, or a literal set is None here, never
+    "columns".
+    """
+    if node is None:
+        return None
+    if _is_inspect_call(node, ctx.module_names, ctx.inspect_names):
+        return "inspector"
+    if isinstance(node, ast.Constant):
+        if isinstance(node.value, str):
+            return ("literal", node.value)
+        if node.value is None:
+            return "none_return"
+        return None
+    if isinstance(node, ast.Name):
+        return env.get(node.id)
+    if isinstance(node, ast.Call):
+        if isinstance(node.func, ast.Name) and node.func.id in ctx.helper_returns:
+            table = _resolve_helper_call_table(node, env, ctx)
+            return ("columns", table)
+        if isinstance(node.func, ast.Attribute) and node.func.attr == "get_columns":
+            receiver_state = _expr_state(node.func.value, env, ctx)
+            if receiver_state == "inspector":
+                table_node = node.args[0] if node.args else None
+                return ("columns", _resolve_table_name(table_node, env, ctx.globals_map))
+            return None
+    for child in ast.walk(node):
+        if (
+            isinstance(child, ast.Call)
+            and isinstance(child.func, ast.Attribute)
+            and child.func.attr == "get_columns"
+            and _expr_state(child.func.value, env, ctx) == "inspector"
+        ):
+            table_node = child.args[0] if child.args else None
+            return ("columns", _resolve_table_name(table_node, env, ctx.globals_map))
+        if isinstance(child, ast.Name):
+            state = env.get(child.id)
+            if _is_columns_state(state):
+                return ("columns", state[1])
+    return None
+
+
+@dataclass
+class _FuncAnalysis:
+    # env snapshot taken before each statement (keyed by id(stmt)): the
+    # reaching definitions in source order at that statement.
+    stmt_envs: dict[int, dict[str, object]]
+    return_states: list[object]
+
+
+def _target_names(target: ast.AST) -> list[str]:
+    return [node.id for node in ast.walk(target) if isinstance(node, ast.Name)]
+
+
+def _analyze_function(function: ast.FunctionDef, ctx: _GuardContext) -> _FuncAnalysis:
+    """Source-order reaching-definition walk of one function.
+
+    Statements are visited in source order (entering bodies/branches in
+    order); env maps each name to the state of its latest assignment
+    before the current point, so a later assignment replaces (kills) an
+    earlier one and assignments after a guard are invisible at the guard.
+    Parameters start as ("param", name). Return statements record their
+    expression state for helper qualification.
+    """
+    env: dict[str, object] = {}
+    for param in _param_names(function):
+        env[param] = ("param", param)
+    stmt_envs: dict[int, dict[str, object]] = {}
+    return_states: list[object] = []
+
+    def process_list(stmts: list[ast.stmt]) -> None:
+        for stmt in stmts:
+            stmt_envs[id(stmt)] = dict(env)
+            process_stmt(stmt)
+
+    def process_stmt(stmt: ast.stmt) -> None:
+        if isinstance(stmt, ast.Assign):
+            state = _expr_state(stmt.value, env, ctx)
+            single_name = len(stmt.targets) == 1 and isinstance(stmt.targets[0], ast.Name)
+            for target in stmt.targets:
+                for name in _target_names(target):
+                    env[name] = state if single_name else None
+        elif isinstance(stmt, ast.AnnAssign):
+            if stmt.value is not None and isinstance(stmt.target, ast.Name):
+                env[stmt.target.id] = _expr_state(stmt.value, env, ctx)
+        elif isinstance(stmt, ast.Return):
+            return_states.append(
+                _expr_state(stmt.value, env, ctx) if stmt.value is not None else "none_return"
+            )
+        elif isinstance(stmt, ast.If):
+            process_list(stmt.body)
+            process_list(stmt.orelse)
+        elif isinstance(stmt, (ast.For, ast.AsyncFor)):
+            for name in _target_names(stmt.target):
+                env[name] = None
+            process_list(stmt.body)
+            process_list(stmt.orelse)
+        elif isinstance(stmt, ast.While):
+            process_list(stmt.body)
+            process_list(stmt.orelse)
+        elif isinstance(stmt, (ast.With, ast.AsyncWith)):
+            for item in stmt.items:
+                if item.optional_vars is not None:
+                    for name in _target_names(item.optional_vars):
+                        env[name] = None
+            process_list(stmt.body)
+        elif isinstance(stmt, ast.Try):
+            process_list(stmt.body)
+            for handler in stmt.handlers:
+                process_list(handler.body)
+            process_list(stmt.orelse)
+            process_list(stmt.finalbody)
+        elif isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            return
+        else:
+            for child in ast.iter_child_nodes(stmt):
+                if isinstance(child, ast.stmt):
+                    stmt_envs[id(child)] = dict(env)
+                    process_stmt(child)
+
+    process_list(function.body)
+    return _FuncAnalysis(stmt_envs=stmt_envs, return_states=return_states)
+
+
+def _qualifying_helper_returns(
     module_functions: dict[str, ast.FunctionDef],
     module_names: set[str],
     inspect_names: set[str],
-) -> set[str]:
-    """Module helpers that list a table's columns through the inspector.
+    globals_map: dict[str, str],
+) -> dict[str, tuple[object, list[str]]]:
+    """Helpers whose return value is derived from their own get_columns(...).
 
-    A helper qualifies only when its body both calls inspect(...)
-    (sqlalchemy.inspect) and calls get_columns(...) on the resulting
-    inspector (the _existing_columns pattern). Helpers that merely return
-    a literal set, or inspect indexes/tables instead, do not qualify and
-    confer no existence-guard exemption.
+    A helper qualifies only when at least one return expression is
+    ("columns", ...) state under its own reaching definitions and every
+    return is either such a state or a None return. Calls to inspect() /
+    get_columns() whose results are discarded (dead code) confer nothing;
+    a helper returning a literal set, a table-name/index container, or any
+    other non-columns value does not qualify. Computed to a fixpoint so
+    helpers may build on other qualifying helpers.
     """
-    helpers: set[str] = set()
-    for name, function in module_functions.items():
-        has_inspect = False
-        has_get_columns = False
-        for node in ast.walk(function):
-            if _is_inspect_call(node, module_names, inspect_names):
-                has_inspect = True
-            if (
-                isinstance(node, ast.Call)
-                and isinstance(node.func, ast.Attribute)
-                and node.func.attr == "get_columns"
-            ):
-                has_get_columns = True
-        if has_inspect and has_get_columns:
-            helpers.add(name)
-    return helpers
-
-
-def _inspector_derived_names(
-    function: ast.FunctionDef,
-    helper_names: set[str],
-    module_names: set[str],
-    inspect_names: set[str],
-) -> set[str]:
-    """Local names in function whose value comes from the SQLAlchemy inspector.
-
-    Seeded by inspect(...) assignments and by calls to a qualifying
-    column-inspector helper; propagated to any name assigned from an
-    expression that mentions an already-derived name (a comprehension
-    over inspector.get_columns(...) and the like). Parameters and names
-    assigned from unrelated sources are never derived.
-    """
-    derived: set[str] = set()
-    changed = True
-    while changed:
+    qualifying: dict[str, tuple[object, list[str]]] = {}
+    for _round in range(len(module_functions) + 1):
         changed = False
-        for node in ast.walk(function):
-            targets: list[ast.expr] = []
-            value: ast.expr | None = None
-            if isinstance(node, ast.Assign) and len(node.targets) == 1:
-                targets = [node.targets[0]]
-                value = node.value
-            elif isinstance(node, ast.AnnAssign) and node.value is not None:
-                targets = [node.target]
-                value = node.value
-            else:
+        ctx = _GuardContext(module_names, inspect_names, qualifying, globals_map)
+        for name, function in module_functions.items():
+            analysis = _analyze_function(function, ctx)
+            states = analysis.return_states
+            columns_tables: list[str | tuple[str, str] | None] = []
+            disqualified = False
+            for state in states:
+                if _is_columns_state(state):
+                    columns_tables.append(state[1])
+                elif state != "none_return":
+                    disqualified = True
+            if disqualified or not columns_tables:
                 continue
-            if value is None:
-                continue
-            from_inspector = _is_inspect_call(value, module_names, inspect_names) or (
-                isinstance(value, ast.Call)
-                and isinstance(value.func, ast.Name)
-                and value.func.id in helper_names
-            )
-            from_derived = any(
-                isinstance(child, ast.Name) and child.id in derived for child in ast.walk(value)
-            )
-            if not (from_inspector or from_derived):
-                continue
-            for target in targets:
-                if isinstance(target, ast.Name) and target.id not in derived:
-                    derived.add(target.id)
-                    changed = True
-    return derived
-
-
-def _references_inspector(test: ast.AST, derived: set[str], helper_names: set[str]) -> bool:
-    for node in ast.walk(test):
-        if isinstance(node, ast.Name) and node.id in derived:
-            return True
-        if (
-            isinstance(node, ast.Call)
-            and isinstance(node.func, ast.Name)
-            and node.func.id in helper_names
-        ):
-            return True
-    return False
+            distinct = set(columns_tables)
+            table = distinct.pop() if len(distinct) == 1 else None
+            template: object = ("columns", table)
+            entry = (template, _param_names(function))
+            if qualifying.get(name) != entry:
+                qualifying[name] = entry
+                changed = True
+        if not changed:
+            break
+    return qualifying
 
 
 def _column_key(node: ast.AST | None) -> tuple[str, str] | None:
@@ -462,15 +646,20 @@ def _is_membership_test(
     test: ast.AST,
     *,
     want_in: bool,
-    derived: set[str],
-    helper_names: set[str],
+    env: dict[str, object],
+    ctx: _GuardContext,
     column_key: tuple[str, str] | None,
+    drop_table: str | None,
 ) -> bool:
-    """True for a direct column [not] in inspector-derived comparison.
+    """True for a direct column [not] in columns-container comparison.
 
     The member side must be the very column being dropped (same variable
-    or same literal) and the container side must reference an
-    inspector-derived value or a qualifying helper call.
+    or same literal). The container side must be ("columns", ...) state
+    under the env reaching the test -- a get_columns-derived container for
+    a specific table, not the bare inspector, a table/index container, or
+    a name whose latest assignment before the test is anything else. Where
+    both the container's table and the drop's table resolve to literals,
+    they must be equal.
     """
     if column_key is None or not isinstance(test, ast.Compare) or len(test.ops) != 1:
         return False
@@ -478,57 +667,74 @@ def _is_membership_test(
         return False
     if not want_in and not isinstance(test.ops[0], ast.NotIn):
         return False
-    return _column_key(test.left) == column_key and _references_inspector(
-        test.comparators[0], derived, helper_names
+    if _column_key(test.left) != column_key:
+        return False
+    container_state = _expr_state(test.comparators[0], env, ctx)
+    if not _is_columns_state(container_state):
+        return False
+    container_table = container_state[1]
+    return not (
+        isinstance(container_table, str)
+        and drop_table is not None
+        and container_table != drop_table
     )
 
 
 def _proved_present_when_true(
-    test: ast.AST, derived: set[str], helper_names: set[str], column_key: tuple[str, str] | None
+    test: ast.AST,
+    env: dict[str, object],
+    ctx: _GuardContext,
+    column_key: tuple[str, str] | None,
+    drop_table: str | None,
 ) -> bool:
-    """True when test evaluating true guarantees the column is in the inspected set.
+    """True when test evaluating true guarantees the column is in the container.
 
     Only membership forms count: a direct in-comparison on the dropped
-    column, boolean combinations of such forms, and negation of the
-    corresponding absence form. Weaker evidence -- the table exists, the
-    set is non-empty, the set is not None -- proves nothing about this
-    column and never qualifies.
+    column against a get_columns-derived container for the drop's table,
+    boolean combinations of such forms, and negation of the corresponding
+    absence form. Weaker evidence -- the table exists, the set is
+    non-empty, the set is not None -- proves nothing about this column and
+    never qualifies.
     """
     if isinstance(test, ast.BoolOp):
         if isinstance(test.op, ast.And):
             return any(
-                _proved_present_when_true(value, derived, helper_names, column_key)
+                _proved_present_when_true(value, env, ctx, column_key, drop_table)
                 for value in test.values
             )
         return all(
-            _proved_present_when_true(value, derived, helper_names, column_key)
+            _proved_present_when_true(value, env, ctx, column_key, drop_table)
             for value in test.values
         )
     if isinstance(test, ast.UnaryOp) and isinstance(test.op, ast.Not):
-        return _proved_absent_when_true(test.operand, derived, helper_names, column_key)
+        return _proved_absent_when_true(test.operand, env, ctx, column_key, drop_table)
     return _is_membership_test(
-        test, want_in=True, derived=derived, helper_names=helper_names, column_key=column_key
+        test, want_in=True, env=env, ctx=ctx, column_key=column_key, drop_table=drop_table
     )
 
 
 def _proved_absent_when_true(
-    test: ast.AST, derived: set[str], helper_names: set[str], column_key: tuple[str, str] | None
+    test: ast.AST,
+    env: dict[str, object],
+    ctx: _GuardContext,
+    column_key: tuple[str, str] | None,
+    drop_table: str | None,
 ) -> bool:
-    """True when test evaluating true guarantees the column is not in the inspected set."""
+    """True when test evaluating true guarantees the column is not in the container."""
     if isinstance(test, ast.BoolOp):
         if isinstance(test.op, ast.Or):
             return any(
-                _proved_absent_when_true(value, derived, helper_names, column_key)
+                _proved_absent_when_true(value, env, ctx, column_key, drop_table)
                 for value in test.values
             )
         return all(
-            _proved_absent_when_true(value, derived, helper_names, column_key)
+            _proved_absent_when_true(value, env, ctx, column_key, drop_table)
             for value in test.values
         )
     if isinstance(test, ast.UnaryOp) and isinstance(test.op, ast.Not):
-        return _proved_present_when_true(test.operand, derived, helper_names, column_key)
+        return _proved_present_when_true(test.operand, env, ctx, column_key, drop_table)
     return _is_membership_test(
-        test, want_in=False, derived=derived, helper_names=helper_names, column_key=column_key
+        test, want_in=False, env=env, ctx=ctx, column_key=column_key, drop_table=drop_table
     )
 
 
@@ -539,15 +745,16 @@ def _branch_exits(body: list[ast.stmt]) -> bool:
 def _is_existence_guarded_drop(
     call: ast.Call,
     parents: dict[ast.AST, ast.AST],
-    derived_by_function: dict[str, set[str]],
-    helper_names: set[str],
+    analyses: dict[str, _FuncAnalysis],
+    ctx: _GuardContext,
 ) -> bool:
     """True when a drop_column call executes only if its column exists.
 
-    Recognizes exactly two shapes, both requiring an inspector-derived
-    value (see _inspector_derived_names) and a membership test on the very
-    column being dropped: the call inside a branch whose guard proves the
-    column present, or the call after an early-exit guard in the same
+    Recognizes exactly two shapes, both requiring a membership test on the
+    very column being dropped against a get_columns-derived container for
+    the drop's table (see _expr_state), evaluated under the reaching
+    definitions at the guard: the call inside a branch whose guard proves
+    the column present, or the call after an early-exit guard in the same
     statement list whose test proves the column absent (and whose body
     unconditionally exits). Any other placement is not guarded.
     """
@@ -561,18 +768,27 @@ def _is_existence_guarded_drop(
             function = current
     if function is None:
         return False
+    analysis = analyses.get(function.name)
+    if analysis is None:
+        return False
     column_key = _column_key(_call_arg(call, 1, ("column_name",)))
     if column_key is None:
         return False
-    derived = derived_by_function.get(function.name, set())
+    drop_stmt = _enclosing_stmt(call, parents)
+    drop_env = analysis.stmt_envs.get(id(drop_stmt), {}) if drop_stmt is not None else {}
+    drop_table_key = _resolve_table_name(
+        _call_arg(call, 0, ("table_name",)), drop_env, ctx.globals_map
+    )
+    drop_table = drop_table_key if isinstance(drop_table_key, str) else None
     for child, parent in zip(chain, chain[1:], strict=False):
         if isinstance(parent, ast.If):
+            guard_env = analysis.stmt_envs.get(id(parent), {})
             if child in parent.body and _proved_present_when_true(
-                parent.test, derived, helper_names, column_key
+                parent.test, guard_env, ctx, column_key, drop_table
             ):
                 return True
             if child in parent.orelse and _proved_absent_when_true(
-                parent.test, derived, helper_names, column_key
+                parent.test, guard_env, ctx, column_key, drop_table
             ):
                 return True
         for attr in ("body", "orelse", "finalbody"):
@@ -580,11 +796,10 @@ def _is_existence_guarded_drop(
             if not isinstance(stmts, list) or child not in stmts:
                 continue
             for stmt in stmts[: stmts.index(child)]:
-                if (
-                    isinstance(stmt, ast.If)
-                    and _branch_exits(stmt.body)
-                    and _proved_absent_when_true(stmt.test, derived, helper_names, column_key)
-                ):
+                if not (isinstance(stmt, ast.If) and _branch_exits(stmt.body)):
+                    continue
+                guard_env = analysis.stmt_envs.get(id(stmt), {})
+                if _proved_absent_when_true(stmt.test, guard_env, ctx, column_key, drop_table):
                     return True
     return False
 
@@ -827,14 +1042,17 @@ def lint_revision_source(source: str, filename: str = "<revision>") -> list[Lint
     parents = _build_parents(tree)
     op_names, alembic_names = _resolve_op_names(tree)
     sa_module_names, sa_inspect_names = _sqlalchemy_import_names(tree)
-    column_inspector_helpers = _column_inspector_helpers(
-        module_functions, sa_module_names, sa_inspect_names
+    guard_globals = _module_string_globals(tree)
+    guard_ctx = _GuardContext(
+        module_names=sa_module_names,
+        inspect_names=sa_inspect_names,
+        helper_returns=_qualifying_helper_returns(
+            module_functions, sa_module_names, sa_inspect_names, guard_globals
+        ),
+        globals_map=guard_globals,
     )
-    derived_by_function = {
-        name: _inspector_derived_names(
-            func, column_inspector_helpers, sa_module_names, sa_inspect_names
-        )
-        for name, func in module_functions.items()
+    guard_analyses = {
+        name: _analyze_function(func, guard_ctx) for name, func in module_functions.items()
     }
     tables_created: set[str] = set()
     for call in calls:
@@ -906,9 +1124,7 @@ def lint_revision_source(source: str, filename: str = "<revision>") -> list[Lint
         if (
             attr == "drop_column"
             and batch_table is None
-            and _is_existence_guarded_drop(
-                call, parents, derived_by_function, column_inspector_helpers
-            )
+            and _is_existence_guarded_drop(call, parents, guard_analyses, guard_ctx)
         ):
             violations = [v for v in violations if v[0] != "MIG001"]
         for rule_id, message in violations:
