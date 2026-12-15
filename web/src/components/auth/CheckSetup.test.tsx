@@ -5,7 +5,9 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { ApiError } from "../../api/client";
 import { createQueryClient } from "../../api/query-client";
-import { settingsAPI } from "../../api/settings";
+import { QUERY_KEYS } from "../../api/query-keys";
+import { type SetupStatus, settingsAPI } from "../../api/settings";
+import { invalidateSetupProbes } from "../../hooks/useSetupProbes";
 import { CheckSetup } from "./CheckSetup";
 
 vi.mock("../../api/settings", () => ({
@@ -99,6 +101,41 @@ describe("CheckSetup", () => {
 
     expect(await screen.findByText("protected-content")).toBeInTheDocument();
     await waitFor(() => expect(getSetupStatus).toHaveBeenCalledTimes(2));
+  });
+
+  it("after probe invalidation, a remount shows loading instead of acting on the stale verdict", async () => {
+    clientHolder.current.setQueryData<SetupStatus>(QUERY_KEYS.setupStatus, {
+      secret_key_set: false,
+    });
+    const first = renderGuarded();
+    expect(await screen.findByText("setup-wizard")).toBeInTheDocument();
+    first.unmount();
+
+    invalidateSetupProbes(clientHolder.current);
+
+    let rejectProbe: (err: unknown) => void = () => {};
+    getSetupStatus.mockImplementationOnce(
+      () =>
+        new Promise<SetupStatus>((_resolve, reject) => {
+          rejectProbe = reject;
+        }),
+    );
+    getSetupStatus.mockResolvedValueOnce({ secret_key_set: true });
+
+    renderGuarded();
+    await waitFor(() => expect(getSetupStatus).toHaveBeenCalled());
+    // Slow refetch in flight: no stale verdict may be acted on.
+    expect(screen.queryByText("setup-wizard")).not.toBeInTheDocument();
+    expect(screen.queryByText("protected-content")).not.toBeInTheDocument();
+
+    // Failing refetch surfaces the retryable error, still no bounce.
+    rejectProbe(new ApiError("HTTP 500: boom", 500));
+    expect(await screen.findByText(/HTTP 500: boom/)).toBeInTheDocument();
+    expect(screen.queryByText("setup-wizard")).not.toBeInTheDocument();
+
+    // Recovery: Retry with a true verdict renders children.
+    fireEvent.click(screen.getByRole("button", { name: /retry/i }));
+    expect(await screen.findByText("protected-content")).toBeInTheDocument();
   });
 
   it("serves a remount from the probe cache without refetching (snapshot semantics)", async () => {

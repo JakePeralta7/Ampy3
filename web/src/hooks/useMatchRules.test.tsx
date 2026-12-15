@@ -112,8 +112,9 @@ describe("useMatchRules (TanStack)", () => {
     listMock.mockRejectedValueOnce(new Error("boom"));
     const { result } = renderHook(() => useMatchRules(), { wrapper: freshWrapper() });
     await waitFor(() => expect(result.current.error).toBe("boom"));
-    // Old hook keyed loading off "never loaded", so this stays true.
-    expect(result.current.loading).toBe(true);
+    // Old usePolledResource: loading clears once the load settles with
+    // an error (banner + empty list, not an indefinite skeleton).
+    expect(result.current.loading).toBe(false);
 
     const fetched = await act(async () => result.current.fetchRules());
     await waitFor(() => expect(result.current.error).toBeNull());

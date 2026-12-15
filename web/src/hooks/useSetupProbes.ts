@@ -19,9 +19,12 @@
  * - suppressUnauthorized stays in the api methods, so a session-less
  *   401 is a plain query error the guards branch on - never a bounce
  *   to /login, never a page error.
- * - prime/invalidate are setQueryData/invalidateQueries on the probe
- *   keys, which deliberately live OUTSIDE the ['settings'] prefix so a
- *   routine settings save does not disturb the pre-auth verdicts.
+ * - prime is setQueryData on both probe keys; invalidation RESETS both
+ *   probe queries (cached verdicts cleared synchronously, mounted
+ *   observers refetch) so no guard can act on a stale answer mid-refetch.
+ *   Probe keys deliberately live
+ *   OUTSIDE the ['settings'] prefix so a routine settings save does not
+ *   disturb the pre-auth verdicts.
  */
 
 import { type QueryClient, useQuery } from "@tanstack/react-query";
@@ -59,11 +62,18 @@ export function primeSetupProbes(queryClient: QueryClient, settings: AppSettings
 }
 
 /**
- * Setup completion invalidation: drop both probe verdicts so the guards
- * never act on the pre-setup answer (the old invalidateCachedSettings
- * also dropped the setup-status cache).
+ * Setup completion invalidation: RESET both probe queries. Resetting
+ * clears the cached verdicts synchronously (data -> undefined, so guards
+ * render loading) and refetches mounted observers. Clearing first is
+ * load-bearing: invalidateQueries alone retains the cached answer during
+ * the refetch, and a remounted CheckSetup would act on the stale
+ * pre-setup verdict (e.g. bounce to /setup) while the fresh probe is
+ * still in flight — the old code cleared its snapshot synchronously the
+ * same way. (setQueryData undefined is a no-op in v5.108 and
+ * removeQueries orphans mounted observers; resetQueries is the seam
+ * that both clears data and refetches active queries.)
  */
 export function invalidateSetupProbes(queryClient: QueryClient): void {
-  void queryClient.invalidateQueries({ queryKey: QUERY_KEYS.settingsProbe });
-  void queryClient.invalidateQueries({ queryKey: QUERY_KEYS.setupStatus });
+  void queryClient.resetQueries({ queryKey: QUERY_KEYS.settingsProbe });
+  void queryClient.resetQueries({ queryKey: QUERY_KEYS.setupStatus });
 }

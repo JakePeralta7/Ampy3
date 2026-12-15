@@ -188,6 +188,16 @@ export function UnifiedSetupPage() {
     }
   }, [targetsQuery.data]);
 
+  // Restore the old retry-on-entry gate: the mount read may have failed
+  // while unauthenticated (the endpoint can deny pre-setup, and 401s do
+  // not retry), leaving manual choices empty for the whole wizard.
+  // Entering the manual target step with no targets loaded re-attempts.
+  useEffect(() => {
+    if (step === "target" && !systemConfig.require_auth && targetsQuery.data === undefined) {
+      void targetsQuery.refetch();
+    }
+  }, [step, systemConfig.require_auth, targetsQuery.data, targetsQuery.refetch]);
+
   // Fetch servers once when entering the target step with auth enabled.
   useEffect(() => {
     if (step === "target" && systemConfig.require_auth && !serversRequested.current) {

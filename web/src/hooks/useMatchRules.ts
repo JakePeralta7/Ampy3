@@ -194,9 +194,10 @@ export function useMatchRules(): UseMatchRulesReturn {
 
   return {
     rules: data ?? [],
-    // The old hook keyed loading off "no successful load yet" (data null),
-    // so a persistent load failure kept the list in its loading state.
-    loading: data === undefined,
+    // Old usePolledResource semantics: loading until the first load
+    // settles either way - a failure surfaces the banner with an empty
+    // (not skeleton) list behind it.
+    loading: data === undefined && !error,
     fetchRules,
     createRule,
     cloneRule,

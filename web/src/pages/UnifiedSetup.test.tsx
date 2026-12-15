@@ -312,6 +312,19 @@ describe("UnifiedSetupPage (shared first-run shell)", () => {
     expect(await screen.findByText("dashboard-home")).toBeInTheDocument();
   });
 
+  it("manual mode: a failed mount targets read is retried on entering the target step", async () => {
+    listTargets.mockReset();
+    listTargets.mockRejectedValueOnce(new Error("not set up"));
+    listTargets.mockResolvedValue(TARGET_INFOS as never);
+
+    renderSetup();
+    fillSystemStep();
+    fireEvent.click(screen.getByRole("button", { name: /save and continue/i }));
+
+    expect(await screen.findByText("Jellyfin")).toBeInTheDocument();
+    expect(listTargets.mock.calls.length).toBeGreaterThanOrEqual(2);
+  });
+
   it("manual Jellyfin: back to selection, field validation on Continue, then completion", async () => {
     renderSetup();
     fillSystemStep();
