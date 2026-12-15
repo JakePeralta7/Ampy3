@@ -145,6 +145,7 @@ export function AuditLogPage() {
             <Select
               value={String(limit)}
               onChange={(e) => handleLimitChange(Number(e.target.value))}
+              className="pointer-coarse:touch-target"
             >
               {LIMIT_OPTIONS.map((option) => (
                 <option key={option} value={option}>
@@ -155,12 +156,31 @@ export function AuditLogPage() {
           </Field>
         </div>
         <div className="p-4 pb-0">
-          <DataTable columns={columns} data={logs} keyExtractor={(r) => r.id} loading={loading} />
+          <DataTable
+            columns={columns}
+            data={logs}
+            keyExtractor={(r) => r.id}
+            loading={loading}
+            renderCard={(r) => {
+              const info = eventInfo(r.event_type);
+              return (
+                <div className="space-y-1 px-4 py-3">
+                  <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                    <Badge variant={info.variant}>{info.label}</Badge>
+                    <span className="text-fg-muted text-xs whitespace-nowrap font-mono">
+                      {formatTimestamp(r.created_at)}
+                    </span>
+                  </div>
+                  <p className="text-fg text-sm break-words">{r.summary}</p>
+                </div>
+              );
+            }}
+          />
         </div>
       </Card>
 
       {!loading && (
-        <p className="text-xs text-fg-subtle mt-3 text-center">
+        <p className="text-xs text-fg-muted mt-3 text-center">
           {total} total entries (showing last {Math.min(limit, total)})
         </p>
       )}

@@ -61,7 +61,9 @@ describe("SyncsPage (TanStack pilot)", () => {
 
     render(<SyncsPage />, { wrapper: Wrapper });
 
-    expect(await screen.findByText("Favourites")).toBeInTheDocument();
+    // Table cell + narrow card (pin renderCard) both render in jsdom.
+    const matches = await screen.findAllByText("Favourites");
+    expect(matches.length).toBeGreaterThan(0);
   });
 
   it("clears a load-error banner when Retry refetches successfully", async () => {
@@ -77,7 +79,7 @@ describe("SyncsPage (TanStack pilot)", () => {
     server.use(http.get("/api/v1/schedules/", () => HttpResponse.json([sync(1, "Favourites")])));
     fireEvent.click(screen.getByRole("button", { name: /retry/i }));
 
-    expect(await screen.findByText("Favourites")).toBeInTheDocument();
+    expect((await screen.findAllByText("Favourites")).length).toBeGreaterThan(0);
     await waitFor(() => expect(screen.queryByText("boom")).not.toBeInTheDocument());
   });
 
@@ -94,13 +96,15 @@ describe("SyncsPage (TanStack pilot)", () => {
 
     render(<SyncsPage />, { wrapper: Wrapper });
 
-    expect(await screen.findByText("Favourites")).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "Delete: Favourites" }));
+    expect((await screen.findAllByText("Favourites")).length).toBeGreaterThan(0);
+    // Table row action + card action share the aria-label; either drives
+    // the same delete flow, so click the first match.
+    fireEvent.click(screen.getAllByRole("button", { name: "Delete: Favourites" })[0]);
 
     expect(await screen.findByText('Delete "Favourites"')).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Delete" }));
 
     await waitFor(() => expect(screen.queryByText("Favourites")).not.toBeInTheDocument());
-    expect(screen.getByText("Chill Mix")).toBeInTheDocument();
+    expect(screen.getAllByText("Chill Mix").length).toBeGreaterThan(0);
   });
 });

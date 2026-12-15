@@ -9,6 +9,8 @@
       "!**/ui-components",
       "!**/icons",
       "!**/coverage",
+      "!**/test-results",
+      "!**/playwright-report",
       "!**/src/api/openapi.json",
       "!**/src/api/schema.d.ts"
     ]

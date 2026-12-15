@@ -82,6 +82,7 @@ pnpm run check:tokens   # shared-token guardrail (web/src)
 pnpm run check:contrast # accent contrast gate (src/accent.css)
 pnpm run check:icons     # host-local icon guardrail (see tooling notes below)
 pnpm run check:icons:canonical # canonical ui-components icon check
+pnpm run test:e2e:320  # Playwright 320px responsive verification (mocked API, no backend)
 pnpm run dev         # Vite dev server on :5173 (proxies /api to :8000)
 ```
 

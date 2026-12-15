@@ -67,6 +67,8 @@ yarn-error.log
 .node_repl_history
 *.tsbuildinfo
 package-lock.json
+test-results/
+playwright-report/
 
 # Environment
 .env

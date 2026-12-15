@@ -35,6 +35,82 @@ function intervalLabel(interval: string): string {
   return Object.hasOwn(INTERVAL_LABELS, interval) ? INTERVAL_LABELS[interval] : interval;
 }
 
+interface ScheduleActionsProps {
+  sync: ScheduledSync;
+  onSyncNow: (sync: ScheduledSync) => void;
+  onToggleActive: (sync: ScheduledSync) => void;
+  onEdit: (sync: ScheduledSync) => void;
+  onDelete: (sync: ScheduledSync) => void;
+}
+
+/**
+ * Row actions shared by the table cell and the narrow card (pin
+ * renderCard): one renderer so both presentations keep identical
+ * handlers, aria-labels and titles. The coarse-pointer touch target
+ * (ui-components --size-control-touch, 2.75rem = 44px) only grows the
+ * targets on touch devices; the dense desktop row is unchanged.
+ */
+function ScheduleActions({
+  sync,
+  onSyncNow,
+  onToggleActive,
+  onEdit,
+  onDelete,
+}: ScheduleActionsProps) {
+  return (
+    <div className="flex items-center gap-1">
+      <Button
+        variant="ghost"
+        size="xs"
+        icon={<RotateCw size={14} />}
+        onClick={(e) => {
+          e.stopPropagation();
+          onSyncNow(sync);
+        }}
+        aria-label={`Sync now: ${sync.target_playlist_name}`}
+        title="Sync now"
+        className="pointer-coarse:touch-target"
+      />
+      <Button
+        variant="ghost"
+        size="xs"
+        icon={sync.is_active ? <Pause size={14} /> : <Play size={14} />}
+        onClick={(e) => {
+          e.stopPropagation();
+          onToggleActive(sync);
+        }}
+        aria-label={`${sync.is_active ? "Pause" : "Resume"}: ${sync.target_playlist_name}`}
+        title={sync.is_active ? "Pause" : "Resume"}
+        className="pointer-coarse:touch-target"
+      />
+      <Button
+        variant="ghost"
+        size="xs"
+        icon={<Pencil size={14} />}
+        onClick={(e) => {
+          e.stopPropagation();
+          onEdit(sync);
+        }}
+        aria-label={`Edit: ${sync.target_playlist_name}`}
+        title="Edit"
+        className="pointer-coarse:touch-target"
+      />
+      <Button
+        variant="ghost"
+        size="xs"
+        icon={<Trash2 size={14} />}
+        onClick={(e) => {
+          e.stopPropagation();
+          onDelete(sync);
+        }}
+        aria-label={`Delete: ${sync.target_playlist_name}`}
+        title="Delete"
+        className="pointer-coarse:touch-target text-danger-500 hover:bg-danger-500/10"
+      />
+    </div>
+  );
+}
+
 export function SchedulesList({
   syncs,
   loading,
@@ -104,6 +180,7 @@ export function SchedulesList({
         cell: (sync: ScheduledSync) => (
           <input
             type="checkbox"
+            aria-label={`Select ${sync.target_playlist_name}`}
             checked={selectedIds.has(sync.id)}
             onChange={() => toggleOne(sync.id)}
             onClick={(e) => e.stopPropagation()}
@@ -213,53 +290,13 @@ export function SchedulesList({
         id: "actions",
         header: "Actions",
         cell: (sync: ScheduledSync) => (
-          <div className="flex items-center gap-1">
-            <Button
-              variant="ghost"
-              size="xs"
-              icon={<RotateCw size={14} />}
-              onClick={(e) => {
-                e.stopPropagation();
-                onSyncNow(sync);
-              }}
-              aria-label={`Sync now: ${sync.target_playlist_name}`}
-              title="Sync now"
-            />
-            <Button
-              variant="ghost"
-              size="xs"
-              icon={sync.is_active ? <Pause size={14} /> : <Play size={14} />}
-              onClick={(e) => {
-                e.stopPropagation();
-                onToggleActive(sync);
-              }}
-              aria-label={`${sync.is_active ? "Pause" : "Resume"}: ${sync.target_playlist_name}`}
-              title={sync.is_active ? "Pause" : "Resume"}
-            />
-            <Button
-              variant="ghost"
-              size="xs"
-              icon={<Pencil size={14} />}
-              onClick={(e) => {
-                e.stopPropagation();
-                onEdit(sync);
-              }}
-              aria-label={`Edit: ${sync.target_playlist_name}`}
-              title="Edit"
-            />
-            <Button
-              variant="ghost"
-              size="xs"
-              icon={<Trash2 size={14} />}
-              onClick={(e) => {
-                e.stopPropagation();
-                onDelete(sync);
-              }}
-              aria-label={`Delete: ${sync.target_playlist_name}`}
-              title="Delete"
-              className="text-danger-500 hover:bg-danger-500/10"
-            />
-          </div>
+          <ScheduleActions
+            sync={sync}
+            onSyncNow={onSyncNow}
+            onToggleActive={onToggleActive}
+            onEdit={onEdit}
+            onDelete={onDelete}
+          />
         ),
       },
     ],
@@ -285,14 +322,15 @@ export function SchedulesList({
         {refreshing && <div className="h-1 bg-accent-500/50 animate-pulse rounded-t" />}
 
         {selectedIds.size > 0 && (
-          <div className="flex items-center gap-3 px-4 py-2.5 bg-accent-500/10 border-b border-accent-500/20">
+          <div className="flex flex-wrap items-center gap-3 px-4 py-2.5 bg-accent-500/10 border-b border-accent-500/20">
             <span className="text-sm font-medium text-accent-500">{selectedIds.size} selected</span>
-            <div className="flex items-center gap-1.5">
+            <div className="flex flex-wrap items-center gap-1.5">
               <Button
                 variant="ghost"
                 size="xs"
                 icon={<RotateCw size={14} />}
                 onClick={handleBulkSyncNow}
+                className="pointer-coarse:touch-target"
               >
                 Sync Now
               </Button>
@@ -302,6 +340,7 @@ export function SchedulesList({
                   size="xs"
                   icon={<Pause size={14} />}
                   onClick={() => handleBulkToggleActive(false)}
+                  className="pointer-coarse:touch-target"
                 >
                   Pause
                 </Button>
@@ -312,6 +351,7 @@ export function SchedulesList({
                   size="xs"
                   icon={<Play size={14} />}
                   onClick={() => handleBulkToggleActive(true)}
+                  className="pointer-coarse:touch-target"
                 >
                   Resume
                 </Button>
@@ -321,7 +361,7 @@ export function SchedulesList({
                 size="xs"
                 icon={<Trash2 size={14} />}
                 onClick={() => setBulkDeleteConfirm(true)}
-                className="text-danger-500 hover:bg-danger-500/10"
+                className="pointer-coarse:touch-target text-danger-500 hover:bg-danger-500/10"
               >
                 Delete
               </Button>
@@ -331,7 +371,7 @@ export function SchedulesList({
               variant="ghost"
               size="xs"
               onClick={() => setSelectedIds(new Set())}
-              className="ml-auto"
+              className="pointer-coarse:touch-target ml-auto"
             >
               Clear selection
             </Button>
@@ -345,6 +385,92 @@ export function SchedulesList({
             keyExtractor={(sync) => sync.id}
             onRowClick={onViewDetails}
             loading={loading}
+            renderCard={(sync) => (
+              <div className="flex gap-2 px-4 py-3">
+                <label className="pointer-coarse:touch-target flex shrink-0 cursor-pointer items-center justify-center">
+                  <span className="sr-only">Select {sync.target_playlist_name}</span>
+                  <input
+                    type="checkbox"
+                    checked={selectedIds.has(sync.id)}
+                    onChange={() => toggleOne(sync.id)}
+                    onClick={(e) => e.stopPropagation()}
+                    className="h-4 w-4 rounded border-border text-accent-500 focus:ring-accent-500 bg-bg-surface cursor-pointer"
+                  />
+                </label>
+                <div className="min-w-0 flex-1 space-y-2">
+                  <div className="flex items-start gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => onViewDetails(sync)}
+                      className="pointer-coarse:touch-target min-w-0 flex-1 text-start font-medium break-words text-fg hover:text-accent-500"
+                    >
+                      {sync.target_playlist_name}
+                    </button>
+                    <CopyButton
+                      value={sync.target_playlist_name}
+                      label="playlist name"
+                      className="mt-3"
+                    />
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <Badge variant={sync.is_active ? "success" : "neutral"}>
+                      {sync.is_active ? "Active" : "Paused"}
+                    </Badge>
+                    {sync.error_message && (
+                      <span className="text-danger-500 cursor-help" title={sync.error_message}>
+                        ⚠️
+                      </span>
+                    )}
+                  </div>
+                  {/* Labels use fg-muted, not the decorative-only fg-subtle token, so they meet contrast. */}
+                  <dl className="space-y-1 text-sm">
+                    <div className="flex gap-2">
+                      <dt className="w-20 shrink-0 text-fg-muted">Source</dt>
+                      <dd className="text-fg-muted flex min-w-0 items-center gap-1.5">
+                        <span className="break-words">{getSourceLabel(sync.source)}</span>
+                        <CopyButton value={sync.source} label="source" />
+                      </dd>
+                    </div>
+                    <div className="flex gap-2">
+                      <dt className="w-20 shrink-0 text-fg-muted">Target</dt>
+                      <dd className="text-fg-muted flex min-w-0 items-center gap-1.5">
+                        <span className="flex flex-wrap gap-1">
+                          {sync.target_ids.map((tid) => (
+                            <Badge key={tid} variant="neutral">
+                              {tid}
+                            </Badge>
+                          ))}
+                        </span>
+                        <CopyButton value={sync.target_ids.join(", ")} label="targets" />
+                      </dd>
+                    </div>
+                    <div className="flex gap-2">
+                      <dt className="w-20 shrink-0 text-fg-muted">Schedule</dt>
+                      <dd className="text-fg-muted">{intervalLabel(sync.schedule_interval)}</dd>
+                    </div>
+                    <div className="flex gap-2">
+                      <dt className="w-20 shrink-0 text-fg-muted">Last sync</dt>
+                      <dd className="text-fg-muted">
+                        {formatTimestamp(sync.last_synced_at ?? "") || "Never"}
+                      </dd>
+                    </div>
+                    <div className="flex gap-2">
+                      <dt className="w-20 shrink-0 text-fg-muted">Next sync</dt>
+                      <dd className="text-fg-muted">
+                        {formatTimestamp(sync.next_sync_at ?? "") || "Never"}
+                      </dd>
+                    </div>
+                  </dl>
+                  <ScheduleActions
+                    sync={sync}
+                    onSyncNow={onSyncNow}
+                    onToggleActive={onToggleActive}
+                    onEdit={onEdit}
+                    onDelete={onDelete}
+                  />
+                </div>
+              </div>
+            )}
           />
         </div>
       </Card>

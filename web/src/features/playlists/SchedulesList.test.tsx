@@ -45,9 +45,14 @@ function renderList(overrides: Partial<Parameters<typeof SchedulesList>[0]> = {}
 }
 
 function selectBoth() {
-  const checkboxes = screen.getAllByRole("checkbox");
-  expect(checkboxes).toHaveLength(2);
-  for (const box of checkboxes) fireEvent.click(box);
+  // Each schedule renders a table checkbox and a card checkbox sharing
+  // the accessible name; clicking both presentations would toggle twice,
+  // so select via the first match per schedule.
+  for (const id of [1, 2]) {
+    const boxes = screen.getAllByRole("checkbox", { name: `Select Playlist ${id}` });
+    expect(boxes.length).toBeGreaterThan(0);
+    fireEvent.click(boxes[0]);
+  }
 }
 
 describe("SchedulesList bulk toggle intent", () => {
@@ -73,7 +78,8 @@ describe("SchedulesList bulk toggle intent", () => {
     renderList({
       syncs: [{ ...sync(3, true), schedule_interval: "toString" }],
     });
-    expect(screen.getByText("toString")).toBeInTheDocument();
+    // Table cell + card both render the raw interval in jsdom.
+    expect(screen.getAllByText("toString").length).toBeGreaterThan(0);
   });
 
   it("shows the load error banner with retry when the list is empty", () => {

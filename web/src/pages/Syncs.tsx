@@ -230,6 +230,7 @@ export function SyncsPage() {
         <Button
           variant="primary"
           icon={<Plus size={14} />}
+          className="pointer-coarse:touch-target"
           onClick={() => {
             setEditingSync(null);
             setIsFormModalOpen(true);

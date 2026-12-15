@@ -209,14 +209,16 @@ describe("PlaylistDetails open-in-target URL race", () => {
       />,
     );
 
-    fireEvent.click(screen.getByTitle("Match"));
+    // Table cell + card Match buttons share the title; either drives the
+    // same match flow.
+    fireEvent.click(screen.getAllByTitle("Match")[0]);
     await act(async () => {
       await Promise.resolve();
     });
     expect(toastError).not.toHaveBeenCalled();
     expect(toastSuccess).not.toHaveBeenCalled();
 
-    fireEvent.click(screen.getByTitle("Match"));
+    fireEvent.click(screen.getAllByTitle("Match")[0]);
     await act(async () => {
       await Promise.resolve();
     });

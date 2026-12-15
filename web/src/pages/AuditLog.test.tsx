@@ -115,7 +115,8 @@ describe("AuditLogPage URL state", () => {
         .getAll()
         .map((q) => q.queryKey),
     ).toContainEqual(["audit-logs", 50]);
-    expect(screen.getByText("event 1")).toBeInTheDocument();
+    // Table cell + narrow card both render the summary in jsdom.
+    expect(screen.getAllByText("event 1").length).toBeGreaterThan(0);
   });
 
   it("default mount (no params) fetches limit 100 and writes no params", async () => {

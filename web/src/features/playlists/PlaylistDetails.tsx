@@ -245,6 +245,7 @@ export function PlaylistDetails({
                 disabled={isMatching}
                 title="Match"
                 aria-label={`Match ${r.title}`}
+                className="pointer-coarse:touch-target"
               />
             </div>
           );
@@ -308,7 +309,7 @@ export function PlaylistDetails({
                       href={openUrl}
                       target="_blank"
                       rel="noopener noreferrer"
-                      className="flex items-center gap-1.5 rounded bg-accent-500 px-3 py-1.5 text-sm font-medium text-accent-fg transition-colors hover:bg-accent-600"
+                      className="pointer-coarse:touch-target flex items-center gap-1.5 rounded bg-accent-500 px-3 py-1.5 text-sm font-medium text-accent-fg transition-colors hover:bg-accent-600"
                       title={`Open in ${selectedTab}`}
                     >
                       Open in {selectedTab}
@@ -330,6 +331,112 @@ export function PlaylistDetails({
                         if (r._detail) onTrackSelect(r._idx);
                       }}
                       rowClassName={(r) => (r.status === "unmatched" ? "bg-danger-500/5" : "")}
+                      renderCard={(r) => {
+                        const trackKey = `${selectedTab}-${r.item_id || r.title}-${r._idx}`;
+                        const isMatching = matchingTracks.has(trackKey);
+                        return (
+                          <div className="space-y-1 px-4 py-3">
+                            <div className="flex items-start gap-1.5">
+                              <span className="text-fg-muted mt-3.5 w-6 shrink-0 text-center text-xs">
+                                {r._idx + 1}
+                              </span>
+                              {r._detail ? (
+                                <button
+                                  type="button"
+                                  onClick={() => onTrackSelect(r._idx)}
+                                  className="pointer-coarse:touch-target min-w-0 flex-1 text-start font-medium break-words text-fg"
+                                >
+                                  {r.title}
+                                </button>
+                              ) : (
+                                <span className="min-w-0 flex-1 font-medium break-words text-fg">
+                                  {r.title}
+                                </span>
+                              )}
+                              <CopyButton value={r.title} label="title" className="mt-3" />
+                            </div>
+                            {r.item_id && (
+                              <div className="text-fg-muted flex items-center gap-1 pl-8 text-xs">
+                                <span className="break-all">{r.item_id}</span>
+                                <CopyButton value={r.item_id} label="Library ID" />
+                              </div>
+                            )}
+                            {/* Labels use fg-muted, not decorative-only fg-subtle, so they meet contrast. */}
+                            <dl className="space-y-1 pl-8 text-sm">
+                              <div className="flex gap-2">
+                                <dt className="w-16 shrink-0 text-fg-muted">Artist</dt>
+                                <dd className="text-fg-muted flex min-w-0 items-center gap-1.5">
+                                  <span className="break-words">{r.artist_name || "—"}</span>
+                                  {r.artist_name && (
+                                    <CopyButton value={r.artist_name} label="artist" />
+                                  )}
+                                </dd>
+                              </div>
+                              <div className="flex gap-2">
+                                <dt className="w-16 shrink-0 text-fg-muted">Album</dt>
+                                <dd className="text-fg-muted flex min-w-0 items-center gap-1.5">
+                                  <span className="break-words">{r.album_name || "—"}</span>
+                                  {r.album_name && (
+                                    <CopyButton value={r.album_name} label="album" />
+                                  )}
+                                </dd>
+                              </div>
+                              <div className="flex gap-2">
+                                <dt className="w-16 shrink-0 text-fg-muted">Duration</dt>
+                                <dd className="text-fg-muted">{formatDuration(r.duration)}</dd>
+                              </div>
+                            </dl>
+                            <div className="flex items-center gap-2 pl-8">
+                              {r.status === "matched" ? (
+                                <span
+                                  className="text-success-500 font-bold"
+                                  role="img"
+                                  aria-label="Matched"
+                                >
+                                  ✓
+                                </span>
+                              ) : (
+                                <>
+                                  <span
+                                    className="text-danger-500 font-bold"
+                                    role="img"
+                                    aria-label="Unmatched"
+                                  >
+                                    ✗
+                                  </span>
+                                  <Button
+                                    type="button"
+                                    variant="ghost"
+                                    size="xs"
+                                    icon={
+                                      <RotateCw
+                                        size={12}
+                                        className={isMatching ? "animate-spin" : ""}
+                                      />
+                                    }
+                                    onClick={() =>
+                                      handleMatch(
+                                        trackKey,
+                                        {
+                                          title: r.title,
+                                          artist_name: r.artist_name,
+                                          album_name: r.album_name || undefined,
+                                        },
+                                        selectedTab,
+                                        r.source_item_id,
+                                      )
+                                    }
+                                    disabled={isMatching}
+                                    title="Match"
+                                    aria-label={`Match ${r.title}`}
+                                    className="pointer-coarse:touch-target"
+                                  />
+                                </>
+                              )}
+                            </div>
+                          </div>
+                        );
+                      }}
                     />
                   </>
                 )}

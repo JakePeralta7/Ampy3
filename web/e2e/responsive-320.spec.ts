@@ -1,0 +1,311 @@
+import { mkdir } from "node:fs/promises";
+import { expect, type Locator, type Page, test } from "@playwright/test";
+import axe from "axe-core";
+
+/**
+ * 320px responsive verification (T74-A): primary pages must not scroll
+ * horizontally at 320px, DataTable-backed views must reflow to cards
+ * (pin renderCard, hidden below md), and primary actions must meet the
+ * ui-components touch target (--size-control-touch, 2.75rem = 44px) on
+ * coarse pointers. API responses are mocked via page.route; axe runs
+ * page-level on touched views (320 project only). Desktop project keeps
+ * the table-visible half of the contract honest.
+ */
+
+const LONG_NAME = "Morning Focus Mix With A Very Long Playlist Name";
+const TRACK_LONG = "A Quite Long Track Title That Must Wrap Nicely At Narrow Widths";
+const TRACK_SHORT = "Second Track Without A Match";
+const AUDIT_SUMMARY =
+  "Owner signed in from a new device with a fairly long summary to stress wrapping";
+
+const syncs = [
+  {
+    id: 1,
+    source: "youtube_music",
+    target_ids: ["Plex"],
+    source_url: "https://example.test/playlist/1",
+    target_playlist_name: LONG_NAME,
+    schedule_interval: "daily",
+    is_active: true,
+    last_synced_at: "2026-01-01T00:00:00Z",
+    next_sync_at: "2026-01-02T00:00:00Z",
+    created_at: "2026-01-01T00:00:00Z",
+    updated_at: "2026-01-01T00:00:00Z",
+    error_message: null,
+    status: null,
+  },
+  {
+    id: 2,
+    source: "deezer",
+    target_ids: ["Jellyfin", "Plex"],
+    source_url: "https://example.test/playlist/2",
+    target_playlist_name: "Second Playlist",
+    schedule_interval: "weekly",
+    is_active: false,
+    last_synced_at: null,
+    next_sync_at: null,
+    created_at: "2026-01-01T00:00:00Z",
+    updated_at: "2026-01-01T00:00:00Z",
+    error_message: "Last run failed upstream",
+    status: null,
+  },
+];
+
+const auditLogs = [
+  {
+    id: 1,
+    event_type: "login",
+    resource_type: null,
+    resource_id: null,
+    summary: AUDIT_SUMMARY,
+    details: null,
+    created_at: "2026-01-01T00:00:00Z",
+  },
+  {
+    id: 2,
+    event_type: "sync.completed",
+    resource_type: "sync",
+    resource_id: "1",
+    summary: "Sync completed for Morning Focus Mix",
+    details: null,
+    created_at: "2026-01-01T01:00:00Z",
+  },
+];
+
+const tracksResponse = {
+  playlist_id: "playlist-1",
+  source: "youtube_music",
+  tracks: [
+    {
+      item_id: "plex-item-1",
+      title: TRACK_LONG,
+      artist_name: "The Example Band",
+      album_name: "Example Album",
+      duration: 214,
+      status: "matched",
+    },
+    {
+      title: TRACK_SHORT,
+      artist_name: "Another Artist",
+      album_name: "Unmatched Album",
+      duration: 187,
+      status: "unmatched",
+    },
+  ],
+  matched_tracks: [],
+  unmatched_tracks: [],
+  track_details: [
+    {
+      source: {
+        source_id: "youtube_music",
+        item_id: "src-1",
+        title: TRACK_LONG,
+        artist_name: "The Example Band",
+        album_name: "Example Album",
+        duration_ms: 214_000,
+      },
+      targets: [
+        {
+          target_id: "Plex",
+          item_id: "plex-item-1",
+          title: TRACK_LONG,
+          artist_name: "The Example Band",
+          album_name: "Example Album",
+          duration: 214,
+          score: 0.99,
+        },
+      ],
+    },
+    {
+      source: {
+        source_id: "youtube_music",
+        item_id: "src-2",
+        title: TRACK_SHORT,
+        artist_name: "Another Artist",
+        album_name: "Unmatched Album",
+        duration_ms: 187_000,
+      },
+      targets: [],
+    },
+  ],
+  total_count: 2,
+  matched_count: 1,
+  failed_count: 1,
+  total_source_tracks: 2,
+  match_rate: "50%",
+  match_percentage: 50,
+};
+
+async function mockApi(page: Page) {
+  await page.route(/\/api\/(v1|auth)\//, async (route) => {
+    const path = new URL(route.request().url()).pathname;
+    const json = (body: unknown) =>
+      route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify(body),
+      });
+    if (path.endsWith("/v1/settings/setup-status")) return json({ secret_key_set: true });
+    if (path === "/api/auth/me") {
+      return json({
+        plex_user_id: "owner-1",
+        username: "owner",
+        email: null,
+        thumb: null,
+        require_auth: true,
+      });
+    }
+    if (path.endsWith("/v1/system/version")) {
+      return json({ version: "0.0.0-test", repository_url: "https://example.test/ampy3" });
+    }
+    if (path.endsWith("/v1/schedules/") && route.request().method() === "GET") return json(syncs);
+    if (path.endsWith("/sync-now")) return json({ task_id: "task-1", message: "queued" });
+    if (path.endsWith("/v1/audit/logs")) {
+      return json({ logs: auditLogs, total: auditLogs.length, limit: 100, offset: 0 });
+    }
+    if (path.endsWith("/tracks")) return json(tracksResponse);
+    if (path.endsWith("/open-url")) return json({ url: "https://example.test/plex/morning" });
+    if (path.endsWith("/match-track")) return json({ matched: true, message: "Track matched" });
+    if (path.endsWith("/history")) return json([]);
+    return json({});
+  });
+}
+
+interface AxeViolation {
+  id: string;
+  impact: string | null;
+  help: string;
+  nodes: string[];
+}
+
+interface AxeRunner {
+  run: (
+    context: Document,
+    options: { resultTypes: string[] },
+  ) => Promise<{
+    violations: (AxeViolation & { nodes: { target: string[]; html: string }[] })[];
+  }>;
+}
+
+async function axeSerious(page: Page): Promise<AxeViolation[]> {
+  const source = (axe as unknown as { source: string }).source;
+  await page.addScriptTag({ content: source });
+  return page.evaluate(async () => {
+    const runner = (window as unknown as { axe: AxeRunner }).axe;
+    const results = await runner.run(document, { resultTypes: ["violations"] });
+    return results.violations
+      .filter((violation) => violation.impact === "serious" || violation.impact === "critical")
+      .map((violation) => ({
+        id: violation.id,
+        impact: violation.impact,
+        help: violation.help,
+        nodes: violation.nodes.map(
+          (node) => `${node.target.join(" ")} :: ${node.html.slice(0, 160)}`,
+        ),
+      }));
+  });
+}
+
+async function expectNoHorizontalScroll(page: Page) {
+  const ok = await page.evaluate(() => {
+    const el = document.documentElement;
+    return el.scrollWidth <= el.clientWidth + 1;
+  });
+  expect(ok, "page must not scroll horizontally").toBe(true);
+}
+
+async function expectTouchTarget(locator: Locator) {
+  const box = await locator.boundingBox();
+  if (!box) throw new Error("element has no bounding box");
+  expect(box.height, "coarse-pointer target height (44px token)").toBeGreaterThanOrEqual(44);
+}
+
+async function shot(page: Page, name: string) {
+  await mkdir("test-results/320", { recursive: true });
+  await page.screenshot({ path: `test-results/320/${name}.png` });
+}
+
+test.beforeEach(async ({ page }) => {
+  await mockApi(page);
+});
+
+test("syncs list reflows to cards at 320px and keeps the table on desktop", async ({
+  page,
+}, testInfo) => {
+  const is320 = testInfo.project.name === "chromium-mobile-320";
+  await page.goto("/syncs");
+  await expect(page.getByRole("heading", { name: "Syncs" })).toBeVisible();
+  await expect(page.getByRole("button", { name: /add schedule/i })).toBeVisible();
+  const cardTitle = page.getByRole("button", { name: LONG_NAME, exact: true });
+  const table = page.getByRole("table").first();
+  if (is320) {
+    await expect(cardTitle).toBeVisible();
+    await expect(table).toBeHidden();
+    await expectTouchTarget(page.getByRole("button", { name: `Sync now: ${LONG_NAME}` }));
+    await shot(page, "syncs");
+    expect(await axeSerious(page)).toEqual([]);
+    await cardTitle.click();
+    await expect(page).toHaveURL(/[?&]sync=1(&|$)/);
+    await expect(page.getByRole("button", { name: TRACK_LONG, exact: true })).toBeVisible();
+  } else {
+    await expect(table).toBeVisible();
+    await expect(cardTitle).toBeHidden();
+  }
+  await expectNoHorizontalScroll(page);
+});
+
+test("playlist details tracks reflow to cards in the slideover at 320px", async ({
+  page,
+}, testInfo) => {
+  const is320 = testInfo.project.name === "chromium-mobile-320";
+  await page.goto("/syncs?sync=1&tab=Plex");
+  const dialog = page.getByRole("dialog", { name: LONG_NAME });
+  if (is320) {
+    await expect(dialog.getByRole("button", { name: TRACK_LONG, exact: true })).toBeVisible();
+    await expect(dialog.getByRole("table")).toBeHidden();
+    const matchButton = dialog.getByRole("button", { name: `Match ${TRACK_SHORT}` });
+    await expect(matchButton).toBeVisible();
+    await expectTouchTarget(matchButton);
+    await shot(page, "playlist-details");
+    expect(await axeSerious(page)).toEqual([]);
+    await matchButton.click();
+    await expect(page.getByText("Track matched")).toBeVisible();
+    await dialog.getByRole("button", { name: TRACK_LONG, exact: true }).click();
+  } else {
+    await expect(dialog.getByRole("table")).toBeVisible();
+    await dialog.locator("tbody tr").filter({ hasText: TRACK_LONG }).first().click();
+  }
+  await expect(page).toHaveURL(/track=0/);
+  await expectNoHorizontalScroll(page);
+});
+
+test("audit log reflows to cards at 320px and keeps the table on desktop", async ({
+  page,
+}, testInfo) => {
+  const is320 = testInfo.project.name === "chromium-mobile-320";
+  await page.goto("/audit");
+  await expect(page.getByRole("heading", { name: "Audit Log" })).toBeVisible();
+  if (is320) {
+    await expect(page.locator("li").filter({ hasText: AUDIT_SUMMARY })).toBeVisible();
+    await expect(page.getByRole("table")).toBeHidden();
+    await expectTouchTarget(page.getByLabel("Show last"));
+    await shot(page, "audit");
+    expect(await axeSerious(page)).toEqual([]);
+  } else {
+    await expect(page.getByRole("table")).toBeVisible();
+    await expect(page.getByRole("cell", { name: AUDIT_SUMMARY })).toBeVisible();
+  }
+  await expectNoHorizontalScroll(page);
+});
+
+test("dashboard and login have no horizontal scroll at 320px", async ({ page }, testInfo) => {
+  const is320 = testInfo.project.name === "chromium-mobile-320";
+  await page.goto("/");
+  await expect(page.getByText("Total Syncs")).toBeVisible();
+  await expectNoHorizontalScroll(page);
+  if (is320) await shot(page, "dashboard");
+  await page.goto("/login");
+  await expect(page.getByRole("button", { name: /sign in with plex/i })).toBeVisible();
+  await expectNoHorizontalScroll(page);
+  if (is320) await shot(page, "login");
+});
