@@ -48,10 +48,10 @@ docs/                 # MkDocs site (Material + mkdocstrings), published on Read
 # if uv.lock is stale, matching CI — do not use an unpinned install)
 uv sync --frozen --extra dev
 
-# Lint/format from repo root (CI lints src/ tests/ bump_version.py migrate.py docker/)
-uv run --frozen --extra dev ruff check src/ tests/ bump_version.py migrate.py docker/
-uv run --frozen --extra dev ruff format --check src/ tests/ bump_version.py migrate.py docker/
-uv run --frozen --extra dev ruff format src/ tests/ bump_version.py migrate.py docker/
+# Lint/format from repo root (CI lints src/ tests/ scripts/ bump_version.py migrate.py docker/)
+uv run --frozen --extra dev ruff check src/ tests/ scripts/ bump_version.py migrate.py docker/
+uv run --frozen --extra dev ruff format --check src/ tests/ scripts/ bump_version.py migrate.py docker/
+uv run --frozen --extra dev ruff format src/ tests/ scripts/ bump_version.py migrate.py docker/
 
 # Run all tests (bare `pytest` works in a clean env: pyproject sets
 # pythonpath=["src", "."] and tests/conftest.py setdefaults DATABASE_*)
@@ -167,4 +167,4 @@ Alembic migrations run automatically at API startup via `src/app/db.py:init_db()
 - Python 3.14 (PEP 758) allows `except A, B:` without parens; ruff targets py314 so it strips the "redundant" parens — don't re-add them or `ruff format --check` fails.
 - Celery workers use the **sync** SQLAlchemy engine; the API uses async. Do not mix session factories.
 - `F401` (unused imports) is intentionally ignored in Ruff config.
-- CI runs `ruff format --check` (not just `ruff check`) over `src/ tests/ bump_version.py migrate.py docker/` — ensure code is formatted before pushing. There is no pytest exit-5 tolerance: an empty collection fails CI. Backend coverage floor is `--cov-fail-under=76` in the `test` job (measured 77.37% on 2026-12-13 in the locked env); the frontend gate lives in `web/vitest.config.ts` thresholds (measured baseline 2026-12-13: statements 38.45%, branches 31.03%, functions 31.81%, lines 39.68%).
+- CI runs `ruff format --check` (not just `ruff check`) over `src/ tests/ scripts/ bump_version.py migrate.py docker/` — ensure code is formatted before pushing. There is no pytest exit-5 tolerance: an empty collection fails CI. Backend coverage floor is `--cov-fail-under=76` in the `test` job (measured 77.37% on 2026-12-13 in the locked env); the frontend gate lives in `web/vitest.config.ts` thresholds (measured baseline 2026-12-13: statements 38.45%, branches 31.03%, functions 31.81%, lines 39.68%).

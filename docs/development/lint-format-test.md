@@ -6,10 +6,10 @@ The repo uses **Ruff (lint + format), mypy, and pytest** on the backend and **Bi
 
 ```bash
 # Format the codebase (CI covers the same paths)
-ruff format src/ tests/ bump_version.py migrate.py docker/
+ruff format src/ tests/ scripts/ bump_version.py migrate.py docker/
 
 # Verify (no changes) — useful in CI
-ruff format --check src/ tests/ bump_version.py migrate.py docker/
+ruff format --check src/ tests/ scripts/ bump_version.py migrate.py docker/
 ```
 
 Line length is **100**, target version is **py314** (see `pyproject.toml`). Ruff handles both linting and formatting.
@@ -17,10 +17,10 @@ Line length is **100**, target version is **py314** (see `pyproject.toml`). Ruff
 ## Python — Ruff
 
 ```bash
-ruff check src/ tests/ bump_version.py migrate.py docker/
+ruff check src/ tests/ scripts/ bump_version.py migrate.py docker/
 
 # Apply auto-fixes
-ruff check --fix src/ tests/ bump_version.py migrate.py docker/
+ruff check --fix src/ tests/ scripts/ bump_version.py migrate.py docker/
 ```
 
 Enabled rule sets: `E, F, I, N, W, UP, B, SIM`. `F401` (unused imports) is **intentionally ignored**.
@@ -75,8 +75,8 @@ Before opening a PR:
 
 ```bash
 # Python
-ruff format --check src/ tests/ bump_version.py migrate.py docker/
-ruff check src/ tests/ bump_version.py migrate.py docker/
+ruff format --check src/ tests/ scripts/ bump_version.py migrate.py docker/
+ruff check src/ tests/ scripts/ bump_version.py migrate.py docker/
 pytest
 
 # Frontend

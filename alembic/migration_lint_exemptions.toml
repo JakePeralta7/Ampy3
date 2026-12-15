@@ -1,0 +1,31 @@
+# Exemption registry for scripts/migration_lint.py (expand/contract lint).
+#
+# Shipped Alembic revisions cannot be edited, so each accepted lint hit in an
+# already-shipped revision is recorded here instead of a waiver pragma inside
+# the revision file. One [[exemptions]] entry per (file, rule): it suppresses
+# every violation of that rule in that file. The lint fails (EXEMPTION) on
+# malformed TOML, unknown keys or rule ids, blank/placeholder reasons,
+# duplicate entries, and stale entries that match no violation -- so an entry
+# must be removed as soon as its revision is superseded or fixed.
+#
+# Entries are for already-shipped revisions only, each with its own stated
+# technical reason. New revisions must instead use the expand/contract
+# patterns (postgresql_concurrently=True inside autocommit_block for indexes
+# on pre-existing tables, contract-stage timing for drops) or a line-scoped
+# "# migration-lint: waive MIG00X -- reason" pragma. See the Migrations
+# section of docs/development/architecture.md.
+
+[[exemptions]]
+file = "002_sync_row_uniqueness.py"
+rule = "MIG009"
+reason = "Shipped 2026-12-01, before this lint existed: the dedupe DELETEs and the unique index/constraint must commit atomically in one transaction, so postgresql_concurrently/autocommit_block (which cannot run inside that transaction) would let duplicate rows reappear between dedupe and index creation and fail the build; editing a shipped revision would break databases already past 002. Accepted for this revision only -- future dedupe-then-index revisions must split the steps."
+
+[[exemptions]]
+file = "004_drop_mbid_columns.py"
+rule = "MIG001"
+reason = "Shipped 2026-12-01, before this lint existed: the three playlist_tracks MBID columns were never populated (sources never supplied MBIDs) and nothing read them after MBID matching was removed, so no running code depends on them (see the revision docstring); editing a shipped revision is forbidden. Accepted for this revision only."
+
+[[exemptions]]
+file = "008_sync_run_latest_index.py"
+rule = "MIG009"
+reason = "Shipped 2026-12-12, before this lint existed: existence-guarded, so on databases created from ORM metadata (index already present) it is a no-op, and Ampy3's single web/worker deployment takes the startup advisory migration lock, so no fleet of old replicas is serving writes while it runs; on a long-lived instance sync_runs still grows, so this plain in-transaction index can block writes while building -- accepted only because the shipped revision cannot be edited without corrupting databases already past 008. Future indexes on pre-existing tables must use postgresql_concurrently=True inside autocommit_block."

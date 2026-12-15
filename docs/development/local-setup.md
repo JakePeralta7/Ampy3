@@ -92,8 +92,8 @@ uv run --frozen --extra dev --extra docs celery -A app.worker.app inspect ping -
 
 | Task | Command |
 |------|---------|
-| Format code | `uv run --frozen --extra dev ruff format src/ tests/ bump_version.py migrate.py docker/` |
-| Lint | `uv run --frozen --extra dev ruff check src/ tests/ bump_version.py migrate.py docker/` |
+| Format code | `uv run --frozen --extra dev ruff format src/ tests/ scripts/ bump_version.py migrate.py docker/` |
+| Lint | `uv run --frozen --extra dev ruff check src/ tests/ scripts/ bump_version.py migrate.py docker/` |
 | Run tests | `uv run --frozen --extra dev pytest` (bare run works: `tests/conftest.py` defaults the required env vars; PG-gated tests need `AMPY3_TEST_DATABASE_URL`) |
 | Type-check | mypy `--strict` on the CI ratchet list (see [Lint, format & test](lint-format-test.md)) |
 | Frontend lint | `cd web && pnpm run lint` |

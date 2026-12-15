@@ -102,6 +102,30 @@ Every path that can migrate the schema — `init_db()` (API startup and `python 
 
 Revision history must stay linear with a single head; `tests/test_migration_heads.py` asserts `ScriptDirectory.get_heads()` has exactly one entry and verifies the guard fails on a temporary two-head fixture.
 
+### Expand/contract migration lint
+
+`scripts/migration_lint.py` statically checks every revision's `upgrade()` (and local helpers it calls; `downgrade()` is out of scope as an unsafe undo, and raw SQL in `op.execute(...)` is not parsed) and fails on contract-stage or write-blocking DDL while code from the previous release may still be serving:
+
+- `op.drop_column` (MIG001), `op.drop_table` (MIG002) and `op.drop_constraint` (MIG003) are contract-stage only: remove the code path, ship a release, then drop in a later revision.
+- `op.alter_column` with `type_`/`type` (MIG004), `new_column_name` (MIG005) or `nullable=False` (MIG007): a retype or in-place rename is add + backfill + switch + drop, and NOT NULL tightening comes after old writers are gone.
+- `op.rename_table` (MIG006) is forbidden in place: create the new table, dual-write/backfill, switch, then drop the old table later.
+- `op.add_column` with `nullable=False` and no non-null `server_default` (MIG008) breaks old replicas' inserts, which omit the new column.
+- `op.create_index` on a table that existed before the revision (MIG009) must pass `postgresql_concurrently=True` inside `with op.get_context().autocommit_block():`, so it does not block writes on a live table. Tables created in the same revision are exempt: the index cannot block writes on pre-existing rows.
+
+```python
+def upgrade() -> None:
+    with op.get_context().autocommit_block():
+        op.create_index("ix_example", "example", ["created"], postgresql_concurrently=True)
+```
+
+Alembic `op` aliases (`from alembic import op as aop`, `ops = op`, `import alembic.op as aop`) and batch operations inside `with op.batch_alter_table(...) as b:` are checked the same way. One `alter_column` call can raise several rules at once (rename + retype + NOT NULL); each rule needs its own waiver.
+
+Existence-guarded `drop_column` exemption (MIG001 only, non-batch calls only): a drop that executes only after SQLAlchemy's inspector confirms that very column exists -- the positive branch of a membership test against an inspector-derived column set (assigned from `sqlalchemy.inspect(...)` / `get_columns(...)`, directly or via a module helper that calls both), the `else` branch of the corresponding absence test, or after an early-exit guard proving the column absent -- is not flagged. This keeps the shipped 005-style reconciliations idempotent on databases already at the current schema. Weaker guards (table present, set non-empty, unrelated flag, a helper that never inspects, a guard on a different column) do not qualify, and the guard never exempts `create_index`: creation still blocks writes when it runs, so MIG009 still applies to guarded indexes.
+
+Already-shipped revisions cannot be edited, so their accepted hits are recorded in `alembic/migration_lint_exemptions.toml` -- one `[[exemptions]]` entry per file and rule (`file`, `rule`, `reason`), suppressing every violation of that rule in that file. Malformed TOML, unknown keys or rule ids, blank/placeholder reasons, duplicate entries and stale entries matching no violation all fail. Current entries disposition only the pre-lint shipped revisions **002** (MIG009: dedupe and index must commit atomically), **004** (MIG001: columns never populated or read) and **008** (MIG009: existence-guarded shipped index on `sync_runs`; see the registry for the full reason). Do not add entries for new revisions as a substitute for the patterns above; a genuinely intentional contract-stage operation in a new revision instead carries a line-scoped waiver with the exact form `# migration-lint: waive MIG001 -- <reason>` on the statement's line or directly above it (no blank line between). Unknown rule ids, malformed syntax, blank/placeholder reasons and stale waivers all fail, and invalid waivers never suppress a violation.
+
+Run the lint standalone with `uv run --frozen --extra dev python scripts/migration_lint.py`; `tests/test_migration_expand_contract.py` runs the same check service-free under `pytest`, so the gate applies locally and in CI. Note the limits of the static check: raw SQL in `op.execute(...)` and `op.create_unique_constraint(...)` are not parsed, so review those manually in new revisions.
+
 In a development environment you usually want `python migrate.py bootstrap` (creates + stamps) or `python migrate.py upgrade` (applies pending).
 
 ## AsyncCelery
