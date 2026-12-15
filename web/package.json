@@ -17,6 +17,7 @@
     "check:icons:canonical": "node ui-components/scripts/check-icons.mjs . --no-favicon",
     "check:tokens": "node ui-components/scripts/check-tokens.mjs src",
     "check:contrast": "node ui-components/scripts/check-contrast.mjs src/accent.css",
+    "check:bundle": "node scripts/check-bundle.mjs",
     "format": "biome format --write .",
     "gen:api": "pnpm --filter ampy3-gen-api exec openapi-typescript ../src/api/openapi.json -o ../src/api/schema.d.ts"
   },

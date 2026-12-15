@@ -1,5 +1,8 @@
 import { QueryClientProvider } from "@tanstack/react-query";
+import { PageLayout } from "@ui";
 import { ReactRouterUiProvider } from "@ui/adapters/react-router";
+import { SlidersHorizontal } from "lucide-react";
+import { lazy, Suspense } from "react";
 import { createBrowserRouter, Navigate, type RouteObject } from "react-router-dom";
 import { createQueryClient } from "./api/query-client";
 import { CheckSetup } from "./components/auth/CheckSetup";
@@ -16,13 +19,52 @@ import { InfrastructureSettingsPage } from "./pages/InfrastructureSettings";
 import { LoginPage } from "./pages/Login";
 import { MatchRulesPage } from "./pages/MatchRules";
 import { NetworkSettingsPage } from "./pages/NetworkSettings";
-import { RuleProgramPage } from "./pages/RuleProgram";
 import { SecuritySettingsPage } from "./pages/SecuritySettings";
 import { ServerSettingsPage } from "./pages/ServerSettings";
 import { SourcesPage } from "./pages/Sources";
 import { SyncsPage } from "./pages/Syncs";
 import { TargetsPage } from "./pages/Targets";
 import { UnifiedSetupPage } from "./pages/UnifiedSetup";
+
+// The RuleProgram route is lazy-loaded: it statically pulls in
+// ProgramCanvas and with it @xyflow/react (plus its CSS), which would
+// otherwise sit in the entry chunk for every page. The dynamic import
+// keeps xyflow (and the canvas subtree) in its own chunk, loaded only
+// when the match-rule editor route is visited. Route path/params and
+// the page's dirty-guard/save/clone behaviour are unchanged — only the
+// seam moved. A stale-chunk load failure is normally recovered earlier
+// by the vite:preloadError handler (see preloadError.ts); a non-stale
+// failure rejects into the pathname-keyed RouteBoundary around the
+// routed Outlet (Ampy3AppLayout), the same boundary every other page
+// error uses, with the root ErrorBoundary in App.tsx as backstop.
+const RuleProgramPage = lazy(() =>
+  import("./pages/RuleProgram").then((module) => ({ default: module.RuleProgramPage })),
+);
+
+/**
+ * Route-level loading fallback for the lazy RuleProgram chunk: the real
+ * page shell (same PageLayout header the page itself renders) with a
+ * bordered placeholder occupying the canvas/program area. Everything
+ * outside the lazy route — app sidebar/header, SettingsLayout — renders
+ * immediately; only the program area shows this placeholder until the
+ * chunk lands, at (approximately) the canvas area's geometry.
+ */
+function RuleProgramLoadingFallback() {
+  return (
+    <PageLayout
+      title="Match rule"
+      icon={<SlidersHorizontal size={28} className="text-fg-muted" />}
+      subtitle="Rule program canvas"
+    >
+      <div className="flex min-h-0 flex-1 flex-col" aria-hidden="true">
+        <div className="flex-1 border border-border bg-bg-muted" />
+        <div className="border-t border-border bg-bg-muted p-3 text-xs text-fg-subtle">
+          <span className="invisible">Updated</span>
+        </div>
+      </div>
+    </PageLayout>
+  );
+}
 
 // RequireServer (a context stub that always reported `configured: true`
 // with no consumers) was removed in Task 10; CheckSetup is the real gate.
@@ -80,7 +122,14 @@ export const routes: RouteObject[] = [
       { path: "sources", element: <SourcesPage /> },
       { path: "targets", element: <TargetsPage /> },
       { path: "matching", element: <MatchRulesPage /> },
-      { path: "matching/:ruleId", element: <RuleProgramPage /> },
+      {
+        path: "matching/:ruleId",
+        element: (
+          <Suspense fallback={<RuleProgramLoadingFallback />}>
+            <RuleProgramPage />
+          </Suspense>
+        ),
+      },
       { path: "network", element: <NetworkSettingsPage /> },
       { path: "infrastructure", element: <InfrastructureSettingsPage /> },
       { path: "security", element: <SecuritySettingsPage /> },

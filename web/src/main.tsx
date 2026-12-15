@@ -1,7 +1,13 @@
 import ReactDOM from "react-dom/client";
 
 import App from "./App";
+import { installVitePreloadErrorHandler } from "./preloadError";
 import "./globals.css";
+
+// Reload once on a stale-chunk preload error after a deploy (guarded
+// against reload loops; see preloadError.ts). Registered before
+// createRoot, outside any StrictMode double-invoke.
+installVitePreloadErrorHandler();
 
 const root = ReactDOM.createRoot(document.getElementById("root") as HTMLElement);
 // Data router (see router.tsx): required for useBlocker-based dirty guards.
