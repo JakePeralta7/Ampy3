@@ -5,7 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
-from src.app.worker.session import run_async, session_scope
+from src.app.worker.session import pipeline_session, run_async
 
 if TYPE_CHECKING:
     from sqlalchemy.orm import Session
@@ -61,5 +61,12 @@ class SyncContext:
         return self._target
 
     def session(self):  # noqa: ANN201
-        """Return a session_scope context manager."""
-        return session_scope()
+        """Join the active pipeline unit of work and yield its session.
+
+        Raises PipelineUOWError when no pipeline_uow() is active in this
+        context (forgotten-boundary tripwire): pipeline phases only run
+        inside SyncPipeline.run_target / the single-track match task, which
+        enter the boundary. Deliberately standalone boundaries (fetch,
+        post-failure run recording) call session_scope() directly instead.
+        """
+        return pipeline_session()

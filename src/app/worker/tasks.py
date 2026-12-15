@@ -32,6 +32,7 @@ from src.app.worker.errors import (
 from src.app.worker.log import task_scope, update_log_context
 from src.app.worker.matcher import TrackMatcher
 from src.app.worker.pipeline import SyncPipeline
+from src.app.worker.session import pipeline_uow, session_scope
 
 logger = logging.getLogger(__name__)
 
@@ -74,7 +75,11 @@ def _record_failed_run(ctx: SyncContext, error: str) -> None:
     check). Never touches another execution's run.
     """
     try:
-        with ctx.session() as db:
+        # Post-failure compensation runs after the pipeline UoW has exited
+        # (and rolled back), so it deliberately uses a standalone
+        # session_scope() boundary rather than the pipeline-path
+        # ctx.session() tripwire.
+        with session_scope() as db:
             run = None
             run_id = getattr(ctx, "sync_run_id", None)
             if run_id is not None:
@@ -966,7 +971,11 @@ def match_track_task(
             item_id or "",
         )
         try:
-            result = matcher.match(item_id or "")
+            # Single-track match is pipeline-path work: run it inside the
+            # UoW boundary so ctx.session() joins (and the tripwire guards
+            # any future helper that forgets the boundary).
+            with pipeline_uow():
+                result = matcher.match(item_id or "")
         except Exception as e:
             logger.error(
                 "Match failed: sync_id=%d item=%s: %s",

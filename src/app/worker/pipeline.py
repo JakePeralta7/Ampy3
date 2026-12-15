@@ -23,6 +23,7 @@ from src.app.worker.errors import (
     SyncValidationError,
 )
 from src.app.worker.phases import FetchPhase, FinalizePhase, MatchPhase, PhaseResult, SyncPhase
+from src.app.worker.session import pipeline_uow
 
 logger = logging.getLogger(__name__)
 
@@ -101,33 +102,46 @@ class SyncPipeline:
         self,
         track_items: list[str],
     ) -> dict[str, Any]:
-        """Run all target phases sequentially (ensure_sync_run → match → finalize)."""
-        self._ensure_sync_run()
+        """Run all target phases sequentially (ensure_sync_run → match → finalize).
 
-        # Thread the concrete run id claimed by _ensure_sync_run through the
-        # phases so Match→Finalize scope by it, never by recency.
-        input_data: dict[str, Any] = {
-            "track_items": track_items,
-            "sync_run_id": getattr(self.ctx, "sync_run_id", None),
-        }
-        for phase in self.phases:
-            logger.info(
-                "Running %s for sync %d target %s",
-                phase.__class__.__name__,
-                self.ctx.sync_id,
-                self.ctx.target_id,
-            )
-            result = phase.execute(self.ctx, input_data)
-            if not result.success:
-                phase_name = phase.__class__.__name__
-                if phase_name == "MatchPhase":
-                    raise MatchError(f"MatchPhase failed: {result.error}")
-                if phase_name == "FinalizePhase":
-                    raise FinalizeError(f"FinalizePhase failed: {result.error}")
-                raise RuntimeError(f"Phase {phase_name} failed: {result.error}")
-            input_data.update(result.data)
+        The whole run executes inside one pipeline unit of work: phases
+        join its shared session via ``ctx.session()`` (the tripwire raises
+        outside the boundary), nested work joins through savepoints, and
+        the outermost boundary commits at successful exit / rolls back on
+        exception. Intentional durability checkpoints inside the phases
+        are preserved on that shared session (MatchPhase per-batch
+        promotion and FinalizePhase auditable counts commit their segment
+        explicitly) — see the T61a report. The claim/dispatch helpers in
+        this module stay outside this boundary: their commits must be
+        durable before the broker ``.delay()`` they gate.
+        """
+        with pipeline_uow():
+            self._ensure_sync_run()
 
-        return input_data
+            # Thread the concrete run id claimed by _ensure_sync_run through
+            # the phases so Match→Finalize scope by it, never by recency.
+            input_data: dict[str, Any] = {
+                "track_items": track_items,
+                "sync_run_id": getattr(self.ctx, "sync_run_id", None),
+            }
+            for phase in self.phases:
+                logger.info(
+                    "Running %s for sync %d target %s",
+                    phase.__class__.__name__,
+                    self.ctx.sync_id,
+                    self.ctx.target_id,
+                )
+                result = phase.execute(self.ctx, input_data)
+                if not result.success:
+                    phase_name = phase.__class__.__name__
+                    if phase_name == "MatchPhase":
+                        raise MatchError(f"MatchPhase failed: {result.error}")
+                    if phase_name == "FinalizePhase":
+                        raise FinalizeError(f"FinalizePhase failed: {result.error}")
+                    raise RuntimeError(f"Phase {phase_name} failed: {result.error}")
+                input_data.update(result.data)
+
+            return input_data
 
     def _ensure_sync_run(self) -> bool:
         """Create or reuse a SyncRun with SyncRunTrack history for this target.

@@ -1029,7 +1029,10 @@ def test_record_failed_run_scopes_to_execution_postgres(monkeypatch):
             execution_id="exec-a",
             sync_run_id=a_id,
         )
-        monkeypatch.setattr(ctx, "session", lambda: _committing_session(engine))
+        # _record_failed_run is post-UoW compensation: it now opens its
+        # standalone session_scope() boundary directly (T61a tripwire),
+        # so the test seam is the tasks-module session_scope.
+        monkeypatch.setattr(worker_tasks, "session_scope", lambda: _committing_session(engine))
         worker_tasks._record_failed_run(ctx, "boom")
 
         with engine.connect() as conn:

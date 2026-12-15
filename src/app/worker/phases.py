@@ -31,7 +31,7 @@ from src.app.models import (
 )
 from src.app.worker.context import MatchResult, SyncContext
 from src.app.worker.errors import FinalizeError, SyncScheduleMissingError
-from src.app.worker.session import run_async, session_scope
+from src.app.worker.session import run_async, savepoint, session_scope
 
 logger = logging.getLogger(__name__)
 
@@ -260,6 +260,19 @@ class FetchPhase(SyncPhase):
         return sync_record.id  # type: ignore[return-value]
 
 
+def _commit_if_supported(db) -> None:  # noqa: ANN001
+    """Durability checkpoint: commit when the session supports it.
+
+    Fake sessions in unit tests have no commit; real sessions checkpoint
+    the shared pipeline-UoW transaction segment. Used for the intentional
+    durable promotions (MatchPhase batches, FinalizePhase auditable
+    counts) documented at their call sites.
+    """
+    commit = getattr(db, "commit", None)
+    if callable(commit):
+        commit()
+
+
 # ─── Phase 2: Match Tracks ────────────────────────────────────
 
 
@@ -299,6 +312,11 @@ class MatchPhase(SyncPhase):
             # not-yet-processed tracks keep their previous matches —
             # never an all-unmatched wipe.  A retry re-runs the whole
             # phase and upserts idempotently over the durable prefix.
+            # Inside the pipeline UoW the per-batch commit is an
+            # intentional durability checkpoint on the shared session
+            # (documented T61a finding: this durable-prefix behaviour is
+            # deliberate and tested, so the UoW boundary preserves it
+            # rather than rolling completed batches back).
             for start in range(0, len(worklist), self.batch_size):
                 batch = worklist[start : start + self.batch_size]
                 with self._savepoint(db):
@@ -333,19 +351,12 @@ class MatchPhase(SyncPhase):
 
     @staticmethod
     def _savepoint(db):  # noqa: ANN001, ANN202
-        """Per-batch savepoint when the session supports it (real DBs do)."""
-        from contextlib import nullcontext
-
-        begin_nested = getattr(db, "begin_nested", None)
-        if callable(begin_nested):
-            return begin_nested()
-        return nullcontext()
+        """Per-batch savepoint via the shared worker savepoint idiom."""
+        return savepoint(db)
 
     @staticmethod
     def _commit_if_supported(db) -> None:  # noqa: ANN001
-        commit = getattr(db, "commit", None)
-        if callable(commit):
-            commit()
+        _commit_if_supported(db)
 
     def _preload_track_snapshots(  # noqa: ANN001
         self, db, ctx: SyncContext
@@ -602,7 +613,11 @@ class FinalizePhase(SyncPhase):
 
         # Counts and history are recorded before the target write so a write
         # failure still leaves an auditable run; the run is only marked
-        # ``completed`` after the target has confirmed the playlist.
+        # ``completed`` after the target has confirmed the playlist. The
+        # explicit checkpoint commit after the first block preserves that
+        # auditable-run durability inside the shared pipeline UoW session
+        # (previously session_scope() committed it at block exit); the
+        # external target write below then runs with no transaction open.
         with ctx.session() as db:
             self._set_counts(db, ctx, matched_count, failed_count, run_id=run_id)
             # One playlist-track/target load serves both the history
@@ -611,12 +626,16 @@ class FinalizePhase(SyncPhase):
             playlist_tracks = self._load_playlist_tracks(db, ctx)
             self._snapshot_history(db, ctx, run_id=run_id, playlist_tracks=playlist_tracks)
             matched_item_ids = self._collect_matched_ids(db, ctx, playlist_tracks=playlist_tracks)
+        # Auditable-counts checkpoint (see comment above): counts and the
+        # history snapshot are durable before the external target write.
+        _commit_if_supported(db)
 
         written_playlist_id = self._sync_target_playlist(ctx, matched_item_ids)
 
         with ctx.session() as db:
             self._mark_completed(db, ctx, run_id=run_id)
             self._update_stats(db, ctx)
+        _commit_if_supported(db)
 
         target_playlist_id = written_playlist_id or self._get_playlist_id(ctx)
 

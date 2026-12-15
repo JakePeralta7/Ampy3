@@ -6,7 +6,8 @@ import threading
 import time
 from collections.abc import Iterator
 from concurrent.futures import TimeoutError as FuturesTimeoutError
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
+from contextvars import ContextVar
 
 from celery.signals import worker_process_init, worker_shutdown
 from sqlalchemy.orm import Session
@@ -123,3 +124,112 @@ def session_scope() -> Iterator[Session]:
         raise
     finally:
         session.close()
+
+
+class PipelineUOWError(RuntimeError):
+    """Pipeline session requested outside an active pipeline unit of work.
+
+    This is the loud forgotten-boundary tripwire (plan.md:277): pipeline
+    helpers must run inside ``pipeline_uow()`` (``SyncPipeline.run_target``
+    and the single-track match task enter one) so an accidental standalone
+    call fails here instead of silently committing through a private
+    session. Standalone boundaries that are deliberately outside the
+    pipeline (fetch-before-dispatch, post-failure run recording) use
+    ``session_scope()`` directly — see those call sites.
+    """
+
+
+_active_pipeline_session: ContextVar[Session | None] = ContextVar(
+    "ampy3_pipeline_uow_session", default=None
+)
+
+
+def savepoint(db):  # noqa: ANN001, ANN202
+    """Per-batch savepoint when the session supports it (real DBs do).
+
+    The single savepoint idiom for the worker pipeline: MatchPhase batches
+    and nested-UoW joins both go through here (previously MatchPhase owned
+    a private copy of this fallback shape).
+    """
+    begin_nested = getattr(db, "begin_nested", None)
+    if callable(begin_nested):
+        return begin_nested()
+    return nullcontext()
+
+
+def active_pipeline_session() -> Session:
+    """Return the session bound by the enclosing ``pipeline_uow()``.
+
+    Raises:
+        PipelineUOWError: when no pipeline unit of work is active in this
+            context (the forgotten-boundary tripwire).
+    """
+    session = _active_pipeline_session.get()
+    if session is None:
+        raise PipelineUOWError(
+            "Pipeline session requested outside an active pipeline unit of work. "
+            "Enter pipeline_uow() first (SyncPipeline.run_target and the "
+            "single-track match task do); standalone boundaries that are "
+            "deliberately outside the pipeline use session_scope() directly."
+        )
+    return session
+
+
+@contextmanager
+def pipeline_session() -> Iterator[Session]:
+    """Join the active pipeline UoW: yield its shared session as-is.
+
+    No commit, rollback, or close on exit — the outermost ``pipeline_uow()``
+    owns the boundary. Durability checkpoints inside the pipeline (MatchPhase
+    per-batch promotion, FinalizePhase auditable-counts commit) are explicit
+    ``db.commit()`` calls on this shared session, preserving their documented
+    semantics; see the T61a report for why those checkpoints are intentional.
+    """
+    yield active_pipeline_session()
+
+
+@contextmanager
+def pipeline_uow(session_factory=None) -> Iterator[Session]:  # noqa: ANN001
+    """Unit-of-work-lite boundary for the worker pipeline.
+
+    Outermost entry opens a session, binds it to a contextvar, yields it,
+    and commits exactly once on successful exit (rolling back on any
+    exception, always closing). Nested entry joins the outer transaction
+    through a savepoint (``savepoint()``): no inner commit, and an inner
+    exception rolls back to the savepoint so the outer block can catch it
+    and continue with a usable session.
+
+    ``expire_on_commit`` disposition: keep ``True``. The sync factory
+    (``SessionLocal`` in ``src/app/db.py``) deliberately retains the global
+    default recorded in the Task 13 audit — pipeline callers are written
+    around expiry (ids captured before commit, rows refetched after) — so
+    this boundary mirrors ``session_scope()`` (commit, then ``expire_all()``)
+    and does not flip any session default. ``session_factory`` is injectable
+    for tests; the default resolves the module-global ``SessionLocal`` at
+    entry time, exactly like ``session_scope()``.
+    """
+    existing = _active_pipeline_session.get()
+    if existing is not None:
+        with savepoint(existing):
+            yield existing
+        return
+    factory = session_factory if session_factory is not None else SessionLocal
+    session = factory()
+    token = _active_pipeline_session.set(session)
+    _t0 = time.monotonic()
+    try:
+        yield session
+        session.commit()
+        session.expire_all()
+        logger.debug("Pipeline UoW committed in %.2fms", (time.monotonic() - _t0) * 1000)
+    except Exception:
+        session.rollback()
+        logger.debug("Pipeline UoW rolled back", exc_info=True)
+        raise
+    finally:
+        _active_pipeline_session.reset(token)
+        session.close()
+
+
+# Alias: both names are used in prose for the same boundary.
+unit_of_work = pipeline_uow
