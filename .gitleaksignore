@@ -8,3 +8,12 @@
 3d3b85ef327d815b41107442a598cf1952ed0fb3:src/app/settings.py:generic-api-key:147
 d3f5f30fdeae0569d4d8365c0b94196c79095f10:.github/workflows/ci.yml:generic-api-key:99
 05d63560662ddc6f9722b5540d998b8c5d50c520:.github/workflows/ci.yml:generic-api-key:119
+# - alembic/migration_lint_exemptions.toml:7 and
+#   docs/development/architecture.md:125 (commit e605f6d): the prose phrase
+#   "blank/placeholder reasons" describing the migration lint's rejection of
+#   placeholder exemption reasons; "placeholder" is the lint's own term
+#   (_PLACEHOLDER_REASONS in scripts/migration_lint.py), not credential
+#   material. Fingerprints (not rewording) because gitleaks scans full
+#   history -- the e605f6d finding persists even if HEAD text changes.
+e605f6d5df30507a5fa73e5da31f1f10e9d60a16:alembic/migration_lint_exemptions.toml:generic-api-key:7
+e605f6d5df30507a5fa73e5da31f1f10e9d60a16:docs/development/architecture.md:generic-api-key:125
