@@ -1,5 +1,7 @@
+import { QueryClientProvider } from "@tanstack/react-query";
 import { ReactRouterUiProvider } from "@ui/adapters/react-router";
 import { createBrowserRouter, Navigate, type RouteObject } from "react-router-dom";
+import { createQueryClient } from "./api/query-client";
 import { CheckSetup } from "./components/auth/CheckSetup";
 import { ProtectedRoute } from "./components/auth/ProtectedRoute";
 import { ExploreLayout } from "./components/Explore/ExploreLayout";
@@ -94,8 +96,12 @@ export const routes: RouteObject[] = [
  * guard), which only works under `RouterProvider`/`createBrowserRouter` — the
  * old `<BrowserRouter>` + `useRoutes` setup has no navigation-blocking API, so
  * sidebar `Link` clicks and browser back could not be intercepted. The app
- * layout is the root layout route (rendering `<Outlet/>`); the UI adapter and
- * auth providers sit inside it so their router hooks run inside the provider.
+ * layout is the root layout route (rendering `<Outlet/>`); the UI adapter,
+ * query, and auth providers sit inside it so their router hooks run inside
+ * the provider. The QueryClientProvider wraps AuthProvider (the Plogger/
+ * Dispatch shape) so a future Auth migration can use query hooks; Ampy3's
+ * composition root is this root element rather than main.tsx because the
+ * data router owns the providers.
  */
 export function createAppBrowserRouter() {
   return createBrowserRouter([
@@ -103,9 +109,11 @@ export function createAppBrowserRouter() {
       path: "/",
       element: (
         <ReactRouterUiProvider>
-          <AuthProvider>
-            <Ampy3AppLayout />
-          </AuthProvider>
+          <QueryClientProvider client={createQueryClient()}>
+            <AuthProvider>
+              <Ampy3AppLayout />
+            </AuthProvider>
+          </QueryClientProvider>
         </ReactRouterUiProvider>
       ),
       children: routes,

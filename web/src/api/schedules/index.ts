@@ -42,8 +42,11 @@ export interface BulkResponse {
 }
 
 export const scheduledSyncsAPI = {
-  listScheduledSyncs: (activeOnly: boolean = false): Promise<ScheduledSync[]> =>
-    apiGet<ScheduledSync[]>(`/v1/schedules/${activeOnly ? "?active_only=true" : ""}`),
+  listScheduledSyncs: (
+    activeOnly: boolean = false,
+    signal?: AbortSignal,
+  ): Promise<ScheduledSync[]> =>
+    apiGet<ScheduledSync[]>(`/v1/schedules/${activeOnly ? "?active_only=true" : ""}`, { signal }),
 
   getScheduledSync: (syncId: number): Promise<ScheduledSync> =>
     apiGet<ScheduledSync>(`/v1/schedules/${syncId}`),

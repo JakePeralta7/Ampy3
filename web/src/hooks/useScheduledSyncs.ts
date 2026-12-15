@@ -1,8 +1,31 @@
 /**
- * Hook for managing scheduled playlist syncs
+ * Hook for managing scheduled playlist syncs.
+ *
+ * Piloted on TanStack Query (see ../api/query-client.ts conventions): the
+ * list is one query keyed QUERY_KEYS.scheduledSyncs, and every mutation
+ * invalidates it on success. The hand-rolled predecessor kept local
+ * post-success patches (await the call, then splice the result into local
+ * state); invalidation replaces those patches - no optimistic updates are
+ * added. TanStack also replaces the manual in-flight dedup, generation
+ * counters, and hasSyncsChanged re-render guard (structural sharing keeps
+ * the previous data reference when a poll returns unchanged rows).
+ *
+ * Refresh cadence is preserved via refetchInterval: the shared 30s poll,
+ * plus the fast poll after sync-now (3s for up to 60s, stopping when the
+ * sync's last_synced_at changes, on a poll failure, or on timeout) - the
+ * same behaviour the old setInterval fast poll implemented, now driven by
+ * the query interval instead of a second manual fetch loop.
+ *
+ * The page-facing interface is unchanged: mutations throw and the calling
+ * page owns the single error toast (or the form's inline error); the
+ * error state stays reserved for load failures, surfaced as a banner.
+ * A load error clears on the next successful fetch, as the old load()
+ * cleared it on success.
  */
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useCallback, useEffect, useState } from "react";
+import { QUERY_KEYS } from "../api/query-keys";
 import {
   type CreateScheduledSyncInput,
   type ScheduledSync,
@@ -28,220 +51,163 @@ interface UseScheduledSyncsReturn {
   lastUpdated: Date | null;
 }
 
+interface FastPoll {
+  syncId: number;
+  lastSyncedBefore: string | null;
+  startedAt: number;
+}
+
 export function useScheduledSyncs(): UseScheduledSyncsReturn {
-  const [syncs, setSyncs] = useState<ScheduledSync[]>([]);
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [refreshing, setRefreshing] = useState(false);
-  const [lastUpdated, setLastUpdated] = useState<Date | null>(null);
-  const fastPollRef = useRef<ReturnType<typeof setInterval> | null>(null);
-  const fastPollTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const fastPollGenerationRef = useRef(0);
-  const prevSyncsRef = useRef<ScheduledSync[]>([]);
-  const syncsRef = useRef<ScheduledSync[]>([]);
-  const fetchGenerationRef = useRef(0);
-  const inFlightRef = useRef(false);
+  const queryClient = useQueryClient();
+  const [fastPoll, setFastPoll] = useState<FastPoll | null>(null);
+
+  const query = useQuery({
+    queryKey: QUERY_KEYS.scheduledSyncs,
+    queryFn: ({ signal }) => scheduledSyncsAPI.listScheduledSyncs(false, signal),
+    refetchInterval: fastPoll
+      ? POLLING_CONFIG.SCHEDULED_FAST_POLL_INTERVAL
+      : POLLING_CONFIG.DEFAULT_INTERVAL,
+  });
+
+  // Fast poll stop conditions (parity with the old interval loop): the
+  // triggered sync landed (last_synced_at moved), a poll fetch failed, or
+  // the window elapsed (timeout effect below). Re-triggering replaces the
+  // fast poll wholesale, as stopFastPoll() plus restart did before.
+  useEffect(() => {
+    if (!fastPoll) return;
+    const updated = query.data?.find((sync) => sync.id === fastPoll.syncId);
+    if (updated && updated.last_synced_at !== fastPoll.lastSyncedBefore) {
+      setFastPoll(null);
+      return;
+    }
+    if (query.error !== null && query.errorUpdatedAt > fastPoll.startedAt) {
+      setFastPoll(null);
+    }
+  }, [fastPoll, query.data, query.error, query.errorUpdatedAt]);
 
   useEffect(() => {
-    syncsRef.current = syncs;
-  }, [syncs]);
+    if (!fastPoll) return;
+    const timeout = setTimeout(() => setFastPoll(null), POLLING_CONFIG.SCHEDULED_FAST_POLL_WINDOW);
+    return () => clearTimeout(timeout);
+  }, [fastPoll]);
 
-  // Helper to check if syncs have meaningfully changed (only compares UI-relevant fields)
-  const hasSyncsChanged = useCallback((newSyncs: ScheduledSync[]): boolean => {
-    const prev = prevSyncsRef.current;
-    const prevKey = JSON.stringify(
-      prev.map((s) => ({
-        id: s.id,
-        source: s.source,
-        target_ids: s.target_ids,
-        target_playlist_name: s.target_playlist_name,
-        schedule_interval: s.schedule_interval,
-        is_active: s.is_active,
-        status: s.status,
-        last_synced_at: s.last_synced_at,
-        next_sync_at: s.next_sync_at,
-        error_message: s.error_message,
-      })),
-    );
+  const invalidate = useCallback(() => {
+    void queryClient.invalidateQueries({ queryKey: QUERY_KEYS.scheduledSyncs });
+  }, [queryClient]);
 
-    const newKey = JSON.stringify(
-      newSyncs.map((s) => ({
-        id: s.id,
-        source: s.source,
-        target_ids: s.target_ids,
-        target_playlist_name: s.target_playlist_name,
-        schedule_interval: s.schedule_interval,
-        is_active: s.is_active,
-        status: s.status,
-        last_synced_at: s.last_synced_at,
-        next_sync_at: s.next_sync_at,
-        error_message: s.error_message,
-      })),
-    );
+  const { mutateAsync: createAsync } = useMutation({
+    mutationFn: (input: CreateScheduledSyncInput) => scheduledSyncsAPI.createScheduledSync(input),
+    onSuccess: invalidate,
+  });
 
-    return prevKey !== newKey;
-  }, []);
+  const { mutateAsync: updateAsync } = useMutation({
+    mutationFn: ({ syncId, input }: { syncId: number; input: UpdateScheduledSyncInput }) =>
+      scheduledSyncsAPI.updateScheduledSync(syncId, input),
+    onSuccess: invalidate,
+  });
 
-  const stopFastPoll = useCallback(() => {
-    fastPollGenerationRef.current += 1;
-    if (fastPollRef.current) {
-      clearInterval(fastPollRef.current);
-      fastPollRef.current = null;
-    }
-    if (fastPollTimeoutRef.current) {
-      clearTimeout(fastPollTimeoutRef.current);
-      fastPollTimeoutRef.current = null;
-    }
-    setRefreshing(false);
-  }, []);
+  const { mutateAsync: deleteAsync } = useMutation({
+    mutationFn: (syncId: number) => scheduledSyncsAPI.deleteScheduledSync(syncId),
+    onSuccess: invalidate,
+  });
 
-  // Fetch syncs
-  const refetch = useCallback(
-    async (isBackground = false) => {
-      if (inFlightRef.current) return;
-      inFlightRef.current = true;
-      const generation = ++fetchGenerationRef.current;
-      if (isBackground) {
-        setRefreshing(true);
-      } else {
-        setLoading(true);
-      }
-      setError(null);
-      try {
-        const data = await scheduledSyncsAPI.listScheduledSyncs();
-        if (generation !== fetchGenerationRef.current) return;
-        // Only update state if data meaningfully changed (prevents unnecessary re-renders)
-        if (hasSyncsChanged(data)) {
-          setSyncs(data);
-          prevSyncsRef.current = data;
-        }
-        setLastUpdated(new Date());
-      } catch (err) {
-        if (generation === fetchGenerationRef.current) {
-          setError(getErrorMessage(err, "Failed to load syncs"));
-        }
-      } finally {
-        inFlightRef.current = false;
-        if (generation === fetchGenerationRef.current) {
-          setLoading(false);
-          setRefreshing(false);
-        }
-      }
-    },
-    [hasSyncsChanged],
-  );
+  // Triggering a sync does not invalidate: the fast poll interval drives
+  // the refresh until the run lands, exactly as the old loop did not
+  // refetch immediately on trigger.
+  const { mutateAsync: triggerAsync } = useMutation({
+    mutationFn: (syncId: number) => scheduledSyncsAPI.triggerSyncNow(syncId),
+  });
 
-  // Mutations deliberately do not setError/toast: they throw and the calling
-  // page owns the single error toast (or the form's inline error). The
-  // `error` state is reserved for load failures, surfaced as a banner.
+  const { mutateAsync: bulkSyncNowAsync } = useMutation({
+    mutationFn: (ids: number[]) => scheduledSyncsAPI.bulkSyncNow(ids),
+    onSuccess: invalidate,
+  });
 
-  // Create sync
+  const { mutateAsync: bulkToggleActiveAsync } = useMutation({
+    mutationFn: ({ ids, isActive }: { ids: number[]; isActive: boolean }) =>
+      scheduledSyncsAPI.bulkToggleActive(ids, isActive),
+    onSuccess: invalidate,
+  });
+
+  const { mutateAsync: bulkDeleteAsync } = useMutation({
+    mutationFn: (ids: number[]) => scheduledSyncsAPI.bulkDelete(ids),
+    onSuccess: invalidate,
+  });
+
+  // Manual/background refetch collapses into the query refetch; TanStack
+  // dedups concurrent fetches. The isBackground flag only steered the old
+  // loading-vs-refreshing split, which is now derived from query state.
+  const refetch = useCallback(async () => {
+    await query.refetch();
+  }, [query]);
+
   const createSync = useCallback(
     async (input: CreateScheduledSyncInput): Promise<ScheduledSync> => {
-      const newSync = await scheduledSyncsAPI.createScheduledSync(input);
-      setSyncs((prev) => [newSync, ...prev]);
-      return newSync;
+      return createAsync(input);
     },
-    [],
+    [createAsync],
   );
 
-  // Update sync
   const updateSync = useCallback(
     async (syncId: number, input: UpdateScheduledSyncInput): Promise<ScheduledSync> => {
-      const updated = await scheduledSyncsAPI.updateScheduledSync(syncId, input);
-      setSyncs((prev) => prev.map((s) => (s.id === syncId ? updated : s)));
-      return updated;
+      return updateAsync({ syncId, input });
     },
-    [],
+    [updateAsync],
   );
 
-  // Delete sync
-  const deleteSync = useCallback(async (syncId: number): Promise<void> => {
-    await scheduledSyncsAPI.deleteScheduledSync(syncId);
-    setSyncs((prev) => prev.filter((s) => s.id !== syncId));
-  }, []);
+  const deleteSync = useCallback(
+    async (syncId: number): Promise<void> => {
+      await deleteAsync(syncId);
+    },
+    [deleteAsync],
+  );
 
-  // Trigger immediate sync
   const triggerSyncNow = useCallback(
     async (syncId: number): Promise<string> => {
-      const result = await scheduledSyncsAPI.triggerSyncNow(syncId);
-      const syncBefore = syncsRef.current.find((sync) => sync.id === syncId);
-      const lastSyncedBefore = syncBefore?.last_synced_at ?? null;
-
-      stopFastPoll();
-      const generation = fastPollGenerationRef.current;
-      setRefreshing(true);
-
-      fastPollRef.current = setInterval(async () => {
-        if (generation !== fastPollGenerationRef.current) return;
-        try {
-          const data = await scheduledSyncsAPI.listScheduledSyncs();
-          if (generation !== fastPollGenerationRef.current) return;
-          if (hasSyncsChanged(data)) {
-            setSyncs(data);
-            prevSyncsRef.current = data;
-          }
-          const updated = data.find((sync) => sync.id === syncId);
-          if (updated && updated.last_synced_at !== lastSyncedBefore) {
-            stopFastPoll();
-          }
-        } catch {
-          stopFastPoll();
-        }
-      }, POLLING_CONFIG.SCHEDULED_FAST_POLL_INTERVAL);
-
-      fastPollTimeoutRef.current = setTimeout(
-        () => stopFastPoll(),
-        POLLING_CONFIG.SCHEDULED_FAST_POLL_WINDOW,
-      );
-
+      const result = await triggerAsync(syncId);
+      const syncBefore = queryClient
+        .getQueryData<ScheduledSync[]>(QUERY_KEYS.scheduledSyncs)
+        ?.find((sync) => sync.id === syncId);
+      setFastPoll({
+        syncId,
+        lastSyncedBefore: syncBefore?.last_synced_at ?? null,
+        startedAt: Date.now(),
+      });
       return result.task_id;
     },
-    [stopFastPoll, hasSyncsChanged],
+    [triggerAsync, queryClient],
   );
 
-  // Bulk: trigger sync now for multiple syncs
   const bulkSyncNow = useCallback(
     async (ids: number[]): Promise<void> => {
-      await scheduledSyncsAPI.bulkSyncNow(ids);
-      await refetch(true);
+      await bulkSyncNowAsync(ids);
     },
-    [refetch],
+    [bulkSyncNowAsync],
   );
 
-  // Bulk: toggle active state for multiple syncs
-  const bulkToggleActive = useCallback(async (ids: number[], isActive: boolean): Promise<void> => {
-    await scheduledSyncsAPI.bulkToggleActive(ids, isActive);
-    setSyncs((prev) => prev.map((s) => (ids.includes(s.id) ? { ...s, is_active: isActive } : s)));
-  }, []);
+  const bulkToggleActive = useCallback(
+    async (ids: number[], isActive: boolean): Promise<void> => {
+      await bulkToggleActiveAsync({ ids, isActive });
+    },
+    [bulkToggleActiveAsync],
+  );
 
-  // Bulk: delete multiple syncs
-  const bulkDelete = useCallback(async (ids: number[]): Promise<void> => {
-    await scheduledSyncsAPI.bulkDelete(ids);
-    setSyncs((prev) => prev.filter((s) => !ids.includes(s.id)));
-  }, []);
+  const bulkDelete = useCallback(
+    async (ids: number[]): Promise<void> => {
+      await bulkDeleteAsync(ids);
+    },
+    [bulkDeleteAsync],
+  );
 
-  // Initial fetch
-  useEffect(() => {
-    refetch();
-  }, [refetch]);
-
-  // Set up polling
-  useEffect(() => {
-    const interval = setInterval(() => refetch(true), POLLING_CONFIG.DEFAULT_INTERVAL);
-    return () => clearInterval(interval);
-  }, [refetch]);
-
-  // Cleanup fast poll on unmount
-  useEffect(() => {
-    return () => stopFastPoll();
-  }, [stopFastPoll]);
+  const syncs = query.data ?? [];
 
   return {
     syncs,
-    loading,
-    error,
-    refreshing,
+    loading: query.isLoading,
+    error: query.error ? getErrorMessage(query.error, "Failed to load syncs") : null,
+    // The old hook held refreshing for the whole fast-poll window, not
+    // just while a tick was in flight; keep that here too.
+    refreshing: fastPoll !== null || (query.isFetching && query.data !== undefined),
     refetch,
     createSync,
     updateSync,
@@ -250,6 +216,6 @@ export function useScheduledSyncs(): UseScheduledSyncsReturn {
     bulkSyncNow,
     bulkToggleActive,
     bulkDelete,
-    lastUpdated,
+    lastUpdated: query.dataUpdatedAt ? new Date(query.dataUpdatedAt) : null,
   };
 }

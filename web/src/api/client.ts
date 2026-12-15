@@ -80,6 +80,18 @@ export class ApiError extends Error {
   }
 }
 
+/**
+ * Query retry policy (harmonized with Gateway/Dispatch/Plogger):
+ * deterministic 4xx client errors are never retried; transient failures
+ * (5xx responses and non-ApiError throws such as network failures) retry
+ * at most twice. TanStack passes the count of failures so far, starting
+ * at 0.
+ */
+export function shouldRetryQuery(failureCount: number, error: Error): boolean {
+  if (error instanceof ApiError && error.status >= 400 && error.status < 500) return false;
+  return failureCount < 2;
+}
+
 /** True when an error from this client represents a 401 response. */
 export function isUnauthorizedError(error: unknown): boolean {
   if (error instanceof ApiError) return error.status === 401;
