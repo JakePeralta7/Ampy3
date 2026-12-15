@@ -294,6 +294,9 @@ def test_real_postgres_dump_restore_round_trip(tmp_path):
         try:
             Base.metadata.create_all(src_engine)
             with src_engine.begin() as conn:
+                # alembic_version is Alembic-managed, not in Base.metadata:
+                # create the stamp table create_all cannot, then stamp head.
+                conn.execute(text("CREATE TABLE alembic_version (version_num VARCHAR(32))"))
                 conn.execute(text("INSERT INTO alembic_version VALUES (:rev)"), {"rev": head})
                 conn.execute(
                     text("INSERT INTO config (key, value) VALUES ('secret_key', :v)"),
