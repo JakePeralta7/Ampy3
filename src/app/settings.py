@@ -102,18 +102,25 @@ class Settings(_TargetConfigBase):  # type: ignore[misc]
     # Celery / Valkey
     celery_broker_url: str = Field(default="redis://valkey:6379/0")
     celery_result_backend: str = Field(default="redis://valkey:6379/1")
+    # Worker concurrency is UI-owned but process-start bound: the Celery
+    # worker applies the stored value on restart (see worker/app.py).
     celery_worker_concurrency: int = Field(default=1, ge=1)
+    # Log level/format are UI-owned startup logging configuration; the API
+    # and Celery worker apply stored values when they start/restart.
     celery_log_level: Literal["debug", "info", "warning", "error", "critical"] = "info"
     log_format: Literal["json", "console"] = "json"
     source_playlist_cache_ttl_seconds: int = Field(default=300, ge=1)
     explore_cache_ttl_seconds: int = Field(default=900, ge=1)
+    # Maximum schedule IDs accepted per bulk action (live-read by the API
+    # request schemas through this settings object).
     max_bulk_operations: int = Field(default=100, ge=1, le=1000)
 
-    # Database pool budget (deployment-only; see constants.ENV_ONLY_CONFIG_KEYS
-    # and docs/operations/monitoring.md for the connection math). A bounded
-    # pool_timeout fails requests fast instead of queueing unboundedly when
-    # Postgres is saturated; statement_timeout (ms, 0 = disabled) bounds a
-    # single runaway query per connection.
+    # Database pool budget (UI-owned, startup-bound: engines are rebuilt with
+    # the stored values during API/worker startup; see docs/operations/
+    # monitoring.md for the connection math). A bounded pool_timeout fails
+    # requests fast instead of queueing unboundedly when Postgres is saturated;
+    # statement_timeout (ms, 0 = disabled) bounds a single runaway query per
+    # connection.
     db_pool_timeout_seconds: int = Field(default=30, ge=1)
     db_statement_timeout_ms: int = Field(default=60_000, ge=0)
 
@@ -148,11 +155,13 @@ class Settings(_TargetConfigBase):  # type: ignore[misc]
     require_auth: bool = False
     plex_client_id: str = ""
     app_url: str = "http://localhost:8000"
-    # The encryption master key. Precedence (preserved): a DB-stored
-    # secret_key row overrides any SECRET_KEY supplied via the environment
-    # for the master value itself (see load_overrides). The stored row may
-    # be wrapped under AMPY3_SECRET_WRAP_KEY (``wrapped:v1:...``); the
-    # working value held here is always the unwrapped plaintext key.
+    # The encryption master key (setup-owned, stored in the config table and
+    # rotated from Settings). The legacy SECRET_KEY environment variable is
+    # no longer live configuration: it is filtered from the env/dotenv source
+    # and never auto-imported (importing it would bypass the setup wizard).
+    # The stored row may be wrapped under AMPY3_SECRET_WRAP_KEY
+    # (``wrapped:v1:...``); the working value held here is always the
+    # unwrapped plaintext key.
     secret_key: str = ""
     session_ttl_hours: int = Field(default=168, ge=1, le=8760)
 
@@ -301,22 +310,23 @@ class Settings(_TargetConfigBase):  # type: ignore[misc]
         dotenv_settings: Any,
         file_secret_settings: Any,
     ) -> tuple[Any, ...]:
-        """Keep legacy env vars out of the live settings source.
+        """Keep legacy env vars out of the live settings source for ALL UI keys.
 
-        The moved runtime settings (OIDC, retention, explore timeout,
-        plex_client_id) are UI-owned config-table values. Their legacy env
-        vars are imported once at startup into the config table (see
-        core/startup.py); the Settings env/dotenv sources must never apply
-        them live again after a row is cleared or absent.
+        Every UI-owned runtime setting (static keys, target config keys,
+        secret_key setup-owned, and moved logging/concurrency/DB timeout keys)
+        lives in the config table and is edited through the Settings UI/setup
+        wizard. Legacy env vars are imported once at startup only when the
+        corresponding row is absent (see core/startup.py); the Settings
+        env/dotenv sources must never apply them live again after a row is
+        cleared or absent.
         """
-        from src.app.constants import LEGACY_ENV_IMPORT_KEYS
+        from src.app.constants import ui_owned_config_keys
 
         def _filtered(source: Any) -> Any:
             def _call() -> dict[str, Any]:
                 data = source()
-                return {
-                    key: value for key, value in data.items() if key not in LEGACY_ENV_IMPORT_KEYS
-                }
+                ui_keys = ui_owned_config_keys()
+                return {key: value for key, value in data.items() if key not in ui_keys}
 
             _call.__name__ = f"filtered_{type(source).__name__}"
             return _call

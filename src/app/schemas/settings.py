@@ -7,7 +7,7 @@ hand-listed per target: sensitive keys arrive as write-only values on
 non-sensitive keys round-trip as plain strings.
 """
 
-from typing import Annotated, Any, cast
+from typing import Annotated, Any, Literal, cast
 
 from pydantic import (
     BaseModel,
@@ -47,6 +47,14 @@ class _SettingsUpdateStatic(BaseModel):
     source_playlist_cache_ttl_seconds: int | None = Field(default=None, ge=1)
     explore_cache_ttl_seconds: int | None = Field(default=None, ge=1)
     session_ttl_hours: int | None = Field(default=None, ge=1, le=8760)
+    max_bulk_operations: int | None = Field(default=None, ge=1, le=1000)
+
+    # Logging / worker / DB pool (startup-bound; persist now, apply on restart)
+    celery_log_level: Literal["debug", "info", "warning", "error", "critical"] | None = None
+    log_format: Literal["json", "console"] | None = None
+    celery_worker_concurrency: int | None = Field(default=None, ge=1)
+    db_pool_timeout_seconds: int | None = Field(default=None, ge=1)
+    db_statement_timeout_ms: int | None = Field(default=None, ge=0)
 
     # Retention (worker maintenance; restart required for the worker process)
     history_retention_enabled: bool | None = None
@@ -85,6 +93,13 @@ class _SettingsUpdateStatic(BaseModel):
             return validate_app_url(value)
         except InvalidServerUrlError as exc:
             raise ValueError(str(exc)) from exc
+
+    @field_validator("celery_log_level", "log_format", mode="before")
+    @classmethod
+    def _lower_enum_values(cls, value: Any) -> Any:
+        if isinstance(value, str):
+            return value.strip().lower()
+        return value
 
     @field_validator("oidc_issuer_url", "oidc_redirect_uri")
     @classmethod
@@ -159,9 +174,13 @@ class _SettingsOutStatic(BaseModel):
     ytmusic_explore_timeout_seconds: int
     celery_log_level: str
     log_format: str
+    celery_worker_concurrency: int
+    db_pool_timeout_seconds: int
+    db_statement_timeout_ms: int
     source_playlist_cache_ttl_seconds: int
     explore_cache_ttl_seconds: int
     session_ttl_hours: int
+    max_bulk_operations: int
 
     # Retention (worker restart required to apply)
     history_retention_enabled: bool

@@ -1,6 +1,7 @@
 """Celery application configuration."""
 
 import asyncio
+import logging
 from typing import Any
 
 from celery import Celery
@@ -9,6 +10,13 @@ from celery.signals import worker_init
 from src.app.core.startup import load_settings_overrides_sync, validate_worker_startup
 from src.app.log_config import setup_logging
 from src.app.settings import settings
+
+logger = logging.getLogger(__name__)
+
+# Bootstrap value captured at import (the env is not a live source for the
+# UI-owned celery_worker_concurrency). worker_init compares against it so an
+# explicit CLI --concurrency override still wins over the stored setting.
+_BOOTSTRAP_WORKER_CONCURRENCY = settings.celery_worker_concurrency
 
 
 def _load_db_settings_overrides() -> bool | None:
@@ -21,6 +29,14 @@ def _load_db_settings_overrides() -> bool | None:
     overrides = load_settings_overrides_sync()
     if overrides is None:
         return None
+    # Rebuild the worker engines with stored DB pool/statement timeouts before
+    # any task runs (best-effort; a rebuild failure keeps the bootstrap pool).
+    try:
+        from src.app.db import reconfigure_engines_sync
+
+        reconfigure_engines_sync()
+    except Exception as exc:  # pragma: no cover - best effort
+        logger.warning("Could not apply stored database pool settings: %s", exc)
     return "secret_key" in overrides
 
 
@@ -31,7 +47,7 @@ def _validate_startup(configured: bool | None) -> None:
 
 # Celery signal handlers
 @worker_init.connect
-def _on_worker_init(**kwargs: Any) -> None:
+def _on_worker_init(sender: Any = None, **kwargs: Any) -> None:
     """Load DB settings when worker process starts (after fork)."""
     # Load settings from DB (worker only starts after app:configured signal)
     configured = _load_db_settings_overrides()
@@ -48,8 +64,14 @@ def _on_worker_init(**kwargs: Any) -> None:
 
         asyncio.run(upgrade_to_head())
 
-    # Reconfigure logging now that celery_log_level may have changed
+    # Apply the UI-owned startup-bound worker settings loaded from the config
+    # table: logging level/format and worker concurrency (saved changes take
+    # effect on the next worker restart). A concurrency value differing from
+    # the bootstrap default (e.g. an explicit CLI override) is preserved.
     setup_logging(level=settings.celery_log_level, log_format=settings.log_format)
+    celery_app.conf.worker_concurrency = settings.celery_worker_concurrency
+    if sender is not None and getattr(sender, "concurrency", None) == _BOOTSTRAP_WORKER_CONCURRENCY:
+        sender.concurrency = settings.celery_worker_concurrency
 
     # Close runs whose worker died mid-execution; without this they stay
     # "running" forever because timed-out tasks are acked, not redelivered.

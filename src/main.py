@@ -38,7 +38,13 @@ from src.app.core.startup import (
     resolve_configured,
     validate_worker_startup,
 )
-from src.app.db import close_db, ensure_local_stub_session, init_db, revoke_local_stub_session
+from src.app.db import (
+    close_db,
+    ensure_local_stub_session,
+    init_db,
+    reconfigure_engines_async,
+    revoke_local_stub_session,
+)
 from src.app.log_config import setup_logging
 from src.app.metrics import metrics_endpoint
 from src.app.services import get_sync_target
@@ -48,7 +54,14 @@ from src.app.services.scheduler import SchedulerService
 from src.app.settings import settings
 
 logger = logging.getLogger(__name__)
-setup_logging(level="debug" if settings.debug else "info", log_format=settings.log_format)
+# Bootstrap logging at import time (before the DB is reachable). After startup
+# loads config-table overrides, the UI-owned celery_log_level/log_format are
+# applied (API process restart makes saved changes effective).
+_ACTIVE_LOG_SETTINGS: tuple[str, str] = (
+    "debug" if settings.debug else "info",
+    settings.log_format,
+)
+setup_logging(level=_ACTIVE_LOG_SETTINGS[0], log_format=_ACTIVE_LOG_SETTINGS[1])
 
 PUBLIC_PATHS = {
     "/api/auth/plex/login",
@@ -105,6 +118,7 @@ def _unconfigured_allows(request: Request) -> bool:
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    global _ACTIVE_LOG_SETTINGS
     logger.info("Starting Ampy3 API...")
 
     # Initialize database. Fail hard: an unreachable schema means every
@@ -123,6 +137,22 @@ async def lifespan(app: FastAPI):
         # Unknown config state: fail closed rather than assume a fresh install.
         logger.warning("Could not load settings overrides: %s", e)
         configured = True
+
+    # Apply UI-owned startup-bound settings now that the config table has been
+    # read: DB pool/statement timeouts rebuild the engines, and logging
+    # level/format take effect for this API process (saved changes apply on the
+    # next process restart). Both are best-effort and never block startup.
+    try:
+        await reconfigure_engines_async()
+    except Exception as e:
+        logger.warning("Could not apply stored database pool settings: %s", e)
+    try:
+        desired_log_settings = (settings.celery_log_level, settings.log_format)
+        if desired_log_settings != _ACTIVE_LOG_SETTINGS:
+            setup_logging(level=desired_log_settings[0], log_format=desired_log_settings[1])
+            _ACTIVE_LOG_SETTINGS = desired_log_settings
+    except Exception as e:
+        logger.warning("Could not apply stored logging settings: %s", e)
 
     # Explicit unconfigured state for the session-middleware gate. Setup
     # flips this to True in-process once the wizard completes.

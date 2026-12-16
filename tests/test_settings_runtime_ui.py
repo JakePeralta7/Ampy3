@@ -54,6 +54,12 @@ _RUNTIME_FIELDS = (
     "plex_client_id",
     "app_url",
     "ytmusic_auth",
+    "celery_log_level",
+    "log_format",
+    "celery_worker_concurrency",
+    "db_pool_timeout_seconds",
+    "db_statement_timeout_ms",
+    "max_bulk_operations",
 )
 
 
@@ -204,12 +210,26 @@ def test_settings_update_schema_bounds_and_bootstrap_removal():
         {"retention_batch_size": 0},
         {"retention_batch_size": 10_001},
         {"ytmusic_explore_timeout_seconds": 0},
+        {"celery_worker_concurrency": 0},
+        {"db_pool_timeout_seconds": 0},
+        {"db_statement_timeout_ms": -1},
+        {"max_bulk_operations": 0},
+        {"max_bulk_operations": 1001},
+        {"celery_log_level": "verbose"},
+        {"log_format": "xml"},
     ):
         with pytest.raises(ValidationError):
             SettingsUpdate(**payload)
-    # Bootstrap logging keys are not in the update schema at all.
-    assert "celery_log_level" not in SettingsUpdate.model_fields
-    assert "log_format" not in SettingsUpdate.model_fields
+    # Moved startup-bound runtime keys are editable through the schema now,
+    # with normalized lower-case log enums.
+    assert "celery_log_level" in SettingsUpdate.model_fields
+    assert "log_format" in SettingsUpdate.model_fields
+    assert "celery_worker_concurrency" in SettingsUpdate.model_fields
+    assert "db_pool_timeout_seconds" in SettingsUpdate.model_fields
+    assert "db_statement_timeout_ms" in SettingsUpdate.model_fields
+    normalized = SettingsUpdate(celery_log_level="WARNING", log_format="Console")
+    assert normalized.celery_log_level == "warning"
+    assert normalized.log_format == "console"
 
 
 async def test_oidc_partial_db_configuration_fails_closed(session):
@@ -260,13 +280,22 @@ async def test_runtime_settings_editable_persisted_with_restart_metadata(session
     assert out.retention_batch_size == 250
     assert out.ytmusic_explore_timeout_seconds == 12
     assert out.plex_client_id == "custom-plex-client"
-    assert out.restart_required == sorted(RESTART_REQUIRED_KEYS)
-    assert set(out.restart_required) == {
+    # Only submitted restart-bound keys are reported (not every key in the set).
+    assert out.restart_required == sorted(
+        {
+            "history_retention_enabled",
+            "sync_run_retention_days",
+            "audit_log_retention_days",
+            "retention_batch_size",
+        }
+    )
+    assert set(out.restart_required) <= RESTART_REQUIRED_KEYS
+    assert {
         "history_retention_enabled",
         "sync_run_retention_days",
         "audit_log_retention_days",
         "retention_batch_size",
-    }
+    } <= RESTART_REQUIRED_KEYS
 
     live_only = await service.update_settings(
         {"ytmusic_explore_timeout_seconds": 9, "plex_client_id": "plex-live-2"},
@@ -337,17 +366,33 @@ def test_env_only_config_keys_are_bootstrap_only():
     assert (
         frozenset(
             {
+                "database_host",
+                "database_port",
+                "database_name",
+                "database_username",
+                "database_password",
                 "celery_broker_url",
                 "celery_result_backend",
-                "celery_worker_concurrency",
-                "db_pool_timeout_seconds",
-                "db_statement_timeout_ms",
-                "celery_log_level",
-                "log_format",
+                "valkey_host",
+                "valkey_port",
+                "app_env",
+                "debug",
                 "ampy3_secret_wrap_key",
             }
         )
         == ENV_ONLY_CONFIG_KEYS
+    )
+    # Logging, concurrency, DB pool/statement timeouts are UI-owned now.
+    assert not (
+        {
+            "celery_log_level",
+            "log_format",
+            "celery_worker_concurrency",
+            "db_pool_timeout_seconds",
+            "db_statement_timeout_ms",
+            "max_bulk_operations",
+        }
+        & ENV_ONLY_CONFIG_KEYS
     )
 
 
@@ -554,8 +599,18 @@ async def test_put_settings_route_returns_restart_metadata_and_honors_null(
 
     with pytest.raises(BadRequestError, match="deployment-only"):
         await settings_api.put_settings(
-            SettingsUpdate(celery_log_level="debug"), db=session, _user=None
+            SettingsUpdate(celery_broker_url="redis://db-broker:6379/0"),
+            db=session,
+            _user=None,
         )
+    moved = await settings_api.put_settings(
+        SettingsUpdate(celery_log_level="debug", celery_worker_concurrency=2),
+        db=session,
+        _user=None,
+    )
+    assert moved.celery_log_level == "debug"
+    assert moved.celery_worker_concurrency == 2
+    assert moved.restart_required == ["celery_log_level", "celery_worker_concurrency"]
 
 
 def test_validation_errors_do_not_echo_secret_input():
@@ -571,3 +626,329 @@ def test_validation_errors_do_not_echo_secret_input():
     response = client.post("/settings", json={"oidc_client_secret": secret})
     assert response.status_code == 422
     assert secret not in response.text
+
+
+# ── Task 13: all UI-owned keys filtered from env + one-time import ──────
+
+
+async def test_moved_startup_bound_keys_ui_owned_persist_and_restart_metadata(session):
+    service = SettingsService()
+    user_keys = set(user_config_keys())
+    for key in (
+        "celery_log_level",
+        "log_format",
+        "celery_worker_concurrency",
+        "db_pool_timeout_seconds",
+        "db_statement_timeout_ms",
+        "max_bulk_operations",
+    ):
+        assert key in user_keys
+        assert key not in ENV_ONLY_CONFIG_KEYS
+
+    out = await service.update_settings(
+        {
+            "celery_log_level": "WARNING",
+            "log_format": "Console",
+            "celery_worker_concurrency": 3,
+            "db_pool_timeout_seconds": 12,
+            "db_statement_timeout_ms": 0,
+            "max_bulk_operations": 250,
+        },
+        session=session,
+    )
+    assert out.celery_log_level == "warning"
+    assert out.log_format == "console"
+    assert out.celery_worker_concurrency == 3
+    assert out.db_pool_timeout_seconds == 12
+    assert out.db_statement_timeout_ms == 0
+    assert out.max_bulk_operations == 250
+    assert out.restart_required == sorted(
+        {
+            "celery_log_level",
+            "log_format",
+            "celery_worker_concurrency",
+            "db_pool_timeout_seconds",
+            "db_statement_timeout_ms",
+        }
+    )
+
+    fresh = Settings()
+    fresh.load_overrides(await service.get_overrides(session=session))
+    assert fresh.celery_log_level == "warning"
+    assert fresh.log_format == "console"
+    assert fresh.celery_worker_concurrency == 3
+    assert fresh.db_pool_timeout_seconds == 12
+    assert fresh.db_statement_timeout_ms == 0
+    assert fresh.max_bulk_operations == 250
+
+
+def test_all_ui_owned_env_vars_are_filtered_from_live_settings(monkeypatch):
+    # Previously env-readable pre-existing keys must no longer be live config.
+    monkeypatch.setenv("REQUIRE_AUTH", "true")
+    monkeypatch.setenv("BEHIND_PROXY", "true")
+    monkeypatch.setenv("TRUSTED_PROXIES", "10.0.0.0/8")
+    monkeypatch.setenv("SESSION_TTL_HOURS", "1")
+    monkeypatch.setenv("SOURCE_PLAYLIST_CACHE_TTL_SECONDS", "1")
+    monkeypatch.setenv("EXPLORE_CACHE_TTL_SECONDS", "1")
+    monkeypatch.setenv("MAX_BULK_OPERATIONS", "1")
+    monkeypatch.setenv("YT_DLP_TIMEOUT", "1")
+    monkeypatch.setenv("YTMUSIC_AUTH", "env-ytmusic-auth")
+    monkeypatch.setenv("PLEX_HOST", "http://env.example.test")
+    monkeypatch.setenv("PLEX_TOKEN", "env-plex-token")
+    monkeypatch.setenv("CELERY_LOG_LEVEL", "debug")
+    monkeypatch.setenv("LOG_FORMAT", "console")
+    monkeypatch.setenv("CELERY_WORKER_CONCURRENCY", "9")
+    monkeypatch.setenv("DB_POOL_TIMEOUT_SECONDS", "7")
+    monkeypatch.setenv("DB_STATEMENT_TIMEOUT_MS", "1234")
+    monkeypatch.setenv("SECRET_KEY", "e" * 32)
+
+    fresh = Settings()
+    assert fresh.require_auth is False
+    assert fresh.behind_proxy is False
+    assert fresh.trusted_proxies == []
+    assert fresh.session_ttl_hours == 168
+    assert fresh.source_playlist_cache_ttl_seconds == 300
+    assert fresh.explore_cache_ttl_seconds == 900
+    assert fresh.max_bulk_operations == 100
+    assert fresh.yt_dlp_timeout == 300
+    assert fresh.ytmusic_auth == ""
+    assert fresh.plex_host == ""
+    assert fresh.plex_token == ""
+    assert fresh.celery_log_level == "info"
+    assert fresh.log_format == "json"
+    assert fresh.celery_worker_concurrency == 1
+    assert fresh.db_pool_timeout_seconds == 30
+    assert fresh.db_statement_timeout_ms == 60_000
+    assert fresh.secret_key == ""
+
+
+async def test_pre_existing_ui_keys_legacy_env_import_once_and_ignored_after(
+    session_factory, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+):
+    import src.app.db as db_module
+
+    monkeypatch.setattr(db_module, "AsyncSessionLocal", session_factory)
+    monkeypatch.setattr(settings, "secret_key", MASTER)
+    crypto.reset_crypto_caches()
+
+    async with session_factory() as db:
+        db.add(Config(key="secret_key", value=MASTER))
+        # Existing stored row wins over env.
+        db.add(Config(key="session_ttl_hours", value="24"))
+        await db.commit()
+
+    monkeypatch.setenv("REQUIRE_AUTH", "true")
+    monkeypatch.setenv("BEHIND_PROXY", "true")
+    monkeypatch.setenv("TRUSTED_PROXIES", "10.0.0.0/8,192.168.1.1")
+    monkeypatch.setenv("SESSION_TTL_HOURS", "48")
+    monkeypatch.setenv("SOURCE_PLAYLIST_CACHE_TTL_SECONDS", "123")
+    monkeypatch.setenv("EXPLORE_CACHE_TTL_SECONDS", "456")
+    monkeypatch.setenv("MAX_BULK_OPERATIONS", "42")
+    monkeypatch.setenv("YT_DLP_TIMEOUT", "77")
+    monkeypatch.setenv("YTMUSIC_AUTH", "env-ytmusic-auth")
+    monkeypatch.setenv("PLEX_HOST", "http://plex.example.test")
+    monkeypatch.setenv("PLEX_TOKEN", "env-plex-token")
+    monkeypatch.setenv("CELERY_LOG_LEVEL", "DEBUG")
+    monkeypatch.setenv("LOG_FORMAT", "CONSOLE")
+    monkeypatch.setenv("CELERY_WORKER_CONCURRENCY", "4")
+    monkeypatch.setenv("DB_POOL_TIMEOUT_SECONDS", "11")
+    monkeypatch.setenv("DB_STATEMENT_TIMEOUT_MS", "2222")
+
+    caplog.set_level(logging.WARNING)
+    fresh = Settings()
+    overrides = await startup_mod.load_settings_overrides_async(fresh)
+
+    assert fresh.require_auth is True
+    assert fresh.behind_proxy is True
+    assert fresh.trusted_proxies == ["10.0.0.0/8", "192.168.1.1"]
+    assert fresh.session_ttl_hours == 24  # existing row wins
+    assert fresh.source_playlist_cache_ttl_seconds == 123
+    assert fresh.explore_cache_ttl_seconds == 456
+    assert fresh.max_bulk_operations == 42
+    assert fresh.yt_dlp_timeout == 77
+    assert fresh.ytmusic_auth == "env-ytmusic-auth"
+    assert fresh.plex_host == "http://plex.example.test"
+    assert fresh.plex_token == "env-plex-token"
+    assert fresh.celery_log_level == "debug"
+    assert fresh.log_format == "console"
+    assert fresh.celery_worker_concurrency == 4
+    assert fresh.db_pool_timeout_seconds == 11
+    assert fresh.db_statement_timeout_ms == 2222
+    assert overrides["trusted_proxies"] == "10.0.0.0/8,192.168.1.1"
+
+    async with session_factory() as db:
+        stored = await _config_rows(db)
+    assert stored["session_ttl_hours"] == "24"
+    assert stored["trusted_proxies"] == "10.0.0.0/8,192.168.1.1"
+    assert stored["require_auth"] == "true"
+    assert stored["max_bulk_operations"] == "42"
+    assert stored["celery_log_level"] == "debug"
+    # Sensitive values are encrypted at rest, never plaintext.
+    assert stored["ytmusic_auth"] != "env-ytmusic-auth"
+    assert "env-ytmusic-auth" not in stored["ytmusic_auth"]
+    assert crypto.decrypt_token(stored["ytmusic_auth"]) == "env-ytmusic-auth"
+    assert stored["plex_token"] != "env-plex-token"
+    assert crypto.decrypt_token(stored["plex_token"]) == "env-plex-token"
+
+    # Names-only warning: variable names present, values absent.
+    assert "PLEX_TOKEN" in caplog.text
+    assert "env-plex-token" not in caplog.text
+    assert "env-ytmusic-auth" not in caplog.text
+
+    # Later env changes are ignored; stored rows remain authoritative.
+    monkeypatch.setenv("REQUIRE_AUTH", "false")
+    monkeypatch.setenv("PLEX_HOST", "http://changed.example.test")
+    monkeypatch.setenv("CELERY_WORKER_CONCURRENCY", "99")
+    fresh2 = Settings()
+    assert fresh2.require_auth is False
+    await startup_mod.load_settings_overrides_async(fresh2)
+    async with session_factory() as db:
+        stored2 = await _config_rows(db)
+    assert stored2["require_auth"] == "true"
+    assert stored2["plex_host"] == "http://plex.example.test"
+    assert stored2["celery_worker_concurrency"] == "4"
+    assert fresh2.require_auth is True
+    assert fresh2.plex_host == "http://plex.example.test"
+    assert fresh2.celery_worker_concurrency == 4
+
+
+async def test_secret_key_env_is_ignored_and_never_auto_imported(
+    session_factory, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+):
+    import src.app.db as db_module
+
+    monkeypatch.setattr(db_module, "AsyncSessionLocal", session_factory)
+    secret_env = "z" * 40
+    monkeypatch.setenv("SECRET_KEY", secret_env)
+    assert Settings().secret_key == ""
+
+    caplog.set_level(logging.WARNING)
+    fresh = Settings()
+    overrides = await startup_mod.load_settings_overrides_async(fresh)
+    # No config row was auto-created (setup wizard/token gate unchanged).
+    assert "secret_key" not in overrides
+    assert fresh.secret_key == ""
+    async with session_factory() as db:
+        assert await _config_row(db, "secret_key") is None
+    assert "SECRET_KEY" in caplog.text
+    assert secret_env not in caplog.text
+
+
+async def test_invalid_legacy_env_value_is_skipped_with_names_only_warning(
+    session_factory, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+):
+    import src.app.db as db_module
+
+    monkeypatch.setattr(db_module, "AsyncSessionLocal", session_factory)
+    monkeypatch.setenv("TRUSTED_PROXIES", "not-a-cidr")
+    monkeypatch.setenv("SESSION_TTL_HOURS", "not-a-number")
+    caplog.set_level(logging.WARNING)
+    fresh = Settings()
+    await startup_mod.load_settings_overrides_async(fresh)
+    assert fresh.trusted_proxies == []
+    assert fresh.session_ttl_hours == 168
+    async with session_factory() as db:
+        assert await _config_row(db, "trusted_proxies") is None
+        assert await _config_row(db, "session_ttl_hours") is None
+    assert "TRUSTED_PROXIES" in caplog.text
+    assert "SESSION_TTL_HOURS" in caplog.text
+    assert "not-a-number" not in caplog.text
+
+
+async def test_max_bulk_operations_applies_live_to_bulk_schemas(session):
+    from pydantic import ValidationError as PydanticValidationError
+
+    from src.app.schemas.schedules import BulkDeleteInput
+
+    service = SettingsService()
+    await service.update_settings({"max_bulk_operations": 2}, session=session)
+    assert len(BulkDeleteInput(ids=[1, 2]).ids) == 2
+    with pytest.raises(PydanticValidationError, match="At most 2 schedule IDs"):
+        BulkDeleteInput(ids=[1, 2, 3])
+
+
+async def test_reconfigure_engines_async_rebuilds_with_stored_db_timeouts(monkeypatch):
+    from types import SimpleNamespace
+
+    import src.app.db as dbmod
+
+    class FakeAsyncEngine:
+        def __init__(self) -> None:
+            self.disposed = False
+            self.sync_engine = SimpleNamespace(dispose=lambda: None)
+
+        async def dispose(self) -> None:
+            self.disposed = True
+
+    class FakeSyncEngine:
+        def __init__(self) -> None:
+            self.disposed = False
+
+        def dispose(self) -> None:
+            self.disposed = True
+
+    class FakeSessionFactory:
+        def __init__(self) -> None:
+            self.binds: list[object] = []
+
+        def configure(self, *, bind: object) -> None:
+            self.binds.append(bind)
+
+    old_async = FakeAsyncEngine()
+    old_sync = FakeSyncEngine()
+    new_async = FakeAsyncEngine()
+    new_sync = FakeSyncEngine()
+    async_factory = FakeSessionFactory()
+    sync_factory = FakeSessionFactory()
+    monkeypatch.setattr(dbmod, "async_engine", old_async)
+    monkeypatch.setattr(dbmod, "sync_engine", old_sync)
+    monkeypatch.setattr(dbmod, "AsyncSessionLocal", async_factory)
+    monkeypatch.setattr(dbmod, "SessionLocal", sync_factory)
+    monkeypatch.setattr(dbmod, "_build_async_engine", lambda: new_async)
+    monkeypatch.setattr(dbmod, "_build_sync_engine", lambda: new_sync)
+    monkeypatch.setattr(dbmod, "_ENGINE_SETTINGS", (30, 60_000))
+    monkeypatch.setattr(settings, "db_pool_timeout_seconds", 7)
+    monkeypatch.setattr(settings, "db_statement_timeout_ms", 1234)
+
+    assert await dbmod.reconfigure_engines_async() is True
+    assert old_async.disposed is True
+    assert old_sync.disposed is True
+    assert dbmod.async_engine is new_async
+    assert dbmod.sync_engine is new_sync
+    assert async_factory.binds == [new_async]
+    assert sync_factory.binds == [new_sync]
+    assert dbmod._ENGINE_SETTINGS == (7, 1234)
+
+    # Unchanged settings are a no-op (no fresh engines built).
+    assert await dbmod.reconfigure_engines_async() is False
+
+
+def test_worker_init_applies_ui_owned_logging_and_concurrency(monkeypatch):
+    from types import SimpleNamespace
+
+    from src.app.worker import app as worker_app
+    from src.app.worker import recovery
+
+    events: list[dict[str, object]] = []
+    monkeypatch.setattr(worker_app, "_load_db_settings_overrides", lambda: False)
+    monkeypatch.setattr(worker_app, "_validate_startup", lambda cfg: None)
+    monkeypatch.setattr(worker_app, "setup_logging", lambda **kw: events.append(kw))
+    monkeypatch.setattr(recovery, "reap_orphaned_runs_safely", lambda: None)
+    monkeypatch.setattr(settings, "celery_log_level", "warning")
+    monkeypatch.setattr(settings, "log_format", "console")
+    monkeypatch.setattr(settings, "celery_worker_concurrency", 4)
+    monkeypatch.setattr(worker_app, "_BOOTSTRAP_WORKER_CONCURRENCY", 1)
+    original_conf = worker_app.celery_app.conf.worker_concurrency
+    try:
+        sender = SimpleNamespace(concurrency=1)
+        worker_app._on_worker_init(sender=sender)
+        assert sender.concurrency == 4
+        assert worker_app.celery_app.conf.worker_concurrency == 4
+        assert events == [{"level": "warning", "log_format": "console"}]
+
+        # An explicit CLI --concurrency override is not clobbered.
+        cli_sender = SimpleNamespace(concurrency=2)
+        worker_app._on_worker_init(sender=cli_sender)
+        assert cli_sender.concurrency == 2
+    finally:
+        worker_app.celery_app.conf.worker_concurrency = original_conf

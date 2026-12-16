@@ -34,22 +34,38 @@ def test_load_overrides_records_decrypt_failures(monkeypatch):
     assert s.failed_decryptions == {"plex_token"}
 
 
-def test_load_overrides_ignores_env_only_celery_keys():
+def test_load_overrides_ignores_bootstrap_keys_and_applies_ui_owned_startup_keys():
     s = _settings()
     env_broker = "redis://env-broker:6379/0"
     s.celery_broker_url = env_broker
     s.celery_worker_concurrency = 1
+    s.celery_log_level = "info"
+    s.db_pool_timeout_seconds = 30
+    s.max_bulk_operations = 100
 
     s.load_overrides(
         {
             "secret_key": OLD_KEY,
             "celery_broker_url": "redis://db-broker:6379/0",
+            "database_password": "db-supplied",
+            "ampy3_secret_wrap_key": "db-supplied",
             "celery_worker_concurrency": 8,
+            "celery_log_level": "debug",
+            "db_pool_timeout_seconds": 12,
+            "max_bulk_operations": 250,
         }
     )
 
+    # Bootstrap env-only keys ignore stale config rows.
     assert s.celery_broker_url == env_broker
-    assert s.celery_worker_concurrency == 1
+    assert s.database_password != "db-supplied"
+    assert s.ampy3_secret_wrap_key != "db-supplied"
+    # UI-owned runtime keys (including moved logging/concurrency/pool knobs)
+    # load from the config table.
+    assert s.celery_worker_concurrency == 8
+    assert s.celery_log_level == "debug"
+    assert s.db_pool_timeout_seconds == 12
+    assert s.max_bulk_operations == 250
 
 
 def test_load_overrides_ignores_stale_setup_token_row():
@@ -201,15 +217,21 @@ def test_compose_requires_credentials_and_pins_images():
     compose = (ROOT / "compose.yaml").read_text(encoding="utf-8")
     assert "DATABASE_USERNAME:?Set DATABASE_USERNAME" in compose
     assert "DATABASE_PASSWORD:?Set DATABASE_PASSWORD" in compose
-    assert "SECRET_KEY=${SECRET_KEY}" not in compose
-    # UI-owned runtime settings (including APP_URL, now a one-time legacy
-    # import only) are not forwarded as env; only bootstrap env.
+    assert "SECRET_KEY=" not in compose
+    # UI-owned runtime settings (including APP_URL and moved logging,
+    # concurrency, and DB pool/statement timeouts) are not forwarded as env;
+    # only bootstrap env.
     for name in (
         "APP_URL",
         "OIDC_ENABLED",
         "OIDC_CLIENT_SECRET",
         "REQUIRE_AUTH",
         "HISTORY_RETENTION_ENABLED",
+        "CELERY_WORKER_CONCURRENCY",
+        "CELERY_LOG_LEVEL",
+        "LOG_FORMAT",
+        "DB_POOL_TIMEOUT_SECONDS",
+        "DB_STATEMENT_TIMEOUT_MS",
     ):
         assert f"{name}=" not in compose
     assert compose.count("sha256:") >= 2

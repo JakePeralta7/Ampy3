@@ -163,20 +163,23 @@ def _legacy_env_entries(
 ) -> list[tuple[str, str, str]]:
     """Return ``(setting_key, env_var_name, raw_value)`` for deprecated env vars present.
 
-    The keys are the runtime settings moved from env-only configuration to
-    the UI-owned config table (constants.LEGACY_ENV_IMPORT_KEYS). Names are
-    matched case-insensitively like pydantic-settings; the uppercase spelling
-    wins when both forms exist. Values are never logged.
+    The keys are ALL UI-owned runtime settings (static keys plus factory
+    target keys, see constants.ui_owned_config_keys()): every one is filtered
+    from the live Settings env source and is only eligible for the one-time
+    startup import when its config row is absent. Names are matched
+    case-insensitively like pydantic-settings; the uppercase spelling wins
+    when both forms exist. Values are never logged.
     """
     import os
 
-    from src.app.constants import LEGACY_ENV_IMPORT_KEYS
+    from src.app.constants import ui_owned_config_keys
 
     env = os.environ if environ is None else environ
+    ui_keys = ui_owned_config_keys()
     found: dict[str, tuple[str, str]] = {}
     for name, value in env.items():
         key = name.lower()
-        if key in LEGACY_ENV_IMPORT_KEYS and (key not in found or name == key.upper()):
+        if key in ui_keys and (key not in found or name == key.upper()):
             found[key] = (name, value)
     return [(key, found[key][0], found[key][1]) for key in sorted(found)]
 
@@ -215,21 +218,55 @@ def _prepare_legacy_env_import(
     for key, env_name, raw_value in entries:
         if key in existing_keys:
             continue
+        if key == "secret_key":
+            # Never auto-import the master key: a config row with secret_key
+            # marks the instance configured and would bypass the first-run
+            # setup wizard/token gate. The setup wizard owns the master key.
+            logger.warning(
+                "Ignoring deprecated environment variable %s: the master key is "
+                "setup-owned (complete the setup wizard; SECRET_KEY env is not read)",
+                env_name,
+            )
+            continue
         if raw_value == "":
             # Blank legacy env values equal unset for the moved settings.
             continue
-        try:
+        if key in type(candidate).model_fields:
+            try:
+                setattr(candidate, key, raw_value)
+                validated = getattr(candidate, key)
+            except ValidationError:
+                logger.warning(
+                    "Ignoring deprecated environment variable %s: invalid value for "
+                    "UI-managed setting '%s'",
+                    env_name,
+                    key,
+                )
+                continue
+        else:
+            from src.app.settings import _runtime_target_keys
+
+            if key not in _runtime_target_keys():
+                logger.warning(
+                    "Ignoring deprecated environment variable %s: invalid value for "
+                    "UI-managed setting '%s'",
+                    env_name,
+                    key,
+                )
+                continue
+            if len(raw_value) > 4096:
+                logger.warning(
+                    "Ignoring deprecated environment variable %s: invalid value for "
+                    "UI-managed setting '%s'",
+                    env_name,
+                    key,
+                )
+                continue
             setattr(candidate, key, raw_value)
-        except ValidationError:
-            logger.warning(
-                "Ignoring deprecated environment variable %s: invalid value for "
-                "UI-managed setting '%s'",
-                env_name,
-                key,
-            )
-            continue
-        validated = getattr(candidate, key)
-        if isinstance(validated, str) and validated == "":
+            validated = getattr(candidate, key)
+        if (isinstance(validated, str) and validated == "") or (
+            isinstance(validated, list) and not validated
+        ):
             continue
         if key in sensitive:
             if not (getattr(settings_obj, "secret_key", "") or ""):
@@ -257,7 +294,10 @@ def _prepare_legacy_env_import(
             stored[key] = stored_value
             plain[key] = validated
         else:
-            if isinstance(validated, bool):
+            if isinstance(validated, list):
+                # Match settings_service.update_settings storage encoding.
+                value_str = ",".join(str(v).strip() for v in validated if v)
+            elif isinstance(validated, bool):
                 value_str = "true" if validated else "false"
             else:
                 value_str = str(validated)

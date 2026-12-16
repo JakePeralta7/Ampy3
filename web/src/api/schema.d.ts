@@ -1823,6 +1823,12 @@ export interface components {
             behind_proxy: boolean;
             /** Celery Log Level */
             celery_log_level: string;
+            /** Celery Worker Concurrency */
+            celery_worker_concurrency: number;
+            /** Db Pool Timeout Seconds */
+            db_pool_timeout_seconds: number;
+            /** Db Statement Timeout Ms */
+            db_statement_timeout_ms: number;
             /** Explore Cache Ttl Seconds */
             explore_cache_ttl_seconds: number;
             /** History Retention Enabled */
@@ -1844,6 +1850,8 @@ export interface components {
             jellyfin_user_id: string;
             /** Log Format */
             log_format: string;
+            /** Max Bulk Operations */
+            max_bulk_operations: number;
             /** Oidc Allowed Groups */
             oidc_allowed_groups: string;
             /** Oidc Client Id */
@@ -1902,6 +1910,14 @@ export interface components {
             audit_log_retention_days?: number | null;
             /** Behind Proxy */
             behind_proxy?: boolean | null;
+            /** Celery Log Level */
+            celery_log_level?: ("debug" | "info" | "warning" | "error" | "critical") | null;
+            /** Celery Worker Concurrency */
+            celery_worker_concurrency?: number | null;
+            /** Db Pool Timeout Seconds */
+            db_pool_timeout_seconds?: number | null;
+            /** Db Statement Timeout Ms */
+            db_statement_timeout_ms?: number | null;
             /** Explore Cache Ttl Seconds */
             explore_cache_ttl_seconds?: number | null;
             /** History Retention Enabled */
@@ -1912,6 +1928,10 @@ export interface components {
             jellyfin_server_url?: string | null;
             /** Jellyfin User Id */
             jellyfin_user_id?: string | null;
+            /** Log Format */
+            log_format?: ("json" | "console") | null;
+            /** Max Bulk Operations */
+            max_bulk_operations?: number | null;
             /** Oidc Allowed Groups */
             oidc_allowed_groups?: string | null;
             /** Oidc Client Id */

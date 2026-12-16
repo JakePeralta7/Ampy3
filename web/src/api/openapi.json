@@ -127,7 +127,7 @@
             "items": {
               "type": "integer"
             },
-            "maxItems": 100,
+            "maxItems": 1000,
             "minItems": 1,
             "title": "Ids",
             "type": "array"
@@ -183,7 +183,7 @@
             "items": {
               "type": "integer"
             },
-            "maxItems": 100,
+            "maxItems": 1000,
             "minItems": 1,
             "title": "Ids",
             "type": "array"
@@ -203,7 +203,7 @@
             "items": {
               "type": "integer"
             },
-            "maxItems": 100,
+            "maxItems": 1000,
             "minItems": 1,
             "title": "Ids",
             "type": "array"
@@ -1397,6 +1397,18 @@
             "title": "Celery Log Level",
             "type": "string"
           },
+          "celery_worker_concurrency": {
+            "title": "Celery Worker Concurrency",
+            "type": "integer"
+          },
+          "db_pool_timeout_seconds": {
+            "title": "Db Pool Timeout Seconds",
+            "type": "integer"
+          },
+          "db_statement_timeout_ms": {
+            "title": "Db Statement Timeout Ms",
+            "type": "integer"
+          },
           "explore_cache_ttl_seconds": {
             "title": "Explore Cache Ttl Seconds",
             "type": "integer"
@@ -1423,6 +1435,10 @@
           "log_format": {
             "title": "Log Format",
             "type": "string"
+          },
+          "max_bulk_operations": {
+            "title": "Max Bulk Operations",
+            "type": "integer"
           },
           "oidc_allowed_groups": {
             "title": "Oidc Allowed Groups",
@@ -1519,9 +1535,13 @@
           "ytmusic_explore_timeout_seconds",
           "celery_log_level",
           "log_format",
+          "celery_worker_concurrency",
+          "db_pool_timeout_seconds",
+          "db_statement_timeout_ms",
           "source_playlist_cache_ttl_seconds",
           "explore_cache_ttl_seconds",
           "session_ttl_hours",
+          "max_bulk_operations",
           "history_retention_enabled",
           "sync_run_retention_days",
           "audit_log_retention_days",
@@ -1581,6 +1601,60 @@
             ],
             "title": "Behind Proxy"
           },
+          "celery_log_level": {
+            "anyOf": [
+              {
+                "enum": [
+                  "debug",
+                  "info",
+                  "warning",
+                  "error",
+                  "critical"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Celery Log Level"
+          },
+          "celery_worker_concurrency": {
+            "anyOf": [
+              {
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Celery Worker Concurrency"
+          },
+          "db_pool_timeout_seconds": {
+            "anyOf": [
+              {
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Db Pool Timeout Seconds"
+          },
+          "db_statement_timeout_ms": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Db Statement Timeout Ms"
+          },
           "explore_cache_ttl_seconds": {
             "anyOf": [
               {
@@ -1639,6 +1713,34 @@
               }
             ],
             "title": "Jellyfin User Id"
+          },
+          "log_format": {
+            "anyOf": [
+              {
+                "enum": [
+                  "json",
+                  "console"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Log Format"
+          },
+          "max_bulk_operations": {
+            "anyOf": [
+              {
+                "maximum": 1000.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Bulk Operations"
           },
           "oidc_allowed_groups": {
             "anyOf": [

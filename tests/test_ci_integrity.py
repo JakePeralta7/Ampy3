@@ -111,15 +111,16 @@ def test_compose_worker_healthcheck_pings_celery():
 def test_compose_forwards_deployment_env_to_web_and_worker():
     compose = yaml.safe_load((REPO_ROOT / "compose.yaml").read_text())
     required = {
+        "DATABASE_HOST",
+        "DATABASE_PORT",
+        "DATABASE_NAME",
+        "DATABASE_USERNAME",
+        "DATABASE_PASSWORD",
         "CELERY_BROKER_URL",
-        "CELERY_WORKER_CONCURRENCY",
+        "CELERY_RESULT_BACKEND",
         "APP_ENV",
-        "SECRET_KEY",
+        "DEBUG",
         "AMPY3_SECRET_WRAP_KEY",
-        "CELERY_LOG_LEVEL",
-        "LOG_FORMAT",
-        "DB_POOL_TIMEOUT_SECONDS",
-        "DB_STATEMENT_TIMEOUT_MS",
     }
     runtime_ui_owned = {
         "APP_URL",
@@ -136,12 +137,21 @@ def test_compose_forwards_deployment_env_to_web_and_worker():
         "AUDIT_LOG_RETENTION_DAYS",
         "RETENTION_BATCH_SIZE",
         "YTMUSIC_EXPLORE_TIMEOUT_SECONDS",
+        "PLEX_CLIENT_ID",
+        # Moved to UI-owned runtime settings (startup-bound).
+        "CELERY_WORKER_CONCURRENCY",
+        "CELERY_LOG_LEVEL",
+        "LOG_FORMAT",
+        "DB_POOL_TIMEOUT_SECONDS",
+        "DB_STATEMENT_TIMEOUT_MS",
+        # SECRET_KEY env is no longer live config (setup-owned master key).
+        "SECRET_KEY",
     }
     for service in ("web", "worker"):
         env = compose["services"][service]["environment"]
         keys = {entry.split("=")[0] for entry in env}
         missing = required - keys
-        assert not missing, f"{service} does not forward deployment env: {sorted(missing)}"
+        assert not missing, f"{service} does not forward bootstrap env: {sorted(missing)}"
         forwarded_runtime = runtime_ui_owned & keys
         assert not forwarded_runtime, (
             f"{service} still forwards UI-owned runtime env: {sorted(forwarded_runtime)}"

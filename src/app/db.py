@@ -58,18 +58,40 @@ def _sync_connect_args() -> dict:
     return {"options": f"-c statement_timeout={timeout_ms}"}
 
 
-# Create async engine for PostgreSQL (used by FastAPI)
-async_engine = create_async_engine(
-    settings.database_url.replace("postgresql://", "postgresql+asyncpg://", 1),
-    echo=False,
-    future=True,
-    pool_pre_ping=True,
-    pool_size=_ASYNC_POOL_SIZE,
-    max_overflow=_ASYNC_MAX_OVERFLOW,
-    pool_recycle=3600,
-    pool_timeout=settings.db_pool_timeout_seconds,
-    connect_args=_async_connect_args(),
-)
+def _build_async_engine():
+    """Construct the async engine from the current settings values."""
+    return create_async_engine(
+        settings.database_url.replace("postgresql://", "postgresql+asyncpg://", 1),
+        echo=False,
+        future=True,
+        pool_pre_ping=True,
+        pool_size=_ASYNC_POOL_SIZE,
+        max_overflow=_ASYNC_MAX_OVERFLOW,
+        pool_recycle=3600,
+        pool_timeout=settings.db_pool_timeout_seconds,
+        connect_args=_async_connect_args(),
+    )
+
+
+def _build_sync_engine():
+    """Construct the sync engine from the current settings values."""
+    return create_engine(
+        settings.sync_database_url,
+        pool_pre_ping=True,
+        echo=False,
+        pool_size=_SYNC_POOL_SIZE,
+        max_overflow=_SYNC_MAX_OVERFLOW,
+        pool_recycle=3600,
+        pool_timeout=settings.db_pool_timeout_seconds,
+        connect_args=_sync_connect_args(),
+    )
+
+
+# Create async engine for PostgreSQL (used by FastAPI). It is initially built
+# with the bootstrap defaults (the env is not a live source for UI-owned pool
+# settings); after startup loads config-table overrides, reconfigure_engines_*
+# rebuilds both engines with the stored pool/statement timeouts.
+async_engine = _build_async_engine()
 
 # Async session factory for FastAPI endpoints.
 # ``expire_on_commit`` deliberately stays True (Task 13 audit): callers are
@@ -85,16 +107,7 @@ AsyncSessionLocal = async_sessionmaker(
 )
 
 # Create synchronous engine for Celery tasks
-sync_engine = create_engine(
-    settings.sync_database_url,
-    pool_pre_ping=True,
-    echo=False,
-    pool_size=_SYNC_POOL_SIZE,
-    max_overflow=_SYNC_MAX_OVERFLOW,
-    pool_recycle=3600,
-    pool_timeout=settings.db_pool_timeout_seconds,
-    connect_args=_sync_connect_args(),
-)
+sync_engine = _build_sync_engine()
 
 # Synchronous session factory for Celery tasks
 SessionLocal = sessionmaker(
@@ -103,6 +116,87 @@ SessionLocal = sessionmaker(
     autoflush=False,
     expire_on_commit=True,
 )
+
+# The (pool_timeout, statement_timeout_ms) pair the current engines were built
+# with, so startup only rebuilds when stored settings differ from the bootstrap
+# defaults (keeping import-time/test behavior unchanged when nothing changed).
+_ENGINE_SETTINGS: tuple[int, int] = (
+    settings.db_pool_timeout_seconds,
+    settings.db_statement_timeout_ms,
+)
+
+
+def _desired_engine_settings() -> tuple[int, int]:
+    return (settings.db_pool_timeout_seconds, settings.db_statement_timeout_ms)
+
+
+def _swap_engines_if_needed() -> tuple[object, object] | None:
+    """Rebuild engines when stored pool/statement settings differ.
+
+    Session factories are mutated in place via ``configure(bind=...)`` because
+    many modules import ``AsyncSessionLocal``/``SessionLocal`` by value.
+    Returns the old ``(async_engine, sync_engine)`` pair for disposal, or None
+    when nothing changed.
+    """
+    global async_engine, sync_engine, _ENGINE_SETTINGS
+
+    desired = _desired_engine_settings()
+    if desired == _ENGINE_SETTINGS:
+        return None
+
+    new_async = _build_async_engine()
+    new_sync = _build_sync_engine()
+    old_async, old_sync = async_engine, sync_engine
+    AsyncSessionLocal.configure(bind=new_async)
+    SessionLocal.configure(bind=new_sync)
+    async_engine = new_async
+    sync_engine = new_sync
+    _ENGINE_SETTINGS = desired
+    return old_async, old_sync
+
+
+async def reconfigure_engines_async() -> bool:
+    """Apply stored DB pool/statement timeouts to the API engines at startup."""
+    swapped = _swap_engines_if_needed()
+    if swapped is None:
+        return False
+    old_async, old_sync = swapped
+    try:
+        await old_async.dispose()  # type: ignore[attr-defined]
+    except Exception as exc:  # pragma: no cover - best effort
+        logger.warning("Failed to dispose previous async engine: %s", exc)
+    try:
+        old_sync.dispose()  # type: ignore[attr-defined]
+    except Exception as exc:  # pragma: no cover - best effort
+        logger.warning("Failed to dispose previous sync engine: %s", exc)
+    logger.info(
+        "Database engines rebuilt with stored pool timeout (%ss) and statement timeout (%sms)",
+        settings.db_pool_timeout_seconds,
+        settings.db_statement_timeout_ms,
+    )
+    return True
+
+
+def reconfigure_engines_sync() -> bool:
+    """Apply stored DB pool/statement timeouts to the worker engines at startup."""
+    swapped = _swap_engines_if_needed()
+    if swapped is None:
+        return False
+    old_async, old_sync = swapped
+    try:
+        old_async.sync_engine.dispose()  # type: ignore[attr-defined]
+    except Exception as exc:  # pragma: no cover - best effort
+        logger.warning("Failed to dispose previous async engine: %s", exc)
+    try:
+        old_sync.dispose()  # type: ignore[attr-defined]
+    except Exception as exc:  # pragma: no cover - best effort
+        logger.warning("Failed to dispose previous sync engine: %s", exc)
+    logger.info(
+        "Database engines rebuilt with stored pool timeout (%ss) and statement timeout (%sms)",
+        settings.db_pool_timeout_seconds,
+        settings.db_statement_timeout_ms,
+    )
+    return True
 
 
 # Base class for ORM models

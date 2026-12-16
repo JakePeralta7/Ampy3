@@ -1,9 +1,22 @@
 """Scheduled sync request/response schemas."""
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 from src.app.constants import DEFAULT_TARGET
 from src.app.settings import settings
+
+# Absolute ceiling for the bulk ID list shape (Settings.max_bulk_operations has
+# le=1000). The live UI-owned limit is enforced by the validator below against
+# the current settings singleton, so changing the setting applies without a
+# restart while the generated OpenAPI ceiling stays stable.
+_BULK_IDS_HARD_MAX = 1000
+
+
+def _check_bulk_limit(value: list[int]) -> list[int]:
+    limit = settings.max_bulk_operations
+    if len(value) > limit:
+        raise ValueError(f"At most {limit} schedule IDs can be selected per bulk action")
+    return value
 
 
 class CreateScheduledSyncInput(BaseModel):
@@ -77,9 +90,14 @@ class BulkSyncNowInput(BaseModel):
     ids: list[int] = Field(
         ...,
         min_length=1,
-        max_length=settings.max_bulk_operations,
+        max_length=_BULK_IDS_HARD_MAX,
         description="Schedule IDs to sync",
     )
+
+    @field_validator("ids")
+    @classmethod
+    def _within_bulk_limit(cls, value: list[int]) -> list[int]:
+        return _check_bulk_limit(value)
 
 
 class BulkToggleActiveInput(BaseModel):
@@ -88,10 +106,15 @@ class BulkToggleActiveInput(BaseModel):
     ids: list[int] = Field(
         ...,
         min_length=1,
-        max_length=settings.max_bulk_operations,
+        max_length=_BULK_IDS_HARD_MAX,
         description="Schedule IDs to update",
     )
     is_active: bool = Field(..., description="New active state")
+
+    @field_validator("ids")
+    @classmethod
+    def _within_bulk_limit(cls, value: list[int]) -> list[int]:
+        return _check_bulk_limit(value)
 
 
 class BulkDeleteInput(BaseModel):
@@ -100,9 +123,14 @@ class BulkDeleteInput(BaseModel):
     ids: list[int] = Field(
         ...,
         min_length=1,
-        max_length=settings.max_bulk_operations,
+        max_length=_BULK_IDS_HARD_MAX,
         description="Schedule IDs to delete",
     )
+
+    @field_validator("ids")
+    @classmethod
+    def _within_bulk_limit(cls, value: list[int]) -> list[int]:
+        return _check_bulk_limit(value)
 
 
 class BulkResponse(BaseModel):

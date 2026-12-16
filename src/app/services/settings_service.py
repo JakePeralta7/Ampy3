@@ -17,7 +17,7 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from src.app.constants import sensitive_config_keys
+from src.app.constants import STATIC_USER_CONFIG_KEYS, sensitive_config_keys
 from src.app.core.errors import BadRequestError
 from src.app.core.startup import invalidate_setup_token
 from src.app.core.targets.registry import TargetRegistry
@@ -103,36 +103,10 @@ async def _session_scope(session: AsyncSession | None) -> AsyncIterator[AsyncSes
 
 # Non-target user-editable config keys (stored in DB config table).
 # Target credential keys are derived from the registered factories'
-# REQUIRED_KEYS (see user_config_keys) — persisted names unchanged.
-_STATIC_USER_CONFIG_KEYS = [
-    "ytmusic_auth",
-    # Infrastructure
-    "yt_dlp_timeout",
-    "ytmusic_explore_timeout_seconds",
-    "source_playlist_cache_ttl_seconds",
-    "explore_cache_ttl_seconds",
-    "session_ttl_hours",
-    # Retention (worker restart required to take effect in the worker process)
-    "history_retention_enabled",
-    "sync_run_retention_days",
-    "audit_log_retention_days",
-    "retention_batch_size",
-    # Network
-    "behind_proxy",
-    "trusted_proxies",
-    # Security & Server
-    "require_auth",
-    "app_url",
-    "plex_client_id",
-    "secret_key",
-    # Optional OIDC sign-in (oidc_client_secret is sensitive/write-only)
-    "oidc_enabled",
-    "oidc_issuer_url",
-    "oidc_client_id",
-    "oidc_client_secret",
-    "oidc_redirect_uri",
-    "oidc_allowed_groups",
-]
+# REQUIRED_KEYS (see user_config_keys) — persisted names unchanged. The static
+# tuple lives in constants so Settings' env filter and the one-time legacy
+# import share the exact same canonical UI-owned key set.
+_STATIC_USER_CONFIG_KEYS = list(STATIC_USER_CONFIG_KEYS)
 
 
 def user_config_keys() -> list[str]:
@@ -164,18 +138,27 @@ def _sensitive_user_keys() -> frozenset[str]:
 # deriving functions above.
 USER_CONFIG_KEYS = user_config_keys()
 
-# Keys that require a service restart to take effect.
-# Retention knobs are persisted and applied immediately in the API process,
-# but the Celery worker reads its own settings copy at worker startup
-# (load_settings_overrides_sync), so changes apply to worker sweeps after a
-# worker restart. celery_log_level/log_format are env-only bootstrap keys
-# (see constants.ENV_ONLY_CONFIG_KEYS) and are rejected as runtime updates;
+# Keys that require a process restart to take effect. They are persisted
+# immediately (and never rejected), and the save response reports them in
+# `restart_required` so the UI can show an accurate notice.
+# - Retention knobs apply live in the API/scheduler process, but the Celery
+#   worker reads its own settings copy at worker startup
+#   (load_settings_overrides_sync), so worker sweeps need a worker restart.
+# - celery_worker_concurrency is consumed when the Celery worker process starts.
+# - celery_log_level/log_format configure startup logging in the API and worker.
+# - db_pool_timeout_seconds/db_statement_timeout_ms configure SQLAlchemy
+#   engines; startup rebuilds the engines in the API and worker processes.
 # secret_key is handled separately via rotate_secret_key().
 RESTART_REQUIRED_KEYS = {
     "history_retention_enabled",
     "sync_run_retention_days",
     "audit_log_retention_days",
     "retention_batch_size",
+    "celery_worker_concurrency",
+    "celery_log_level",
+    "log_format",
+    "db_pool_timeout_seconds",
+    "db_statement_timeout_ms",
 }
 
 # Keys that can be changed at runtime without restart.
@@ -301,8 +284,19 @@ class SettingsService:
                     str(settings.ytmusic_explore_timeout_seconds),
                 )
             ),
-            "celery_log_level": settings.celery_log_level,
-            "log_format": settings.log_format,
+            "celery_log_level": str(
+                overrides.get("celery_log_level", settings.celery_log_level)
+            ).lower(),
+            "log_format": str(overrides.get("log_format", settings.log_format)).lower(),
+            "celery_worker_concurrency": int(
+                overrides.get("celery_worker_concurrency", str(settings.celery_worker_concurrency))
+            ),
+            "db_pool_timeout_seconds": int(
+                overrides.get("db_pool_timeout_seconds", str(settings.db_pool_timeout_seconds))
+            ),
+            "db_statement_timeout_ms": int(
+                overrides.get("db_statement_timeout_ms", str(settings.db_statement_timeout_ms))
+            ),
             "source_playlist_cache_ttl_seconds": int(
                 overrides.get("source_playlist_cache_ttl_seconds", sp_cache_default)
             ),
@@ -311,6 +305,9 @@ class SettingsService:
             ),
             "session_ttl_hours": int(
                 overrides.get("session_ttl_hours", str(settings.session_ttl_hours))
+            ),
+            "max_bulk_operations": int(
+                overrides.get("max_bulk_operations", str(settings.max_bulk_operations))
             ),
             "history_retention_enabled": _truthy(
                 overrides.get("history_retention_enabled", settings.history_retention_enabled)

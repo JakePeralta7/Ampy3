@@ -9,7 +9,7 @@ services:
     environment:
       - POSTGRES_USER=${DATABASE_USERNAME:?Set DATABASE_USERNAME before starting Ampy3}
       - POSTGRES_PASSWORD=${DATABASE_PASSWORD:?Set DATABASE_PASSWORD before starting Ampy3}
-      - POSTGRES_DB=ampy3
+      - POSTGRES_DB=${DATABASE_NAME:-ampy3}
       # Applied only when postgres_data is empty. Recreate the volume to change
       # these connection settings on an existing deployment.
       - POSTGRES_INITDB_ARGS=-c max_connections=200 -c password_encryption=scram-sha-256
@@ -42,6 +42,9 @@ services:
       postgres:
         condition: service_healthy
     environment:
+      - DATABASE_HOST=${DATABASE_HOST:-postgres}
+      - DATABASE_PORT=${DATABASE_PORT:-5432}
+      - DATABASE_NAME=${DATABASE_NAME:-ampy3}
       - DATABASE_USERNAME=${DATABASE_USERNAME:?Set DATABASE_USERNAME before starting Ampy3}
       - DATABASE_PASSWORD=${DATABASE_PASSWORD:?Set DATABASE_PASSWORD before starting Ampy3}
       # Optional master-key wrap key (wraps the DB-stored secret_key at
@@ -51,18 +54,14 @@ services:
       # src/app/constants.py and docs/getting-started/configuration.md).
       # Forwarded from the host environment, defaulting to the Settings
       # defaults; changing them requires recreating the containers.
-      # Runtime settings (OIDC, retention, auth mode, proxy, timeouts) are
-      # UI-owned and stored in PostgreSQL; legacy env vars are imported once
-      # when no stored value exists and are ignored afterwards.
+      # Runtime settings (OIDC, retention, auth mode, proxy, timeouts,
+      # logging, worker concurrency, DB pool timeouts) are UI-owned and stored
+      # in PostgreSQL; legacy env vars are imported once when no stored value
+      # exists and are ignored afterwards.
       - APP_ENV=${APP_ENV:-production}
-      - SECRET_KEY=${SECRET_KEY:-}
+      - DEBUG=${DEBUG:-false}
       - CELERY_BROKER_URL=${CELERY_BROKER_URL:-redis://valkey:6379/0}
       - CELERY_RESULT_BACKEND=${CELERY_RESULT_BACKEND:-redis://valkey:6379/1}
-      - CELERY_WORKER_CONCURRENCY=${CELERY_WORKER_CONCURRENCY:-1}
-      - CELERY_LOG_LEVEL=${CELERY_LOG_LEVEL:-info}
-      - LOG_FORMAT=${LOG_FORMAT:-json}
-      - DB_POOL_TIMEOUT_SECONDS=${DB_POOL_TIMEOUT_SECONDS:-30}
-      - DB_STATEMENT_TIMEOUT_MS=${DB_STATEMENT_TIMEOUT_MS:-60000}
 
   worker:
     image: ghcr.io/jakeperalta7/ampy3-worker:${AMPY3_IMAGE_TAG:-latest}
@@ -95,22 +94,22 @@ services:
       postgres:
         condition: service_healthy
     environment:
+      - DATABASE_HOST=${DATABASE_HOST:-postgres}
+      - DATABASE_PORT=${DATABASE_PORT:-5432}
+      - DATABASE_NAME=${DATABASE_NAME:-ampy3}
       - DATABASE_USERNAME=${DATABASE_USERNAME:?Set DATABASE_USERNAME before starting Ampy3}
       - DATABASE_PASSWORD=${DATABASE_PASSWORD:?Set DATABASE_PASSWORD before starting Ampy3}
       # Must match the web service: the wrap key needed to unwrap the
       # stored master key after rotations.
       - AMPY3_SECRET_WRAP_KEY=${AMPY3_SECRET_WRAP_KEY:-}
-      # Must match the web service (see the web environment above): the
-      # Celery app and DB engines are constructed from these at import.
+      # Bootstrap env only (see the web environment above and
+      # ENV_ONLY_CONFIG_KEYS in src/app/constants.py). Logging, worker
+      # concurrency, and DB pool timeouts are UI-owned config-table settings
+      # applied when the worker starts; they are not env configuration.
       - APP_ENV=${APP_ENV:-production}
-      - SECRET_KEY=${SECRET_KEY:-}
+      - DEBUG=${DEBUG:-false}
       - CELERY_BROKER_URL=${CELERY_BROKER_URL:-redis://valkey:6379/0}
       - CELERY_RESULT_BACKEND=${CELERY_RESULT_BACKEND:-redis://valkey:6379/1}
-      - CELERY_WORKER_CONCURRENCY=${CELERY_WORKER_CONCURRENCY:-1}
-      - CELERY_LOG_LEVEL=${CELERY_LOG_LEVEL:-info}
-      - LOG_FORMAT=${LOG_FORMAT:-json}
-      - DB_POOL_TIMEOUT_SECONDS=${DB_POOL_TIMEOUT_SECONDS:-30}
-      - DB_STATEMENT_TIMEOUT_MS=${DB_STATEMENT_TIMEOUT_MS:-60000}
       - VALKEY_HOST=valkey
       - VALKEY_PORT=6379
 
