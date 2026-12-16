@@ -37,6 +37,7 @@ export const QUERY_KEYS = {
   syncTracks: (syncId: number) => ["sync-tracks", syncId] as const,
   syncOpenUrl: (syncId: number, targetId: string) => ["sync-open-url", syncId, targetId] as const,
   authMe: ["auth", "me"] as const,
+  oidcConfig: ["auth", "oidc", "config"] as const,
   setupStatus: ["setup-status"] as const,
   settingsProbe: ["settings-probe"] as const,
 } as const;

@@ -2656,6 +2656,72 @@
         ]
       }
     },
+    "/api/auth/oidc/callback": {
+      "get": {
+        "description": "Handle the provider callback, bind the single owner, create a session.",
+        "operationId": "oidc_callback_api_auth_oidc_callback_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Oidc Callback",
+        "tags": [
+          "auth"
+        ]
+      }
+    },
+    "/api/auth/oidc/config": {
+      "get": {
+        "description": "Public probe so the login page knows whether to show the SSO action.",
+        "operationId": "oidc_config_api_auth_oidc_config_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": {
+                    "type": "boolean"
+                  },
+                  "title": "Response Oidc Config Api Auth Oidc Config Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Oidc Config",
+        "tags": [
+          "auth"
+        ]
+      }
+    },
+    "/api/auth/oidc/login": {
+      "get": {
+        "description": "Begin the OIDC authorization-code flow with PKCE S256.",
+        "operationId": "oidc_login_api_auth_oidc_login_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Oidc Login",
+        "tags": [
+          "auth"
+        ]
+      }
+    },
     "/api/auth/plex/callback": {
       "get": {
         "description": "Handle the OAuth callback from plex.tv.",

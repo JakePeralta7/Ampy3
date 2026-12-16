@@ -2,6 +2,7 @@ import { Alert, Button, Card } from "@ui";
 import { Navigate, useLocation, useSearchParams } from "react-router-dom";
 import { Ampy3Icon } from "../components/ui/Ampy3Icon";
 import { useAuth } from "../contexts/AuthContext";
+import { useOidcConfig } from "../hooks/useOidcConfig";
 
 const ERROR_MESSAGES: Record<string, string> = {
   not_authorized: "Your Plex account is not authorized to access this application.",
@@ -10,6 +11,9 @@ const ERROR_MESSAGES: Record<string, string> = {
   profile_fetch_failed: "Could not retrieve your Plex profile. Please try again.",
   missing_pin: "Session expired. Please try logging in again.",
   invalid_pin: "Session expired. Please try logging in again.",
+  oidc_failed: "Single sign-on failed. Please try again.",
+  oidc_invalid_state: "Single sign-on session expired. Please try logging in again.",
+  oidc_not_authorized: "Your single sign-on account is not authorized to access this application.",
 };
 
 function loginErrorMessage(errorKey: string | null): string | null {
@@ -21,10 +25,12 @@ function loginErrorMessage(errorKey: string | null): string | null {
 
 export function LoginPage() {
   const { login, requireAuth, loading } = useAuth();
+  const { enabled: oidcEnabled } = useOidcConfig();
   const location = useLocation();
   const [searchParams] = useSearchParams();
   const from = (location.state as { from?: string } | null)?.from ?? "/";
   const errorMessage = loginErrorMessage(searchParams.get("error"));
+  const oidcLoginHref = `/api/auth/oidc/login?next=${encodeURIComponent(from)}`;
 
   if (!loading && !requireAuth) {
     return <Navigate to="/" replace />;
@@ -58,6 +64,12 @@ export function LoginPage() {
             </svg>
             Sign in with Plex
           </Button>
+
+          {oidcEnabled && (
+            <Button asChild variant="secondary" className="mt-3 w-full">
+              <a href={oidcLoginHref}>Sign in with single sign-on</a>
+            </Button>
+          )}
         </Card>
       </div>
     </div>

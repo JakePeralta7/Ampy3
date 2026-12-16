@@ -146,6 +146,7 @@ async function mockApi(page: Page) {
         body: JSON.stringify(body),
       });
     if (path.endsWith("/v1/settings/setup-status")) return json({ secret_key_set: true });
+    if (path === "/api/auth/oidc/config") return json({ enabled: false });
     if (path === "/api/auth/me") {
       return json({
         plex_user_id: "owner-1",
@@ -308,4 +309,22 @@ test("dashboard and login have no horizontal scroll at 320px", async ({ page }, 
   await expect(page.getByRole("button", { name: /sign in with plex/i })).toBeVisible();
   await expectNoHorizontalScroll(page);
   if (is320) await shot(page, "login");
+});
+
+test("login SSO action fits at 320px without horizontal scroll", async ({ page }, testInfo) => {
+  test.skip(testInfo.project.name !== "chromium-mobile-320", "320px gate only");
+  await page.route("**/api/auth/oidc/config", (route) =>
+    route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({ enabled: true }),
+    }),
+  );
+  await page.goto("/login");
+  await expect(page.getByRole("button", { name: /sign in with plex/i })).toBeVisible();
+  const sso = page.getByRole("link", { name: "Sign in with single sign-on" });
+  await expect(sso).toBeVisible();
+  await expect(sso).toHaveAttribute("href", "/api/auth/oidc/login?next=%2F");
+  await expectNoHorizontalScroll(page);
+  await shot(page, "login-sso");
 });
