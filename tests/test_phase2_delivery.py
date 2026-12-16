@@ -203,6 +203,9 @@ def test_compose_requires_credentials_and_pins_images():
     assert "DATABASE_PASSWORD:?Set DATABASE_PASSWORD" in compose
     assert "APP_URL=${APP_URL:-http://localhost:8000}" in compose
     assert "SECRET_KEY=${SECRET_KEY}" not in compose
+    # UI-owned runtime settings are not forwarded as env; only bootstrap env.
+    for name in ("OIDC_ENABLED", "OIDC_CLIENT_SECRET", "REQUIRE_AUTH", "HISTORY_RETENTION_ENABLED"):
+        assert f"{name}=" not in compose
     assert compose.count("sha256:") >= 2
     assert "timeout: 5s" in compose
 

@@ -62,19 +62,13 @@ Vite serves the React UI on `http://localhost:5173` and proxies `/api` to your U
 
 ## API key / auth in dev
 
-`REQUIRE_AUTH` defaults to `false`. Leave it that way locally — the UI will skip the Plex SSO wizard and you can connect a Plex/Jellyfin target directly.
+`require_auth` defaults to `false`. Leave it that way locally — the UI will skip the Plex SSO wizard and you can connect a Plex/Jellyfin target directly.
 
-If you want to test the auth flow locally:
-
-```bash
-export REQUIRE_AUTH=true
-export APP_URL=http://localhost:8000
-export SECRET_KEY=$(openssl rand -hex 32)        # any non-empty value works in dev
-```
+If you want to test the auth flow locally, complete the setup wizard first and then enable **Require Authentication** in **Settings → Security**; the App URL defaults to `http://localhost:8000` and can be edited in **Settings → Server**. Auth settings are UI-owned and stored in Postgres; there is no env-only switch when running the stack normally. (The bootstrap `SECRET_KEY` environment variable remains an optional external-key fallback; the setup wizard stores the master key in the database.)
 
 Then visit `http://localhost:8000/api/auth/plex/login` to start the Plex SSO flow.
 
-The optional OIDC sign-in is off unless you set its env-only variables (`OIDC_ENABLED=true`, `OIDC_ISSUER_URL`, `OIDC_CLIENT_ID`, `OIDC_REDIRECT_URI`, optional `OIDC_CLIENT_SECRET` and `OIDC_ALLOWED_GROUPS`), for example against a local test identity provider. Start at `/api/auth/oidc/login`; the callback URL must match `OIDC_REDIRECT_URI`. See [Auth](../guides/auth.md#optional-oidc-sign-in).
+The optional OIDC sign-in is off by default; configure it in **Settings → Security → SSO / OpenID Connect** (issuer, client ID, redirect URI, optional write-only client secret, allowed groups), for example against a local test identity provider. Start at `/api/auth/oidc/login`; the callback URL must match the configured Redirect URI. Legacy `OIDC_*` environment variables are imported once only when no stored value exists and are ignored afterwards. See [Auth](../guides/auth.md#optional-oidc-sign-in).
 
 ## Verifying everything is wired up
 

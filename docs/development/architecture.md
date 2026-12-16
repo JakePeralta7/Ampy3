@@ -83,9 +83,9 @@ This means you can deploy Ampy3 behind a single reverse proxy — no separate st
 
 CORS is handled by a dynamic middleware (`src/app/core/cors.py`) that is registered at import time but reads the current `require_auth` and `app_url` settings from the settings object on every request. This avoids the "Cannot add middleware after an application has started" error while still honouring runtime changes to the DB-backed settings.
 
-- When `REQUIRE_AUTH=true`: only `APP_URL` is allowed (with credentials)
-- When `REQUIRE_AUTH=false`: `*` is allowed (without credentials)
-- Invalid config (`require_auth=true` without `APP_URL`): deny-all, requests fail closed
+- When `require_auth=true`: only the configured `app_url` origin (Settings → Server) is allowed (with credentials)
+- When `require_auth=false`: `*` is allowed (without credentials)
+- Invalid config (`require_auth=true` without `app_url`): deny-all, requests fail closed
 
 The React frontend proxies `/api` to the backend during development (`pnpm run dev` → Vite on `:5173` → `:8000`), so CORS doesn't bite there. In production both run from the same origin.
 

@@ -8,7 +8,7 @@ This page indexes the auto-generated reference for each router.
 
 - All public REST endpoints live under `/api/v1/...` (see each router's `prefix`).
 - Plex SSO and optional OIDC endpoints live under `/api/auth/...` and are exempt from session validation in `PUBLIC_PATHS`. The OIDC `/api/auth/oidc/config` probe is also allowed while the instance is unconfigured.
-- The session middleware in [`src/main.py`](https://github.com/JakePeralta7/Ampy3/blob/main/src/main.py) protects every `/api/*` route when `REQUIRE_AUTH=true`.
+- The session middleware in [`src/main.py`](https://github.com/JakePeralta7/Ampy3/blob/main/src/main.py) protects every `/api/*` route when `require_auth=true` (authentication enabled in Settings → Security or the setup wizard).
 
 ## Routers
 
@@ -122,8 +122,8 @@ The FastAPI app is mounted on `app = FastAPI(...)` inside [`src/main.py`](https:
 
 ## CORS & auth
 
-- When `REQUIRE_AUTH=true`, all `/api/*` routes (except `/api/auth/plex/login`, `/api/auth/plex/callback`, `/api/auth/oidc/config`, `/api/auth/oidc/login`, and `/api/auth/oidc/callback`) require a valid session cookie. See [Auth](../guides/auth.md).
-- When `REQUIRE_AUTH=false`, every route is reachable without auth — `get_current_user` returns a synthetic admin.
+- When `require_auth=true`, all `/api/*` routes (except `/api/auth/plex/login`, `/api/auth/plex/callback`, `/api/auth/oidc/config`, `/api/auth/oidc/login`, and `/api/auth/oidc/callback`) require a valid session cookie. See [Auth](../guides/auth.md).
+- When `require_auth=false`, every route is reachable without auth - `get_current_user` returns a synthetic admin.
 
 ## Where to look next
 

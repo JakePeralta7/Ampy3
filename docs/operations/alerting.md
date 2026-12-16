@@ -475,13 +475,16 @@ of papered over with invented rules:
   The sweep is enabled by default and runs daily (365-day retention
   defaults for both tables); terminal rows much older than your
   configured retention ages, or no "Retention sweep deleted" line in
-  the last day, mean the sweep is not running — check
-  `HISTORY_RETENTION_ENABLED` and the scheduler/worker logs, and see
-  the Retention section of [Monitoring](monitoring.md). A deliberate
-  `HISTORY_RETENTION_ENABLED=false` opt-out shows up as the disabled
-  log lines and is a policy choice, not an incident. The sweep can
-  also be dispatched manually (`celery -A app.worker.app call
-  prune_history_task` inside the worker container).
+  the last day, mean the sweep is not running — check the retention
+  settings on **Settings → Infrastructure** (`history_retention_enabled`
+  and the retention days; UI-owned and stored in PostgreSQL) and the
+  scheduler/worker logs, and see the Retention section of
+  [Monitoring](monitoring.md). A deliberate opt-out on that page shows
+  up as the disabled log lines and is a policy choice, not an incident.
+  Restart the Celery worker after changing retention settings so worker
+  sweeps use the saved values. The sweep can also be dispatched manually
+  (`docker compose exec worker celery -A app.worker.app call
+  prune_history_task`).
 
 - **No readiness series on `/metrics`.** Readiness is only the
   `/readyz` endpoint (200/503 on the bounded database probe).

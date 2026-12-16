@@ -8,7 +8,8 @@ Syncs YouTube Music playlists to Plex or Jellyfin by matching each track against
 
 ```bash
 git clone --recurse-submodules https://github.com/JakePeralta7/Ampy3 && cd Ampy3
-# Set DATABASE_USERNAME, DATABASE_PASSWORD, and APP_URL in your environment
+# Set DATABASE_USERNAME and DATABASE_PASSWORD in your environment
+# (APP_URL is optional as an initial default; set App URL in Settings → Server)
 docker compose up --build -d
 ```
 
@@ -23,12 +24,12 @@ machine. To expose it to your LAN set `APP_BIND=0.0.0.0` in your environment.
 
 ## Authentication
 
-By default Ampy3 has **no authentication** (`REQUIRE_AUTH=false`): anyone who can
+By default Ampy3 has **no authentication** (`require_auth=false`): anyone who can
 reach the host can use it, which is fine on `localhost`. Before exposing an
 instance to an untrusted network, enable Plex SSO during the setup wizard (and
-change it later from **Settings → Config**). Plex SSO uses Plex's PIN flow and is
-unchanged; the setup wizard and Settings UI remain the only configuration path
-for Plex SSO and the other database-backed runtime settings.
+change it later from **Settings → Security**). Plex SSO uses Plex's PIN flow and
+is unchanged; the setup wizard and Settings UI remain the only configuration
+path for Plex SSO and the other database-backed runtime settings.
 
 Ampy3 is single-owner: the first account that signs in becomes the owner, and
 other identities are rejected (and audit-logged).
@@ -36,23 +37,26 @@ other identities are rejected (and audit-logged).
 ### Optional OIDC sign-in
 
 Ampy3 can also accept an OpenID Connect (OIDC) authorization-code sign-in for
-that single owner. OIDC is configured **only through environment variables** on
-the `web` service — the six settings below are never stored in the database and
-are not visible or editable in the Settings UI. Set them in the host environment
-and recreate the container to apply changes.
+that single owner. OIDC is **off by default** and is configured in the UI under
+**Settings → Security → SSO / OpenID Connect**; the six settings are stored in
+the database and apply immediately after saving. The client secret is write-only
+(stored encrypted at rest; leave blank to keep, type to replace, or explicitly
+clear it; never returned to the browser). Legacy `OIDC_*` environment variables
+are imported once when the corresponding stored value is absent and ignored
+afterwards; Compose forwards no `OIDC_*` variables.
 
-| Variable | Default | Description |
-|----------|---------|-------------|
-| `OIDC_ENABLED` | `false` | Turn OIDC sign-in on. OIDC is usable only when this is true **and** `OIDC_ISSUER_URL`, `OIDC_CLIENT_ID`, and `OIDC_REDIRECT_URI` are non-blank (`oidc_configured`). |
-| `OIDC_ISSUER_URL` | empty | Issuer base URL; discovery is fetched from `<issuer>/.well-known/openid-configuration` and its `issuer` must match. |
-| `OIDC_CLIENT_ID` | empty | Client ID registered with the provider. |
-| `OIDC_CLIENT_SECRET` | empty | Optional client secret (leave blank for public PKCE clients). Never exposed to the browser or stored in the database. |
-| `OIDC_REDIRECT_URI` | empty | Callback URL registered with the provider, e.g. `https://ampy3.example.test/api/auth/oidc/callback`. |
-| `OIDC_ALLOWED_GROUPS` | empty | Comma-separated allowed group names. Blank allows any authenticated subject; when set, the validated `id_token` `groups` claim must contain one of them. |
+| Setting | Default | Description |
+|---------|---------|-------------|
+| Enabled (`oidc_enabled`) | `false` | Turn OIDC sign-in on. OIDC is usable only when this is true **and** issuer URL, client ID, and redirect URI are non-blank (`oidc_configured`). |
+| Issuer URL (`oidc_issuer_url`) | empty | Issuer base URL; discovery is fetched from `<issuer>/.well-known/openid-configuration` and its `issuer` must match. |
+| Client ID (`oidc_client_id`) | empty | Client ID registered with the provider. |
+| Client Secret (`oidc_client_secret`) | empty | Optional client secret (leave blank for public PKCE clients). Write-only, encrypted at rest, never returned to the browser. |
+| Redirect URI (`oidc_redirect_uri`) | empty | Callback URL registered with the provider, e.g. `https://ampy3.example.test/api/auth/oidc/callback`. |
+| Allowed Groups (`oidc_allowed_groups`) | empty | Comma-separated allowed group names. Blank allows any authenticated subject; when set, the validated `id_token` `groups` claim must contain one of them. |
 
-With OIDC unset (the compose default), `GET /api/auth/oidc/config` returns
+With OIDC disabled (the default), `GET /api/auth/oidc/config` returns
 `{"enabled": false}`, `/api/auth/oidc/login` and `/api/auth/oidc/callback` answer
-404 when authentication is required (or redirect to `/` when `REQUIRE_AUTH=false`),
+404 when authentication is required (or redirect to `/` when `require_auth=false`),
 and no outbound provider calls are made.
 
 Endpoints:

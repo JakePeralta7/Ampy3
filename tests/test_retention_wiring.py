@@ -73,15 +73,27 @@ def test_history_retention_env_is_ignored_live(
     assert Settings().history_retention_enabled is True
 
 
-def test_compose_defaults_match_code_defaults() -> None:
+def test_compose_stops_forwarding_ui_owned_retention_env() -> None:
     compose = (REPO_ROOT / "compose.yaml").read_text()
-    # web + worker both forward the retention knobs; with no host value
-    # set, compose must fall through to the flipped code defaults
-    # (enabled, 365d) rather than pinning the old opt-out behaviour.
-    assert compose.count("HISTORY_RETENTION_ENABLED=${HISTORY_RETENTION_ENABLED:-true}") == 2
-    assert compose.count("SYNC_RUN_RETENTION_DAYS=${SYNC_RUN_RETENTION_DAYS:-365}") == 2
-    assert "HISTORY_RETENTION_ENABLED:-false" not in compose
-    assert "SYNC_RUN_RETENTION_DAYS:-180" not in compose
+    # Retention knobs are UI-owned runtime settings persisted in Postgres;
+    # compose forwards bootstrap env only, so these legacy variables are
+    # never wired into the containers (they are only one-time imported when
+    # absent from the config table and ignored afterwards).
+    for name in (
+        "HISTORY_RETENTION_ENABLED",
+        "SYNC_RUN_RETENTION_DAYS",
+        "AUDIT_LOG_RETENTION_DAYS",
+        "RETENTION_BATCH_SIZE",
+        "YTMUSIC_EXPLORE_TIMEOUT_SECONDS",
+    ):
+        assert f"\n      - {name}=" not in compose
+        assert f"{name}:-" not in compose
+    # Code defaults remain the flipped values (enabled, 365d).
+    fresh = Settings()
+    assert fresh.history_retention_enabled is True
+    assert fresh.sync_run_retention_days == 365
+    assert fresh.audit_log_retention_days == 365
+    assert fresh.retention_batch_size == 500
 
 
 # ── Sweep semantics at the 365d horizon ──────────────────────────────

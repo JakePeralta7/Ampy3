@@ -1,6 +1,6 @@
 # Environment
 
-Every runtime knob lives in [`Settings`][app.settings.Settings] — a Pydantic `BaseSettings` singleton. The authoritative list of fields and defaults is below; the prose walkthrough is in [Getting started → Configuration](../getting-started/configuration.md).
+The environment provides deployment/bootstrap configuration only. [`Settings`][app.settings.Settings] is the Pydantic `BaseSettings` singleton holding bootstrap fields plus the code defaults and DB-override loader for UI-owned runtime settings (stored in the PostgreSQL `config` table and edited in the Settings UI). Legacy environment variables for runtime settings moved to the UI (`oidc_*`, retention, `ytmusic_explore_timeout_seconds`, `plex_client_id`) are imported once at startup only when the stored row is absent and are ignored afterwards; the field list below therefore documents defaults and internal loading fields, not live env configuration. The prose walkthrough is in [Getting started → Configuration](../getting-started/configuration.md).
 
 ## Settings class
 

@@ -116,10 +116,32 @@ def test_compose_forwards_deployment_env_to_web_and_worker():
         "APP_ENV",
         "SECRET_KEY",
         "AMPY3_SECRET_WRAP_KEY",
+        "CELERY_LOG_LEVEL",
+        "LOG_FORMAT",
+        "DB_POOL_TIMEOUT_SECONDS",
+        "DB_STATEMENT_TIMEOUT_MS",
+    }
+    runtime_ui_owned = {
+        "OIDC_ENABLED",
+        "OIDC_ISSUER_URL",
+        "OIDC_CLIENT_ID",
+        "OIDC_CLIENT_SECRET",
+        "OIDC_REDIRECT_URI",
+        "OIDC_ALLOWED_GROUPS",
+        "REQUIRE_AUTH",
+        "TRUSTED_PROXIES",
         "HISTORY_RETENTION_ENABLED",
+        "SYNC_RUN_RETENTION_DAYS",
+        "AUDIT_LOG_RETENTION_DAYS",
+        "RETENTION_BATCH_SIZE",
+        "YTMUSIC_EXPLORE_TIMEOUT_SECONDS",
     }
     for service in ("web", "worker"):
         env = compose["services"][service]["environment"]
         keys = {entry.split("=")[0] for entry in env}
         missing = required - keys
         assert not missing, f"{service} does not forward deployment env: {sorted(missing)}"
+        forwarded_runtime = runtime_ui_owned & keys
+        assert not forwarded_runtime, (
+            f"{service} still forwards UI-owned runtime env: {sorted(forwarded_runtime)}"
+        )

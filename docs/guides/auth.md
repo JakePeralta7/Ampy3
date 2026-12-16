@@ -2,24 +2,21 @@
 
 By default Ampy3 has **no authentication** — anyone who can reach the host can use it. This is fine for `localhost`, but the moment you expose the API beyond your machine you should turn Plex SSO on, and you may additionally enable optional OIDC sign-in for the single owner.
 
+Runtime auth settings are **UI-owned** and stored in the PostgreSQL `config` table. Edit them in the setup wizard (first boot) and **Settings** afterwards; environment variables are bootstrap only (see [Configuration](../getting-started/configuration.md)).
+
 ## Enabling Plex SSO
 
-Plex SSO is enabled through the setup wizard on first boot and can be changed later from **Settings → Config**. The deployment environment can also supply these values (Compose forwards them to the container):
+Plex SSO is enabled through the setup wizard on first boot and can be changed later from **Settings → Security** (`require_auth`). The settings involved are:
 
-```bash
-REQUIRE_AUTH=true
-APP_URL=https://ampy3.example.com
-SECRET_KEY=$(openssl rand -hex 32)        # required, see below
-SESSION_TTL_HOURS=72                      # default is 168 (1 week)
-APP_ENV=production
-```
+| Setting | Where | Default | Meaning |
+|---------|-------|---------|---------|
+| `require_auth` | Settings → Security / setup wizard | `false` | Require a signed-in Plex SSO or OIDC session. |
+| `app_url` | Settings → Server | `http://localhost:8000` | Public origin used for OAuth redirects and CORS. Validated and normalized to `scheme://host[:port]`. `APP_URL` in the deployment environment is only an optional initial default; the stored UI value wins once saved. |
+| `plex_client_id` | Settings → Server | generated | Plex application client identifier. |
+| `session_ttl_hours` | Settings → Infrastructure | `168` (1 week) | Session lifetime in hours (1–8760). |
+| `secret_key` | Setup wizard; rotate from Settings → Security | generated at setup | Master key for session signing and at-rest encryption (≥32 characters). Stored in the DB, optionally wrapped by the bootstrap `AMPY3_SECRET_WRAP_KEY`. |
 
-The Plex client identifier is generated and persisted automatically in the `config` table.
-
-Restart the API for the changes to take effect.
-
-!!! danger "`SECRET_KEY` must be set"
-    `SECRET_KEY` is required whenever `APP_ENV=production` **or** `REQUIRE_AUTH=true` — an empty key makes the app refuse to start (fail-closed). It also keys at-rest token encryption. Generate a fresh 32-byte hex string per deployment and never commit it; rotating it invalidates stored encrypted tokens.
+Changes to these settings apply immediately after saving; no container restart is required. The bootstrap `SECRET_KEY` environment variable is a fallback for deployments that supply the master key externally (for example during a restore); startup fails closed when a configured instance has no usable ≥32-character master key. Never commit a real key; rotating it invalidates stored encrypted tokens unless re-encrypted as part of rotation.
 
 ## How the flow works
 
@@ -60,30 +57,32 @@ The next login becomes the new owner.
 
 ## Optional OIDC sign-in
 
-Ampy3 can optionally accept an OpenID Connect (OIDC) authorization-code sign-in for the same single owner. OIDC is **off by default** and is configured exclusively through environment variables on the `web` service. All six keys are in `ENV_ONLY_CONFIG_KEYS`: they are never stored in the `config` table, never editable or visible in the Settings UI, and changes take effect only after a container restart. `REQUIRE_AUTH` and Plex SSO are unchanged.
+Ampy3 can optionally accept an OpenID Connect (OIDC) authorization-code sign-in for the same single owner. OIDC is **off by default** and is configured in **Settings → Security → SSO / OpenID Connect**. The six settings are stored in the PostgreSQL `config` table and apply immediately after saving; no container restart is required. `require_auth` and Plex SSO are unchanged.
 
-| Environment variable | Default | Meaning |
-|----------------------|---------|---------|
-| `OIDC_ENABLED` | `false` | Enables OIDC when true **and** the required fields below are non-blank. |
-| `OIDC_ISSUER_URL` | empty | Issuer base URL; discovery is fetched from `<issuer>/.well-known/openid-configuration` and the discovered `issuer` must match. |
-| `OIDC_CLIENT_ID` | empty | OIDC client ID. |
-| `OIDC_CLIENT_SECRET` | empty | Optional client secret for confidential clients; leave blank for public PKCE clients. |
-| `OIDC_REDIRECT_URI` | empty | Registered callback URL, for example `https://ampy3.example.test/api/auth/oidc/callback`. |
-| `OIDC_ALLOWED_GROUPS` | empty | Comma-separated allowed group names. Blank allows any authenticated subject; when set, the group allowlist is evaluated solely from the validated `id_token` `groups` claim. |
+| Setting (UI) | Default | Meaning |
+|--------------|---------|---------|
+| Enabled (`oidc_enabled`) | `false` | Enables OIDC when true **and** the required fields below are non-blank. |
+| Issuer URL (`oidc_issuer_url`) | empty | Issuer base URL; discovery is fetched from `<issuer>/.well-known/openid-configuration` and the discovered `issuer` must match. Must be an absolute http(s) URL. |
+| Client ID (`oidc_client_id`) | empty | OIDC client ID. |
+| Client Secret (`oidc_client_secret`) | empty | Optional client secret for confidential clients; leave blank for public PKCE clients. Write-only: stored encrypted at rest and never returned to the browser. Leaving the field blank keeps the stored secret, typing a value replaces it, and **Clear stored client secret on save** removes it. |
+| Redirect URI (`oidc_redirect_uri`) | empty | Registered callback URL, for example `https://ampy3.example.test/api/auth/oidc/callback`. Must be an absolute http(s) URL. |
+| Allowed Groups (`oidc_allowed_groups`) | empty | Comma-separated allowed group names. Blank allows any authenticated subject; when set, the group allowlist is evaluated solely from the validated `id_token` `groups` claim. |
 
-`settings.oidc_configured` is true only when `OIDC_ENABLED` is true and `OIDC_ISSUER_URL`, `OIDC_CLIENT_ID`, and `OIDC_REDIRECT_URI` are all non-blank; `OIDC_CLIENT_SECRET` is optional. With OIDC disabled (the compose default), `GET /api/auth/oidc/config` returns `{"enabled": false}`, the login and callback endpoints answer 404 when authentication is required (or redirect to `/` when `REQUIRE_AUTH=false`), and no outbound provider calls are made.
+Legacy `OIDC_*` environment variables are deprecated: each is imported once at startup only when the corresponding stored row is absent (the secret is encrypted at rest), with a names-only warning, and is ignored afterwards. Clearing the stored secret in the UI keeps an empty row so the environment cannot resurrect it. Compose no longer forwards `OIDC_*` variables.
+
+`settings.oidc_configured` is true only when OIDC is enabled and the issuer URL, client ID, and redirect URI are all non-blank; the client secret is optional. With OIDC disabled (the default), `GET /api/auth/oidc/config` returns `{"enabled": false}`, the login and callback endpoints answer 404 when authentication is required (or redirect to `/` when `require_auth=false`), and no outbound provider calls are made.
 
 ### OIDC flow
 
 - `GET /api/auth/oidc/config` — public probe returning `{"enabled": bool}`; it is also reachable while the instance is unconfigured so the login page can decide whether to show the OIDC action.
-- `GET /api/auth/oidc/login` — redirects to the issuer's authorization endpoint with PKCE `S256`, a fresh `state` and `nonce`, and a signed HttpOnly `ampy3_oidc_state` cookie with a 5-minute TTL (`SameSite=Lax`, `Path=/`; `Secure` in production, when `REQUIRE_AUTH=true`, when `APP_URL` is HTTPS, or behind a trusted HTTPS proxy). The optional `next` query parameter accepts only an absolute local path (default `/`). Responses: 404 when OIDC is not configured, 503 when the instance has no usable `SECRET_KEY`, 502 when discovery fails or its issuer mismatches.
-- `GET /api/auth/oidc/callback` — verifies the signed state cookie and its `state` value, exchanges the code (sending `OIDC_CLIENT_SECRET` only when non-blank), and validates the `id_token` against the issuer JWKS using only RS256/RS384/RS512 (issuer, audience/`azp`, expiry/`nbf`/`iat`, subject, and nonce checked with bounded clock-skew leeway). When advertised, userinfo is fetched for display fields only and never overrides `id_token` claims; the `groups` gate reads the validated `id_token` claims only. Success creates the normal `ampy3_session` and CSRF cookies and redirects to the validated local `next` path (default `/`).
+- `GET /api/auth/oidc/login` — redirects to the issuer's authorization endpoint with PKCE `S256`, a fresh `state` and `nonce`, and a signed HttpOnly `ampy3_oidc_state` cookie with a 5-minute TTL (`SameSite=Lax`, `Path=/`; `Secure` in production, when `require_auth=true`, when the app URL is HTTPS, or behind a trusted HTTPS proxy). The optional `next` query parameter accepts only an absolute local path (default `/`). Responses: 404 when OIDC is not configured, 503 when the instance has no usable master key, 502 when discovery fails or its issuer mismatches.
+- `GET /api/auth/oidc/callback` — verifies the signed state cookie and its `state` value, exchanges the code (sending the configured client secret only when non-blank), and validates the `id_token` against the issuer JWKS using only RS256/RS384/RS512 (issuer, audience/`azp`, expiry/`nbf`/`iat`, subject, and nonce checked with bounded clock-skew leeway). When advertised, userinfo is fetched for display fields only and never overrides `id_token` claims; the `groups` gate reads the validated `id_token` claims only. Success creates the normal `ampy3_session` and CSRF cookies and redirects to the validated local `next` path (default `/`).
 
 The state cookie is cleared on every callback outcome. Failures redirect to:
 
 - `/login?error=oidc_invalid_state` — missing, tampered, or expired state cookie/state.
 - `/login?error=oidc_failed` — provider error, discovery/token/userinfo failure, or `id_token` validation failure.
-- `/login?error=oidc_not_authorized` — subject not in `OIDC_ALLOWED_GROUPS` or identity is not the stored owner.
+- `/login?error=oidc_not_authorized` — subject not in the allowed groups or identity is not the stored owner.
 
 ### Single-owner binding with OIDC
 
@@ -99,17 +98,17 @@ Ampy3 remains single-owner. OIDC is a second way to prove the owner's identity, 
 Sessions are stored server-side in the `user_sessions` table (created via Alembic). The cookie carries a random session ID signed with HMAC-SHA256 — actual session data (including the Plex token) lives in the database and is loaded on each request.
 
 - **HttpOnly** — never accessible to JavaScript
-- **Secure** — set automatically when `REQUIRE_AUTH=true` or `APP_ENV=production`
+- **Secure** — set automatically when `require_auth=true`, `APP_ENV=production`, the app URL is HTTPS, or the request arrives through a trusted HTTPS proxy
 - **SameSite=Lax** — cross-origin POSTs from the React UI still work
-- **TTL = `SESSION_TTL_HOURS`** — defaults to 1 week
+- **TTL = `session_ttl_hours`** — defaults to 1 week (editable in Settings → Infrastructure)
 
 Logout via `POST /api/auth/logout` revokes the session server-side and clears the cookie. See [`destroy_session`][app.auth.tokens.destroy_session].
 
 ## CORS
 
-When `REQUIRE_AUTH=true`, only the `APP_URL` origin is allowed by CORS. The React frontend running on the same host works fine; a frontend hosted on a different origin needs its URL added to the allowlist (or proxied through the same host).
+When `require_auth=true`, only the configured **App URL** origin (Settings → Server) is allowed by CORS. The React frontend running on the same host works fine; a frontend hosted on a different origin needs its URL added to the allowlist (or proxied through the same host).
 
-When `REQUIRE_AUTH=false`, CORS is `*` — convenient for development, dangerous in production.
+When `require_auth=false`, CORS is `*` — convenient for development, dangerous in production.
 
 ## Dependencies
 
@@ -122,7 +121,7 @@ from src.app.auth.dependencies import get_current_user
 async def me(user: dict = Depends(get_current_user)): ...
 ```
 
-If `REQUIRE_AUTH=false`, the dependency is a no-op pass-through that returns a synthetic admin user. This keeps the routes uniform across both modes.
+If `require_auth=false`, the dependency is a no-op pass-through that returns a synthetic admin user. This keeps the routes uniform across both modes.
 
 ## Where to look next
 
@@ -132,4 +131,4 @@ If `REQUIRE_AUTH=false`, the dependency is a no-op pass-through that returns a s
 - [`app.auth.oidc`][app.auth.oidc] — OIDC discovery, PKCE/state, token validation, groups gate
 - [`app.auth.tokens`][app.auth.tokens] — session create/destroy/verify
 - [`app.auth.dependencies`][app.auth.dependencies] — `get_current_user`, `SESSION_COOKIE`
-- [Configuration](../getting-started/configuration.md#section-auth-plex-sso) — env var reference
+- [Configuration](../getting-started/configuration.md#section-auth-plex-sso) — bootstrap env vs UI-owned settings

@@ -15,7 +15,8 @@ git clone --recurse-submodules https://github.com/JakePeralta7/Ampy3
 cd Ampy3
 export DATABASE_USERNAME=ampy3
 export DATABASE_PASSWORD='choose-a-strong-password'
-export APP_URL=http://localhost:8000
+# Optional initial default for Settings → Server → App URL:
+# export APP_URL=http://localhost:8000
 docker compose up --build -d
 ```
 

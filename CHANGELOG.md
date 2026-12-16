@@ -35,13 +35,29 @@ changes are recorded in git history and GitHub releases.
 - Exact-ID matching across the Jellyfin/Plex/Deezer integrations, with
   conservative match scoring persisted.
 - TanStack Query foundation for the web data layer.
-- Optional OIDC authorization-code sign-in for the single owner, configured
-  only via deployment env vars (`OIDC_*`), with PKCE/state/JWKS validation,
-  id_token group allowlists, and single-owner claim/verify semantics alongside
-  Plex SSO (disabled by default).
+- Optional OIDC authorization-code sign-in for the single owner with
+  PKCE/state/JWKS validation, id_token group allowlists, and single-owner
+  claim/verify semantics alongside Plex SSO (disabled by default), configured
+  in Settings → Security (UI-owned DB settings; client secret write-only and
+  encrypted at rest; legacy `OIDC_*` env imported once then ignored).
+- UI-owned retention controls (enabled, sync-run days, audit days, batch size)
+  and Explore timeout in Settings → Infrastructure, with read-only
+  deployment-managed log level/format facts; save responses report additive
+  `restart_required` keys rendered as an accessible restart notice (restart
+  the Celery worker for retention sweeps).
 
 ### Changed
 
+- Runtime settings moved to PostgreSQL UI ownership: OIDC, retention,
+  `ytmusic_explore_timeout_seconds`, and `plex_client_id` persist through the
+  Settings API (secret set/keep/clear semantics, field-keyed validation errors,
+  names-only legacy env import once when absent); OIDC and Plex client ID apply
+  live, retention applies live in the API with a Celery worker restart required.
+- `app_url` documented as UI-editable in Settings → Server with `APP_URL` only
+  an optional initial default; Compose forwards bootstrap env only and no longer
+  forwards OIDC, retention, auth-mode, or proxy runtime variables.
+- Settings pages show inline validation errors and accessible error/restart
+  notices, and never submit masked secret placeholders.
 - JSON log vocabulary aligned with the fleet shared fields.
 - Startup migrations serialised with a session advisory lock.
 - Web data layer migrated to TanStack Query across scheduled syncs, the
@@ -71,6 +87,10 @@ changes are recorded in git history and GitHub releases.
 
 - `SECRET_KEY` and `REQUIRE_AUTH` environment-variable support; configuration
   is now only via the setup wizard.
+- Runtime env-only configuration (and Compose forwarding) for OIDC,
+  retention, `YTMUSIC_EXPLORE_TIMEOUT_SECONDS`, and `PLEX_CLIENT_ID`; edit
+  these in Settings (one-time legacy env import only when no stored row
+  exists).
 - MusicBrainz matching.
 - Environment-provided setup token support; the setup token is now minted
   per boot.
