@@ -123,5 +123,6 @@ LEGACY_ENV_IMPORT_KEYS: frozenset[str] = frozenset(
         "retention_batch_size",
         "ytmusic_explore_timeout_seconds",
         "plex_client_id",
+        "app_url",
     }
 )

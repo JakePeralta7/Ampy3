@@ -53,11 +53,15 @@ changes are recorded in git history and GitHub releases.
   Settings API (secret set/keep/clear semantics, field-keyed validation errors,
   names-only legacy env import once when absent); OIDC and Plex client ID apply
   live, retention applies live in the API with a Celery worker restart required.
-- `app_url` documented as UI-editable in Settings → Server with `APP_URL` only
-  an optional initial default; Compose forwards bootstrap env only and no longer
-  forwards OIDC, retention, auth-mode, or proxy runtime variables.
-- Settings pages show inline validation errors and accessible error/restart
-  notices, and never submit masked secret placeholders.
+- `app_url` is a UI-owned runtime setting (Settings → Server): legacy
+  `APP_URL` is imported once when no stored row exists (validated and
+  origin-normalized) and ignored afterwards; Compose forwards bootstrap env only
+  and no longer forwards `APP_URL`, OIDC, retention, auth-mode, or proxy
+  runtime variables.
+- Settings pages add shared dirty tracking with Reset/discard (disabled when
+  clean), accessible ErrorSummary focus for local/API validation errors with
+  inline-matched wording, API field-error clearing on edit, and restart
+  notices; they never submit masked secret placeholders.
 - JSON log vocabulary aligned with the fleet shared fields.
 - Startup migrations serialised with a session advisory lock.
 - Web data layer migrated to TanStack Query across scheduled syncs, the
@@ -87,10 +91,10 @@ changes are recorded in git history and GitHub releases.
 
 - `SECRET_KEY` and `REQUIRE_AUTH` environment-variable support; configuration
   is now only via the setup wizard.
-- Runtime env-only configuration (and Compose forwarding) for OIDC,
-  retention, `YTMUSIC_EXPLORE_TIMEOUT_SECONDS`, and `PLEX_CLIENT_ID`; edit
-  these in Settings (one-time legacy env import only when no stored row
-  exists).
+- Runtime env-only configuration for OIDC, retention,
+  `YTMUSIC_EXPLORE_TIMEOUT_SECONDS`, `PLEX_CLIENT_ID`, and `APP_URL`, plus
+  Compose forwarding of those runtime variables where present; edit these in
+  Settings (one-time legacy env import only when no stored row exists).
 - MusicBrainz matching.
 - Environment-provided setup token support; the setup token is now minted
   per boot.

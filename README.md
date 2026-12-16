@@ -9,7 +9,7 @@ Syncs YouTube Music playlists to Plex or Jellyfin by matching each track against
 ```bash
 git clone --recurse-submodules https://github.com/JakePeralta7/Ampy3 && cd Ampy3
 # Set DATABASE_USERNAME and DATABASE_PASSWORD in your environment
-# (APP_URL is optional as an initial default; set App URL in Settings → Server)
+# (set App URL in Settings → Server; legacy APP_URL is imported once if absent)
 docker compose up --build -d
 ```
 

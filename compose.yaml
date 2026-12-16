@@ -44,10 +44,6 @@ services:
     environment:
       - DATABASE_USERNAME=${DATABASE_USERNAME:?Set DATABASE_USERNAME before starting Ampy3}
       - DATABASE_PASSWORD=${DATABASE_PASSWORD:?Set DATABASE_PASSWORD before starting Ampy3}
-      # Optional initial default for Server Settings -> App URL (public origin
-      # for OAuth redirects and CORS). The stored UI setting takes precedence
-      # once saved; the UI is the source of truth.
-      - APP_URL=${APP_URL:-http://localhost:8000}
       # Optional master-key wrap key (wraps the DB-stored secret_key at
       # rest), forwarded from the host environment when set.
       - AMPY3_SECRET_WRAP_KEY=${AMPY3_SECRET_WRAP_KEY:-}

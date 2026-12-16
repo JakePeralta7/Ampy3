@@ -52,6 +52,7 @@ _RUNTIME_FIELDS = (
     "retention_batch_size",
     "ytmusic_explore_timeout_seconds",
     "plex_client_id",
+    "app_url",
     "ytmusic_auth",
 )
 
@@ -446,6 +447,82 @@ async def test_legacy_env_import_once_then_env_ignored(
 
 
 # ── HTTP route semantics: null clear, restart metadata, secret redaction ─
+
+
+async def test_app_url_legacy_env_imports_once_normalized_and_ignored_after(
+    session_factory, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+):
+    import src.app.db as db_module
+
+    monkeypatch.setattr(db_module, "AsyncSessionLocal", session_factory)
+    monkeypatch.setattr(settings, "secret_key", MASTER)
+    crypto.reset_crypto_caches()
+
+    # The live Settings env source never applies APP_URL; code default only.
+    monkeypatch.setenv("APP_URL", "https://env.example.test/app/")
+    assert Settings().app_url == "http://localhost:8000"
+
+    caplog.set_level(logging.WARNING)
+    fresh = Settings()
+    await startup_mod.load_settings_overrides_async(fresh)
+
+    # One-time import validates + origin-normalizes the legacy value.
+    assert fresh.app_url == "https://env.example.test"
+    async with session_factory() as db:
+        stored = await _config_rows(db)
+    assert stored["app_url"] == "https://env.example.test"
+
+    # Warning names the deprecated variable only, never its value.
+    assert "APP_URL" in caplog.text
+    assert "env.example.test" not in caplog.text
+
+    # Changing the environment later is ignored; the stored row wins.
+    monkeypatch.setenv("APP_URL", "https://changed.example.test")
+    fresh2 = Settings()
+    assert fresh2.app_url == "http://localhost:8000"
+    await startup_mod.load_settings_overrides_async(fresh2)
+    assert fresh2.app_url == "https://env.example.test"
+    async with session_factory() as db:
+        assert (await _config_rows(db))["app_url"] == "https://env.example.test"
+
+
+async def test_app_url_legacy_env_never_overrides_stored_row_and_invalid_is_skipped(
+    session_factory, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+):
+    import src.app.db as db_module
+
+    monkeypatch.setattr(db_module, "AsyncSessionLocal", session_factory)
+    monkeypatch.setattr(settings, "secret_key", MASTER)
+    crypto.reset_crypto_caches()
+
+    async with session_factory() as db:
+        db.add(Config(key="app_url", value="https://stored.example.test"))
+        await db.commit()
+
+    monkeypatch.setenv("APP_URL", "https://env.example.test")
+    caplog.set_level(logging.WARNING)
+    fresh = Settings()
+    await startup_mod.load_settings_overrides_async(fresh)
+    assert fresh.app_url == "https://stored.example.test"
+    async with session_factory() as db:
+        assert (await _config_rows(db))["app_url"] == "https://stored.example.test"
+
+    # Invalid legacy env value is ignored with a names-only warning and does
+    # not replace the stored row (validation matches the settings service).
+    async with session_factory() as db:
+        row = await _config_row(db, "app_url")
+        assert row is not None
+        await db.delete(row)
+        await db.commit()
+    caplog.clear()
+    monkeypatch.setenv("APP_URL", "not-a-url")
+    fresh_invalid = Settings()
+    await startup_mod.load_settings_overrides_async(fresh_invalid)
+    assert fresh_invalid.app_url == "http://localhost:8000"
+    async with session_factory() as db:
+        assert await _config_row(db, "app_url") is None
+    assert "APP_URL" in caplog.text
+    assert "not-a-url" not in caplog.text
 
 
 async def test_put_settings_route_returns_restart_metadata_and_honors_null(

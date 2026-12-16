@@ -11,7 +11,7 @@ Plex SSO is enabled through the setup wizard on first boot and can be changed la
 | Setting | Where | Default | Meaning |
 |---------|-------|---------|---------|
 | `require_auth` | Settings → Security / setup wizard | `false` | Require a signed-in Plex SSO or OIDC session. |
-| `app_url` | Settings → Server | `http://localhost:8000` | Public origin used for OAuth redirects and CORS. Validated and normalized to `scheme://host[:port]`. `APP_URL` in the deployment environment is only an optional initial default; the stored UI value wins once saved. |
+| `app_url` | Settings → Server | `http://localhost:8000` | Public origin used for OAuth redirects and CORS. Validated and normalized to `scheme://host[:port]`. Legacy `APP_URL` in the deployment environment is imported once only when no stored value exists and is ignored afterwards; the stored UI value wins. |
 | `plex_client_id` | Settings → Server | generated | Plex application client identifier. |
 | `session_ttl_hours` | Settings → Infrastructure | `168` (1 week) | Session lifetime in hours (1–8760). |
 | `secret_key` | Setup wizard; rotate from Settings → Security | generated at setup | Master key for session signing and at-rest encryption (≥32 characters). Stored in the DB, optionally wrapped by the bootstrap `AMPY3_SECRET_WRAP_KEY`. |

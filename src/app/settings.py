@@ -141,7 +141,10 @@ class Settings(_TargetConfigBase):  # type: ignore[misc]
     # factories (see _TargetConfigBase above) — persisted key names are
     # exactly the factories' REQUIRED_KEYS, so no storage migration.
 
-    # Auth (Plex SSO) — configured via setup wizard, stored in DB
+    # Auth (Plex SSO) — UI-owned runtime settings stored in the config
+    # table (legacy env vars are imported once when absent). app_url's
+    # legacy APP_URL env var is imported once and then ignored; the code
+    # default below applies only until a stored row exists.
     require_auth: bool = False
     plex_client_id: str = ""
     app_url: str = "http://localhost:8000"

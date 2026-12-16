@@ -15,12 +15,10 @@ git clone --recurse-submodules https://github.com/JakePeralta7/Ampy3
 cd Ampy3
 export DATABASE_USERNAME=ampy3
 export DATABASE_PASSWORD='choose-a-strong-password'
-# Optional initial default for Settings → Server → App URL:
-# export APP_URL=http://localhost:8000
 docker compose up --build -d
 ```
 
-The API is served on `http://localhost:8000` by default. The first request walks you through selecting your Plex/Jellyfin server.
+The API is served on `http://localhost:8000` by default. The first request walks you through selecting your Plex/Jellyfin server; set the public App URL later in **Settings → Server** (legacy `APP_URL` is imported once only when no stored value exists and ignored afterwards).
 
 !!! tip "Custom host port"
     Override the host port by exporting `APP_PORT` before `up`:

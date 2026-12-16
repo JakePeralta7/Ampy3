@@ -122,6 +122,7 @@ def test_compose_forwards_deployment_env_to_web_and_worker():
         "DB_STATEMENT_TIMEOUT_MS",
     }
     runtime_ui_owned = {
+        "APP_URL",
         "OIDC_ENABLED",
         "OIDC_ISSUER_URL",
         "OIDC_CLIENT_ID",

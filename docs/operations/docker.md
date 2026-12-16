@@ -72,14 +72,13 @@ The Compose file reads from the shell environment so you can override per-launch
 
 ```bash
 APP_PORT=9000 \
-APP_URL=https://ampy3.example.com \
 DATABASE_USERNAME=ampy3 \
 DATABASE_PASSWORD=secure_password \
 AMPY3_IMAGE_TAG=0.1.35 \
     docker compose up --build -d
 ```
 
-`DATABASE_USERNAME` and `DATABASE_PASSWORD` are required; Compose fails fast when either is unset. Compose forwards only bootstrap/deployment environment variables from the host environment to `web` and `worker` (see [Configuration](../getting-started/configuration.md)): database credentials, `APP_ENV`, `SECRET_KEY`, `AMPY3_SECRET_WRAP_KEY`, `CELERY_BROKER_URL`, `CELERY_RESULT_BACKEND`, `CELERY_WORKER_CONCURRENCY`, `CELERY_LOG_LEVEL`, `LOG_FORMAT`, and the DB pool timeouts; `web` also receives `APP_URL` as an optional initial default for the **Settings → Server → App URL** setting (the stored UI value wins once saved). Runtime settings — OIDC, retention, auth mode, trusted proxies, timeout/cache tuning — are UI-owned, stored in PostgreSQL, and edited in the browser; Compose does not forward them. Legacy runtime env vars (`OIDC_*`, retention, explore timeout, Plex client ID) are imported at most once when no stored row exists and are ignored afterwards (startup logs a names-only warning). Third-party images are pinned by manifest digest — update the digest in `compose.yaml` deliberately when upgrading Postgres or Valkey. `POSTGRES_INITDB_ARGS` applies only when `postgres_data` is empty; recreate the volume if you change connection settings on an existing deployment.
+`DATABASE_USERNAME` and `DATABASE_PASSWORD` are required; Compose fails fast when either is unset. Compose forwards only bootstrap/deployment environment variables from the host environment to `web` and `worker` (see [Configuration](../getting-started/configuration.md)): database credentials, `APP_ENV`, `SECRET_KEY`, `AMPY3_SECRET_WRAP_KEY`, `CELERY_BROKER_URL`, `CELERY_RESULT_BACKEND`, `CELERY_WORKER_CONCURRENCY`, `CELERY_LOG_LEVEL`, `LOG_FORMAT`, and the DB pool timeouts. Runtime settings — App URL, OIDC, retention, auth mode, trusted proxies, timeout/cache tuning, Plex client ID — are UI-owned, stored in PostgreSQL, and edited in the browser; Compose does not forward them. Legacy runtime env vars (`APP_URL`, `OIDC_*`, retention, explore timeout, Plex client ID) are imported at most once when no stored row exists and are ignored afterwards (startup logs a names-only warning). Third-party images are pinned by manifest digest — update the digest in `compose.yaml` deliberately when upgrading Postgres or Valkey. `POSTGRES_INITDB_ARGS` applies only when `postgres_data` is empty; recreate the volume if you change connection settings on an existing deployment.
 
 Security and runtime configuration are handled by the setup wizard on first boot and the Settings UI afterwards, stored in the database.
 

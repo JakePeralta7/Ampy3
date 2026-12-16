@@ -2,7 +2,7 @@
 
 Ampy3 separates deployment bootstrap settings from runtime settings:
 
-1. **Bootstrap / deployment environment variables** — database credentials, process wiring, Celery/Valkey broker, logging format, encryption wrap key, and the optional public-origin default. These are read at process start and never edited in the UI.
+1. **Bootstrap / deployment environment variables** — database credentials, process wiring, Celery/Valkey broker, logging format, and the encryption wrap key. These are read at process start and never edited in the UI.
 2. **Runtime settings (UI-owned, stored in PostgreSQL)** — everything a running instance can persist and apply: authentication and OIDC, target/source credentials, proxy settings, retention, caches, timeouts, app URL, and Plex client ID. Edit them through the setup wizard (first boot) and the **Settings** pages afterwards.
 
 The environment is not a live configuration source for UI-owned runtime settings. Legacy environment variables for settings moved to the UI are imported **once** at startup only when the corresponding `config` row is absent (secrets encrypted at rest), with a names-only deprecation warning; after a stored value exists the environment is ignored. Compose therefore forwards only bootstrap variables.
@@ -17,7 +17,6 @@ The environment is not a live configuration source for UI-owned runtime settings
 | `APP_ENV` | No | Environment label (`production` or `development`). Default: `production` in the Docker image; local runs default to `development`. |
 | `SECRET_KEY` | **Yes** (once configured) | Bootstrap fallback master key for session signing and at-rest token encryption, ≥32 chars. The DB-stored `secret_key` row (created by the setup wizard and rotated from **Settings → Security**) takes precedence once setup has completed. |
 | `AMPY3_SECRET_WRAP_KEY` | No | Optional deployment-only key that wraps the DB-stored `secret_key` at rest (`wrapped:v1:`). With it set, a database backup alone cannot recover the master key. |
-| `APP_URL` | No | Optional initial default for the **App URL** setting (public origin used for OAuth redirects and CORS). Set the live value in **Settings → Server**; the stored DB value takes precedence once saved. |
 | `APP_BIND` | No | Compose host bind for the API (`127.0.0.1` by default; use `0.0.0.0` for LAN access). |
 | `APP_PORT` | No | Compose container port (default `8000`). |
 | `DEBUG` | No | Verbose error responses (`true` in development only; never in production). |
@@ -32,7 +31,7 @@ The environment is not a live configuration source for UI-owned runtime settings
 | `AMPY3_BACKUP_DIR` | No | Output directory for the backup producer (`python -m src.app.backup`); `--output-dir` overrides it. Defaults to `<cwd>/data/backups`. See [Backup & restore](../operations/backup-restore.md). |
 | `AMPY3_PG_DUMP_BIN` | No | `pg_dump` binary for the backup producer (major must be >= the server major); `--pg-dump-bin` overrides it. Defaults to `pg_dump` on `PATH`. |
 
-Docker Compose forwards database credentials, `APP_ENV`, `SECRET_KEY`, `AMPY3_SECRET_WRAP_KEY`, `CELERY_BROKER_URL`, `CELERY_RESULT_BACKEND`, `CELERY_WORKER_CONCURRENCY`, `CELERY_LOG_LEVEL`, `LOG_FORMAT`, and the DB pool/statement timeouts from the host environment to both `web` and `worker`, defaulting to the `Settings` defaults when unset. `APP_URL` is forwarded to `web` only as an optional initial default for the App URL setting. `APP_BIND`/`APP_PORT` are consumed by Compose itself, and the backup CLI variables are read from the environment of the backup command. Runtime settings are **not** forwarded: configure them in the Settings UI. Legacy runtime environment variables (such as `OIDC_*` or retention variables) left in an old host environment are imported at most once when no stored value exists and then ignored — see [Legacy environment import](#legacy-environment-import).
+Docker Compose forwards database credentials, `APP_ENV`, `SECRET_KEY`, `AMPY3_SECRET_WRAP_KEY`, `CELERY_BROKER_URL`, `CELERY_RESULT_BACKEND`, `CELERY_WORKER_CONCURRENCY`, `CELERY_LOG_LEVEL`, `LOG_FORMAT`, and the DB pool/statement timeouts from the host environment to both `web` and `worker`, defaulting to the `Settings` defaults when unset. `APP_BIND`/`APP_PORT` are consumed by Compose itself, and the backup CLI variables are read from the environment of the backup command. Runtime settings are **not** forwarded: configure them in the Settings UI. Legacy runtime environment variables (such as `APP_URL`, `OIDC_*`, or retention variables) left in an old host environment are imported at most once when no stored value exists and then ignored — see [Legacy environment import](#legacy-environment-import).
 
 ## Quick reference: UI-owned runtime settings
 
@@ -41,8 +40,8 @@ All settings below live in the PostgreSQL `config` table and are edited in the S
 | Settings page | Settings (defaults) | Notes |
 |---------------|---------------------|-------|
 | **Security** | Require authentication (Plex SSO); OIDC/SSO (`enabled`, `issuer URL`, `client ID`, `client secret`, `redirect URI`, `allowed groups`); secret key rotation | OIDC and auth-mode changes apply immediately. The client secret is write-only (blank keeps, non-empty replaces, explicit clear removes). |
-| **Server** | App URL (`http://localhost:8000` initially), Plex client ID | App URL is validated and normalized to an origin (`scheme://host[:port]`) and applies immediately. |
-| **Infrastructure** | Retention: enabled (`true`), sync-run retention days (`365`), audit-log retention days (`365`), batch size (`500`); caches: source playlist (`300s`), Explore (`900s`); timeouts: YT-DLP (`300s`), Explore (`30s`); session TTL (`168h`, max `8760`) | Retention saves apply immediately in the API; **restart the Celery worker** for worker sweeps to use the new values. Log level/format are read-only deployment facts. |
+| **Server** | App URL (`http://localhost:8000` default until saved), Plex client ID | App URL is validated and normalized to an origin (`scheme://host[:port]`) and applies immediately; legacy `APP_URL` is imported once when no stored row exists and ignored afterwards. |
+| **Infrastructure** | Retention: enabled (`true`), sync-run retention days (`365`), audit-log retention days (`365`), batch size (`500`); caches: source playlist (`300s`), Explore (`900s`); timeouts: YT-DLP (`300s`), Explore (`30s`); session TTL (`168h`, max `8760`) | Retention saves apply immediately in the API/scheduler process; **restart the Celery worker** for worker sweeps to use the new values. Log level/format are read-only deployment facts. |
 | **Sources** | YouTube Music authentication (write-only), fetch timeout | Credentials are stored encrypted; only a configured flag is exposed. |
 | **Targets** | Plex/Jellyfin server URL, credentials | Target credentials are write-only and stored encrypted. |
 | **Network** | Behind reverse proxy, trusted proxy CIDRs | Applied per request; no restart needed. |
@@ -54,6 +53,7 @@ The following environment variables are deprecated for runtime configuration and
 - `OIDC_ENABLED`, `OIDC_ISSUER_URL`, `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET`, `OIDC_REDIRECT_URI`, `OIDC_ALLOWED_GROUPS`
 - `HISTORY_RETENTION_ENABLED`, `SYNC_RUN_RETENTION_DAYS`, `AUDIT_LOG_RETENTION_DAYS`, `RETENTION_BATCH_SIZE`
 - `YTMUSIC_EXPLORE_TIMEOUT_SECONDS`, `PLEX_CLIENT_ID`
+- `APP_URL` (validated and origin-normalized like the Settings service; invalid values are skipped with a names-only warning; never overrides a stored `app_url` row)
 
 Startup logs a warning naming the deprecated variables (never their values). Once a row exists — including a secret explicitly cleared to an empty value — the environment variable is ignored forever; changing the environment later has no effect. Edit the settings in the UI instead.
 
@@ -112,7 +112,7 @@ The legacy `OIDC_*` environment variables are imported once when the correspondi
 OIDC can claim ownership only when no owner is registered yet (stored as synthetic `owner_plex_user_id` `oidc:<32 hex>` plus `owner_oidc_issuer`/`owner_oidc_subject`); an existing owner is accepted only on exact issuer + subject, a Plex-owned instance rejects OIDC (no auto-linking), and an OIDC-owned instance rejects Plex. OIDC owner sessions carry an empty Plex token (Plex-token endpoints answer cleanly), and logout is local to Ampy3. See [Auth](../guides/auth.md#optional-oidc-sign-in).
 
 !!! note "Release note: `app_url` is normalized to an origin"
-    `app_url` (the DB-backed value edited in **Settings → Server**; the `APP_URL` environment variable is only an optional initial default) is validated and normalized to `scheme://host[:port]` at load: any path (sub-path deployments) is dropped, and a stored value carrying embedded credentials, a query string, or a fragment now **fails validation at startup** instead of being silently accepted. If Ampy3 refuses to start after upgrading with such a value in the `config` table, fix **Settings → Server → App URL** to a bare origin (e.g. `https://ampy3.example.test`).
+    `app_url` (the DB-backed value edited in **Settings → Server**; legacy `APP_URL` is imported once only when no stored row exists and ignored afterwards) is validated and normalized to `scheme://host[:port]` at load: any path (sub-path deployments) is dropped, and a stored value carrying embedded credentials, a query string, or a fragment now **fails validation at startup** instead of being silently accepted. If Ampy3 refuses to start after upgrading with such a value in the `config` table, fix **Settings → Server → App URL** to a bare origin (e.g. `https://ampy3.example.test`).
 
 See [Auth](../guides/auth.md) for the full flow.
 
