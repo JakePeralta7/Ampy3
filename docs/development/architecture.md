@@ -61,7 +61,7 @@ Both sync sources and Explore providers obtain these via `get_ytmusic_client()` 
 
 `src/main.py` defines an async `@asynccontextmanager` lifespan that runs on startup/shutdown:
 
-1. Fails closed on a configured instance (a `secret_key` config row exists) when no usable `SECRET_KEY` (≥32 chars) is available — in any `APP_ENV`; a fresh, unconfigured instance boots only into the setup wizard (every `/api/*` route except the setup POST is denied until setup completes)
+1. Fails closed on a configured instance (a `secret_key` config row exists) when no usable stored master key (≥32 chars) is available — in any `APP_ENV`; a fresh, unconfigured instance boots only into the setup wizard (every `/api/*` route except the setup POST is denied until setup completes). The legacy `SECRET_KEY` env var is ignored (setup-owned, never auto-imported).
 2. Calls `init_db()` — creates schema or runs Alembic upgrades (see [Migrations](#migrations))
 3. Purges expired sessions
 4. Initialises the Plex client (sections probe)

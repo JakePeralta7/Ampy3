@@ -16,7 +16,7 @@ Plex SSO is enabled through the setup wizard on first boot and can be changed la
 | `session_ttl_hours` | Settings → Infrastructure | `168` (1 week) | Session lifetime in hours (1–8760). |
 | `secret_key` | Setup wizard; rotate from Settings → Security | generated at setup | Master key for session signing and at-rest encryption (≥32 characters). Stored in the DB, optionally wrapped by the bootstrap `AMPY3_SECRET_WRAP_KEY`. |
 
-Changes to these settings apply immediately after saving; no container restart is required. The bootstrap `SECRET_KEY` environment variable is a fallback for deployments that supply the master key externally (for example during a restore); startup fails closed when a configured instance has no usable ≥32-character master key. Never commit a real key; rotating it invalidates stored encrypted tokens unless re-encrypted as part of rotation.
+Changes to these settings apply immediately after saving; no container restart is required. The master key is setup-owned and stored in the database (optionally wrapped by the bootstrap `AMPY3_SECRET_WRAP_KEY`); the legacy `SECRET_KEY` environment variable is no longer live configuration and is ignored with a names-only warning. Startup fails closed when a configured instance has no usable ≥32-character master key in the config table. Never commit a real key; rotating it invalidates stored encrypted tokens unless re-encrypted as part of rotation.
 
 ## How the flow works
 

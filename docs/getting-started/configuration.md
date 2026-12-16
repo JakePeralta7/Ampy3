@@ -2,10 +2,10 @@
 
 Ampy3 separates deployment bootstrap settings from runtime settings:
 
-1. **Bootstrap / deployment environment variables** — database credentials, process wiring, Celery/Valkey broker, logging format, and the encryption wrap key. These are read at process start and never edited in the UI.
-2. **Runtime settings (UI-owned, stored in PostgreSQL)** — everything a running instance can persist and apply: authentication and OIDC, target/source credentials, proxy settings, retention, caches, timeouts, app URL, and Plex client ID. Edit them through the setup wizard (first boot) and the **Settings** pages afterwards.
+1. **Bootstrap / deployment environment variables** — database connection, process/environment labels, Celery/Valkey broker wiring, and the encryption wrap key. These are read at process start and never edited in the UI.
+2. **Runtime settings (UI-owned, stored in PostgreSQL)** — everything a running instance can persist and apply: authentication and OIDC, target/source credentials, proxy settings, retention, caches, timeouts, app URL, Plex client ID, logging level/format, worker concurrency, DB pool/statement timeouts, and the bulk-operation limit. Edit them through the setup wizard (first boot) and the **Settings** pages afterwards.
 
-The environment is not a live configuration source for UI-owned runtime settings. Legacy environment variables for settings moved to the UI are imported **once** at startup only when the corresponding `config` row is absent (secrets encrypted at rest), with a names-only deprecation warning; after a stored value exists the environment is ignored. Compose therefore forwards only bootstrap variables.
+The environment is **not** a live configuration source for ANY UI-owned runtime setting (including the pre-existing auth/proxy/timeout/cache/target keys, `secret_key`, and the startup-bound logging/concurrency/DB-timeout knobs). Every UI-owned key is filtered out of the Settings env/dotenv source. Legacy environment variables for UI-owned settings are imported **once** at startup only when the corresponding `config` row is absent (validated/normalized; secrets encrypted at rest), with a names-only deprecation warning; after a stored value exists (or for an explicitly cleared secret) the environment is ignored forever. `SECRET_KEY` is setup-owned and is never auto-imported (importing it would bypass the first-run setup wizard/token gate); any value in the environment is ignored with a names-only warning. Compose therefore forwards only bootstrap variables.
 
 ## Quick reference: Bootstrap environment variables
 
@@ -15,23 +15,17 @@ The environment is not a live configuration source for UI-owned runtime settings
 | `DATABASE_PASSWORD` | **Yes** | Postgres password. |
 | `DATABASE_HOST` / `DATABASE_PORT` / `DATABASE_NAME` | No | Database location override (defaults `postgres`, `5432`, `ampy3`). |
 | `APP_ENV` | No | Environment label (`production` or `development`). Default: `production` in the Docker image; local runs default to `development`. |
-| `SECRET_KEY` | **Yes** (once configured) | Bootstrap fallback master key for session signing and at-rest token encryption, ≥32 chars. The DB-stored `secret_key` row (created by the setup wizard and rotated from **Settings → Security**) takes precedence once setup has completed. |
 | `AMPY3_SECRET_WRAP_KEY` | No | Optional deployment-only key that wraps the DB-stored `secret_key` at rest (`wrapped:v1:`). With it set, a database backup alone cannot recover the master key. |
 | `APP_BIND` | No | Compose host bind for the API (`127.0.0.1` by default; use `0.0.0.0` for LAN access). |
 | `APP_PORT` | No | Compose container port (default `8000`). |
 | `DEBUG` | No | Verbose error responses (`true` in development only; never in production). |
-| `CELERY_BROKER_URL` | No | Celery broker URL. Env-only; restart required. |
-| `CELERY_RESULT_BACKEND` | No | Celery result backend URL. Env-only; restart required. |
-| `CELERY_WORKER_CONCURRENCY` | No | Worker prefork count, ≥1. Env-only; restart required. |
-| `CELERY_LOG_LEVEL` | No | Worker log level (`debug`/`info`/`warning`/`error`/`critical`). Bootstrap logging; restart required. |
-| `LOG_FORMAT` | No | Log output format, `json` (python-json-logger) or `console`. Bootstrap logging; restart required. |
-| `DB_POOL_TIMEOUT_SECONDS` | No | SQLAlchemy pool wait timeout in seconds (default `30`). Env-only; restart required. |
-| `DB_STATEMENT_TIMEOUT_MS` | No | Per-connection PostgreSQL statement timeout in ms (default `60000`, `0` disables). Env-only; restart required. |
+| `CELERY_BROKER_URL` | No | Celery broker URL. Bootstrap; restart required. |
+| `CELERY_RESULT_BACKEND` | No | Celery result backend URL. Bootstrap; restart required. |
 | `VALKEY_HOST` / `VALKEY_PORT` | No | Valkey host/port for the worker container (Compose defaults `valkey:6379`). |
 | `AMPY3_BACKUP_DIR` | No | Output directory for the backup producer (`python -m src.app.backup`); `--output-dir` overrides it. Defaults to `<cwd>/data/backups`. See [Backup & restore](../operations/backup-restore.md). |
 | `AMPY3_PG_DUMP_BIN` | No | `pg_dump` binary for the backup producer (major must be >= the server major); `--pg-dump-bin` overrides it. Defaults to `pg_dump` on `PATH`. |
 
-Docker Compose forwards database credentials, `APP_ENV`, `SECRET_KEY`, `AMPY3_SECRET_WRAP_KEY`, `CELERY_BROKER_URL`, `CELERY_RESULT_BACKEND`, `CELERY_WORKER_CONCURRENCY`, `CELERY_LOG_LEVEL`, `LOG_FORMAT`, and the DB pool/statement timeouts from the host environment to both `web` and `worker`, defaulting to the `Settings` defaults when unset. `APP_BIND`/`APP_PORT` are consumed by Compose itself, and the backup CLI variables are read from the environment of the backup command. Runtime settings are **not** forwarded: configure them in the Settings UI. Legacy runtime environment variables (such as `APP_URL`, `OIDC_*`, or retention variables) left in an old host environment are imported at most once when no stored value exists and then ignored — see [Legacy environment import](#legacy-environment-import).
+Docker Compose forwards database connection variables (`DATABASE_HOST`, `DATABASE_PORT`, `DATABASE_NAME`, `DATABASE_USERNAME`, `DATABASE_PASSWORD`), `APP_ENV`, `DEBUG`, `AMPY3_SECRET_WRAP_KEY`, `CELERY_BROKER_URL`, and `CELERY_RESULT_BACKEND` from the host environment to both `web` and `worker`, defaulting to the `Settings` defaults when unset (`worker` also receives `VALKEY_HOST`/`VALKEY_PORT`). `APP_BIND`/`APP_PORT` are consumed by Compose itself, and the backup CLI variables are read from the environment of the backup command. Runtime settings — including logging level/format, worker concurrency, DB pool/statement timeouts, retention, OIDC, app URL, auth/proxy/timeouts/caches, and target/source credentials — are **not** forwarded: configure them in the Settings UI. `SECRET_KEY` is not forwarded or read: the master key is setup-owned (`secret_key` row created by the setup wizard and rotated from **Settings → Security**). Legacy runtime environment variables left in an old host environment are imported at most once when no stored value exists and then ignored — see [Legacy environment import](#legacy-environment-import).
 
 ## Quick reference: UI-owned runtime settings
 
@@ -41,48 +35,56 @@ All settings below live in the PostgreSQL `config` table and are edited in the S
 |---------------|---------------------|-------|
 | **Security** | Require authentication (Plex SSO); OIDC/SSO (`enabled`, `issuer URL`, `client ID`, `client secret`, `redirect URI`, `allowed groups`); secret key rotation | OIDC and auth-mode changes apply immediately. The client secret is write-only (blank keeps, non-empty replaces, explicit clear removes). |
 | **Server** | App URL (`http://localhost:8000` default until saved), Plex client ID | App URL is validated and normalized to an origin (`scheme://host[:port]`) and applies immediately; legacy `APP_URL` is imported once when no stored row exists and ignored afterwards. |
-| **Infrastructure** | Retention: enabled (`true`), sync-run retention days (`365`), audit-log retention days (`365`), batch size (`500`); caches: source playlist (`300s`), Explore (`900s`); timeouts: YT-DLP (`300s`), Explore (`30s`); session TTL (`168h`, max `8760`) | Retention saves apply immediately in the API/scheduler process; **restart the Celery worker** for worker sweeps to use the new values. Log level/format are read-only deployment facts. |
+| **Infrastructure** | Retention: enabled (`true`), sync-run retention days (`365`), audit-log retention days (`365`), batch size (`500`); caches: source playlist (`300s`), Explore (`900s`); timeouts: YT-DLP (`300s`), Explore (`30s`); session TTL (`168h`, max `8760`); bulk-operation limit (`100`, max `1000`); logging: log level (`info`), log format (`json`); worker concurrency (`1`); DB pool timeout (`30s`); DB statement timeout (`60000ms`, `0` disables) | Retention saves apply immediately in the API/scheduler process; **restart the Celery worker** for worker sweeps to use the new values. Log level/format apply after the **API and Celery worker restart**. Worker concurrency applies after the **Celery worker restarts**. DB pool/statement timeouts are persisted immediately and applied when the **API and Celery worker restart** (startup rebuilds the engines). Bulk-operation limit applies immediately. Save responses list affected keys in additive `restart_required` metadata and the UI shows an accurate restart notice. |
 | **Sources** | YouTube Music authentication (write-only), fetch timeout | Credentials are stored encrypted; only a configured flag is exposed. |
 | **Targets** | Plex/Jellyfin server URL, credentials | Target credentials are write-only and stored encrypted. |
 | **Network** | Behind reverse proxy, trusted proxy CIDRs | Applied per request; no restart needed. |
 
 ### Legacy environment import
 
-The following environment variables are deprecated for runtime configuration and are imported once at API/worker startup only when the corresponding stored row is absent:
+Environment variables are deprecated for **every** UI-owned runtime setting and are imported once at API/worker startup only when the corresponding stored row is absent. The imported value is validated/normalized with the same rules as the Settings API, sensitive values are encrypted at rest with the working master key, and invalid or blank values are skipped with a names-only warning. Existing stored rows are never overridden.
 
-- `OIDC_ENABLED`, `OIDC_ISSUER_URL`, `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET`, `OIDC_REDIRECT_URI`, `OIDC_ALLOWED_GROUPS`
-- `HISTORY_RETENTION_ENABLED`, `SYNC_RUN_RETENTION_DAYS`, `AUDIT_LOG_RETENTION_DAYS`, `RETENTION_BATCH_SIZE`
-- `YTMUSIC_EXPLORE_TIMEOUT_SECONDS`, `PLEX_CLIENT_ID`
-- `APP_URL` (validated and origin-normalized like the Settings service; invalid values are skipped with a names-only warning; never overrides a stored `app_url` row)
+- Auth/security/server: `REQUIRE_AUTH`, `APP_URL` (validated and origin-normalized), `PLEX_CLIENT_ID`, `SESSION_TTL_HOURS`
+- Network/proxy: `BEHIND_PROXY`, `TRUSTED_PROXIES`
+- OIDC: `OIDC_ENABLED`, `OIDC_ISSUER_URL`, `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET`, `OIDC_REDIRECT_URI`, `OIDC_ALLOWED_GROUPS`
+- Retention: `HISTORY_RETENTION_ENABLED`, `SYNC_RUN_RETENTION_DAYS`, `AUDIT_LOG_RETENTION_DAYS`, `RETENTION_BATCH_SIZE`
+- Caches/timeouts/limits: `SOURCE_PLAYLIST_CACHE_TTL_SECONDS`, `EXPLORE_CACHE_TTL_SECONDS`, `YT_DLP_TIMEOUT`, `YTMUSIC_EXPLORE_TIMEOUT_SECONDS`, `MAX_BULK_OPERATIONS`
+- Logging/worker/DB pool: `CELERY_LOG_LEVEL`, `LOG_FORMAT`, `CELERY_WORKER_CONCURRENCY`, `DB_POOL_TIMEOUT_SECONDS`, `DB_STATEMENT_TIMEOUT_MS`
+- Source/target credentials and fields: `YTMUSIC_AUTH`, `PLEX_HOST`, `PLEX_TOKEN`, `JELLYFIN_SERVER_URL`, `JELLYFIN_API_KEY`, `JELLYFIN_USER_ID` (plus any target factory's config keys)
+
+`SECRET_KEY` is **not** imported: the setup wizard owns the master key, and auto-importing the env var would bypass the first-run setup/token gate. A `SECRET_KEY` value in the environment is ignored with a names-only warning.
 
 Startup logs a warning naming the deprecated variables (never their values). Once a row exists — including a secret explicitly cleared to an empty value — the environment variable is ignored forever; changing the environment later has no effect. Edit the settings in the UI instead.
 
 ## Section: Database
 
-There is no DSN env var. `src/app/settings.py` builds both database URLs from `DATABASE_USERNAME` and `DATABASE_PASSWORD` (host `postgres`, port `5432`, and database `ampy3` are hardcoded) using SQLAlchemy's `URL.create`, so passwords containing `@`, `:`, `/`, or `#` are percent-encoded correctly. `DATABASE_USERNAME` and `DATABASE_PASSWORD` are required in every environment — there is no default DSN. Two SQLAlchemy engines are created from the built URLs:
+There is no DSN env var. `src/app/settings.py` builds both database URLs from `DATABASE_HOST` (default `postgres`), `DATABASE_PORT` (default `5432`), `DATABASE_NAME` (default `ampy3`), `DATABASE_USERNAME`, and `DATABASE_PASSWORD` using SQLAlchemy's `URL.create`, so passwords containing `@`, `:`, `/`, or `#` are percent-encoded correctly. `DATABASE_USERNAME` and `DATABASE_PASSWORD` are required in every environment — there is no default DSN. Two SQLAlchemy engines are created from the built URLs:
 
 - **Async** (`asyncpg`) — used by FastAPI request handlers
 - **Sync** (`psycopg` v3) — used by Celery workers
 
-When running locally (no Docker), set `DATABASE_USERNAME`/`DATABASE_PASSWORD` to your local Postgres credentials; the host is still hardcoded to `postgres`, so add a `postgres` entry to your hosts file pointing at `127.0.0.1` (or run Postgres in Docker, as in [Local setup](../development/local-setup.md)).
+The DB pool timeout and per-connection statement timeout are UI-owned startup-bound settings stored in the config table (**Settings → Infrastructure**), not env configuration. Engines are initially constructed with the code defaults to reach Postgres and run migrations/read the config table; API and worker startup then rebuild both engines with the stored `db_pool_timeout_seconds` / `db_statement_timeout_ms` values before serving requests or processing tasks, so saved changes apply after the API and Celery worker restart.
+
+When running locally (no Docker), set `DATABASE_HOST=127.0.0.1` plus `DATABASE_USERNAME`/`DATABASE_PASSWORD` to your local Postgres credentials (or run Postgres in Docker, as in [Local setup](../development/local-setup.md)).
 
 !!! danger "Don't mix session factories"
     FastAPI routes get an `AsyncSession` via the `get_async_session()` dependency in [`src/app/db.py`][app.db]. Celery tasks get a `Session` via [`session_scope`][app.worker.session.session_scope] (or `get_sync_session()`). Using an async session inside a Celery task will deadlock; using a sync session inside an async route will block the event loop.
 
 ## Section: Celery / Valkey
 
-Valkey is a Redis-compatible broker. The Compose stack runs Valkey on a private network; you only need to override these if you point Ampy3 at an external broker. These are bootstrap environment variables and require recreating the containers to apply changes:
+Valkey is a Redis-compatible broker. The Compose stack runs Valkey on a private network; you only need to override these if you point Ampy3 at an external broker. The broker and result backend URLs are bootstrap environment variables and require recreating the containers to apply changes:
 
 ```bash
 CELERY_BROKER_URL=redis://valkey.internal:6379/0
 CELERY_RESULT_BACKEND=redis://valkey.internal:6379/1
-CELERY_WORKER_CONCURRENCY=2          # tune based on CPU + Plex/Jellyfin rate limits
-CELERY_LOG_LEVEL=info                # debug for verbose task logs
-LOG_FORMAT=json                      # console for human-readable logs
 ```
 
-!!! note "Broker, concurrency, and logging require a restart"
-    `CELERY_BROKER_URL`, `CELERY_RESULT_BACKEND`, `CELERY_WORKER_CONCURRENCY`, `CELERY_LOG_LEVEL`, and `LOG_FORMAT` are read at process startup. They are not editable in the UI; set them as container environment variables and recreate the containers to apply changes. Their current values are shown read-only on **Settings → Infrastructure**.
+Worker concurrency and logging are UI-owned runtime settings stored in the config table and edited on **Settings → Infrastructure**:
+
+- **Log level** (`celery_log_level`, default `info`) and **log format** (`log_format`, default `json`): applied when the API and Celery worker processes start. Save persists immediately; **restart the API and Celery worker** to apply.
+- **Worker concurrency** (`celery_worker_concurrency`, default `1`): applied when the Celery worker process starts. Save persists immediately; **restart the Celery worker** to apply.
+
+Legacy `CELERY_WORKER_CONCURRENCY`, `CELERY_LOG_LEVEL`, and `LOG_FORMAT` environment variables are imported once at startup only when no stored row exists and are ignored afterwards; Compose no longer forwards them.
 
 ## Section: YouTube Music
 

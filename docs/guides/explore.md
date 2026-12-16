@@ -40,7 +40,7 @@ class YTMusicExploreProvider(ExploreProvider):
 
 ### `anonymous` providers
 
-Some providers (like Deezer) can serve charts/moods without any user authentication. They set `anonymous = True` and are available to all users, regardless of whether `REQUIRE_AUTH=true`.
+Some providers (like Deezer) can serve charts/moods without any user authentication. They set `anonymous = True` and are available to all users, regardless of whether `require_auth=true` (Settings → Security).
 
 ## What providers return
 

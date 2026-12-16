@@ -62,11 +62,11 @@ Useful log lines to grep for:
 | `Failed to write audit log` | DB-side problem during an event — check disk + Postgres health. |
 | `Owner registered` / `Login rejected` / `Plex target configured` | Auth flow milestones |
 
-Set `CELERY_LOG_LEVEL=debug` for noisier (more diagnostic) worker output, and `LOG_FORMAT=console` for human-readable logging on a single node.
+Set **Log Level** to `debug` for noisier (more diagnostic) API/worker output and **Log Format** to `console` for human-readable logging on a single node on **Settings → Infrastructure** (both are UI-owned, stored in PostgreSQL, and applied after the API and Celery worker restart).
 
 ### Log format
 
-Both services log one JSON object per line (unless `LOG_FORMAT=console`), so they're safe to feed straight into a log aggregator. Every line carries the worker/request context:
+Both services log one JSON object per line (unless Log Format is `console`), so they're safe to feed straight into a log aggregator. Every line carries the worker/request context:
 
 ```json
 {"timestamp": "2026-09-10T12:00:00.000Z", "level": "INFO", "logger": "src.app.worker.tasks",
@@ -190,9 +190,9 @@ Postgres is provisioned with `max_connections=200` (`POSTGRES_INITDB_ARGS` in `c
 | web — sync `SessionLocal` pool (same process; fingerprint derivation in `config_fingerprint.py` and other sync reads) | 20 + 10 overflow | 30 |
 | worker — sync engine, per Celery process | 20 + 10 overflow | 30 |
 
-Default compose topology (one web + one worker at concurrency 1) worst case: **35 + 30 (web sync) + 30 = 95 of 200**, leaving headroom for migrations and `psql`. Every additional worker replica — or each prefork child added via `CELERY_WORKER_CONCURRENCY` — adds up to 30 more, so keep `35 + 30 (web sync) + 30 × (worker processes)` comfortably below `max_connections` (minus ~20 reserved for admin/migration work); raise `POSTGRES_INITDB_ARGS` if you scale workers past that.
+Default compose topology (one web + one worker at concurrency 1) worst case: **35 + 30 (web sync) + 30 = 95 of 200**, leaving headroom for migrations and `psql`. Every additional worker replica — or each prefork child added via the UI-owned **Worker Concurrency** setting (`celery_worker_concurrency`, Settings → Infrastructure) — adds up to 30 more, so keep `35 + 30 (web sync) + 30 × (worker processes)` comfortably below `max_connections` (minus ~20 reserved for admin/migration work); raise `POSTGRES_INITDB_ARGS` if you scale workers past that.
 
-All pools set `pool_timeout` (`DB_POOL_TIMEOUT_SECONDS`, default 30s): borrowers fail fast instead of queueing unboundedly when Postgres is saturated. Connections also carry a server-side `statement_timeout` (`DB_STATEMENT_TIMEOUT_MS`, default 60s; `0` disables) so one runaway query cannot pin a connection forever.
+All pools set `pool_timeout` (UI-owned `db_pool_timeout_seconds`, default 30s, Settings → Infrastructure): borrowers fail fast instead of queueing unboundedly when Postgres is saturated. Connections also carry a server-side `statement_timeout` (UI-owned `db_statement_timeout_ms`, default 60s; `0` disables) so one runaway query cannot pin a connection forever. Both are persisted in the config table and take effect when the API and Celery worker restart (startup rebuilds the engines with the stored values); legacy `DB_POOL_TIMEOUT_SECONDS`/`DB_STATEMENT_TIMEOUT_MS` env vars are imported once only when no stored row exists and ignored afterwards.
 
 ## Retention
 

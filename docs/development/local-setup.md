@@ -64,7 +64,7 @@ Vite serves the React UI on `http://localhost:5173` and proxies `/api` to your U
 
 `require_auth` defaults to `false`. Leave it that way locally — the UI will skip the Plex SSO wizard and you can connect a Plex/Jellyfin target directly.
 
-If you want to test the auth flow locally, complete the setup wizard first and then enable **Require Authentication** in **Settings → Security**; the App URL defaults to `http://localhost:8000` and can be edited in **Settings → Server**. Auth settings are UI-owned and stored in Postgres; there is no env-only switch when running the stack normally. (The bootstrap `SECRET_KEY` environment variable remains an optional external-key fallback; the setup wizard stores the master key in the database. Legacy `APP_URL` is imported once only when no stored value exists and is ignored afterwards.)
+If you want to test the auth flow locally, complete the setup wizard first and then enable **Require Authentication** in **Settings → Security**; the App URL defaults to `http://localhost:8000` and can be edited in **Settings → Server**. Auth settings are UI-owned and stored in Postgres; there is no env-only switch when running the stack normally. The setup wizard stores the master key in the database; `SECRET_KEY` env is not live configuration and is ignored with a names-only warning. Legacy UI-owned env vars (including `APP_URL`) are imported once only when no stored value exists and are ignored afterwards.
 
 Then visit `http://localhost:8000/api/auth/plex/login` to start the Plex SSO flow.
 

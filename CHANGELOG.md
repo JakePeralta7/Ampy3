@@ -40,19 +40,35 @@ changes are recorded in git history and GitHub releases.
   claim/verify semantics alongside Plex SSO (disabled by default), configured
   in Settings → Security (UI-owned DB settings; client secret write-only and
   encrypted at rest; legacy `OIDC_*` env imported once then ignored).
-- UI-owned retention controls (enabled, sync-run days, audit days, batch size)
-  and Explore timeout in Settings → Infrastructure, with read-only
-  deployment-managed log level/format facts; save responses report additive
-  `restart_required` keys rendered as an accessible restart notice (restart
-  the Celery worker for retention sweeps).
+- UI-owned retention controls (enabled, sync-run days, audit days, batch size),
+  Explore timeout, bulk-operation limit, and startup-bound logging/worker/DB
+  settings (log level/format, worker concurrency, DB pool/statement timeouts)
+  in Settings → Infrastructure; save responses report additive
+  `restart_required` keys rendered as an accessible restart notice naming the
+  affected process(es) (Celery worker for retention/worker concurrency; API and
+  Celery worker for logging and DB pool/statement timeouts).
 
 ### Changed
 
 - Runtime settings moved to PostgreSQL UI ownership: OIDC, retention,
-  `ytmusic_explore_timeout_seconds`, and `plex_client_id` persist through the
-  Settings API (secret set/keep/clear semantics, field-keyed validation errors,
-  names-only legacy env import once when absent); OIDC and Plex client ID apply
-  live, retention applies live in the API with a Celery worker restart required.
+  `ytmusic_explore_timeout_seconds`, `plex_client_id`, startup-bound logging
+  level/format, worker concurrency, DB pool/statement timeouts, and the
+  bulk-operation limit persist through the Settings API (secret set/keep/clear
+  semantics, field-keyed validation errors, names-only legacy env import once
+  when absent); OIDC, Plex client ID, and the bulk-operation limit apply live,
+  retention applies live in the API with a Celery worker restart required, and
+  the startup-bound settings are persisted immediately and applied on API and/or
+  worker restart (startup engine rebuild/logging setup; worker concurrency on
+  worker start). Save responses report accurate `restart_required` keys.
+- Every UI-owned key (static keys, factory target keys, `secret_key`, and the
+  moved startup-bound keys) is filtered from the Settings env/dotenv sources;
+  legacy env vars are imported once at startup only when the stored row is
+  absent (validated/normalized, sensitive values encrypted, names-only warning,
+  never overriding stored rows) and are ignored afterwards. `SECRET_KEY` is
+  setup-owned, filtered from env, and never auto-imported (no bypass of the
+  setup wizard/token gate). Compose forwards bootstrap env only and no longer
+  forwards `SECRET_KEY`, `CELERY_WORKER_CONCURRENCY`, `CELERY_LOG_LEVEL`,
+  `LOG_FORMAT`, `DB_POOL_TIMEOUT_SECONDS`, or `DB_STATEMENT_TIMEOUT_MS`.
 - `app_url` is a UI-owned runtime setting (Settings → Server): legacy
   `APP_URL` is imported once when no stored row exists (validated and
   origin-normalized) and ignored afterwards; Compose forwards bootstrap env only
@@ -89,12 +105,17 @@ changes are recorded in git history and GitHub releases.
 
 ### Removed
 
-- `SECRET_KEY` and `REQUIRE_AUTH` environment-variable support; configuration
-  is now only via the setup wizard.
-- Runtime env-only configuration for OIDC, retention,
-  `YTMUSIC_EXPLORE_TIMEOUT_SECONDS`, `PLEX_CLIENT_ID`, and `APP_URL`, plus
-  Compose forwarding of those runtime variables where present; edit these in
-  Settings (one-time legacy env import only when no stored row exists).
+- Live `SECRET_KEY` and `REQUIRE_AUTH` environment-variable support;
+  `SECRET_KEY` is setup-owned and ignored from env (never auto-imported), and
+  `REQUIRE_AUTH` is a UI-owned runtime setting (legacy env imported at most
+  once only when no stored row exists, then ignored).
+- Runtime env-only configuration for ALL UI-owned settings (auth/proxy/timeouts/
+  caches/targets, OIDC, retention, `YTMUSIC_EXPLORE_TIMEOUT_SECONDS`,
+  `PLEX_CLIENT_ID`, `APP_URL`, `MAX_BULK_OPERATIONS`, `CELERY_LOG_LEVEL`,
+  `LOG_FORMAT`, `CELERY_WORKER_CONCURRENCY`, `DB_POOL_TIMEOUT_SECONDS`,
+  `DB_STATEMENT_TIMEOUT_MS`), plus Compose forwarding of those runtime
+  variables where present; edit these in Settings (one-time legacy env import
+  only when no stored row exists, then ignored).
 - MusicBrainz matching.
 - Environment-provided setup token support; the setup token is now minted
   per boot.
