@@ -1385,6 +1385,10 @@
             "title": "App Url",
             "type": "string"
           },
+          "audit_log_retention_days": {
+            "title": "Audit Log Retention Days",
+            "type": "integer"
+          },
           "behind_proxy": {
             "title": "Behind Proxy",
             "type": "boolean"
@@ -1396,6 +1400,10 @@
           "explore_cache_ttl_seconds": {
             "title": "Explore Cache Ttl Seconds",
             "type": "integer"
+          },
+          "history_retention_enabled": {
+            "title": "History Retention Enabled",
+            "type": "boolean"
           },
           "jellyfin_api_key_set": {
             "default": false,
@@ -1416,6 +1424,30 @@
             "title": "Log Format",
             "type": "string"
           },
+          "oidc_allowed_groups": {
+            "title": "Oidc Allowed Groups",
+            "type": "string"
+          },
+          "oidc_client_id": {
+            "title": "Oidc Client Id",
+            "type": "string"
+          },
+          "oidc_client_secret_set": {
+            "title": "Oidc Client Secret Set",
+            "type": "boolean"
+          },
+          "oidc_enabled": {
+            "title": "Oidc Enabled",
+            "type": "boolean"
+          },
+          "oidc_issuer_url": {
+            "title": "Oidc Issuer Url",
+            "type": "string"
+          },
+          "oidc_redirect_uri": {
+            "title": "Oidc Redirect Uri",
+            "type": "string"
+          },
           "plex_client_id": {
             "title": "Plex Client Id",
             "type": "string"
@@ -1434,6 +1466,17 @@
             "title": "Require Auth",
             "type": "boolean"
           },
+          "restart_required": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Restart Required",
+            "type": "array"
+          },
+          "retention_batch_size": {
+            "title": "Retention Batch Size",
+            "type": "integer"
+          },
           "secret_key_set": {
             "title": "Secret Key Set",
             "type": "boolean"
@@ -1444,6 +1487,10 @@
           },
           "source_playlist_cache_ttl_seconds": {
             "title": "Source Playlist Cache Ttl Seconds",
+            "type": "integer"
+          },
+          "sync_run_retention_days": {
+            "title": "Sync Run Retention Days",
             "type": "integer"
           },
           "trusted_proxies": {
@@ -1460,22 +1507,37 @@
           "ytmusic_auth_set": {
             "title": "Ytmusic Auth Set",
             "type": "boolean"
+          },
+          "ytmusic_explore_timeout_seconds": {
+            "title": "Ytmusic Explore Timeout Seconds",
+            "type": "integer"
           }
         },
         "required": [
           "ytmusic_auth_set",
           "yt_dlp_timeout",
+          "ytmusic_explore_timeout_seconds",
           "celery_log_level",
           "log_format",
           "source_playlist_cache_ttl_seconds",
           "explore_cache_ttl_seconds",
           "session_ttl_hours",
+          "history_retention_enabled",
+          "sync_run_retention_days",
+          "audit_log_retention_days",
+          "retention_batch_size",
           "behind_proxy",
           "trusted_proxies",
           "require_auth",
           "app_url",
           "plex_client_id",
-          "secret_key_set"
+          "secret_key_set",
+          "oidc_enabled",
+          "oidc_issuer_url",
+          "oidc_client_id",
+          "oidc_client_secret_set",
+          "oidc_redirect_uri",
+          "oidc_allowed_groups"
         ],
         "title": "SettingsOut",
         "type": "object"
@@ -1496,6 +1558,18 @@
             ],
             "title": "App Url"
           },
+          "audit_log_retention_days": {
+            "anyOf": [
+              {
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Audit Log Retention Days"
+          },
           "behind_proxy": {
             "anyOf": [
               {
@@ -1506,18 +1580,6 @@
               }
             ],
             "title": "Behind Proxy"
-          },
-          "celery_log_level": {
-            "anyOf": [
-              {
-                "pattern": "^(debug|info|warning|error|critical)$",
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Celery Log Level"
           },
           "explore_cache_ttl_seconds": {
             "anyOf": [
@@ -1530,6 +1592,17 @@
               }
             ],
             "title": "Explore Cache Ttl Seconds"
+          },
+          "history_retention_enabled": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "History Retention Enabled"
           },
           "jellyfin_api_key": {
             "anyOf": [
@@ -1567,17 +1640,76 @@
             ],
             "title": "Jellyfin User Id"
           },
-          "log_format": {
+          "oidc_allowed_groups": {
             "anyOf": [
               {
-                "pattern": "^(json|console)$",
+                "maxLength": 4096,
                 "type": "string"
               },
               {
                 "type": "null"
               }
             ],
-            "title": "Log Format"
+            "title": "Oidc Allowed Groups"
+          },
+          "oidc_client_id": {
+            "anyOf": [
+              {
+                "maxLength": 512,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Oidc Client Id"
+          },
+          "oidc_client_secret": {
+            "anyOf": [
+              {
+                "maxLength": 4096,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Oidc Client Secret"
+          },
+          "oidc_enabled": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Oidc Enabled"
+          },
+          "oidc_issuer_url": {
+            "anyOf": [
+              {
+                "maxLength": 2048,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Oidc Issuer Url"
+          },
+          "oidc_redirect_uri": {
+            "anyOf": [
+              {
+                "maxLength": 2048,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Oidc Redirect Uri"
           },
           "plex_client_id": {
             "anyOf": [
@@ -1626,6 +1758,19 @@
             ],
             "title": "Require Auth"
           },
+          "retention_batch_size": {
+            "anyOf": [
+              {
+                "maximum": 10000.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Retention Batch Size"
+          },
           "session_ttl_hours": {
             "anyOf": [
               {
@@ -1650,6 +1795,18 @@
               }
             ],
             "title": "Source Playlist Cache Ttl Seconds"
+          },
+          "sync_run_retention_days": {
+            "anyOf": [
+              {
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sync Run Retention Days"
           },
           "trusted_proxies": {
             "anyOf": [
@@ -1690,6 +1847,18 @@
               }
             ],
             "title": "Ytmusic Auth"
+          },
+          "ytmusic_explore_timeout_seconds": {
+            "anyOf": [
+              {
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ytmusic Explore Timeout Seconds"
           }
         },
         "title": "SettingsUpdate",

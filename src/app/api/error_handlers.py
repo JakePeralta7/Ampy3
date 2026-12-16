@@ -6,6 +6,8 @@ import logging
 from typing import Any
 
 from fastapi import FastAPI, Request
+from fastapi.encoders import jsonable_encoder
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 
 from src.app.core.errors import AppError
@@ -30,3 +32,23 @@ def register_exception_handlers(app: FastAPI) -> None:
         if exc.status_code >= 500:
             logger.error("Domain error on %s %s: %s", request.method, request.url.path, exc.message)
         return JSONResponse(status_code=exc.status_code, content=payload)
+
+    @app.exception_handler(RequestValidationError)
+    async def _handle_validation_error(
+        request: Request, exc: RequestValidationError
+    ) -> JSONResponse:
+        """FastAPI-compatible 422, without echoing secrets in error input."""
+        from src.app.constants import sensitive_config_keys
+
+        sensitive_names = set(sensitive_config_keys()) | {"secret_key", "new_secret_key"}
+        sanitized: list[dict[str, Any]] = []
+        for raw_error in exc.errors():
+            error = dict(raw_error)
+            loc = error.get("loc") or ()
+            if any(str(part) in sensitive_names for part in loc):
+                error.pop("input", None)
+            sanitized.append(error)
+        return JSONResponse(
+            status_code=422,
+            content={"detail": jsonable_encoder(sanitized)},
+        )

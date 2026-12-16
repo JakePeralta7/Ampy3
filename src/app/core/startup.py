@@ -10,6 +10,8 @@ from __future__ import annotations
 import logging
 import secrets
 import threading
+from collections.abc import Mapping
+from datetime import UTC, datetime
 from typing import Any
 
 from src.app.settings import settings as default_settings
@@ -156,6 +158,173 @@ def reset_setup_token_state() -> None:
         _FAILED_SETUP_ATTEMPTS = 0
 
 
+def _legacy_env_entries(
+    environ: Mapping[str, str] | None = None,
+) -> list[tuple[str, str, str]]:
+    """Return ``(setting_key, env_var_name, raw_value)`` for deprecated env vars present.
+
+    The keys are the runtime settings moved from env-only configuration to
+    the UI-owned config table (constants.LEGACY_ENV_IMPORT_KEYS). Names are
+    matched case-insensitively like pydantic-settings; the uppercase spelling
+    wins when both forms exist. Values are never logged.
+    """
+    import os
+
+    from src.app.constants import LEGACY_ENV_IMPORT_KEYS
+
+    env = os.environ if environ is None else environ
+    found: dict[str, tuple[str, str]] = {}
+    for name, value in env.items():
+        key = name.lower()
+        if key in LEGACY_ENV_IMPORT_KEYS and (key not in found or name == key.upper()):
+            found[key] = (name, value)
+    return [(key, found[key][0], found[key][1]) for key in sorted(found)]
+
+
+def _warn_legacy_env_present(entries: list[tuple[str, str, str]]) -> None:
+    """Warn (variable names only, never values) that deprecated env vars exist."""
+    if not entries:
+        return
+    names = ", ".join(sorted({name for _, name, _ in entries}))
+    logger.warning(
+        "Deprecated environment variable(s) for UI-managed settings are present; "
+        "each is imported once when no stored value exists and is ignored thereafter: %s",
+        names,
+    )
+
+
+def _prepare_legacy_env_import(
+    settings_obj: Any,
+    existing_keys: set[str],
+    entries: list[tuple[str, str, str]],
+) -> tuple[dict[str, str], dict[str, Any]]:
+    """Validate legacy env values and build stored/plaintext import maps.
+
+    Only keys with no config row are imported. Sensitive values are encrypted
+    with the working secret key (never stored plaintext); invalid values are
+    skipped with a names-only warning. Returns ``(stored, plaintext)``.
+    """
+    from pydantic import ValidationError
+
+    from src.app.constants import sensitive_config_keys
+
+    sensitive = sensitive_config_keys()
+    candidate = settings_obj.model_copy(deep=True)
+    stored: dict[str, str] = {}
+    plain: dict[str, Any] = {}
+    for key, env_name, raw_value in entries:
+        if key in existing_keys:
+            continue
+        if raw_value == "":
+            # Blank legacy env values equal unset for the moved settings.
+            continue
+        try:
+            setattr(candidate, key, raw_value)
+        except ValidationError:
+            logger.warning(
+                "Ignoring deprecated environment variable %s: invalid value for "
+                "UI-managed setting '%s'",
+                env_name,
+                key,
+            )
+            continue
+        validated = getattr(candidate, key)
+        if isinstance(validated, str) and validated == "":
+            continue
+        if key in sensitive:
+            if not (getattr(settings_obj, "secret_key", "") or ""):
+                logger.warning(
+                    "Skipping one-time import of deprecated environment variable %s: "
+                    "no usable secret_key to encrypt setting '%s'",
+                    env_name,
+                    key,
+                )
+                continue
+            from src.app.services.crypto import encrypt_token_with_key
+
+            try:
+                stored_value = encrypt_token_with_key(str(validated), settings_obj.secret_key)
+            except Exception:
+                logger.warning(
+                    "Skipping one-time import of deprecated environment variable %s: "
+                    "encryption failed for setting '%s'",
+                    env_name,
+                    key,
+                )
+                continue
+            if not stored_value:
+                continue
+            stored[key] = stored_value
+            plain[key] = validated
+        else:
+            if isinstance(validated, bool):
+                value_str = "true" if validated else "false"
+            else:
+                value_str = str(validated)
+            stored[key] = value_str
+            plain[key] = validated
+    return stored, plain
+
+
+async def _maybe_import_legacy_env_async(
+    session: Any, settings_obj: Any, overrides: dict[str, str]
+) -> tuple[dict[str, str], dict[str, Any]]:
+    entries = _legacy_env_entries()
+    if not entries:
+        return {}, {}
+    _warn_legacy_env_present(entries)
+    stored, plain = _prepare_legacy_env_import(settings_obj, set(overrides), entries)
+    if not stored:
+        return {}, {}
+    from sqlalchemy import select
+    from sqlalchemy.exc import IntegrityError
+
+    from src.app.models import Config
+
+    now = datetime.now(UTC)
+    for key, value in stored.items():
+        session.add(Config(key=key, value=value, updated_at=now))
+    try:
+        await session.commit()
+    except IntegrityError:
+        # Another process imported first: roll back and use the stored rows.
+        await session.rollback()
+        rows = (await session.execute(select(Config))).scalars().all()
+        imported_stored = {row.key: row.value for row in rows if row.key in stored}
+        imported_plain = {k: v for k, v in plain.items() if k in imported_stored}
+        return imported_stored, imported_plain
+    return stored, plain
+
+
+def _maybe_import_legacy_env_sync(
+    session: Any, settings_obj: Any, overrides: dict[str, str]
+) -> tuple[dict[str, str], dict[str, Any]]:
+    entries = _legacy_env_entries()
+    if not entries:
+        return {}, {}
+    _warn_legacy_env_present(entries)
+    stored, plain = _prepare_legacy_env_import(settings_obj, set(overrides), entries)
+    if not stored:
+        return {}, {}
+    from sqlalchemy import select
+    from sqlalchemy.exc import IntegrityError
+
+    from src.app.models import Config
+
+    now = datetime.now(UTC)
+    for key, value in stored.items():
+        session.add(Config(key=key, value=value, updated_at=now))
+    try:
+        session.commit()
+    except IntegrityError:
+        session.rollback()
+        rows = session.execute(select(Config)).scalars().all()
+        imported_stored = {row.key: row.value for row in rows if row.key in stored}
+        imported_plain = {k: v for k, v in plain.items() if k in imported_stored}
+        return imported_stored, imported_plain
+    return stored, plain
+
+
 async def load_settings_overrides_async(settings_obj: Any | None = None) -> dict[str, str]:
     """Load user-editable settings from the config table (async, for API lifespan).
 
@@ -175,9 +344,16 @@ async def load_settings_overrides_async(settings_obj: Any | None = None) -> dict
         result = await session.execute(stmt)
         rows = result.scalars().all()
         overrides = {row.key: row.value for row in rows}
+        if overrides:
+            s.load_overrides(overrides)
+        imported_stored, imported_plain = await _maybe_import_legacy_env_async(
+            session, s, overrides
+        )
 
-    if overrides:
-        s.load_overrides(overrides)
+    if imported_stored:
+        overrides.update(imported_stored)
+        for key, value in imported_plain.items():
+            setattr(s, key, value)
 
     return overrides
 
@@ -197,9 +373,14 @@ def load_settings_overrides_sync(settings_obj: Any | None = None) -> dict[str, s
 
         with SessionLocal() as session:
             rows = session.execute(select(Config)).scalars().all()
-        overrides = {row.key: row.value for row in rows}
-        if overrides:
-            s.load_overrides(overrides)
+            overrides = {row.key: row.value for row in rows}
+            if overrides:
+                s.load_overrides(overrides)
+            imported_stored, imported_plain = _maybe_import_legacy_env_sync(session, s, overrides)
+        if imported_stored:
+            overrides.update(imported_stored)
+            for key, value in imported_plain.items():
+                setattr(s, key, value)
         return overrides
     except Exception as exc:  # pragma: no cover - startup best effort
         # Don't warn for expected "table doesn't exist" errors on fresh installs

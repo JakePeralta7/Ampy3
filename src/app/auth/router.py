@@ -45,8 +45,6 @@ router = APIRouter(prefix="/api/auth", tags=["auth"])
 PLEX_TV_API = "https://plex.tv/api/v2"
 PLEX_AUTH_URL = "https://app.plex.tv/auth"
 
-_client_id_cache: str | None = None
-
 # Server-side PIN binding: an HMAC (domain-separated PIN-binding key, see
 # services/crypto.py) of (client_id, pin_id, pin_code) is kept in Valkey
 # for the lifetime of a Plex PIN (~15 minutes). The callback
@@ -65,11 +63,11 @@ PIN_CALLBACK_ID_MAX_ATTEMPTS = 5
 
 
 async def _get_client_id() -> str:
-    """Return a stable Plex client identifier (persisted in the config table)."""
-    global _client_id_cache  # noqa: PLW0603
-    if _client_id_cache:
-        return _client_id_cache
+    """Return a stable Plex client identifier (persisted in the config table).
 
+    Reads the config row on each call (no process cache) so an update through
+    the Settings API takes effect live for the next Plex login/setup request.
+    """
     async with AsyncSessionLocal() as session:
         from sqlalchemy import select
 
@@ -77,27 +75,27 @@ async def _get_client_id() -> str:
             await session.execute(select(Config).where(Config.key == "plex_client_id"))
         ).scalar_one_or_none()
 
-        if row:
-            _client_id_cache = row.value
-            return _client_id_cache
+        if row and row.value:
+            return row.value
 
         new_id = str(uuid.uuid4())
-        session.add(Config(key="plex_client_id", value=new_id))
+        if row is not None:
+            row.value = new_id
+        else:
+            session.add(Config(key="plex_client_id", value=new_id))
         try:
             await session.commit()
         except IntegrityError:
             # A concurrent first login inserted the row first (mirrors
-            # _try_register_owner): roll back and cache the winning id
+            # _try_register_owner): roll back and re-read the winning id
             # instead of failing with a 500.
             await session.rollback()
             row = (
                 await session.execute(select(Config).where(Config.key == "plex_client_id"))
             ).scalar_one_or_none()
-            if row is None:
+            if row is None or not row.value:
                 raise
-            _client_id_cache = row.value
-            return _client_id_cache
-        _client_id_cache = new_id
+            return row.value
         return new_id
 
 

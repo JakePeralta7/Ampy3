@@ -5,6 +5,7 @@ from pydantic import (
     AliasChoices,
     Field,
     PrivateAttr,
+    ValidationInfo,
     create_model,
     field_validator,
     model_validator,
@@ -117,12 +118,13 @@ class Settings(_TargetConfigBase):  # type: ignore[misc]
     db_statement_timeout_ms: int = Field(default=60_000, ge=0)
 
     # Retention sweep (worker maintenance task, enabled by default).
-    # Scheduled daily by the web process APScheduler (SchedulerService),
-    # which enqueues prune_history_task; set HISTORY_RETENTION_ENABLED=false
-    # to disable (deployment env var, restart required). Terminal sync
-    # runs / audit rows older than these ages are deleted in bounded
-    # batches; the newest run per (sync, target) is always kept. See
-    # services/retention.py.
+    # UI-owned runtime settings stored in the config table (legacy env vars
+    # are imported once at startup when absent). Scheduled daily by the web
+    # process APScheduler (SchedulerService), which enqueues prune_history_task;
+    # the worker reads its own settings copy on restart (restart required to
+    # change an existing worker's sweep). Terminal sync runs / audit rows older
+    # than these ages are deleted in bounded batches; the newest run per
+    # (sync, target) is always kept. See services/retention.py.
     history_retention_enabled: bool = True
     sync_run_retention_days: int = Field(default=365, ge=1)
     audit_log_retention_days: int = Field(default=365, ge=1)
@@ -151,10 +153,10 @@ class Settings(_TargetConfigBase):  # type: ignore[misc]
     secret_key: str = ""
     session_ttl_hours: int = Field(default=168, ge=1, le=8760)
 
-    # Optional OIDC single sign-on (deployment-only env vars; see
-    # ENV_ONLY_CONFIG_KEYS). Blank equals unset. OIDC is a second sign-in
-    # for the single-owner account; the client secret is optional for
-    # public PKCE clients.
+    # Optional OIDC single sign-on (UI-owned runtime settings stored in the
+    # config table; legacy env vars are imported once when absent). Blank
+    # equals unset. OIDC is a second sign-in for the single-owner account;
+    # the client secret is optional for public PKCE clients.
     oidc_enabled: bool = False
     oidc_issuer_url: str = ""
     oidc_client_id: str = ""
@@ -221,17 +223,32 @@ class Settings(_TargetConfigBase):  # type: ignore[misc]
         except InvalidServerUrlError as exc:
             raise ValueError(str(exc)) from exc
 
+    @field_validator("oidc_issuer_url", "oidc_redirect_uri", mode="after")
+    @classmethod
+    def _validate_oidc_urls(cls, value: str, info: ValidationInfo) -> str:
+        # Blank/whitespace-only equals unset. Otherwise require an absolute
+        # http(s) URL with a hostname and no embedded credentials, query, or
+        # fragment (same rules as other configured URLs; see core/urls.py).
+        field_name = info.field_name or "OIDC URL"
+        stripped = value.strip() if isinstance(value, str) else ""
+        if not stripped:
+            return ""
+        from src.app.core.urls import InvalidServerUrlError, validate_server_url
+
+        try:
+            return validate_server_url(stripped, field=field_name)
+        except InvalidServerUrlError as exc:
+            raise ValueError(str(exc)) from exc
+
     @field_validator(
-        "oidc_issuer_url",
         "oidc_client_id",
         "oidc_client_secret",
-        "oidc_redirect_uri",
         "oidc_allowed_groups",
         mode="after",
     )
     @classmethod
     def _strip_oidc_strings(cls, value: str) -> str:
-        # Blank/whitespace-only equals unset for env-only OIDC settings.
+        # Blank/whitespace-only equals unset for OIDC settings.
         return value.strip()
 
     @field_validator("trusted_proxies", mode="before")
@@ -271,6 +288,42 @@ class Settings(_TargetConfigBase):  # type: ignore[misc]
         # service from starting.
         "extra": "ignore",
     }
+
+    @classmethod
+    def settings_customise_sources(
+        cls,
+        settings_cls: type[BaseSettings],
+        init_settings: Any,
+        env_settings: Any,
+        dotenv_settings: Any,
+        file_secret_settings: Any,
+    ) -> tuple[Any, ...]:
+        """Keep legacy env vars out of the live settings source.
+
+        The moved runtime settings (OIDC, retention, explore timeout,
+        plex_client_id) are UI-owned config-table values. Their legacy env
+        vars are imported once at startup into the config table (see
+        core/startup.py); the Settings env/dotenv sources must never apply
+        them live again after a row is cleared or absent.
+        """
+        from src.app.constants import LEGACY_ENV_IMPORT_KEYS
+
+        def _filtered(source: Any) -> Any:
+            def _call() -> dict[str, Any]:
+                data = source()
+                return {
+                    key: value for key, value in data.items() if key not in LEGACY_ENV_IMPORT_KEYS
+                }
+
+            _call.__name__ = f"filtered_{type(source).__name__}"
+            return _call
+
+        return (
+            init_settings,
+            _filtered(env_settings),
+            _filtered(dotenv_settings),
+            file_secret_settings,
+        )
 
     def load_overrides(self, overrides: dict[str, Any]) -> None:
         """Apply DB-stored overrides, coercing string values to field types.
@@ -334,7 +387,7 @@ class Settings(_TargetConfigBase):  # type: ignore[misc]
                     except DecryptionError:
                         self.failed_decryptions.add(key)
                         logger.warning(
-                            "Failed to decrypt config key '%s' — falling back to env default. "
+                            "Failed to decrypt config key '%s' — falling back to code default. "
                             "Re-enter the value in Settings if needed.",
                             key,
                         )

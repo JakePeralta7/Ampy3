@@ -108,11 +108,15 @@ _STATIC_USER_CONFIG_KEYS = [
     "ytmusic_auth",
     # Infrastructure
     "yt_dlp_timeout",
-    "celery_log_level",
-    "log_format",
+    "ytmusic_explore_timeout_seconds",
     "source_playlist_cache_ttl_seconds",
     "explore_cache_ttl_seconds",
     "session_ttl_hours",
+    # Retention (worker restart required to take effect in the worker process)
+    "history_retention_enabled",
+    "sync_run_retention_days",
+    "audit_log_retention_days",
+    "retention_batch_size",
     # Network
     "behind_proxy",
     "trusted_proxies",
@@ -121,6 +125,13 @@ _STATIC_USER_CONFIG_KEYS = [
     "app_url",
     "plex_client_id",
     "secret_key",
+    # Optional OIDC sign-in (oidc_client_secret is sensitive/write-only)
+    "oidc_enabled",
+    "oidc_issuer_url",
+    "oidc_client_id",
+    "oidc_client_secret",
+    "oidc_redirect_uri",
+    "oidc_allowed_groups",
 ]
 
 
@@ -154,12 +165,17 @@ def _sensitive_user_keys() -> frozenset[str]:
 USER_CONFIG_KEYS = user_config_keys()
 
 # Keys that require a service restart to take effect.
-# These are read once at startup and cannot be changed at runtime.
+# Retention knobs are persisted and applied immediately in the API process,
+# but the Celery worker reads its own settings copy at worker startup
+# (load_settings_overrides_sync), so changes apply to worker sweeps after a
+# worker restart. celery_log_level/log_format are env-only bootstrap keys
+# (see constants.ENV_ONLY_CONFIG_KEYS) and are rejected as runtime updates;
+# secret_key is handled separately via rotate_secret_key().
 RESTART_REQUIRED_KEYS = {
-    "celery_log_level",
-    "log_format",
-    "plex_client_id",
-    # secret_key is handled separately via rotate_secret_key()
+    "history_retention_enabled",
+    "sync_run_retention_days",
+    "audit_log_retention_days",
+    "retention_batch_size",
 }
 
 # Keys that can be changed at runtime without restart.
@@ -177,7 +193,16 @@ def _validate_updates_before_commit(incoming: dict[str, Any]) -> None:
     out-of-range ints, bad enum values, ...), so a rejected update can
     never partially commit.
     """
+    from src.app.constants import ENV_ONLY_CONFIG_KEYS
+
     allowed = user_config_keys()
+    env_only = [k for k in incoming if k in ENV_ONLY_CONFIG_KEYS]
+    if env_only:
+        key = sorted(env_only)[0]
+        raise BadRequestError(
+            f"Setting '{key}' is deployment-only (environment/bootstrap) and cannot "
+            "be updated in Settings; set it in the deployment environment and restart."
+        )
     unknown = [k for k in incoming if k not in allowed]
     if unknown:
         raise BadRequestError(f"Unknown setting: {unknown[0]}")
@@ -188,9 +213,13 @@ def _validate_updates_before_commit(incoming: dict[str, Any]) -> None:
         except InvalidServerUrlError as exc:
             raise BadRequestError(str(exc)) from exc
 
+    sensitive_keys = _sensitive_user_keys()
     candidate = settings.model_copy(deep=True)
     try:
         for key, value in incoming.items():
+            # Explicit null clears a sensitive key; validate as empty.
+            if value is None and key in sensitive_keys:
+                value = ""
             # Keys of factories registered after the Settings class was
             # built have no model field to validate against; the schema
             # layer passes them through as extras, so bounds-check them
@@ -203,6 +232,20 @@ def _validate_updates_before_commit(incoming: dict[str, Any]) -> None:
         errors = exc.errors()
         detail = errors[0].get("msg", "Invalid settings value") if errors else str(exc)
         raise BadRequestError(f"Invalid settings value: {detail}") from exc
+
+    # Cross-field validation: enabling OIDC requires the three core values.
+    if candidate.oidc_enabled and not (
+        candidate.oidc_issuer_url and candidate.oidc_client_id and candidate.oidc_redirect_uri
+    ):
+        raise BadRequestError(
+            "OIDC requires an issuer URL, client ID, and redirect URI when enabled"
+        )
+
+    # Store/return the validated, normalized values (e.g. stripped OIDC
+    # strings, coerced booleans/ints) rather than the raw request values.
+    for key, value in list(incoming.items()):
+        if value is not None and key in type(candidate).model_fields:
+            incoming[key] = getattr(candidate, key)
 
 
 class SettingsService:
@@ -234,8 +277,10 @@ class SettingsService:
 
         return parse_trusted_proxies(value)
 
-    def _build_settings_out(self, overrides: dict[str, str]) -> SettingsOut:
-        """Build SettingsOut response from DB overrides + env defaults."""
+    def _build_settings_out(
+        self, overrides: dict[str, str], *, restart_required: list[str] | None = None
+    ) -> SettingsOut:
+        """Build SettingsOut response from DB overrides + code defaults."""
         behind_proxy_str = overrides.get("behind_proxy", str(settings.behind_proxy).lower())
         behind_proxy = behind_proxy_str.lower() in ("true", "1", "yes")
 
@@ -250,8 +295,14 @@ class SettingsService:
         payload: dict[str, Any] = {
             "ytmusic_auth_set": bool(overrides.get("ytmusic_auth", settings.ytmusic_auth)),
             "yt_dlp_timeout": int(overrides.get("yt_dlp_timeout", str(settings.yt_dlp_timeout))),
-            "celery_log_level": overrides.get("celery_log_level", settings.celery_log_level),
-            "log_format": overrides.get("log_format", settings.log_format),
+            "ytmusic_explore_timeout_seconds": int(
+                overrides.get(
+                    "ytmusic_explore_timeout_seconds",
+                    str(settings.ytmusic_explore_timeout_seconds),
+                )
+            ),
+            "celery_log_level": settings.celery_log_level,
+            "log_format": settings.log_format,
             "source_playlist_cache_ttl_seconds": int(
                 overrides.get("source_playlist_cache_ttl_seconds", sp_cache_default)
             ),
@@ -261,12 +312,35 @@ class SettingsService:
             "session_ttl_hours": int(
                 overrides.get("session_ttl_hours", str(settings.session_ttl_hours))
             ),
+            "history_retention_enabled": _truthy(
+                overrides.get("history_retention_enabled", settings.history_retention_enabled)
+            ),
+            "sync_run_retention_days": int(
+                overrides.get("sync_run_retention_days", str(settings.sync_run_retention_days))
+            ),
+            "audit_log_retention_days": int(
+                overrides.get("audit_log_retention_days", str(settings.audit_log_retention_days))
+            ),
+            "retention_batch_size": int(
+                overrides.get("retention_batch_size", str(settings.retention_batch_size))
+            ),
             "behind_proxy": behind_proxy,
             "trusted_proxies": trusted_proxies,
             "require_auth": req_auth_val in ("true", "1", "yes"),
             "app_url": overrides.get("app_url", settings.app_url),
             "plex_client_id": overrides.get("plex_client_id", settings.plex_client_id),
             "secret_key_set": bool(overrides.get("secret_key", settings.secret_key)),
+            "oidc_enabled": _truthy(overrides.get("oidc_enabled", settings.oidc_enabled)),
+            "oidc_issuer_url": overrides.get("oidc_issuer_url", settings.oidc_issuer_url),
+            "oidc_client_id": overrides.get("oidc_client_id", settings.oidc_client_id),
+            "oidc_client_secret_set": bool(
+                overrides.get("oidc_client_secret", settings.oidc_client_secret)
+            ),
+            "oidc_redirect_uri": overrides.get("oidc_redirect_uri", settings.oidc_redirect_uri),
+            "oidc_allowed_groups": overrides.get(
+                "oidc_allowed_groups", settings.oidc_allowed_groups
+            ),
+            "restart_required": list(restart_required or []),
         }
         # Target credential fields, projected from factory metadata:
         # sensitive keys surface only as ``<key>_set`` booleans (their
@@ -376,23 +450,42 @@ class SettingsService:
     ) -> SettingsOut:
         """Update settings and persist to database.
 
-        Returns the new settings state.
+        Returns the new settings state (with additive ``restart_required``
+        metadata naming saved keys that apply after a worker restart).
         """
-        incoming = {k: v for k, v in updates.items() if v is not None}
-        if not incoming:
-            raise BadRequestError("No settings provided")
+        from src.app.constants import ENV_ONLY_CONFIG_KEYS
 
-        # Check for restart-required keys BEFORE any DB transaction
-        restart_keys = [k for k in incoming if k in RESTART_REQUIRED_KEYS]
-        if restart_keys:
-            keys_str = ", ".join(sorted(restart_keys))
-            msg = (
-                "The following settings require a service restart to take effect: "
-                f"{keys_str}. "
-                "Please update them via environment variables or the config file "
-                "and restart the service."
+        submitted_env_only = sorted(k for k in updates if k in ENV_ONLY_CONFIG_KEYS)
+        if submitted_env_only:
+            key = submitted_env_only[0]
+            raise BadRequestError(
+                f"Setting '{key}' is deployment-only (environment/bootstrap) and cannot "
+                "be updated in Settings; set it in the deployment environment and restart."
             )
-            raise BadRequestError(msg)
+
+        sensitive_user_keys = _sensitive_user_keys()
+        incoming: dict[str, Any] = {}
+        for key, value in updates.items():
+            if value is None:
+                # Explicit null clears a sensitive key; for other fields null
+                # keeps the existing value (legacy omitted-like behavior).
+                if key in sensitive_user_keys:
+                    incoming[key] = None
+                continue
+            if key in sensitive_user_keys and isinstance(value, str) and value.strip() == "":
+                # Blank/omitted keeps the existing sensitive value.
+                continue
+            incoming[key] = value
+        if not incoming:
+            # Blank sensitive values and non-sensitive nulls mean "keep": an
+            # otherwise-empty request is a no-op rather than an error.
+            if updates and all(
+                (value is None and key not in sensitive_user_keys)
+                or (key in sensitive_user_keys and isinstance(value, str) and value.strip() == "")
+                for key, value in updates.items()
+            ):
+                return await self.get_settings(session=session)
+            raise BadRequestError("No settings provided")
 
         # The secret key must not be changed in place: every other sensitive value
         # is encrypted with it, so a plain write would make them undecryptable.
@@ -409,16 +502,12 @@ class SettingsService:
 
         was_require_auth = settings.require_auth
 
-        # Skip sensitive keys when empty — preserves existing value.
-        for key in _sensitive_user_keys():
-            if key in incoming and incoming[key] == "":
-                del incoming[key]
-
-        if not incoming:
-            raise BadRequestError("No settings provided")
-
         # Validate the merged update BEFORE any DB write/commit.
         _validate_updates_before_commit(incoming)
+
+        # Persisted restart-required keys are allowed (never rejected): the
+        # response reports which saved keys need a worker restart to apply.
+        restart_keys = sorted(k for k in incoming if k in RESTART_REQUIRED_KEYS)
 
         # Encrypt sensitive tokens before storage
         async with _session_scope(session) as session:
@@ -430,20 +519,32 @@ class SettingsService:
                 result = await session.execute(stmt)
                 row = result.scalar_one_or_none()
 
-                # Convert lists to comma-separated strings for storage
-                if isinstance(value, list):
+                is_sensitive = key in sensitive_config_keys()
+                is_clear = value is None and is_sensitive
+                if is_clear:
+                    str_value = ""
+                elif isinstance(value, list):
+                    # Convert lists to comma-separated strings for storage
                     str_value = ",".join(str(v).strip() for v in value if v)
                 else:
                     str_value = str(value)
 
-                if key in sensitive_config_keys() and str_value:
-                    # Fernet is non-deterministic: re-encrypting an unchanged token
-                    # would produce a new ciphertext, churning the config
-                    # fingerprint and resetting sync targets. Keep the stored
-                    # ciphertext when the plaintext is unchanged.
-                    if row and row.value and str_value == self._decrypt_plaintext(row.value):
+                if is_sensitive:
+                    if is_clear:
+                        # Explicit null clears the stored secret by storing an
+                        # empty (never plaintext) value; keep the row so a
+                        # legacy env import cannot resurrect it.
+                        pass
+                    elif str_value:
+                        # Fernet is non-deterministic: re-encrypting an unchanged token
+                        # would produce a new ciphertext, churning the config
+                        # fingerprint and resetting sync targets. Keep the stored
+                        # ciphertext when the plaintext is unchanged.
+                        if row and row.value and str_value == self._decrypt_plaintext(row.value):
+                            continue
+                        str_value = encrypt_token(str_value) or str_value
+                    else:
                         continue
-                    str_value = encrypt_token(str_value) or str_value
                 else:
                     # For non-sensitive keys, skip write if value is unchanged
                     # to avoid churning the config fingerprint and resetting targets.
@@ -484,7 +585,7 @@ class SettingsService:
 
         await _sync_local_stub_after_auth_change(was_require_auth, settings.require_auth)
 
-        return self._build_settings_out(overrides)
+        return self._build_settings_out(overrides, restart_required=restart_keys)
 
     async def rotate_secret_key(
         self, new_secret_key: str | None = None, *, session: AsyncSession | None = None

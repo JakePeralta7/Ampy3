@@ -306,10 +306,8 @@ async def test_get_client_id_rolls_back_and_rereads_when_insert_races(monkeypatc
 
     session = FakeSession()
     monkeypatch.setattr(auth_router, "AsyncSessionLocal", lambda: session)
-    monkeypatch.setattr(auth_router, "_client_id_cache", None)
 
     assert await auth_router._get_client_id() == "winner-id"
-    assert auth_router._client_id_cache == "winner-id"
     assert session.rolled_back
     assert len(session.added) == 1
 

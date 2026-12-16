@@ -247,7 +247,10 @@ async def put_settings(
     """Update settings and persist to database."""
     service = get_settings_service()
 
-    incoming = body.model_dump(exclude_none=True, exclude_unset=True)
+    # Keep explicit JSON null for write-only secrets (null clears the stored
+    # secret); omitted fields are excluded by exclude_unset. Non-sensitive
+    # nulls are treated as omitted by the service layer.
+    incoming = body.model_dump(exclude_unset=True)
     if not incoming:
         raise BadRequestError("No settings provided")
 

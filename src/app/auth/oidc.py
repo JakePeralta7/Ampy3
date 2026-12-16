@@ -3,8 +3,8 @@
 This module is pure protocol/HTTP transport: it imports no web-framework
 types (routes/cookies live in the API layer), and every outbound provider
 call goes through the client factory the tests monkeypatch. Optional OIDC
-is configured entirely from environment-backed settings (see
-``src.app.settings`` / ``ENV_ONLY_CONFIG_KEYS``); when disabled it makes
+is configured through UI-owned runtime settings in the config table (see
+``src.app.settings`` / ``LEGACY_ENV_IMPORT_KEYS``); when disabled it makes
 zero outbound calls.
 
 Security posture:

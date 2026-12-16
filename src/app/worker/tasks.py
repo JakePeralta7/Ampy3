@@ -997,8 +997,8 @@ def match_track_task(
 def prune_history_task(self):
     """Bounded retention sweep (worker maintenance; enabled by default).
 
-    No-op only when ``history_retention_enabled`` is disabled in the
-    deployment environment (HISTORY_RETENTION_ENABLED=false). Scheduled
+    No-op only when the UI-owned ``history_retention_enabled`` setting is
+    disabled. Scheduled
     daily by the web-process APScheduler (SchedulerService enqueues this
     task; there is no Celery beat process in the default compose
     topology) and still dispatchable manually (``celery call``). See

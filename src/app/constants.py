@@ -40,6 +40,7 @@ _STATIC_SENSITIVE_CONFIG_KEYS: frozenset[str] = frozenset(
     {
         "owner_plex_token",
         "ytmusic_auth",
+        "oidc_client_secret",
         "database_username",
         "database_password",
     }
@@ -86,30 +87,41 @@ def __getattr__(name: str) -> frozenset[str]:
 # to construct clients before the DB overrides are available. Writing these to
 # the config table would create the illusion of a live change while the running
 # Celery app/Valkey client keeps the startup value. Stale rows are ignored.
+# Log level/format are startup logging configuration, read-only in the UI.
 ENV_ONLY_CONFIG_KEYS: frozenset[str] = frozenset(
     {
         "celery_broker_url",
         "celery_result_backend",
         "celery_worker_concurrency",
         # Pool/statement timeouts are applied when engines are constructed
-        # (process-start bound); retention knobs gate worker maintenance.
+        # (process-start bound).
         "db_pool_timeout_seconds",
         "db_statement_timeout_ms",
-        "history_retention_enabled",
-        "sync_run_retention_days",
-        "audit_log_retention_days",
-        "retention_batch_size",
-        "ytmusic_explore_timeout_seconds",
+        "celery_log_level",
+        "log_format",
         # The master-key wrap key is deployment-only: a config-table row must
         # never be able to override (or supply) it.
         "ampy3_secret_wrap_key",
-        # Optional OIDC single sign-on is deployment configuration (env-only);
-        # config-table rows must never be able to set or override these keys.
+    }
+)
+
+# Runtime settings migrated from environment-only configuration to UI-owned
+# config-table rows. Legacy environment variables for these keys are imported
+# ONCE at startup only when the corresponding config row is absent; afterwards
+# the environment is ignored (Settings filters these keys from its env source).
+LEGACY_ENV_IMPORT_KEYS: frozenset[str] = frozenset(
+    {
         "oidc_enabled",
         "oidc_issuer_url",
         "oidc_client_id",
         "oidc_client_secret",
         "oidc_redirect_uri",
         "oidc_allowed_groups",
+        "history_retention_enabled",
+        "sync_run_retention_days",
+        "audit_log_retention_days",
+        "retention_batch_size",
+        "ytmusic_explore_timeout_seconds",
+        "plex_client_id",
     }
 )

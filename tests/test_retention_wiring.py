@@ -62,11 +62,13 @@ def test_code_defaults_enabled_with_365_day_horizons(
     assert fresh.audit_log_retention_days == 365
 
 
-def test_history_retention_env_override_disables_and_enables(
+def test_history_retention_env_is_ignored_live(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    # Retention is UI-owned now: legacy env vars are imported once at startup
+    # into the config table and never read live by Settings.
     monkeypatch.setenv("HISTORY_RETENTION_ENABLED", "false")
-    assert Settings().history_retention_enabled is False
+    assert Settings().history_retention_enabled is True
     monkeypatch.setenv("HISTORY_RETENTION_ENABLED", "true")
     assert Settings().history_retention_enabled is True
 

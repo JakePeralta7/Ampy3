@@ -1,6 +1,6 @@
 """Tests for the optional OIDC single sign-on foundation.
 
-Covers env-only settings/config semantics, the state-cookie HMAC key
+Covers UI-owned settings/config semantics, the state-cookie HMAC key
 helper, PKCE, state cookie round-trip/tamper/expiry, discovery validation,
 id_token validation (generated RSA keys + fake JWKS), token/userinfo
 exchange through the fake HTTP client seam, groups gate, and the synthetic
@@ -218,7 +218,9 @@ class TestOidcSettings:
         assert s.oidc_issuer_url == ""
         assert s.oidc_configured is False
 
-    def test_env_vars_map_case_insensitively(self, monkeypatch: pytest.MonkeyPatch) -> None:
+    def test_env_vars_are_not_live_oidc_settings(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        # OIDC is UI-owned now: legacy env vars are imported once into the
+        # config table at startup, never read live by Settings.
         monkeypatch.setenv("OIDC_ENABLED", "true")
         monkeypatch.setenv("OIDC_ISSUER_URL", f" {ISSUER} ")
         monkeypatch.setenv("OIDC_CLIENT_ID", CLIENT_ID)
@@ -226,48 +228,78 @@ class TestOidcSettings:
         monkeypatch.setenv("OIDC_REDIRECT_URI", REDIRECT_URI)
         monkeypatch.setenv("OIDC_ALLOWED_GROUPS", "owners,admins")
         s = Settings()
-        assert s.oidc_enabled is True
-        assert s.oidc_issuer_url == ISSUER
-        assert s.oidc_client_id == CLIENT_ID
-        assert s.oidc_client_secret == CLIENT_SECRET
-        assert s.oidc_redirect_uri == REDIRECT_URI
-        assert s.oidc_allowed_groups == "owners,admins"
-        assert s.oidc_configured is True
+        assert s.oidc_enabled is False
+        assert s.oidc_issuer_url == ""
+        assert s.oidc_client_id == ""
+        assert s.oidc_client_secret == ""
+        assert s.oidc_redirect_uri == ""
+        assert s.oidc_allowed_groups == ""
+        assert s.oidc_configured is False
 
-    def test_all_six_keys_are_env_only(self) -> None:
-        assert set(OIDC_KEYS) <= ENV_ONLY_CONFIG_KEYS
+    def test_oidc_urls_are_validated(self) -> None:
+        from pydantic import ValidationError
 
-    def test_db_overrides_cannot_set_oidc_keys(self) -> None:
-        s = Settings(
-            secret_key="k" * 32,
-            oidc_enabled=True,
-            oidc_issuer_url=ISSUER,
-            oidc_client_id=CLIENT_ID,
-            oidc_client_secret=CLIENT_SECRET,
-            oidc_redirect_uri=REDIRECT_URI,
-            oidc_allowed_groups="owners",
-        )
-        s.load_overrides(
-            {
-                "oidc_enabled": "false",
-                "oidc_issuer_url": "https://evil-issuer.example.test",
-                "oidc_client_id": "attacker-client",
-                "oidc_client_secret": "attacker-secret",
-                "oidc_redirect_uri": "https://evil.example.test/cb",
-                "oidc_allowed_groups": "everyone",
-            }
-        )
-        assert s.oidc_enabled is True
-        assert s.oidc_issuer_url == ISSUER
-        assert s.oidc_client_id == CLIENT_ID
-        assert s.oidc_client_secret == CLIENT_SECRET
-        assert s.oidc_redirect_uri == REDIRECT_URI
-        assert s.oidc_allowed_groups == "owners"
+        base = {
+            "oidc_enabled": False,
+            "oidc_client_id": CLIENT_ID,
+        }
+        with pytest.raises(ValidationError):
+            Settings(**base, oidc_issuer_url="not-a-url")
+        with pytest.raises(ValidationError):
+            Settings(**base, oidc_redirect_uri="javascript:alert(1)")
+        # Blank equals unset.
+        assert Settings(**base, oidc_issuer_url="   ").oidc_issuer_url == ""
 
-    def test_oidc_keys_are_not_user_editable_settings(self) -> None:
+    def test_all_six_keys_are_not_env_only(self) -> None:
+        assert not (set(OIDC_KEYS) & ENV_ONLY_CONFIG_KEYS)
+
+    def test_db_overrides_set_oidc_keys(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        from src.app.services import crypto as crypto_mod
+
+        master = "k" * 32
+        monkeypatch.setattr(crypto_mod.settings, "secret_key", master)
+        crypto_mod.reset_crypto_caches()
+        encrypted_secret = crypto_mod.encrypt_token_with_key(CLIENT_SECRET, master)
+        try:
+            s = Settings(
+                secret_key=master,
+                oidc_enabled=False,
+                oidc_issuer_url="",
+                oidc_client_id="",
+                oidc_client_secret="",
+                oidc_redirect_uri="",
+                oidc_allowed_groups="",
+            )
+            s.load_overrides(
+                {
+                    "oidc_enabled": "true",
+                    "oidc_issuer_url": ISSUER,
+                    "oidc_client_id": CLIENT_ID,
+                    "oidc_client_secret": encrypted_secret,
+                    "oidc_redirect_uri": REDIRECT_URI,
+                    "oidc_allowed_groups": "owners",
+                }
+            )
+            assert s.oidc_enabled is True
+            assert s.oidc_configured is True
+            assert s.oidc_issuer_url == ISSUER
+            assert s.oidc_client_id == CLIENT_ID
+            assert s.oidc_client_secret == CLIENT_SECRET
+            assert s.oidc_redirect_uri == REDIRECT_URI
+            assert s.oidc_allowed_groups == "owners"
+        finally:
+            crypto_mod.reset_crypto_caches()
+
+    def test_oidc_keys_are_user_editable_settings(self) -> None:
+        from src.app.constants import sensitive_config_keys
         from src.app.services.settings_service import user_config_keys
 
-        assert not (set(OIDC_KEYS) & set(user_config_keys()))
+        editable = set(user_config_keys())
+        assert set(OIDC_KEYS) <= editable
+        sensitive = set(sensitive_config_keys())
+        assert "oidc_client_secret" in sensitive
+        for key in set(OIDC_KEYS) - {"oidc_client_secret"}:
+            assert key not in sensitive
 
 
 # --- crypto key helper -------------------------------------------------------

@@ -1817,12 +1817,16 @@ export interface components {
         SettingsOut: {
             /** App Url */
             app_url: string;
+            /** Audit Log Retention Days */
+            audit_log_retention_days: number;
             /** Behind Proxy */
             behind_proxy: boolean;
             /** Celery Log Level */
             celery_log_level: string;
             /** Explore Cache Ttl Seconds */
             explore_cache_ttl_seconds: number;
+            /** History Retention Enabled */
+            history_retention_enabled: boolean;
             /**
              * Jellyfin Api Key Set
              * @default false
@@ -1840,6 +1844,18 @@ export interface components {
             jellyfin_user_id: string;
             /** Log Format */
             log_format: string;
+            /** Oidc Allowed Groups */
+            oidc_allowed_groups: string;
+            /** Oidc Client Id */
+            oidc_client_id: string;
+            /** Oidc Client Secret Set */
+            oidc_client_secret_set: boolean;
+            /** Oidc Enabled */
+            oidc_enabled: boolean;
+            /** Oidc Issuer Url */
+            oidc_issuer_url: string;
+            /** Oidc Redirect Uri */
+            oidc_redirect_uri: string;
             /** Plex Client Id */
             plex_client_id: string;
             /**
@@ -1854,18 +1870,26 @@ export interface components {
             plex_token_set: boolean;
             /** Require Auth */
             require_auth: boolean;
+            /** Restart Required */
+            restart_required?: string[];
+            /** Retention Batch Size */
+            retention_batch_size: number;
             /** Secret Key Set */
             secret_key_set: boolean;
             /** Session Ttl Hours */
             session_ttl_hours: number;
             /** Source Playlist Cache Ttl Seconds */
             source_playlist_cache_ttl_seconds: number;
+            /** Sync Run Retention Days */
+            sync_run_retention_days: number;
             /** Trusted Proxies */
             trusted_proxies: string[];
             /** Yt Dlp Timeout */
             yt_dlp_timeout: number;
             /** Ytmusic Auth Set */
             ytmusic_auth_set: boolean;
+            /** Ytmusic Explore Timeout Seconds */
+            ytmusic_explore_timeout_seconds: number;
         };
         /**
          * SettingsUpdate
@@ -1874,20 +1898,32 @@ export interface components {
         SettingsUpdate: {
             /** App Url */
             app_url?: string | null;
+            /** Audit Log Retention Days */
+            audit_log_retention_days?: number | null;
             /** Behind Proxy */
             behind_proxy?: boolean | null;
-            /** Celery Log Level */
-            celery_log_level?: string | null;
             /** Explore Cache Ttl Seconds */
             explore_cache_ttl_seconds?: number | null;
+            /** History Retention Enabled */
+            history_retention_enabled?: boolean | null;
             /** Jellyfin Api Key */
             jellyfin_api_key?: string | null;
             /** Jellyfin Server Url */
             jellyfin_server_url?: string | null;
             /** Jellyfin User Id */
             jellyfin_user_id?: string | null;
-            /** Log Format */
-            log_format?: string | null;
+            /** Oidc Allowed Groups */
+            oidc_allowed_groups?: string | null;
+            /** Oidc Client Id */
+            oidc_client_id?: string | null;
+            /** Oidc Client Secret */
+            oidc_client_secret?: string | null;
+            /** Oidc Enabled */
+            oidc_enabled?: boolean | null;
+            /** Oidc Issuer Url */
+            oidc_issuer_url?: string | null;
+            /** Oidc Redirect Uri */
+            oidc_redirect_uri?: string | null;
             /** Plex Client Id */
             plex_client_id?: string | null;
             /** Plex Host */
@@ -1896,16 +1932,22 @@ export interface components {
             plex_token?: string | null;
             /** Require Auth */
             require_auth?: boolean | null;
+            /** Retention Batch Size */
+            retention_batch_size?: number | null;
             /** Session Ttl Hours */
             session_ttl_hours?: number | null;
             /** Source Playlist Cache Ttl Seconds */
             source_playlist_cache_ttl_seconds?: number | null;
+            /** Sync Run Retention Days */
+            sync_run_retention_days?: number | null;
             /** Trusted Proxies */
             trusted_proxies?: string[] | null;
             /** Yt Dlp Timeout */
             yt_dlp_timeout?: number | null;
             /** Ytmusic Auth */
             ytmusic_auth?: string | null;
+            /** Ytmusic Explore Timeout Seconds */
+            ytmusic_explore_timeout_seconds?: number | null;
         } & {
             [key: string]: unknown;
         };

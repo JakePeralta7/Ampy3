@@ -9,7 +9,14 @@ non-sensitive keys round-trip as plain strings.
 
 from typing import Annotated, Any, cast
 
-from pydantic import BaseModel, ConfigDict, Field, create_model, field_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    ValidationInfo,
+    create_model,
+    field_validator,
+)
 
 import src.app.core.targets  # noqa: F401 — trigger factory registration
 from src.app.core.targets.registry import TargetRegistry
@@ -36,13 +43,24 @@ class _SettingsUpdateStatic(BaseModel):
 
     # Infrastructure
     yt_dlp_timeout: int | None = Field(default=None, ge=1)
-    celery_log_level: str | None = Field(
-        default=None, pattern="^(debug|info|warning|error|critical)$"
-    )
-    log_format: str | None = Field(default=None, pattern="^(json|console)$")
+    ytmusic_explore_timeout_seconds: int | None = Field(default=None, ge=1)
     source_playlist_cache_ttl_seconds: int | None = Field(default=None, ge=1)
     explore_cache_ttl_seconds: int | None = Field(default=None, ge=1)
     session_ttl_hours: int | None = Field(default=None, ge=1, le=8760)
+
+    # Retention (worker maintenance; restart required for the worker process)
+    history_retention_enabled: bool | None = None
+    sync_run_retention_days: int | None = Field(default=None, ge=1)
+    audit_log_retention_days: int | None = Field(default=None, ge=1)
+    retention_batch_size: int | None = Field(default=None, ge=1, le=10_000)
+
+    # Optional OIDC sign-in (runtime settings; client secret write-only)
+    oidc_enabled: bool | None = None
+    oidc_issuer_url: str | None = Field(default=None, max_length=2048)
+    oidc_client_id: str | None = Field(default=None, max_length=512)
+    oidc_client_secret: str | None = Field(default=None, max_length=4096)
+    oidc_redirect_uri: str | None = Field(default=None, max_length=2048)
+    oidc_allowed_groups: str | None = Field(default=None, max_length=4096)
 
     # Network
     behind_proxy: bool | None = None
@@ -65,6 +83,22 @@ class _SettingsUpdateStatic(BaseModel):
             return None
         try:
             return validate_app_url(value)
+        except InvalidServerUrlError as exc:
+            raise ValueError(str(exc)) from exc
+
+    @field_validator("oidc_issuer_url", "oidc_redirect_uri")
+    @classmethod
+    def _validate_oidc_urls(cls, value: str | None, info: ValidationInfo) -> str | None:
+        from src.app.core.urls import validate_server_url
+
+        if value is None:
+            return None
+        field_name = info.field_name or "OIDC URL"
+        stripped = value.strip()
+        if not stripped:
+            return ""
+        try:
+            return validate_server_url(stripped, field=field_name)
         except InvalidServerUrlError as exc:
             raise ValueError(str(exc)) from exc
 
@@ -122,11 +156,18 @@ class _SettingsOutStatic(BaseModel):
 
     # Infrastructure
     yt_dlp_timeout: int
+    ytmusic_explore_timeout_seconds: int
     celery_log_level: str
     log_format: str
     source_playlist_cache_ttl_seconds: int
     explore_cache_ttl_seconds: int
     session_ttl_hours: int
+
+    # Retention (worker restart required to apply)
+    history_retention_enabled: bool
+    sync_run_retention_days: int
+    audit_log_retention_days: int
+    retention_batch_size: int
 
     # Network
     behind_proxy: bool
@@ -137,6 +178,18 @@ class _SettingsOutStatic(BaseModel):
     app_url: str
     plex_client_id: str
     secret_key_set: bool
+
+    # Optional OIDC sign-in (client secret is write-only: only *_set exposed)
+    oidc_enabled: bool
+    oidc_issuer_url: str
+    oidc_client_id: str
+    oidc_client_secret_set: bool
+    oidc_redirect_uri: str
+    oidc_allowed_groups: str
+
+    # Keys persisted by this response that only apply after process restart
+    # (worker) -- additive metadata for the Settings UI.
+    restart_required: list[str] = Field(default_factory=list)
 
 
 def _target_out_fields(metadata: list[dict[str, Any]]) -> dict[str, Any]:

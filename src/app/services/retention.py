@@ -24,10 +24,11 @@ Safety rails:
 * Child rows (``sync_run_tracks`` / ``sync_run_track_targets``) go away
   through the database ``ON DELETE CASCADE`` foreign keys.
 
-The sweep is gated by ``settings.history_retention_enabled`` (default
-on; HISTORY_RETENTION_ENABLED=false disables) and runs daily from the
-``prune_history_task`` Celery task (enqueued by the web-process
-SchedulerService); it can also be called directly by an operator. See docs/operations/monitoring.md.
+The sweep is gated by the UI-owned ``settings.history_retention_enabled``
+(default on) and runs daily from the ``prune_history_task`` Celery task
+(enqueued by the web-process SchedulerService); it can also be called
+directly by an operator. Retention settings are read by each process at
+startup, so worker changes apply after a worker restart. See docs/operations/monitoring.md.
 """
 
 from __future__ import annotations
@@ -129,7 +130,7 @@ def run_retention_sweep(
 ) -> dict[str, int]:
     """Run one bounded retention sweep; returns deleted-row counts.
 
-    Defaults come from ``settings`` (deployment-only retention knobs).
+    Defaults come from ``settings`` (UI-owned retention settings).
     ``session_factory`` is injectable for tests; the production default
     is the sync ``SessionLocal`` used by Celery workers.
     """
