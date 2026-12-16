@@ -119,6 +119,35 @@ describe("apiRequest", () => {
     await expect(apiGet("/thing")).rejects.toThrow("count: Input should be at least 1");
   });
 
+  it("exposes field-keyed validation issues on ApiError without secret input", async () => {
+    fetchMock.mockResolvedValue(
+      jsonResponse(
+        {
+          detail: [
+            {
+              loc: ["body", "oidc_issuer_url"],
+              msg: "Value error, OIDC Issuer URL must be an absolute http(s) URL",
+            },
+            { loc: ["body", "oidc_client_id"], msg: "String should have at most 512 characters" },
+          ],
+        },
+        422,
+        "Unprocessable Entity",
+      ),
+    );
+
+    const error = await apiGet("/thing").catch((e: unknown) => e);
+
+    expect((error as { status: number }).status).toBe(422);
+    expect((error as Error).message).toBe(
+      "oidc_issuer_url: OIDC Issuer URL must be an absolute http(s) URL; oidc_client_id: String should have at most 512 characters",
+    );
+    expect((error as { fieldErrors: Record<string, string> }).fieldErrors).toEqual({
+      oidc_issuer_url: "OIDC Issuer URL must be an absolute http(s) URL",
+      oidc_client_id: "String should have at most 512 characters",
+    });
+  });
+
   it("echoes the CSRF cookie on mutating requests only", async () => {
     // biome-ignore lint/suspicious/noDocumentCookie: test sets the CSRF cookie the client reads
     document.cookie = "ampy3_csrf=token-123";

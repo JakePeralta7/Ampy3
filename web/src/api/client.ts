@@ -32,7 +32,7 @@ function formatApiError(detail: unknown, status: number, statusText: string): st
       .map((issue: ValidationIssue | string) => {
         if (typeof issue === "string") return issue;
         const location = issue.loc?.filter((part) => part !== "body").join(".");
-        const message = issue.msg ?? "Invalid value";
+        const message = issue.msg?.replace(/^Value error,\s*/, "") ?? "Invalid value";
         return location ? `${location}: ${message}` : message;
       })
       .filter(Boolean);
@@ -46,6 +46,42 @@ function formatApiError(detail: unknown, status: number, statusText: string): st
     }
   }
   return `HTTP ${status}: ${statusText}`;
+}
+
+/**
+ * Extract field-keyed validation messages from an error payload.
+ *
+ * FastAPI validation errors arrive as a detail array with a `loc` path; the
+ * backend's domain-error envelope may also carry a top-level `errors` map.
+ * Pages use these to render inline field errors and an accessible summary;
+ * the raw `detail` string remains the fallback.
+ */
+export function extractFieldErrors(detail: unknown, errors?: unknown): Record<string, string> {
+  const fieldErrors: Record<string, string> = {};
+  if (Array.isArray(detail)) {
+    for (const raw of detail) {
+      if (!raw || typeof raw !== "object") continue;
+      const issue = raw as ValidationIssue;
+      const parts = (issue.loc ?? []).filter(
+        (part) => part !== "body" && part !== "query" && part !== "path",
+      );
+      const key = parts.join(".");
+      if (!key) continue;
+      const message =
+        typeof issue.msg === "string" && issue.msg
+          ? issue.msg.replace(/^Value error,\s*/, "")
+          : "Invalid value";
+      fieldErrors[key] = fieldErrors[key] ? `${fieldErrors[key]}; ${message}` : message;
+    }
+  }
+  if (errors && typeof errors === "object" && !Array.isArray(errors)) {
+    for (const [key, value] of Object.entries(errors as Record<string, unknown>)) {
+      if (typeof value === "string" && value && !fieldErrors[key]) {
+        fieldErrors[key] = value;
+      }
+    }
+  }
+  return fieldErrors;
 }
 
 const CSRF_COOKIE = "ampy3_csrf";
@@ -72,11 +108,13 @@ function isCsrfRejection(detail: unknown): boolean {
  */
 export class ApiError extends Error {
   readonly status: number;
+  readonly fieldErrors: Record<string, string>;
 
-  constructor(message: string, status: number) {
+  constructor(message: string, status: number, fieldErrors: Record<string, string> = {}) {
     super(message);
     this.name = "ApiError";
     this.status = status;
+    this.fieldErrors = fieldErrors;
   }
 }
 
@@ -176,7 +214,8 @@ export async function apiRequest<T = unknown>(
         ) {
           continue;
         }
-        throw new ApiError(message, response.status);
+        const fieldErrors = extractFieldErrors(errorData.detail, errorData.errors);
+        throw new ApiError(message, response.status, fieldErrors);
       }
 
       return await response.json();

@@ -1,10 +1,53 @@
-import { Alert, Button, Card, CheckboxField, ConfirmDialog, FormActions, PageLayout } from "@ui";
+import {
+  Alert,
+  Badge,
+  Button,
+  Card,
+  CheckboxField,
+  ConfirmDialog,
+  Field,
+  FormActions,
+  Input,
+  PageLayout,
+} from "@ui";
 import { AlertCircle, CheckCircle2, Key, Loader, Lock, RotateCcw } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
-import { settingsAPI } from "../api/settings";
+import { type SettingsUpdate, settingsAPI } from "../api/settings";
+import { RestartNotice } from "../features/settings/RestartNotice";
 import { SettingsAlerts } from "../features/settings/SettingsAlerts";
 import { useSettingsForm } from "../hooks/useSettingsForm";
 import { getErrorMessage } from "../lib/utils";
+
+type SecurityField =
+  | "require_auth"
+  | "oidc_enabled"
+  | "oidc_issuer_url"
+  | "oidc_client_id"
+  | "oidc_redirect_uri"
+  | "oidc_allowed_groups";
+
+function validateOidcUrl(value: string, label: string): string | null {
+  const trimmed = value.trim();
+  if (!trimmed) return null;
+  try {
+    const url = new URL(trimmed);
+    if (url.protocol !== "http:" && url.protocol !== "https:") {
+      return `${label} must use http:// or https://`;
+    }
+    if (!url.hostname) {
+      return `${label} must include a hostname`;
+    }
+    if (url.username || url.password) {
+      return `${label} must not include embedded credentials`;
+    }
+    if (url.search || url.hash) {
+      return `${label} must not include a query string or fragment`;
+    }
+  } catch {
+    return `${label} must be an absolute http(s) URL`;
+  }
+  return null;
+}
 
 export function SecuritySettingsPage() {
   const {
@@ -13,14 +56,23 @@ export function SecuritySettingsPage() {
     loading,
     saving,
     error,
+    fieldErrors = {},
+    restartRequired = [],
     success,
     setField,
     save,
     setError,
     setSuccess,
     reload,
-  } = useSettingsForm({
-    pick: (data) => ({ require_auth: data.require_auth }),
+  } = useSettingsForm<SecurityField>({
+    pick: (data) => ({
+      require_auth: data.require_auth,
+      oidc_enabled: Boolean(data.oidc_enabled),
+      oidc_issuer_url: data.oidc_issuer_url ?? "",
+      oidc_client_id: data.oidc_client_id ?? "",
+      oidc_redirect_uri: data.oidc_redirect_uri ?? "",
+      oidc_allowed_groups: data.oidc_allowed_groups ?? "",
+    }),
     saveErrorMessage: "Failed to save security settings",
   });
 
@@ -29,6 +81,13 @@ export function SecuritySettingsPage() {
   const [rotateSuccess, setRotateSuccess] = useState<string | null>(null);
   const [copyError, setCopyError] = useState<string | null>(null);
   const secretKeyRef = useRef<HTMLElement>(null);
+
+  // OIDC client secret is write-only: the stored value is never fetched or
+  // rendered. This local input is blank unless the operator types a
+  // replacement; the clear action sends an explicit JSON null on save.
+  const [clientSecret, setClientSecret] = useState("");
+  const [clearClientSecret, setClearClientSecret] = useState(false);
+  const [localErrors, setLocalErrors] = useState<Record<string, string>>({});
 
   // The freshly generated key lives in the DOM only until it is copied or
   // the page goes away: wipe the node text (and any selection of it) on
@@ -40,9 +99,68 @@ export function SecuritySettingsPage() {
     };
   }, []);
 
+  const clearLocalError = (key: string) => {
+    setLocalErrors((prev) => {
+      if (!(key in prev)) return prev;
+      const next = { ...prev };
+      delete next[key];
+      return next;
+    });
+  };
+
+  const errorFor = (key: string): string | undefined => localErrors[key] ?? fieldErrors[key];
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    await save((form) => ({ require_auth: Boolean(form.require_auth) }));
+    if (!values) return;
+
+    const enabled = Boolean(values.oidc_enabled);
+    const issuerUrl = String(values.oidc_issuer_url ?? "").trim();
+    const clientId = String(values.oidc_client_id ?? "").trim();
+    const redirectUri = String(values.oidc_redirect_uri ?? "").trim();
+    const allowedGroups = String(values.oidc_allowed_groups ?? "").trim();
+
+    const errors: Record<string, string> = {};
+    if (enabled && !issuerUrl) {
+      errors.oidc_issuer_url = "Issuer URL is required when SSO is enabled";
+    } else {
+      const issuerError = validateOidcUrl(issuerUrl, "Issuer URL");
+      if (issuerError) errors.oidc_issuer_url = issuerError;
+    }
+    if (enabled && !clientId) {
+      errors.oidc_client_id = "Client ID is required when SSO is enabled";
+    }
+    if (enabled && !redirectUri) {
+      errors.oidc_redirect_uri = "Redirect URI is required when SSO is enabled";
+    } else {
+      const redirectError = validateOidcUrl(redirectUri, "Redirect URI");
+      if (redirectError) errors.oidc_redirect_uri = redirectError;
+    }
+    setLocalErrors(errors);
+    if (Object.keys(errors).length > 0) return;
+
+    const payload: SettingsUpdate = {
+      require_auth: Boolean(values.require_auth),
+      oidc_enabled: enabled,
+      oidc_issuer_url: issuerUrl,
+      oidc_client_id: clientId,
+      oidc_redirect_uri: redirectUri,
+      oidc_allowed_groups: allowedGroups,
+    };
+    if (clearClientSecret) {
+      // Explicit null clears the stored secret per the API contract.
+      payload.oidc_client_secret = null;
+    } else if (clientSecret.trim() !== "") {
+      // Non-empty replaces the stored secret; blank is omitted (keep).
+      payload.oidc_client_secret = clientSecret;
+    }
+
+    const saved = await save(() => payload);
+    if (saved) {
+      setClientSecret("");
+      setClearClientSecret(false);
+      setLocalErrors({});
+    }
   };
 
   const handleRotateSecretKey = async () => {
@@ -98,22 +216,27 @@ export function SecuritySettingsPage() {
 
   if (loading || !values) {
     return (
-      <div className="flex items-center justify-center h-full">
+      <div className="flex h-full items-center justify-center">
         <Loader className="h-6 w-6 animate-spin text-fg-muted" />
       </div>
     );
   }
 
   const requireAuth = Boolean(values.require_auth);
+  const oidcEnabled = Boolean(values.oidc_enabled);
+  const oidcSecretConfigured = Boolean(settings?.oidc_client_secret_set);
+  const willReplaceSecret = clientSecret.trim() !== "" && !clearClientSecret;
+  const willClearSecret = clearClientSecret && oidcSecretConfigured;
 
   return (
     <PageLayout
       title="Security"
-      subtitle="Authentication and encryption settings"
+      subtitle="Authentication, single sign-on, and encryption settings"
       icon={<Lock className="h-6 w-6 text-accent-600" />}
       maxWidth="md"
     >
       <SettingsAlerts error={error} success={success} />
+      <RestartNotice keys={restartRequired} className="mb-6" />
 
       {rotateSuccess && (
         <Alert variant="success" className="mb-6 space-y-3">
@@ -144,7 +267,7 @@ export function SecuritySettingsPage() {
         </Alert>
       )}
 
-      <form onSubmit={handleSubmit} className="space-y-6">
+      <form onSubmit={handleSubmit} className="space-y-6" noValidate>
         <Card>
           <h3 className="mb-4 text-section-title text-fg">Secret Key</h3>
           <div className="flex items-center gap-3">
@@ -191,7 +314,7 @@ export function SecuritySettingsPage() {
         </Card>
 
         <Card>
-          <div className="mb-3 flex items-center justify-between gap-3">
+          <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
             <fieldset disabled={saving}>
               <CheckboxField
                 id="require_auth"
@@ -200,13 +323,9 @@ export function SecuritySettingsPage() {
                 onChange={(checked) => setField("require_auth", checked)}
               />
             </fieldset>
-            <span
-              className={
-                requireAuth ? "text-sm font-medium text-success-500" : "text-sm text-fg-muted"
-              }
-            >
+            <Badge variant={requireAuth ? "success" : "neutral"}>
               {requireAuth ? "Enabled" : "Disabled"}
-            </span>
+            </Badge>
           </div>
           <p className="text-xs text-fg-muted">
             When enabled, users must authenticate via Plex SSO to access the application
@@ -216,6 +335,160 @@ export function SecuritySettingsPage() {
               ⚠️ Authentication is disabled. The application is publicly accessible without login.
             </p>
           )}
+        </Card>
+
+        <Card>
+          <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h3 className="text-section-title text-fg">SSO / OpenID Connect</h3>
+              <p className="mt-1 text-xs text-fg-muted">
+                Optional OIDC sign-in for the single owner. Changes apply immediately after saving;
+                the client secret is encrypted at rest and never displayed.
+              </p>
+            </div>
+            <Badge variant={oidcEnabled ? "success" : "neutral"}>
+              {oidcEnabled ? "Enabled" : "Disabled"}
+            </Badge>
+          </div>
+
+          <div className="space-y-4">
+            <fieldset disabled={saving}>
+              <CheckboxField
+                id="oidc-enabled"
+                label="Enable SSO (OpenID Connect)"
+                checked={oidcEnabled}
+                onChange={(checked) => setField("oidc_enabled", checked)}
+                hint="Requires an issuer URL, client ID, and redirect URI. The client secret is optional for public PKCE clients."
+              />
+            </fieldset>
+
+            <Field
+              id="oidc-issuer-url"
+              label="Issuer URL"
+              hint="Discovery is fetched from <issuer>/.well-known/openid-configuration and its issuer must match."
+              error={errorFor("oidc_issuer_url")}
+            >
+              <Input
+                id="oidc-issuer-url"
+                type="url"
+                value={String(values.oidc_issuer_url ?? "")}
+                onChange={(e) => {
+                  setField("oidc_issuer_url", e.target.value);
+                  clearLocalError("oidc_issuer_url");
+                }}
+                placeholder="https://issuer.example.test"
+                disabled={saving}
+              />
+            </Field>
+
+            <Field id="oidc-client-id" label="Client ID" error={errorFor("oidc_client_id")}>
+              <Input
+                id="oidc-client-id"
+                type="text"
+                autoComplete="off"
+                value={String(values.oidc_client_id ?? "")}
+                onChange={(e) => {
+                  setField("oidc_client_id", e.target.value);
+                  clearLocalError("oidc_client_id");
+                }}
+                placeholder="ampy3"
+                disabled={saving}
+              />
+            </Field>
+
+            <Field
+              id="oidc-client-secret"
+              label="Client Secret"
+              hint="Write-only: stored encrypted and never shown again. Leave blank to keep the stored secret."
+              error={errorFor("oidc_client_secret")}
+            >
+              <Input
+                id="oidc-client-secret"
+                type="password"
+                autoComplete="new-password"
+                value={clientSecret}
+                onChange={(e) => {
+                  setClientSecret(e.target.value);
+                  if (e.target.value.trim() !== "") setClearClientSecret(false);
+                  clearLocalError("oidc_client_secret");
+                }}
+                placeholder={
+                  oidcSecretConfigured
+                    ? "Leave blank to keep the stored secret"
+                    : "Optional — leave blank for public PKCE clients"
+                }
+                disabled={saving}
+              />
+            </Field>
+
+            <div className="flex flex-wrap items-center gap-2 text-xs text-fg-muted">
+              <Badge variant={oidcSecretConfigured ? "success" : "neutral"}>
+                {oidcSecretConfigured ? "Configured" : "Not configured"}
+              </Badge>
+              {willClearSecret ? (
+                <span role="status">Stored client secret will be cleared on save.</span>
+              ) : willReplaceSecret ? (
+                <span role="status">Saving will replace the stored client secret.</span>
+              ) : oidcSecretConfigured ? (
+                <span>Stored encrypted; the value is never displayed.</span>
+              ) : (
+                <span>No client secret stored.</span>
+              )}
+            </div>
+
+            {oidcSecretConfigured && (
+              <fieldset disabled={saving}>
+                <CheckboxField
+                  id="oidc-clear-client-secret"
+                  label="Clear stored client secret on save"
+                  checked={clearClientSecret}
+                  onChange={(checked) => {
+                    setClearClientSecret(checked);
+                    if (checked) setClientSecret("");
+                    clearLocalError("oidc_client_secret");
+                  }}
+                />
+              </fieldset>
+            )}
+
+            <Field
+              id="oidc-redirect-uri"
+              label="Redirect URI"
+              hint="Registered callback URL, for example https://ampy3.example.test/api/auth/oidc/callback"
+              error={errorFor("oidc_redirect_uri")}
+            >
+              <Input
+                id="oidc-redirect-uri"
+                type="url"
+                value={String(values.oidc_redirect_uri ?? "")}
+                onChange={(e) => {
+                  setField("oidc_redirect_uri", e.target.value);
+                  clearLocalError("oidc_redirect_uri");
+                }}
+                placeholder="https://ampy3.example.test/api/auth/oidc/callback"
+                disabled={saving}
+              />
+            </Field>
+
+            <Field
+              id="oidc-allowed-groups"
+              label="Allowed Groups"
+              hint="Comma-separated group names. Blank allows any authenticated subject; evaluated only from the validated id_token groups claim."
+              error={errorFor("oidc_allowed_groups")}
+            >
+              <Input
+                id="oidc-allowed-groups"
+                type="text"
+                value={String(values.oidc_allowed_groups ?? "")}
+                onChange={(e) => {
+                  setField("oidc_allowed_groups", e.target.value);
+                  clearLocalError("oidc_allowed_groups");
+                }}
+                placeholder="media-admins, operators"
+                disabled={saving}
+              />
+            </Field>
+          </div>
         </Card>
 
         <div className="pt-4">

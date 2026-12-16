@@ -16,14 +16,14 @@ export function SettingsAlerts({
   return (
     <>
       {error && (
-        <Alert variant="error" className="mb-6 flex gap-3">
+        <Alert variant="error" role="alert" className="mb-6 flex gap-3">
           <AlertCircle className="mt-0.5 h-5 w-5 shrink-0" />
           <p className="text-sm">{error}</p>
         </Alert>
       )}
 
       {success && (
-        <Alert variant="success" className="mb-6 flex gap-3">
+        <Alert variant="success" role="status" className="mb-6 flex gap-3">
           <CheckCircle2 className="mt-0.5 h-5 w-5 shrink-0" />
           <p className="text-sm">{successMessage}</p>
         </Alert>

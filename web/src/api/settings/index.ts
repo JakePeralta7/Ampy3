@@ -15,11 +15,18 @@ export interface AppSettings {
 
   // Infrastructure
   yt_dlp_timeout: number;
+  ytmusic_explore_timeout_seconds: number;
   celery_log_level: string;
   log_format: string;
   source_playlist_cache_ttl_seconds: number;
   explore_cache_ttl_seconds: number;
   session_ttl_hours: number;
+
+  // Retention (persisted immediately; Celery worker restart required)
+  history_retention_enabled: boolean;
+  sync_run_retention_days: number;
+  audit_log_retention_days: number;
+  retention_batch_size: number;
 
   // Network
   behind_proxy: boolean;
@@ -30,9 +37,31 @@ export interface AppSettings {
   app_url: string;
   plex_client_id: string;
   secret_key_set: boolean;
+
+  // Optional OIDC (UI-owned; client secret is write-only, only *_set exposed)
+  oidc_enabled: boolean;
+  oidc_issuer_url: string;
+  oidc_client_id: string;
+  oidc_client_secret_set: boolean;
+  oidc_redirect_uri: string;
+  oidc_allowed_groups: string;
+
+  // Saved keys that only take effect after the affected process restarts
+  restart_required?: string[];
 }
 
-export type SettingsUpdate = Partial<AppSettings> & Record<string, unknown>;
+/**
+ * Settings write payload. Omitted fields keep their stored value; for the
+ * write-only `oidc_client_secret`, an empty/omitted value keeps the stored
+ * secret, a non-empty string replaces it, and explicit `null` clears it.
+ * Never send the mask placeholder or a previously rendered secret.
+ */
+export type SettingsUpdate = Partial<
+  Omit<AppSettings, "oidc_client_secret_set" | "restart_required">
+> & {
+  oidc_client_secret?: string | null;
+  [key: string]: unknown;
+};
 
 /** One configured field of a sync target, projected from factory metadata. */
 export interface TargetConfigField {

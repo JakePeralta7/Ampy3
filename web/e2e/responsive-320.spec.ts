@@ -72,6 +72,39 @@ const auditLogs = [
   },
 ];
 
+const settingsResponse = {
+  plex_host: "",
+  plex_token_set: false,
+  jellyfin_server_url: "",
+  jellyfin_api_key_set: false,
+  jellyfin_user_id: "",
+  ytmusic_auth_set: false,
+  yt_dlp_timeout: 300,
+  ytmusic_explore_timeout_seconds: 30,
+  celery_log_level: "info",
+  log_format: "json",
+  source_playlist_cache_ttl_seconds: 300,
+  explore_cache_ttl_seconds: 900,
+  session_ttl_hours: 168,
+  history_retention_enabled: true,
+  sync_run_retention_days: 365,
+  audit_log_retention_days: 365,
+  retention_batch_size: 500,
+  behind_proxy: false,
+  trusted_proxies: [],
+  require_auth: true,
+  app_url: "https://ampy3.example.test",
+  plex_client_id: "ampy3-client",
+  secret_key_set: true,
+  oidc_enabled: false,
+  oidc_issuer_url: "",
+  oidc_client_id: "",
+  oidc_client_secret_set: true,
+  oidc_redirect_uri: "",
+  oidc_allowed_groups: "",
+  restart_required: [],
+};
+
 const tracksResponse = {
   playlist_id: "playlist-1",
   source: "youtube_music",
@@ -146,6 +179,9 @@ async function mockApi(page: Page) {
         body: JSON.stringify(body),
       });
     if (path.endsWith("/v1/settings/setup-status")) return json({ secret_key_set: true });
+    if (path === "/api/v1/settings/" && route.request().method() === "GET") {
+      return json(settingsResponse);
+    }
     if (path === "/api/auth/oidc/config") return json({ enabled: false });
     if (path === "/api/auth/me") {
       return json({
@@ -309,6 +345,31 @@ test("dashboard and login have no horizontal scroll at 320px", async ({ page }, 
   await expect(page.getByRole("button", { name: /sign in with plex/i })).toBeVisible();
   await expectNoHorizontalScroll(page);
   if (is320) await shot(page, "login");
+});
+
+test("settings pages fit at 320px without horizontal scroll", async ({ page }, testInfo) => {
+  const is320 = testInfo.project.name === "chromium-mobile-320";
+  const pages: Array<[string, string]> = [
+    ["/settings/infrastructure", "Infrastructure"],
+    ["/settings/security", "Security"],
+    ["/settings/server", "Server Settings"],
+  ];
+  for (const [path, heading] of pages) {
+    await page.goto(path);
+    await expect(page.getByRole("heading", { name: heading, level: 1 })).toBeVisible();
+    await expectNoHorizontalScroll(page);
+    if (is320) {
+      // The OIDC secret input is write-only: configured state shows a badge,
+      // never a rendered secret value or mask placeholder.
+      if (path === "/settings/security") {
+        const secretInput = page.getByLabel("Client Secret", { exact: true });
+        await expect(secretInput).toHaveValue("");
+        await expect(secretInput).toHaveAttribute("type", "password");
+      }
+      expect(await axeSerious(page)).toEqual([]);
+      await shot(page, path.replaceAll("/", "-").replace(/^-/, ""));
+    }
+  }
 });
 
 test("login SSO action fits at 320px without horizontal scroll", async ({ page }, testInfo) => {

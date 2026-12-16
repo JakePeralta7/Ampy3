@@ -1,14 +1,28 @@
 import { Card, Field, FormActions, Input, PageLayout } from "@ui";
 import { Database, Loader } from "lucide-react";
+import { RestartNotice } from "../features/settings/RestartNotice";
 import { SettingsAlerts } from "../features/settings/SettingsAlerts";
 import { useSettingsForm } from "../hooks/useSettingsForm";
 
+type ServerField = "app_url" | "plex_client_id";
+
 export function ServerSettingsPage() {
-  const { values, loading, saving, error, success, setField, save } = useSettingsForm({
+  const {
+    values,
+    loading,
+    saving,
+    error,
+    fieldErrors = {},
+    restartRequired = [],
+    success,
+    setField,
+    save,
+  } = useSettingsForm<ServerField>({
     pick: (data) => ({
       app_url: data.app_url,
       plex_client_id: data.plex_client_id,
     }),
+    saveErrorMessage: "Failed to save server settings",
   });
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -35,8 +49,9 @@ export function ServerSettingsPage() {
       maxWidth="md"
     >
       <SettingsAlerts error={error} success={success} />
+      <RestartNotice keys={restartRequired} className="mb-6" />
 
-      <form onSubmit={handleSubmit} className="space-y-6">
+      <form onSubmit={handleSubmit} className="space-y-6" noValidate>
         <Card>
           <h3 className="mb-4 text-section-title text-fg">Application</h3>
 
@@ -44,14 +59,15 @@ export function ServerSettingsPage() {
             <Field
               id="app-url"
               label="App URL"
-              hint="Public URL where this application is accessible"
+              hint="Public origin used for OAuth redirects and CORS. Validated and normalized to scheme://host[:port]; takes effect immediately after saving."
+              error={fieldErrors.app_url}
             >
               <Input
                 id="app-url"
                 type="url"
                 value={String(values.app_url ?? "")}
                 onChange={(e) => setField("app_url", e.target.value)}
-                placeholder="https://ampy3.example.com"
+                placeholder="https://ampy3.example.test"
                 disabled={saving}
               />
             </Field>
@@ -59,7 +75,8 @@ export function ServerSettingsPage() {
             <Field
               id="plex-client-id"
               label="Plex Client ID"
-              hint="Unique identifier for this Plex application"
+              hint="Unique identifier for this Plex application. Changes apply immediately."
+              error={fieldErrors.plex_client_id}
             >
               <Input
                 id="plex-client-id"

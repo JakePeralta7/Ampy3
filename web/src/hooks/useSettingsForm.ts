@@ -11,6 +11,7 @@
 
 import { useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useRef, useState } from "react";
+import { ApiError } from "../api/client";
 import { QUERY_KEYS } from "../api/query-keys";
 import type { AppSettings, SettingsUpdate } from "../api/settings";
 import { getErrorMessage } from "../lib/utils";
@@ -29,6 +30,10 @@ export interface UseSettingsFormReturn<K extends string> {
   loading: boolean;
   saving: boolean;
   error: string | null;
+  /** Field-keyed server validation messages from the last failed save. */
+  fieldErrors: Partial<Record<K, string>> & Record<string, string>;
+  /** Keys reported by the last save response as requiring a restart. */
+  restartRequired: string[];
   success: boolean;
   setField: (key: K, value: SettingsFormValue) => void;
   save: (build: (values: Record<K, SettingsFormValue>) => SettingsUpdate) => Promise<boolean>;
@@ -47,6 +52,8 @@ export function useSettingsForm<K extends string>({
   const [actionError, setActionError] = useState<string | null>(null);
   const [loadErrorSuppressed, setLoadErrorSuppressed] = useState(false);
   const [success, setSuccess] = useState(false);
+  const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
+  const [restartRequired, setRestartRequired] = useState<string[]>([]);
 
   const successTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const pickRef = useRef(pick);
@@ -81,12 +88,20 @@ export function useSettingsForm<K extends string>({
 
   const setField = useCallback((key: K, value: SettingsFormValue) => {
     setValues((prev) => (prev ? { ...prev, [key]: value } : prev));
+    setFieldErrors((prev) => {
+      if (!(key in prev)) return prev;
+      const next = { ...prev };
+      delete next[key];
+      return next;
+    });
   }, []);
 
   const save = useCallback(
     async (build: (values: Record<K, SettingsFormValue>) => SettingsUpdate) => {
       if (!values) return false;
       setActionError(null);
+      setFieldErrors({});
+      setRestartRequired([]);
       setLoadErrorSuppressed(true);
       setSuccess(false);
       setSaving(true);
@@ -94,9 +109,13 @@ export function useSettingsForm<K extends string>({
         const updated = await updateSettings.mutateAsync(build(values));
         queryClient.setQueryData(QUERY_KEYS.settings, updated);
         setValues(pickRef.current(updated));
+        setRestartRequired(Array.isArray(updated.restart_required) ? updated.restart_required : []);
         flashSuccess();
         return true;
       } catch (err) {
+        if (err instanceof ApiError) {
+          setFieldErrors(err.fieldErrors);
+        }
         setActionError(getErrorMessage(err, saveErrorMessage));
         return false;
       } finally {
@@ -109,6 +128,7 @@ export function useSettingsForm<K extends string>({
   const setError = useCallback((message: string | null) => {
     if (message === null) {
       setActionError(null);
+      setFieldErrors({});
       setLoadErrorSuppressed(true);
     } else {
       setActionError(message);
@@ -123,6 +143,8 @@ export function useSettingsForm<K extends string>({
     loading: isLoading,
     saving,
     error: actionError ?? (loadErrorSuppressed ? null : loadError),
+    fieldErrors: fieldErrors as Partial<Record<K, string>> & Record<string, string>,
+    restartRequired,
     success,
     setField,
     save,
