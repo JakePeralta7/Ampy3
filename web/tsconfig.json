@@ -1,19 +1,21 @@
 {
-  // Shared compiler options live in ui-components/tooling/tsconfig.base.json
-  // (consumed by relative submodule path). Only host-retained options are
-  // declared here: location-sensitive paths stay host-side because TS
-  // resolves relative paths in an extended config relative to the file that
-  // declares them, and the remaining flags below are Ampy3 decisions the
-  // base deliberately does not carry (no new strict flags via the base).
+  // Shared compiler options live in @jakeperalta7/ui-components/tooling/
+  // tsconfig.base.json (installed from the public npm registry). Only
+  // host-retained options are declared here: location-sensitive paths stay
+  // host-side because TS resolves relative paths in an extended config
+  // relative to the file that declares them, and the remaining flags below
+  // are Ampy3 decisions the base deliberately does not carry (no new strict
+  // flags via the base). The @ui alias points at the installed package src
+  // so existing @ui/... imports stay unchanged.
   // Deliberately no "types" field, as before: @types packages (including
   // node) stay auto-included rather than narrowed to a fixed list.
-  "extends": "./ui-components/tooling/tsconfig.base.json",
+  "extends": "@jakeperalta7/ui-components/tooling/tsconfig.base.json",
   "compilerOptions": {
     "useDefineForClassFields": true,
     "allowImportingTsExtensions": true,
     "paths": {
-      "@ui": ["./ui-components/src/index.ts"],
-      "@ui/*": ["./ui-components/src/*"]
+      "@ui": ["./node_modules/@jakeperalta7/ui-components/src/index.ts"],
+      "@ui/*": ["./node_modules/@jakeperalta7/ui-components/src/*"]
     }
   },
   "include": ["src"]

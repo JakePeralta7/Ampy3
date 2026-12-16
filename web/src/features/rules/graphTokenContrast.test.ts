@@ -90,7 +90,9 @@ function contrastRatio(a: Hsl, b: Hsl): number {
 
 const graphTokens = parseTokenBlocks(readCss("../../globals.css"));
 const accentTokens = parseTokenBlocks(readCss("../../accent.css"));
-const sharedTokens = parseTokenBlocks(readCss("../../../ui-components/src/styles/tokens.css"));
+const sharedTokens = parseTokenBlocks(
+  readCss("../../../node_modules/@jakeperalta7/ui-components/src/styles/tokens.css"),
+);
 
 /** Resolve a token declared as a var() reference to another token (one level). */
 function resolveToken(mode: Mode, name: string): string {

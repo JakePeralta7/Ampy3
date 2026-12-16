@@ -1,10 +1,16 @@
+import { fileURLToPath } from "node:url";
+import { createHostVitestConfig } from "@jakeperalta7/ui-components/tooling/vitest.mjs";
 import react from "@vitejs/plugin-react";
 import { defineConfig } from "vitest/config";
-import { createHostVitestConfig } from "./ui-components/tooling/vitest.mjs";
+
+const nodeModulesDir = fileURLToPath(new URL("./node_modules", import.meta.url));
 
 // Shared-UI resolve shape mirrors vite.config.ts via the ui-components
 // fragment: regex @ui alias, and peerDedupe: false because this config
 // (like the previous hand-rolled one) defines only the @ui alias.
+// nodeModulesDir is passed explicitly because the fragment's default is
+// relative to its own file, i.e. the old submodule layout, not the
+// installed package layout.
 // Fragment defaults that differ from the previous config are pinned back
 // explicitly in the test overrides: restoreMocks/clearMocks were unset
 // here (Vitest defaults false), so they stay false rather than adopting
@@ -13,6 +19,7 @@ import { createHostVitestConfig } from "./ui-components/tooling/vitest.mjs";
 export default defineConfig(
   createHostVitestConfig({
     plugins: [...react()],
+    nodeModulesDir,
     aliasStyle: "regex",
     peerDedupe: false,
     test: {
@@ -21,7 +28,7 @@ export default defineConfig(
       clearMocks: false,
       coverage: {
         provider: "v8",
-        // App sources only: the shared UI submodule is covered by its own
+        // App sources only: the shared UI package is covered by its own
         // suite (run separately in CI), and test scaffolding is not product code.
         include: ["src/**/*.{ts,tsx}"],
         exclude: ["src/**/*.test.{ts,tsx}", "src/test/**"],

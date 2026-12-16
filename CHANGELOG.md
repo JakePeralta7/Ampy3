@@ -93,6 +93,10 @@ changes are recorded in git history and GitHub releases.
 - Shared UI adoption: ui-components primitives and tokens, shared Vite and
   tooling bases/factory, and shared SVG icons consumed from the icons
   submodule, with subsequent ui-components repins.
+- Frontend shared UI now installs `@jakeperalta7/ui-components` at the exact
+  `1.0.1` pin from the public npm registry (no registry authentication)
+  instead of consuming the `web/ui-components` Git submodule; the `web/icons`
+  submodule is unchanged.
 - Explore made playlist-only, with reworked browse layout, cards, and
   states.
 - Setup wizard rebuilt on the shared first-run shell, with budgeted
@@ -105,6 +109,9 @@ changes are recorded in git history and GitHub releases.
 
 ### Removed
 
+- The `web/ui-components` Git submodule: the shared frontend UI is now the
+  exact-pinned `@jakeperalta7/ui-components` npm dependency (the `web/icons`
+  submodule remains).
 - Live `SECRET_KEY` and `REQUIRE_AUTH` environment-variable support;
   `SECRET_KEY` is setup-owned and ignored from env (never auto-imported), and
   `REQUIRE_AUTH` is a UI-owned runtime setting (legacy env imported at most

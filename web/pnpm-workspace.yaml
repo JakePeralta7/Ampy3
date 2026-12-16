@@ -9,5 +9,8 @@ allowBuilds:
 minimumReleaseAge: 1440
 # @hookform/resolvers 7.0.20 (bridge peer floor) was published 2026-12-15;
 # exclude the exact pin so the pilot install is not maturity-blocked.
+# @jakeperalta7/ui-components 1.0.1 (the submodule replacement) was
+# published 2026-12-16; exclude the exact pin for the same reason.
 minimumReleaseAgeExclude:
   - "@hookform/resolvers@7.0.20"
+  - "@jakeperalta7/ui-components@1.0.1"

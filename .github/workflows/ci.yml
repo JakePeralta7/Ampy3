@@ -152,14 +152,6 @@ jobs:
       - name: Bundle check
         run: pnpm run check:bundle
 
-      # The shared-UI submodule is pnpm-managed (pnpm-lock.yaml; no
-      # package-lock.json). Its packageManager pin selects the pnpm version.
-      - name: Shared UI tests
-        working-directory: web/ui-components
-        run: |
-          pnpm install --frozen-lockfile
-          pnpm run test
-
   test:
     name: Tests
     runs-on: ubuntu-latest

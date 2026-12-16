@@ -85,11 +85,6 @@ COMMANDS: list[tuple[str, ...]] = [
     ("Build", "web", "pnpm run build"),
     ("Bundle check", "web", "pnpm run check:bundle"),
     (
-        "Shared UI tests",
-        "web/ui-components",
-        "pnpm install --frozen-lockfile\npnpm run test\n",
-    ),
-    (
         "Install dependencies",
         "pip install --require-hashes -r requirements-dev.lock\npip install --no-deps -e .\n",
     ),

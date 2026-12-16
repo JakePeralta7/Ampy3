@@ -14,7 +14,10 @@ docker compose up --build -d
 ```
 
 If you cloned without `--recurse-submodules`, run `git submodule update --init --recursive`
-before building — the frontend imports shared UI source from `web/ui-components` via `@ui`.
+before building — the frontend copies its SVG icon set from the `web/icons` submodule.
+The shared UI package (`@jakeperalta7/ui-components`, pinned exactly in
+`web/package.json`) installs from the public npm registry during `pnpm install`
+and needs no registry authentication.
 
 Open `http://localhost:8000` — the setup wizard walks you through initial security
 configuration and connects your target server.
