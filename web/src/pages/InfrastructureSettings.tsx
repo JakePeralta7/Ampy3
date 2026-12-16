@@ -1,9 +1,11 @@
-import { Alert, Badge, Card, CheckboxField, Field, FormActions, Input, PageLayout } from "@ui";
+import { Alert, Badge, Card, CheckboxField, ErrorSummary, Field, Input, PageLayout } from "@ui";
 import { AlertCircle, Loader } from "lucide-react";
 import { useState } from "react";
 import type { SettingsUpdate } from "../api/settings";
 import { RestartNotice } from "../features/settings/RestartNotice";
 import { SettingsAlerts } from "../features/settings/SettingsAlerts";
+import { SettingsFormActions } from "../features/settings/SettingsFormActions";
+import { settingsErrorSummaryItems } from "../features/settings/settingsErrors";
 import { useSettingsForm } from "../hooks/useSettingsForm";
 import { parsePositiveInt } from "../lib/numbers";
 
@@ -18,6 +20,18 @@ type NumericField =
   | "retention_batch_size";
 
 type FormField = "history_retention_enabled" | NumericField;
+
+const INFRA_FIELD_IDS: Record<string, string> = {
+  history_retention_enabled: "history-retention-enabled",
+  source_playlist_cache_ttl_seconds: "source-playlist-cache-ttl",
+  explore_cache_ttl_seconds: "explore-cache-ttl",
+  yt_dlp_timeout: "yt-dlp-timeout",
+  ytmusic_explore_timeout_seconds: "ytmusic-explore-timeout",
+  session_ttl_hours: "session-ttl",
+  sync_run_retention_days: "sync-run-retention-days",
+  audit_log_retention_days: "audit-log-retention-days",
+  retention_batch_size: "retention-batch-size",
+};
 
 const NUMERIC_FIELDS: NumericField[] = [
   "source_playlist_cache_ttl_seconds",
@@ -51,10 +65,13 @@ export function InfrastructureSettingsPage() {
     saving,
     error,
     fieldErrors = {},
+    isDirty = false,
     restartRequired = [],
     success,
     setField,
+    reset = () => {},
     save,
+    setError = () => {},
   } = useSettingsForm<FormField>({
     pick: (data) => ({
       history_retention_enabled: Boolean(data.history_retention_enabled),
@@ -79,9 +96,15 @@ export function InfrastructureSettingsPage() {
     setFieldErrorsLocal((prev) => ({ ...prev, [field]: undefined }));
   };
 
+  const handleReset = () => {
+    reset();
+    setFieldErrorsLocal({});
+  };
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!values) return;
+    setError(null);
 
     const errors: Partial<Record<NumericField, string>> = {};
     const numbers: Partial<Record<NumericField, number>> = {};
@@ -144,10 +167,19 @@ export function InfrastructureSettingsPage() {
     );
   }
 
-  const errorFor = (field: NumericField): string | undefined =>
-    fieldErrorsLocal[field] ?? fieldErrors[field];
+  const errorFor = (field: FormField): string | undefined =>
+    fieldErrorsLocal[field as NumericField] ?? fieldErrors[field];
 
   const historyRetentionEnabled = Boolean(values.history_retention_enabled);
+
+  const mergedErrors: Record<string, string> = { ...fieldErrors };
+  for (const [key, value] of Object.entries(fieldErrorsLocal)) {
+    if (value) mergedErrors[key] = value;
+  }
+  const summaryErrors = settingsErrorSummaryItems(mergedErrors, INFRA_FIELD_IDS);
+  if (summaryErrors.length === 0 && error) {
+    summaryErrors.push({ message: error });
+  }
 
   return (
     <PageLayout
@@ -155,6 +187,7 @@ export function InfrastructureSettingsPage() {
       subtitle="Configure caching, retention, timeouts, and logging"
       maxWidth="md"
     >
+      <ErrorSummary errors={summaryErrors} documentTitle="Infrastructure" className="mb-6" />
       <SettingsAlerts error={error} success={success} />
       <RestartNotice keys={restartRequired} className="mb-6" />
 
@@ -164,8 +197,8 @@ export function InfrastructureSettingsPage() {
             <div>
               <h3 className="text-section-title text-fg">Retention</h3>
               <p className="mt-1 text-xs text-fg-muted">
-                Daily cleanup of old sync runs and audit history. The API schedules the sweep and
-                applies these values immediately; Celery workers read them at startup.
+                Daily cleanup of old sync runs and audit history. The API/scheduler process applies
+                these values immediately; Celery workers read them at startup.
               </p>
             </div>
             <Badge variant="warning">Worker restart required</Badge>
@@ -180,6 +213,15 @@ export function InfrastructureSettingsPage() {
                 onChange={(checked) => setField("history_retention_enabled", checked)}
                 hint="When disabled, old sync-run history and audit rows are kept indefinitely."
               />
+              {errorFor("history_retention_enabled") && (
+                <p
+                  id="history-retention-enabled-error"
+                  role="alert"
+                  className="mt-1 text-xs text-danger-700"
+                >
+                  {errorFor("history_retention_enabled")}
+                </p>
+              )}
             </fieldset>
 
             <Field
@@ -372,7 +414,12 @@ export function InfrastructureSettingsPage() {
         </Card>
 
         <div className="border-t border-border pt-4">
-          <FormActions loading={saving} saveLabel="Save Changes" />
+          <SettingsFormActions
+            loading={saving}
+            saveLabel="Save Changes"
+            dirty={isDirty}
+            onReset={handleReset}
+          />
         </div>
       </form>
     </PageLayout>

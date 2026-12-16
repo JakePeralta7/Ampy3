@@ -36,17 +36,22 @@ const BASE_VALUES = {
 
 let lastPayload: Record<string, unknown> | null = null;
 const saveMock = vi.fn();
+const setFieldMock = vi.fn();
+const resetMock = vi.fn();
+const setErrorMock = vi.fn();
 
 function setupForm({
   values = BASE_VALUES,
   settings = BASE_SETTINGS,
   fieldErrors = {},
   restartRequired = [],
+  isDirty = false,
 }: {
   values?: Record<string, unknown>;
   settings?: Record<string, unknown>;
   fieldErrors?: Record<string, string>;
   restartRequired?: string[];
+  isDirty?: boolean;
 } = {}) {
   lastPayload = null;
   saveMock.mockImplementation(async (build: (values: Record<string, unknown>) => unknown) => {
@@ -60,11 +65,13 @@ function setupForm({
     saving: false,
     error: null,
     fieldErrors,
+    isDirty,
     restartRequired,
     success: false,
-    setField: vi.fn(),
+    setField: setFieldMock,
+    reset: resetMock,
     save: saveMock,
-    setError: vi.fn(),
+    setError: setErrorMock,
     setSuccess: vi.fn(),
     reload: vi.fn(async () => {}),
   } as never);
@@ -129,18 +136,73 @@ describe("InfrastructureSettings", () => {
     expect(notice).toHaveTextContent(/worker maintenance sweeps use the stored values/i);
   });
 
-  it("validates numeric ranges before saving and maps server field errors", async () => {
+  it("validates numeric ranges and renders a focused error summary with matching inline errors", async () => {
     setupForm({
       values: { ...BASE_VALUES, retention_batch_size: 0, ytmusic_explore_timeout_seconds: 0 },
+    });
+    render(<InfrastructureSettingsPage />);
+
+    fireEvent.click(screen.getByRole("button", { name: /save changes/i }));
+
+    const heading = await screen.findByText("Please fix the following problems");
+    const summary = heading.closest('[role="alert"]') as HTMLElement;
+    await waitFor(() => expect(summary).toHaveFocus());
+    expect(screen.getAllByText("Enter a whole number between 1 and 10000")).toHaveLength(2);
+    expect(
+      screen.getByRole("link", { name: "Enter a whole number between 1 and 10000" }),
+    ).toHaveAttribute("href", "#retention-batch-size");
+    expect(screen.getAllByText("Enter a whole number of at least 1")).toHaveLength(2);
+    expect(
+      screen.getByRole("link", { name: "Enter a whole number of at least 1" }),
+    ).toHaveAttribute("href", "#ytmusic-explore-timeout");
+    expect(document.title).toBe("Error: Infrastructure");
+    expect(saveMock).not.toHaveBeenCalled();
+  });
+
+  it("maps server field errors to inline errors and summary links", () => {
+    setupForm({
       fieldErrors: { audit_log_retention_days: "Server validation message" },
     });
     render(<InfrastructureSettingsPage />);
 
-    expect(screen.getByText("Server validation message")).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: /save changes/i }));
+    expect(screen.getAllByText("Server validation message")).toHaveLength(2);
+    expect(screen.getByRole("link", { name: "Server validation message" })).toHaveAttribute(
+      "href",
+      "#audit-log-retention-days",
+    );
+  });
 
-    expect(await screen.findByText("Enter a whole number between 1 and 10000")).toBeInTheDocument();
-    expect(screen.getAllByText("Enter a whole number of at least 1").length).toBeGreaterThan(0);
-    expect(saveMock).not.toHaveBeenCalled();
+  it("clears a stale local validation error when its numeric field changes", async () => {
+    setupForm({
+      values: { ...BASE_VALUES, retention_batch_size: 0 },
+    });
+    render(<InfrastructureSettingsPage />);
+    fireEvent.click(screen.getByRole("button", { name: /save changes/i }));
+    expect(await screen.findByText("Please fix the following problem")).toBeInTheDocument();
+
+    fireEvent.change(screen.getByLabelText("Retention Batch Size"), {
+      target: { value: "500" },
+    });
+
+    await waitFor(() =>
+      expect(
+        screen.queryByText("Enter a whole number between 1 and 10000"),
+      ).not.toBeInTheDocument(),
+    );
+    expect(screen.queryByText("Please fix the following problem")).not.toBeInTheDocument();
+  });
+
+  it("disables Reset when clean and invokes reset when dirty", () => {
+    setupForm({ isDirty: false });
+    const { unmount } = render(<InfrastructureSettingsPage />);
+    expect(screen.getByRole("button", { name: "Reset" })).toBeDisabled();
+    unmount();
+
+    setupForm({ isDirty: true });
+    render(<InfrastructureSettingsPage />);
+    const resetButton = screen.getByRole("button", { name: "Reset" });
+    expect(resetButton).toBeEnabled();
+    fireEvent.click(resetButton);
+    expect(resetMock).toHaveBeenCalledTimes(1);
   });
 });

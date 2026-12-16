@@ -191,6 +191,68 @@ describe("useSettingsForm", () => {
     expect(result.current.fieldErrors).toEqual({});
   });
 
+  it("tracks dirty state from the loaded baseline and resets to it", async () => {
+    const { result } = renderHook(
+      () =>
+        useSettingsForm({
+          pick: (data) => ({
+            app_url: data.app_url,
+            trusted_proxies: data.trusted_proxies ?? [],
+          }),
+        }),
+      { wrapper: freshWrapper() },
+    );
+    await waitFor(() => expect(result.current.values?.app_url).toBe("https://ampy3.example.com"));
+    expect(result.current.isDirty).toBe(false);
+
+    act(() => result.current.setField("app_url", "https://changed.example.com"));
+    expect(result.current.isDirty).toBe(true);
+
+    act(() => result.current.reset());
+    expect(result.current.values?.app_url).toBe("https://ampy3.example.com");
+    expect(result.current.isDirty).toBe(false);
+
+    // Array values compare by content, not reference.
+    act(() => result.current.setField("trusted_proxies", []));
+    expect(result.current.isDirty).toBe(false);
+    act(() => result.current.setField("trusted_proxies", ["10.0.0.0/8"]));
+    expect(result.current.isDirty).toBe(true);
+    act(() => result.current.reset());
+    expect(result.current.values?.trusted_proxies).toEqual([]);
+    expect(result.current.isDirty).toBe(false);
+  });
+
+  it("updates the baseline after a successful save and clears a field error on edit", async () => {
+    updateSettings.mockRejectedValueOnce(
+      new ApiError("app_url: bad", 422, { app_url: "App URL must be an absolute http(s) URL" }),
+    );
+    const { result } = renderHook(
+      () => useSettingsForm({ pick: (data) => ({ app_url: data.app_url }) }),
+      { wrapper: freshWrapper() },
+    );
+    await waitFor(() => expect(result.current.values?.app_url).toBe("https://ampy3.example.com"));
+
+    await act(async () => {
+      await result.current.save(() => ({ app_url: "bad" }));
+    });
+    expect(result.current.fieldErrors.app_url).toBe("App URL must be an absolute http(s) URL");
+    expect(result.current.error).toContain("bad");
+    expect(result.current.isDirty).toBe(false);
+
+    act(() => result.current.clearFieldError("app_url"));
+    expect(result.current.fieldErrors.app_url).toBeUndefined();
+    expect(result.current.error).toBeNull();
+
+    act(() => result.current.setField("app_url", "https://new.example.com"));
+    expect(result.current.isDirty).toBe(true);
+    updateSettings.mockResolvedValueOnce({ ...SETTINGS, app_url: "https://new.example.com" });
+    await act(async () => {
+      await result.current.save((values) => ({ app_url: String(values.app_url) }));
+    });
+    expect(result.current.values?.app_url).toBe("https://new.example.com");
+    expect(result.current.isDirty).toBe(false);
+  });
+
   it("clears a save error when a retry save succeeds", async () => {
     updateSettings.mockRejectedValueOnce(new Error("backend down"));
     const { result } = renderHook(

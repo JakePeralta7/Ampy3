@@ -27,18 +27,23 @@ const BASE_VALUES = {
 let lastPayload: Record<string, unknown> | null = null;
 const saveMock = vi.fn();
 const setFieldMock = vi.fn();
+const resetMock = vi.fn();
+const clearFieldErrorMock = vi.fn();
+const setErrorMock = vi.fn();
 
 function setupForm({
   values = BASE_VALUES,
   settings = {},
   fieldErrors = {},
   restartRequired = [],
+  isDirty = false,
   saveResult = true,
 }: {
   values?: Record<string, unknown>;
   settings?: Record<string, unknown>;
   fieldErrors?: Record<string, string>;
   restartRequired?: string[];
+  isDirty?: boolean;
   saveResult?: boolean;
 } = {}) {
   lastPayload = null;
@@ -57,11 +62,14 @@ function setupForm({
     saving: false,
     error: null,
     fieldErrors,
+    isDirty,
     restartRequired,
     success: false,
     setField: setFieldMock,
+    clearFieldError: clearFieldErrorMock,
+    reset: resetMock,
     save: saveMock,
-    setError: vi.fn(),
+    setError: setErrorMock,
     setSuccess: vi.fn(),
     reload: vi.fn(async () => {}),
   } as never);
@@ -201,7 +209,7 @@ describe("SecuritySettings", () => {
       expect(screen.getByText("Not configured")).toBeInTheDocument();
     });
 
-    it("validates required OIDC fields when SSO is enabled before saving", async () => {
+    it("validates required OIDC fields and renders an accessible focused error summary", async () => {
       setupForm({
         values: { ...BASE_VALUES, oidc_enabled: true },
       });
@@ -209,15 +217,47 @@ describe("SecuritySettings", () => {
 
       submitForm();
 
+      const heading = await screen.findByText("Please fix the following problems");
+      const summary = heading.closest('[role="alert"]') as HTMLElement;
+      expect(summary).not.toBeNull();
+      await waitFor(() => expect(summary).toHaveFocus());
+      expect(screen.getAllByText("Issuer URL is required when SSO is enabled")).toHaveLength(2);
       expect(
-        await screen.findByText("Issuer URL is required when SSO is enabled"),
-      ).toBeInTheDocument();
-      expect(screen.getByText("Client ID is required when SSO is enabled")).toBeInTheDocument();
-      expect(screen.getByText("Redirect URI is required when SSO is enabled")).toBeInTheDocument();
+        screen.getByRole("link", { name: "Issuer URL is required when SSO is enabled" }),
+      ).toHaveAttribute("href", "#oidc-issuer-url");
+      expect(screen.getAllByText("Client ID is required when SSO is enabled")).toHaveLength(2);
+      expect(screen.getAllByText("Redirect URI is required when SSO is enabled")).toHaveLength(2);
+      expect(document.title).toBe("Error: Security");
       expect(saveMock).not.toHaveBeenCalled();
     });
 
-    it("maps server field-keyed validation errors inline", () => {
+    it("clears stale local validation errors when the field is edited", async () => {
+      setupForm({
+        values: {
+          ...BASE_VALUES,
+          oidc_enabled: true,
+          oidc_client_id: "ampy3",
+          oidc_redirect_uri: "https://ampy3.example.test/api/auth/oidc/callback",
+        },
+      });
+      render(<SecuritySettingsPage />);
+      submitForm();
+      expect(await screen.findByText("Please fix the following problem")).toBeInTheDocument();
+
+      fireEvent.change(screen.getByLabelText("Issuer URL"), {
+        target: { value: "https://issuer.example.test" },
+      });
+
+      await waitFor(() =>
+        expect(
+          screen.queryByText("Issuer URL is required when SSO is enabled"),
+        ).not.toBeInTheDocument(),
+      );
+      expect(screen.queryByText("Please fix the following problem")).not.toBeInTheDocument();
+      expect(document.title).not.toBe("Error: Security");
+    });
+
+    it("maps server field-keyed validation errors inline and in the summary", () => {
       setupForm({
         fieldErrors: {
           oidc_issuer_url: "OIDC Issuer URL must be an absolute http(s) URL",
@@ -225,9 +265,68 @@ describe("SecuritySettings", () => {
       });
       render(<SecuritySettingsPage />);
 
+      expect(screen.getAllByText("OIDC Issuer URL must be an absolute http(s) URL")).toHaveLength(
+        2,
+      );
       expect(
-        screen.getByText("OIDC Issuer URL must be an absolute http(s) URL"),
-      ).toBeInTheDocument();
+        screen.getByRole("link", { name: "OIDC Issuer URL must be an absolute http(s) URL" }),
+      ).toHaveAttribute("href", "#oidc-issuer-url");
+    });
+
+    it("clears a server client-secret error when the secret input changes or is cleared", () => {
+      setupForm({
+        settings: { oidc_client_secret_set: true },
+        fieldErrors: { oidc_client_secret: "Client secret is too long" },
+      });
+      render(<SecuritySettingsPage />);
+
+      const secretInput = screen.getByLabelText("Client Secret");
+      fireEvent.change(secretInput, { target: { value: "replacement" } });
+      expect(clearFieldErrorMock).toHaveBeenCalledWith("oidc_client_secret");
+
+      clearFieldErrorMock.mockClear();
+      fireEvent.click(screen.getByLabelText(/clear stored client secret on save/i));
+      expect(clearFieldErrorMock).toHaveBeenCalledWith("oidc_client_secret");
+    });
+
+    it("enables Reset when dirty and discards local secret/validation state", async () => {
+      setupForm({ settings: { oidc_client_secret_set: true }, isDirty: false });
+      render(<SecuritySettingsPage />);
+
+      const resetButton = screen.getByRole("button", { name: "Reset" });
+      expect(resetButton).toBeDisabled();
+
+      const secretInput = screen.getByLabelText("Client Secret") as HTMLInputElement;
+      fireEvent.change(secretInput, { target: { value: "replacement" } });
+      expect(resetButton).toBeEnabled();
+
+      fireEvent.click(screen.getByLabelText(/clear stored client secret on save/i));
+      expect(secretInput.value).toBe("");
+
+      fireEvent.click(resetButton);
+      expect(resetMock).toHaveBeenCalledTimes(1);
+      expect(secretInput.value).toBe("");
+      expect(screen.getByLabelText(/clear stored client secret on save/i)).not.toBeChecked();
+      expect(resetButton).toBeDisabled();
+    });
+
+    it("shows Reset enabled and clears local validation errors when reset is clicked", async () => {
+      setupForm({
+        values: { ...BASE_VALUES, oidc_enabled: true },
+        isDirty: true,
+      });
+      render(<SecuritySettingsPage />);
+      submitForm();
+      expect(await screen.findByText("Please fix the following problems")).toBeInTheDocument();
+
+      fireEvent.click(screen.getByRole("button", { name: "Reset" }));
+      expect(resetMock).toHaveBeenCalledTimes(1);
+      await waitFor(() =>
+        expect(screen.queryByText("Please fix the following problems")).not.toBeInTheDocument(),
+      );
+      expect(
+        screen.queryByText("Issuer URL is required when SSO is enabled"),
+      ).not.toBeInTheDocument();
     });
   });
 });

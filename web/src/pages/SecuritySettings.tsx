@@ -5,8 +5,8 @@ import {
   Card,
   CheckboxField,
   ConfirmDialog,
+  ErrorSummary,
   Field,
-  FormActions,
   Input,
   PageLayout,
 } from "@ui";
@@ -15,6 +15,8 @@ import { useEffect, useRef, useState } from "react";
 import { type SettingsUpdate, settingsAPI } from "../api/settings";
 import { RestartNotice } from "../features/settings/RestartNotice";
 import { SettingsAlerts } from "../features/settings/SettingsAlerts";
+import { SettingsFormActions } from "../features/settings/SettingsFormActions";
+import { settingsErrorSummaryItems } from "../features/settings/settingsErrors";
 import { useSettingsForm } from "../hooks/useSettingsForm";
 import { getErrorMessage } from "../lib/utils";
 
@@ -25,6 +27,15 @@ type SecurityField =
   | "oidc_client_id"
   | "oidc_redirect_uri"
   | "oidc_allowed_groups";
+
+const SECURITY_FIELD_IDS: Record<string, string> = {
+  oidc_enabled: "oidc-enabled",
+  oidc_issuer_url: "oidc-issuer-url",
+  oidc_client_id: "oidc-client-id",
+  oidc_client_secret: "oidc-client-secret",
+  oidc_redirect_uri: "oidc-redirect-uri",
+  oidc_allowed_groups: "oidc-allowed-groups",
+};
 
 function validateOidcUrl(value: string, label: string): string | null {
   const trimmed = value.trim();
@@ -57,9 +68,12 @@ export function SecuritySettingsPage() {
     saving,
     error,
     fieldErrors = {},
+    isDirty = false,
     restartRequired = [],
     success,
     setField,
+    clearFieldError = () => {},
+    reset = () => {},
     save,
     setError,
     setSuccess,
@@ -110,9 +124,30 @@ export function SecuritySettingsPage() {
 
   const errorFor = (key: string): string | undefined => localErrors[key] ?? fieldErrors[key];
 
+  const clearOidcErrors = () => {
+    setLocalErrors((prev) => {
+      const next = { ...prev };
+      for (const key of Object.keys(SECURITY_FIELD_IDS)) delete next[key];
+      return next;
+    });
+    for (const key of Object.keys(SECURITY_FIELD_IDS)) {
+      clearFieldError(key);
+    }
+  };
+
+  const handleReset = () => {
+    reset();
+    setLocalErrors({});
+    setClientSecret("");
+    setClearClientSecret(false);
+  };
+
+  const dirty = isDirty || clientSecret !== "" || clearClientSecret;
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!values) return;
+    setError(null);
 
     const enabled = Boolean(values.oidc_enabled);
     const issuerUrl = String(values.oidc_issuer_url ?? "").trim();
@@ -228,6 +263,15 @@ export function SecuritySettingsPage() {
   const willReplaceSecret = clientSecret.trim() !== "" && !clearClientSecret;
   const willClearSecret = clearClientSecret && oidcSecretConfigured;
 
+  const mergedErrors: Record<string, string> = { ...fieldErrors };
+  for (const [key, value] of Object.entries(localErrors)) {
+    if (value) mergedErrors[key] = value;
+  }
+  const summaryErrors = settingsErrorSummaryItems(mergedErrors, SECURITY_FIELD_IDS);
+  if (summaryErrors.length === 0 && error) {
+    summaryErrors.push({ message: error });
+  }
+
   return (
     <PageLayout
       title="Security"
@@ -235,6 +279,7 @@ export function SecuritySettingsPage() {
       icon={<Lock className="h-6 w-6 text-accent-600" />}
       maxWidth="md"
     >
+      <ErrorSummary errors={summaryErrors} documentTitle="Security" className="mb-6" />
       <SettingsAlerts error={error} success={success} />
       <RestartNotice keys={restartRequired} className="mb-6" />
 
@@ -357,7 +402,10 @@ export function SecuritySettingsPage() {
                 id="oidc-enabled"
                 label="Enable SSO (OpenID Connect)"
                 checked={oidcEnabled}
-                onChange={(checked) => setField("oidc_enabled", checked)}
+                onChange={(checked) => {
+                  setField("oidc_enabled", checked);
+                  clearOidcErrors();
+                }}
                 hint="Requires an issuer URL, client ID, and redirect URI. The client secret is optional for public PKCE clients."
               />
             </fieldset>
@@ -411,6 +459,7 @@ export function SecuritySettingsPage() {
                   setClientSecret(e.target.value);
                   if (e.target.value.trim() !== "") setClearClientSecret(false);
                   clearLocalError("oidc_client_secret");
+                  clearFieldError("oidc_client_secret");
                 }}
                 placeholder={
                   oidcSecretConfigured
@@ -446,6 +495,7 @@ export function SecuritySettingsPage() {
                     setClearClientSecret(checked);
                     if (checked) setClientSecret("");
                     clearLocalError("oidc_client_secret");
+                    clearFieldError("oidc_client_secret");
                   }}
                 />
               </fieldset>
@@ -492,7 +542,12 @@ export function SecuritySettingsPage() {
         </Card>
 
         <div className="pt-4">
-          <FormActions loading={saving} saveLabel="Save Changes" />
+          <SettingsFormActions
+            loading={saving}
+            saveLabel="Save Changes"
+            dirty={dirty}
+            onReset={handleReset}
+          />
         </div>
       </form>
 

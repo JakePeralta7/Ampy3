@@ -1,0 +1,175 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { HttpResponse, http } from "msw";
+import type { ReactNode } from "react";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+
+import type { AppSettings } from "../api/settings";
+import { server } from "../test/server";
+import { SecuritySettingsPage } from "./SecuritySettings";
+import { ServerSettingsPage } from "./ServerSettings";
+
+const BASE_SETTINGS: AppSettings = {
+  plex_host: "",
+  plex_token_set: false,
+  jellyfin_server_url: "",
+  jellyfin_api_key_set: false,
+  jellyfin_user_id: "",
+  ytmusic_auth_set: false,
+  yt_dlp_timeout: 300,
+  ytmusic_explore_timeout_seconds: 30,
+  celery_log_level: "info",
+  log_format: "json",
+  source_playlist_cache_ttl_seconds: 300,
+  explore_cache_ttl_seconds: 900,
+  session_ttl_hours: 168,
+  history_retention_enabled: true,
+  sync_run_retention_days: 365,
+  audit_log_retention_days: 365,
+  retention_batch_size: 500,
+  behind_proxy: false,
+  trusted_proxies: [],
+  require_auth: true,
+  app_url: "https://ampy3.example.test",
+  plex_client_id: "ampy3-client",
+  secret_key_set: true,
+  oidc_enabled: true,
+  oidc_issuer_url: "https://issuer.example.test",
+  oidc_client_id: "ampy3",
+  oidc_client_secret_set: true,
+  oidc_redirect_uri: "https://ampy3.example.test/api/auth/oidc/callback",
+  oidc_allowed_groups: "operators",
+  restart_required: [],
+};
+
+function renderWithQuery(ui: ReactNode) {
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+  });
+  return render(<QueryClientProvider client={client}>{ui}</QueryClientProvider>);
+}
+
+describe("settings forms (real hook + MSW)", () => {
+  beforeEach(() => {
+    document.title = "";
+    server.use(http.get("/api/v1/settings/", () => HttpResponse.json(BASE_SETTINGS)));
+  });
+
+  afterEach(() => {
+    document.title = "";
+  });
+
+  it("tracks dirty state, resets to the loaded baseline, and disables Reset when clean", async () => {
+    let stored: AppSettings = { ...BASE_SETTINGS };
+    server.use(
+      http.get("/api/v1/settings/", () => HttpResponse.json(stored)),
+      http.put("/api/v1/settings/", async ({ request }) => {
+        const patch = (await request.json()) as Partial<AppSettings>;
+        const next = { ...stored, ...patch, restart_required: [] };
+        if (typeof next.app_url === "string") {
+          next.app_url = new URL(next.app_url).origin;
+        }
+        stored = next;
+        return HttpResponse.json(next);
+      }),
+    );
+    renderWithQuery(<ServerSettingsPage />);
+
+    const appUrl = await screen.findByLabelText("App URL");
+    const reset = screen.getByRole("button", { name: "Reset" });
+    expect(appUrl).toHaveValue("https://ampy3.example.test");
+    expect(reset).toBeDisabled();
+
+    fireEvent.change(appUrl, { target: { value: "https://changed.example.test" } });
+    expect(reset).toBeEnabled();
+
+    fireEvent.click(reset);
+    expect(appUrl).toHaveValue("https://ampy3.example.test");
+    expect(reset).toBeDisabled();
+
+    // Saving updates the baseline; Reset becomes disabled again.
+    fireEvent.change(appUrl, { target: { value: "https://saved.example.test/" } });
+    expect(reset).toBeEnabled();
+    fireEvent.click(screen.getByRole("button", { name: /save changes/i }));
+    await waitFor(() => expect(appUrl).toHaveValue("https://saved.example.test"));
+    await waitFor(() => expect(reset).toBeDisabled());
+  });
+
+  it("shows a focused error summary for server field errors and clears them on edit", async () => {
+    server.use(
+      http.put("/api/v1/settings/", () =>
+        HttpResponse.json(
+          {
+            detail: [
+              {
+                loc: ["body", "app_url"],
+                msg: "Value error, App URL must be an absolute http(s) URL",
+              },
+            ],
+          },
+          { status: 422 },
+        ),
+      ),
+    );
+    renderWithQuery(<ServerSettingsPage />);
+
+    const appUrl = await screen.findByLabelText("App URL");
+    fireEvent.change(appUrl, { target: { value: "not-a-url" } });
+    fireEvent.click(screen.getByRole("button", { name: /save changes/i }));
+
+    const heading = await screen.findByText("Please fix the following problem");
+    const summary = heading.closest('[role="alert"]') as HTMLElement;
+    await waitFor(() => expect(summary).toHaveFocus());
+    expect(screen.getAllByText("App URL must be an absolute http(s) URL")).toHaveLength(2);
+    expect(
+      screen.getByRole("link", { name: "App URL must be an absolute http(s) URL" }),
+    ).toHaveAttribute("href", "#app-url");
+    expect(document.title).toBe("Error: Server Settings");
+
+    fireEvent.change(appUrl, { target: { value: "https://fixed.example.test" } });
+    await waitFor(() =>
+      expect(screen.queryByText("App URL must be an absolute http(s) URL")).not.toBeInTheDocument(),
+    );
+    expect(screen.queryByText("Please fix the following problem")).not.toBeInTheDocument();
+    expect(document.title).not.toBe("Error: Server Settings");
+  });
+
+  it("clears a stale server client-secret error when typing or clearing the secret", async () => {
+    server.use(
+      http.put("/api/v1/settings/", () =>
+        HttpResponse.json(
+          {
+            detail: [
+              {
+                loc: ["body", "oidc_client_secret"],
+                msg: "String should have at most 4096 characters",
+              },
+            ],
+          },
+          { status: 422 },
+        ),
+      ),
+    );
+    renderWithQuery(<SecuritySettingsPage />);
+
+    const secretInput = (await screen.findByLabelText("Client Secret")) as HTMLInputElement;
+    fireEvent.change(secretInput, { target: { value: "candidate-secret" } });
+    fireEvent.click(screen.getByRole("button", { name: /save changes/i }));
+
+    const heading = await screen.findByText("Please fix the following problem");
+    await waitFor(() => expect(heading.closest('[role="alert"]')).toHaveFocus());
+    expect(screen.getAllByText("String should have at most 4096 characters")).toHaveLength(2);
+    expect(
+      screen.getByRole("link", { name: "String should have at most 4096 characters" }),
+    ).toHaveAttribute("href", "#oidc-client-secret");
+
+    fireEvent.change(secretInput, { target: { value: "replacement-secret" } });
+    await waitFor(() =>
+      expect(
+        screen.queryByText("String should have at most 4096 characters"),
+      ).not.toBeInTheDocument(),
+    );
+    expect(screen.queryByText("Please fix the following problem")).not.toBeInTheDocument();
+    expect(document.title).not.toBe("Error: Security");
+  });
+});

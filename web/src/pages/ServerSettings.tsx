@@ -1,10 +1,17 @@
-import { Card, Field, FormActions, Input, PageLayout } from "@ui";
+import { Card, ErrorSummary, Field, Input, PageLayout } from "@ui";
 import { Database, Loader } from "lucide-react";
 import { RestartNotice } from "../features/settings/RestartNotice";
 import { SettingsAlerts } from "../features/settings/SettingsAlerts";
+import { SettingsFormActions } from "../features/settings/SettingsFormActions";
+import { settingsErrorSummaryItems } from "../features/settings/settingsErrors";
 import { useSettingsForm } from "../hooks/useSettingsForm";
 
 type ServerField = "app_url" | "plex_client_id";
+
+const SERVER_FIELD_IDS: Record<string, string> = {
+  app_url: "app-url",
+  plex_client_id: "plex-client-id",
+};
 
 export function ServerSettingsPage() {
   const {
@@ -13,10 +20,13 @@ export function ServerSettingsPage() {
     saving,
     error,
     fieldErrors = {},
+    isDirty = false,
     restartRequired = [],
     success,
     setField,
+    reset = () => {},
     save,
+    setError = () => {},
   } = useSettingsForm<ServerField>({
     pick: (data) => ({
       app_url: data.app_url,
@@ -27,6 +37,7 @@ export function ServerSettingsPage() {
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    setError(null);
     await save((form) => ({
       app_url: String(form.app_url ?? ""),
       plex_client_id: String(form.plex_client_id ?? ""),
@@ -41,6 +52,11 @@ export function ServerSettingsPage() {
     );
   }
 
+  const summaryErrors = settingsErrorSummaryItems(fieldErrors, SERVER_FIELD_IDS);
+  if (summaryErrors.length === 0 && error) {
+    summaryErrors.push({ message: error });
+  }
+
   return (
     <PageLayout
       title="Server Settings"
@@ -48,6 +64,7 @@ export function ServerSettingsPage() {
       icon={<Database className="h-6 w-6 text-accent-600" />}
       maxWidth="md"
     >
+      <ErrorSummary errors={summaryErrors} documentTitle="Server Settings" className="mb-6" />
       <SettingsAlerts error={error} success={success} />
       <RestartNotice keys={restartRequired} className="mb-6" />
 
@@ -59,7 +76,7 @@ export function ServerSettingsPage() {
             <Field
               id="app-url"
               label="App URL"
-              hint="Public origin used for OAuth redirects and CORS. Validated and normalized to scheme://host[:port]; takes effect immediately after saving."
+              hint="Public origin used for OAuth redirects and CORS. Validated and normalized to scheme://host[:port]; takes effect immediately after saving. The legacy APP_URL environment variable is imported once when no stored value exists and ignored afterwards."
               error={fieldErrors.app_url}
             >
               <Input
@@ -99,7 +116,12 @@ export function ServerSettingsPage() {
         </Card>
 
         <div className="pt-4">
-          <FormActions loading={saving} saveLabel="Save Changes" />
+          <SettingsFormActions
+            loading={saving}
+            saveLabel="Save Changes"
+            dirty={isDirty}
+            onReset={() => reset()}
+          />
         </div>
       </form>
     </PageLayout>

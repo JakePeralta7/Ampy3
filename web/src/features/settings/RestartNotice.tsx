@@ -39,8 +39,8 @@ export function RestartNotice({ keys, className = "" }: RestartNoticeProps) {
           <p className="text-sm">{instruction}</p>
           {workerOnly && (
             <p className="text-xs">
-              Retention settings apply in the API immediately; worker maintenance sweeps use the
-              stored values after the Celery worker restarts.
+              Retention settings apply in the API/scheduler process immediately; worker maintenance
+              sweeps use the stored values after the Celery worker restarts.
             </p>
           )}
         </div>

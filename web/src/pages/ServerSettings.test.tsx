@@ -8,14 +8,18 @@ vi.mock("../hooks/useSettingsForm", () => ({ useSettingsForm: vi.fn() }));
 
 const useSettingsFormMock = vi.mocked(useSettingsForm);
 const saveMock = vi.fn();
+const resetMock = vi.fn();
+const setErrorMock = vi.fn();
 let lastPayload: Record<string, unknown> | null = null;
 
 function setupForm({
   values = { app_url: "https://ampy3.example.test", plex_client_id: "ampy3-client" },
   fieldErrors = {},
+  isDirty = false,
 }: {
   values?: Record<string, unknown>;
   fieldErrors?: Record<string, string>;
+  isDirty?: boolean;
 } = {}) {
   lastPayload = null;
   saveMock.mockImplementation(async (build: (values: Record<string, unknown>) => unknown) => {
@@ -29,11 +33,13 @@ function setupForm({
     saving: false,
     error: null,
     fieldErrors,
+    isDirty,
     restartRequired: [],
     success: false,
     setField: vi.fn(),
+    reset: resetMock,
     save: saveMock,
-    setError: vi.fn(),
+    setError: setErrorMock,
     setSuccess: vi.fn(),
     reload: vi.fn(async () => {}),
   } as never);
@@ -61,12 +67,29 @@ describe("ServerSettings", () => {
     });
   });
 
-  it("maps server field errors to the matching inputs", () => {
+  it("maps server field errors to the matching inputs and error summary", () => {
     setupForm({
       fieldErrors: { app_url: "App URL must be an absolute http(s) URL" },
     });
     render(<ServerSettingsPage />);
 
-    expect(screen.getByText("App URL must be an absolute http(s) URL")).toBeInTheDocument();
+    expect(screen.getAllByText("App URL must be an absolute http(s) URL")).toHaveLength(2);
+    expect(
+      screen.getByRole("link", { name: "App URL must be an absolute http(s) URL" }),
+    ).toHaveAttribute("href", "#app-url");
+  });
+
+  it("disables Reset when clean and invokes reset when dirty", () => {
+    setupForm({ isDirty: false });
+    const { unmount } = render(<ServerSettingsPage />);
+    expect(screen.getByRole("button", { name: "Reset" })).toBeDisabled();
+    unmount();
+
+    setupForm({ isDirty: true });
+    render(<ServerSettingsPage />);
+    const resetButton = screen.getByRole("button", { name: "Reset" });
+    expect(resetButton).toBeEnabled();
+    fireEvent.click(resetButton);
+    expect(resetMock).toHaveBeenCalledTimes(1);
   });
 });

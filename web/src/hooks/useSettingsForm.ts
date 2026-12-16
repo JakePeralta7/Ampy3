@@ -7,17 +7,61 @@
  * save errors keep the old single-error-state semantics: cleared at
  * save start, set on failure. The success flash timer is owned and
  * cleared here, as before.
+ *
+ * The loaded values are also kept as a baseline so screens can expose an
+ * explicit Reset/discard action and a disabled-when-clean reset button;
+ * dirty comparison handles parsed numbers/booleans and arrays by value.
  */
 
 import { useQueryClient } from "@tanstack/react-query";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ApiError } from "../api/client";
 import { QUERY_KEYS } from "../api/query-keys";
 import type { AppSettings, SettingsUpdate } from "../api/settings";
 import { getErrorMessage } from "../lib/utils";
 import { useSettingsQuery, useUpdateSettings } from "./useAppSettings";
 
-export type SettingsFormValue = string | number | boolean;
+export type SettingsFormValue = string | number | boolean | Array<string | number>;
+
+function cloneValue(value: SettingsFormValue): SettingsFormValue {
+  return Array.isArray(value) ? [...value] : value;
+}
+
+function cloneRecord<K extends string>(
+  record: Record<K, SettingsFormValue>,
+): Record<K, SettingsFormValue> {
+  const next = {} as Record<K, SettingsFormValue>;
+  for (const key of Object.keys(record) as K[]) {
+    next[key] = cloneValue(record[key]);
+  }
+  return next;
+}
+
+function valuesEqual(a: SettingsFormValue | undefined, b: SettingsFormValue | undefined): boolean {
+  if (a === b) return true;
+  if (Array.isArray(a) && Array.isArray(b)) {
+    return a.length === b.length && a.every((item, index) => Object.is(item, b[index]));
+  }
+  return false;
+}
+
+function recordsEqual<K extends string>(
+  a: Record<K, SettingsFormValue>,
+  b: Record<K, SettingsFormValue>,
+): boolean {
+  const keys = new Set<string>([...Object.keys(a), ...Object.keys(b)]);
+  for (const key of keys) {
+    if (
+      !valuesEqual(
+        a[key as K] as SettingsFormValue | undefined,
+        b[key as K] as SettingsFormValue | undefined,
+      )
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
 
 export interface UseSettingsFormOptions<K extends string> {
   pick: (settings: AppSettings) => Record<K, SettingsFormValue>;
@@ -32,10 +76,16 @@ export interface UseSettingsFormReturn<K extends string> {
   error: string | null;
   /** Field-keyed server validation messages from the last failed save. */
   fieldErrors: Partial<Record<K, string>> & Record<string, string>;
+  /** True when current values differ from the loaded/saved baseline. */
+  isDirty: boolean;
   /** Keys reported by the last save response as requiring a restart. */
   restartRequired: string[];
   success: boolean;
   setField: (key: K, value: SettingsFormValue) => void;
+  /** Clear one server field error (and stale banner error) when editing. */
+  clearFieldError: (key: string) => void;
+  /** Discard unsaved edits back to the loaded/saved baseline. */
+  reset: () => void;
   save: (build: (values: Record<K, SettingsFormValue>) => SettingsUpdate) => Promise<boolean>;
   setError: (message: string | null) => void;
   setSuccess: (value: boolean) => void;
@@ -48,6 +98,7 @@ export function useSettingsForm<K extends string>({
 }: UseSettingsFormOptions<K>): UseSettingsFormReturn<K> {
   const queryClient = useQueryClient();
   const [values, setValues] = useState<Record<K, SettingsFormValue> | null>(null);
+  const [baseline, setBaseline] = useState<Record<K, SettingsFormValue> | null>(null);
   const [saving, setSaving] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
   const [loadErrorSuppressed, setLoadErrorSuppressed] = useState(false);
@@ -64,7 +115,9 @@ export function useSettingsForm<K extends string>({
 
   useEffect(() => {
     if (!data) return;
-    setValues(pickRef.current(data));
+    const next = cloneRecord(pickRef.current(data));
+    setValues(next);
+    setBaseline(cloneRecord(next));
     setLoadErrorSuppressed(false);
   }, [data]);
 
@@ -86,15 +139,38 @@ export function useSettingsForm<K extends string>({
     }, 3000);
   }, []);
 
-  const setField = useCallback((key: K, value: SettingsFormValue) => {
-    setValues((prev) => (prev ? { ...prev, [key]: value } : prev));
+  const clearFieldError = useCallback((key: string) => {
     setFieldErrors((prev) => {
       if (!(key in prev)) return prev;
       const next = { ...prev };
       delete next[key];
       return next;
     });
+    // Editing after a failed save clears the stale top-level banner too;
+    // any other field errors stay inline/summary until fixed or resubmitted.
+    setActionError(null);
   }, []);
+
+  const setField = useCallback(
+    (key: K, value: SettingsFormValue) => {
+      setValues((prev) => (prev ? { ...prev, [key]: value } : prev));
+      clearFieldError(key);
+    },
+    [clearFieldError],
+  );
+
+  const reset = useCallback(() => {
+    if (!baseline) return;
+    setValues(cloneRecord(baseline));
+    setFieldErrors({});
+    setActionError(null);
+    setSuccess(false);
+  }, [baseline]);
+
+  const isDirty = useMemo(() => {
+    if (!values || !baseline) return false;
+    return !recordsEqual(values, baseline);
+  }, [values, baseline]);
 
   const save = useCallback(
     async (build: (values: Record<K, SettingsFormValue>) => SettingsUpdate) => {
@@ -108,7 +184,9 @@ export function useSettingsForm<K extends string>({
       try {
         const updated = await updateSettings.mutateAsync(build(values));
         queryClient.setQueryData(QUERY_KEYS.settings, updated);
-        setValues(pickRef.current(updated));
+        const next = cloneRecord(pickRef.current(updated));
+        setValues(next);
+        setBaseline(cloneRecord(next));
         setRestartRequired(Array.isArray(updated.restart_required) ? updated.restart_required : []);
         flashSuccess();
         return true;
@@ -144,9 +222,12 @@ export function useSettingsForm<K extends string>({
     saving,
     error: actionError ?? (loadErrorSuppressed ? null : loadError),
     fieldErrors: fieldErrors as Partial<Record<K, string>> & Record<string, string>,
+    isDirty,
     restartRequired,
     success,
     setField,
+    clearFieldError,
+    reset,
     save,
     setError,
     setSuccess,
