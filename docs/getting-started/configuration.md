@@ -22,7 +22,7 @@ On first boot, the setup wizard walks you through initial security configuration
 | `AMPY3_BACKUP_DIR` | No | Output directory for the backup producer (`python -m src.app.backup`); `--output-dir` overrides it. Defaults to `<cwd>/data/backups`. See [Backup & restore](../operations/backup-restore.md). |
 | `AMPY3_PG_DUMP_BIN` | No | `pg_dump` binary for the backup producer (major must be >= the server major); `--pg-dump-bin` overrides it. Defaults to `pg_dump` on `PATH`. |
 
-Docker Compose forwards all of the above (plus the Celery, pool, and retention variables below) from the host environment to the `web` and `worker` services, defaulting to the values in `src/app/settings.py` when unset.
+Docker Compose forwards all of the above (plus the Celery, pool, and retention variables below) from the host environment to the `web` and `worker` services, defaulting to the values in `src/app/settings.py` when unset. The optional OIDC variables (see [Auth](#section-auth-plex-sso)) are forwarded to `web` only and default to disabled/empty.
 
 ## Quick reference: Celery / Valkey (override if using external broker)
 
@@ -81,7 +81,22 @@ YT_DLP_TIMEOUT=600
 
 ## Section: Auth (Plex SSO)
 
-Plex SSO is configured via the setup wizard on first boot. When authentication is enabled, CORS is restricted to `APP_URL` and the web UI redirects unauthenticated users to a Plex SSO flow. Sessions are signed with a key stored in the database.
+Plex SSO is configured via the setup wizard on first boot. When authentication is enabled, CORS is restricted to `APP_URL` and the web UI redirects unauthenticated users to a Plex SSO flow. Sessions are signed with a key stored in the database. `REQUIRE_AUTH` remains `false` by default; Plex SSO and the setup wizard are unchanged.
+
+### Optional OIDC sign-in (env-only)
+
+Ampy3 can optionally accept OpenID Connect authorization-code sign-in for the single owner. OIDC is disabled by default and is configured only through environment variables forwarded by Compose to the `web` service (never stored in the `config` table, never editable or visible in the Settings UI; env + restart only):
+
+| Variable | Default | Description |
+|----------|---------|-------------|
+| `OIDC_ENABLED` | `false` | Turn OIDC on. Requires non-blank issuer, client ID, and redirect URI. |
+| `OIDC_ISSUER_URL` | empty | Issuer URL; discovery at `<issuer>/.well-known/openid-configuration` must report the same issuer. |
+| `OIDC_CLIENT_ID` | empty | OIDC client ID. |
+| `OIDC_CLIENT_SECRET` | empty | Optional client secret for confidential clients (blank for public PKCE clients). |
+| `OIDC_REDIRECT_URI` | empty | Registered callback URL, e.g. `https://ampy3.example.test/api/auth/oidc/callback`. |
+| `OIDC_ALLOWED_GROUPS` | empty | Comma-separated allowed groups; blank allows any authenticated subject. Evaluated only from the validated `id_token` `groups` claim. |
+
+OIDC can claim ownership only when no owner is registered yet (stored as synthetic `owner_plex_user_id` `oidc:<32 hex>` plus `owner_oidc_issuer`/`owner_oidc_subject`); an existing owner is accepted only on exact issuer + subject, a Plex-owned instance rejects OIDC (no auto-linking), and an OIDC-owned instance rejects Plex. OIDC owner sessions carry an empty Plex token (Plex-token endpoints answer cleanly), and logout is local to Ampy3. See [Auth](../guides/auth.md#optional-oidc-sign-in).
 
 !!! note "Release note: `app_url` is normalized to an origin"
     `app_url` (the DB-backed twin of `APP_URL`) is validated and normalized to `scheme://host[:port]` at load: any path (sub-path deployments) is dropped, and a stored value carrying embedded credentials, a query string, or a fragment now **fails validation at startup** instead of being silently accepted. If Ampy3 refuses to start after upgrading with such a value in the `config` table, fix `app_url` to a bare origin (e.g. `https://ampy3.example.com`).

@@ -89,8 +89,8 @@ Every meaningful action is recorded via [`log_event`][app.services.audit.log_eve
 
 | `event_type` | Triggered by |
 |--------------|--------------|
-| `owner_registered` | First Plex SSO login |
-| `login`, `logout`, `login_rejected` | Plex SSO events |
+| `owner_registered` | First Plex SSO or OIDC login |
+| `login`, `logout`, `login_rejected` | Plex SSO and OIDC sign-in events |
 | `plex_target_configured` | Plex setup wizard completion |
 | `sync.started` | Worker begins `sync_playlists_task` |
 | `sync.completed` | Worker finishes successfully |

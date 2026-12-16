@@ -35,6 +35,10 @@ changes are recorded in git history and GitHub releases.
 - Exact-ID matching across the Jellyfin/Plex/Deezer integrations, with
   conservative match scoring persisted.
 - TanStack Query foundation for the web data layer.
+- Optional OIDC authorization-code sign-in for the single owner, configured
+  only via deployment env vars (`OIDC_*`), with PKCE/state/JWKS validation,
+  id_token group allowlists, and single-owner claim/verify semantics alongside
+  Plex SSO (disabled by default).
 
 ### Changed
 

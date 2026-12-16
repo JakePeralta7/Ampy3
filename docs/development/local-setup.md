@@ -74,6 +74,8 @@ export SECRET_KEY=$(openssl rand -hex 32)        # any non-empty value works in 
 
 Then visit `http://localhost:8000/api/auth/plex/login` to start the Plex SSO flow.
 
+The optional OIDC sign-in is off unless you set its env-only variables (`OIDC_ENABLED=true`, `OIDC_ISSUER_URL`, `OIDC_CLIENT_ID`, `OIDC_REDIRECT_URI`, optional `OIDC_CLIENT_SECRET` and `OIDC_ALLOWED_GROUPS`), for example against a local test identity provider. Start at `/api/auth/oidc/login`; the callback URL must match `OIDC_REDIRECT_URI`. See [Auth](../guides/auth.md#optional-oidc-sign-in).
+
 ## Verifying everything is wired up
 
 ```bash

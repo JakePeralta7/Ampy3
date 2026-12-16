@@ -11,7 +11,7 @@ src/                       # Python backend (FastAPI + Celery)
     api/                   # Route handlers, registered via register_routers
     services/              # Service layer with lazy singletons
     core/                  # Domain code: clients, sources, targets, matching, nodes, explore
-    auth/                  # Plex SSO + session middleware
+    auth/                  # Plex SSO, optional OIDC sign-in, session middleware
     worker/                # Celery tasks, SyncPipeline, phases
     db.py                  # SQLAlchemy engines (async + sync)
     settings.py            # Pydantic BaseSettings — env-var config

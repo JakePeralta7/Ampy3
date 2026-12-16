@@ -1,8 +1,12 @@
 # Auth reference
 
-Auto-generated reference for the Plex SSO package.
+Auto-generated reference for the Plex SSO and optional OIDC sign-in packages.
 
 ::: app.auth
+    options:
+      show_source: true
+
+::: app.auth.oidc
     options:
       show_source: true
 
