@@ -307,7 +307,7 @@ async def validate_id_token(
     if not isinstance(header, dict):
         raise InvalidIdTokenError("malformed id_token header")
     alg = header.get("alg")
-    if alg not in ALLOWED_ID_TOKEN_ALGS:
+    if not isinstance(alg, str) or alg not in ALLOWED_ID_TOKEN_ALGS:
         raise InvalidIdTokenError("id_token algorithm is not allowed")
     # An absent jwks argument means the caller passed a discovery doc and
     # has not fetched the key set yet; fetch it from discovery.

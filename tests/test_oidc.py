@@ -12,6 +12,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import hmac
+import json
 import sys
 from typing import Any
 from urllib.parse import parse_qs, urlsplit
@@ -652,6 +653,18 @@ class TestValidateIdToken:
             keys.sign(keys.claims(), alg="PS256"),
         ]
         for token in bad_tokens:
+            with pytest.raises(oidc.InvalidIdTokenError):
+                await _validate(token, doc, keys)
+
+    async def test_non_string_unhashable_alg_header_rejected_as_invalid_id_token(
+        self, doc: oidc.OidcDiscoveryDoc, keys: FakeOidcKeys
+    ) -> None:
+        # Attacker-controlled JSON header with a list/dict/non-string alg
+        # must fail closed as InvalidIdTokenError, never leak TypeError
+        # ("unhashable type") into a 500. Rejected before signature decode.
+        for bad_alg in (["RS256"], {"alg": "RS256"}, 123, None):
+            header = _b64url(json.dumps({"alg": bad_alg, "kid": KID}).encode("utf-8"))
+            token = f"{header}.{_b64url(b'{}')}.fake-signature"
             with pytest.raises(oidc.InvalidIdTokenError):
                 await _validate(token, doc, keys)
 
