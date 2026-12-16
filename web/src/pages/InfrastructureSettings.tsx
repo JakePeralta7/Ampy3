@@ -1,4 +1,14 @@
-import { Alert, Badge, Card, CheckboxField, ErrorSummary, Field, Input, PageLayout } from "@ui";
+import {
+  Alert,
+  Badge,
+  Card,
+  CheckboxField,
+  ErrorSummary,
+  Field,
+  Input,
+  PageLayout,
+  Select,
+} from "@ui";
 import { AlertCircle, Loader } from "lucide-react";
 import { useState } from "react";
 import type { SettingsUpdate } from "../api/settings";
@@ -15,11 +25,17 @@ type NumericField =
   | "yt_dlp_timeout"
   | "ytmusic_explore_timeout_seconds"
   | "session_ttl_hours"
+  | "max_bulk_operations"
+  | "celery_worker_concurrency"
+  | "db_pool_timeout_seconds"
+  | "db_statement_timeout_ms"
   | "sync_run_retention_days"
   | "audit_log_retention_days"
   | "retention_batch_size";
 
-type FormField = "history_retention_enabled" | NumericField;
+type SelectField = "celery_log_level" | "log_format";
+
+type FormField = "history_retention_enabled" | NumericField | SelectField;
 
 const INFRA_FIELD_IDS: Record<string, string> = {
   history_retention_enabled: "history-retention-enabled",
@@ -28,6 +44,12 @@ const INFRA_FIELD_IDS: Record<string, string> = {
   yt_dlp_timeout: "yt-dlp-timeout",
   ytmusic_explore_timeout_seconds: "ytmusic-explore-timeout",
   session_ttl_hours: "session-ttl",
+  max_bulk_operations: "max-bulk-operations",
+  celery_log_level: "celery-log-level",
+  log_format: "log-format",
+  celery_worker_concurrency: "celery-worker-concurrency",
+  db_pool_timeout_seconds: "db-pool-timeout-seconds",
+  db_statement_timeout_ms: "db-statement-timeout-ms",
   sync_run_retention_days: "sync-run-retention-days",
   audit_log_retention_days: "audit-log-retention-days",
   retention_batch_size: "retention-batch-size",
@@ -39,6 +61,10 @@ const NUMERIC_FIELDS: NumericField[] = [
   "yt_dlp_timeout",
   "ytmusic_explore_timeout_seconds",
   "session_ttl_hours",
+  "max_bulk_operations",
+  "celery_worker_concurrency",
+  "db_pool_timeout_seconds",
+  "db_statement_timeout_ms",
   "sync_run_retention_days",
   "audit_log_retention_days",
   "retention_batch_size",
@@ -47,10 +73,39 @@ const NUMERIC_FIELDS: NumericField[] = [
 const NUMERIC_MAX: Partial<Record<NumericField, number>> = {
   session_ttl_hours: 8760,
   retention_batch_size: 10000,
+  max_bulk_operations: 1000,
 };
+
+const ZERO_ALLOWED_FIELDS = new Set<NumericField>(["db_statement_timeout_ms"]);
+
+const LOG_LEVEL_OPTIONS = [
+  { value: "debug", label: "debug" },
+  { value: "info", label: "info" },
+  { value: "warning", label: "warning" },
+  { value: "error", label: "error" },
+  { value: "critical", label: "critical" },
+];
+
+const LOG_FORMAT_OPTIONS = [
+  { value: "json", label: "json" },
+  { value: "console", label: "console" },
+];
+
+function parseIntegerField(field: NumericField, value: number | ""): number | null {
+  if (ZERO_ALLOWED_FIELDS.has(field)) {
+    if (value === "" || !Number.isInteger(value) || value < 0) return null;
+    const max = NUMERIC_MAX[field];
+    if (max !== undefined && value > max) return null;
+    return value;
+  }
+  return parsePositiveInt(value, NUMERIC_MAX[field]);
+}
 
 function numericError(field: NumericField): string {
   const max = NUMERIC_MAX[field];
+  if (ZERO_ALLOWED_FIELDS.has(field)) {
+    return "Enter a whole number of at least 0";
+  }
   if (max !== undefined) {
     return `Enter a whole number between 1 and ${max}`;
   }
@@ -83,12 +138,16 @@ export function InfrastructureSettingsPage() {
       yt_dlp_timeout: data.yt_dlp_timeout,
       ytmusic_explore_timeout_seconds: data.ytmusic_explore_timeout_seconds,
       session_ttl_hours: data.session_ttl_hours,
+      max_bulk_operations: data.max_bulk_operations ?? 100,
+      celery_log_level: data.celery_log_level ?? "info",
+      log_format: data.log_format ?? "json",
+      celery_worker_concurrency: data.celery_worker_concurrency ?? 1,
+      db_pool_timeout_seconds: data.db_pool_timeout_seconds ?? 30,
+      db_statement_timeout_ms: data.db_statement_timeout_ms ?? 60000,
     }),
     saveErrorMessage: "Failed to save infrastructure settings",
   });
-  const [fieldErrorsLocal, setFieldErrorsLocal] = useState<Partial<Record<NumericField, string>>>(
-    {},
-  );
+  const [fieldErrorsLocal, setFieldErrorsLocal] = useState<Partial<Record<FormField, string>>>({});
 
   const handleNumberChange = (field: NumericField, raw: string) => {
     const parsed = raw === "" ? "" : Number.parseInt(raw, 10);
@@ -106,15 +165,23 @@ export function InfrastructureSettingsPage() {
     if (!values) return;
     setError(null);
 
-    const errors: Partial<Record<NumericField, string>> = {};
+    const errors: Partial<Record<FormField, string>> = {};
     const numbers: Partial<Record<NumericField, number>> = {};
     for (const field of NUMERIC_FIELDS) {
-      const parsed = parsePositiveInt(values[field] as number | "", NUMERIC_MAX[field]);
+      const parsed = parseIntegerField(field, values[field] as number | "");
       if (parsed === null) {
         errors[field] = numericError(field);
       } else {
         numbers[field] = parsed;
       }
+    }
+    const celeryLogLevel = String(values.celery_log_level ?? "");
+    const logFormat = String(values.log_format ?? "");
+    if (!LOG_LEVEL_OPTIONS.some((option) => option.value === celeryLogLevel)) {
+      errors.celery_log_level = "Select a supported log level";
+    }
+    if (!LOG_FORMAT_OPTIONS.some((option) => option.value === logFormat)) {
+      errors.log_format = "Select a supported log format";
     }
     setFieldErrorsLocal(errors);
     if (Object.keys(errors).length > 0) return;
@@ -125,12 +192,13 @@ export function InfrastructureSettingsPage() {
       yt_dlp_timeout: numbers.yt_dlp_timeout as number,
       ytmusic_explore_timeout_seconds: numbers.ytmusic_explore_timeout_seconds as number,
       session_ttl_hours: numbers.session_ttl_hours as number,
+      max_bulk_operations: numbers.max_bulk_operations as number,
     };
 
-    // Only send retention keys that actually changed. The API reports every
-    // restart-required key present in the request, so sending unchanged
-    // retention knobs on an unrelated edit would falsely claim a worker
-    // restart is needed.
+    // Only send retention/startup-bound keys that actually changed. The API
+    // reports every restart-required key present in the request, so sending
+    // unchanged keys on an unrelated edit would falsely claim a restart is
+    // needed.
     const retentionChanged =
       !settings ||
       Boolean(values.history_retention_enabled) !== Boolean(settings.history_retention_enabled) ||
@@ -156,6 +224,22 @@ export function InfrastructureSettingsPage() {
       }
     }
 
+    if (!settings || celeryLogLevel !== settings.celery_log_level) {
+      updateData.celery_log_level = celeryLogLevel;
+    }
+    if (!settings || logFormat !== settings.log_format) {
+      updateData.log_format = logFormat;
+    }
+    if (!settings || numbers.celery_worker_concurrency !== settings.celery_worker_concurrency) {
+      updateData.celery_worker_concurrency = numbers.celery_worker_concurrency as number;
+    }
+    if (!settings || numbers.db_pool_timeout_seconds !== settings.db_pool_timeout_seconds) {
+      updateData.db_pool_timeout_seconds = numbers.db_pool_timeout_seconds as number;
+    }
+    if (!settings || numbers.db_statement_timeout_ms !== settings.db_statement_timeout_ms) {
+      updateData.db_statement_timeout_ms = numbers.db_statement_timeout_ms as number;
+    }
+
     await save(() => updateData);
   };
 
@@ -168,7 +252,7 @@ export function InfrastructureSettingsPage() {
   }
 
   const errorFor = (field: FormField): string | undefined =>
-    fieldErrorsLocal[field as NumericField] ?? fieldErrors[field];
+    fieldErrorsLocal[field] ?? fieldErrors[field];
 
   const historyRetentionEnabled = Boolean(values.history_retention_enabled);
 
@@ -184,7 +268,7 @@ export function InfrastructureSettingsPage() {
   return (
     <PageLayout
       title="Infrastructure"
-      subtitle="Configure caching, retention, timeouts, and logging"
+      subtitle="Configure caching, retention, timeouts, logging, concurrency, and limits"
       maxWidth="md"
     >
       <ErrorSummary errors={summaryErrors} documentTitle="Infrastructure" className="mb-6" />
@@ -281,7 +365,7 @@ export function InfrastructureSettingsPage() {
         </Card>
 
         <Card>
-          <h3 className="mb-4 text-section-title text-fg">Caching &amp; Timeouts</h3>
+          <h3 className="mb-4 text-section-title text-fg">Caching, Timeouts &amp; Limits</h3>
 
           <div className="space-y-6">
             <Field
@@ -368,6 +452,142 @@ export function InfrastructureSettingsPage() {
                 disabled={saving}
               />
             </Field>
+
+            <Field
+              id="max-bulk-operations"
+              label="Bulk Operation Limit"
+              hint="Maximum number of schedule IDs accepted per bulk action (1–1000). Applies immediately."
+              error={errorFor("max_bulk_operations")}
+            >
+              <Input
+                id="max-bulk-operations"
+                type="number"
+                min="1"
+                max="1000"
+                value={String(values.max_bulk_operations ?? "")}
+                onChange={(e) => handleNumberChange("max_bulk_operations", e.target.value)}
+                disabled={saving}
+              />
+            </Field>
+          </div>
+        </Card>
+
+        <Card>
+          <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h3 className="text-section-title text-fg">Logging</h3>
+              <p className="mt-1 text-xs text-fg-muted">
+                Startup logging for the API and Celery worker. Values are persisted immediately and
+                applied after the API and Celery worker processes restart.
+              </p>
+            </div>
+            <Badge variant="warning">API and worker restart required</Badge>
+          </div>
+
+          <div className="space-y-6">
+            <Field
+              id="celery-log-level"
+              label="Log Level"
+              hint="Minimum log level for the API and Celery worker (debug, info, warning, error, critical)."
+              error={errorFor("celery_log_level")}
+            >
+              <Select
+                id="celery-log-level"
+                value={String(values.celery_log_level ?? "info")}
+                onChange={(e) => setField("celery_log_level", e.target.value)}
+                disabled={saving}
+              >
+                {LOG_LEVEL_OPTIONS.map((option) => (
+                  <option key={option.value} value={option.value}>
+                    {option.label}
+                  </option>
+                ))}
+              </Select>
+            </Field>
+
+            <Field
+              id="log-format"
+              label="Log Format"
+              hint="json emits one structured object per line; console emits human-readable lines for single-node debugging."
+              error={errorFor("log_format")}
+            >
+              <Select
+                id="log-format"
+                value={String(values.log_format ?? "json")}
+                onChange={(e) => setField("log_format", e.target.value)}
+                disabled={saving}
+              >
+                {LOG_FORMAT_OPTIONS.map((option) => (
+                  <option key={option.value} value={option.value}>
+                    {option.label}
+                  </option>
+                ))}
+              </Select>
+            </Field>
+          </div>
+        </Card>
+
+        <Card>
+          <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h3 className="text-section-title text-fg">Worker &amp; Database</h3>
+              <p className="mt-1 text-xs text-fg-muted">
+                Worker concurrency and SQLAlchemy pool/statement timeouts are persisted immediately
+                and applied when the affected process restarts: worker concurrency on the Celery
+                worker, pool/statement timeouts on both the API and Celery worker.
+              </p>
+            </div>
+            <Badge variant="warning">Restart required</Badge>
+          </div>
+
+          <div className="space-y-6">
+            <Field
+              id="celery-worker-concurrency"
+              label="Worker Concurrency"
+              hint="Celery worker prefork process count (at least 1). Restart the Celery worker to apply."
+              error={errorFor("celery_worker_concurrency")}
+            >
+              <Input
+                id="celery-worker-concurrency"
+                type="number"
+                min="1"
+                value={String(values.celery_worker_concurrency ?? "")}
+                onChange={(e) => handleNumberChange("celery_worker_concurrency", e.target.value)}
+                disabled={saving}
+              />
+            </Field>
+
+            <Field
+              id="db-pool-timeout-seconds"
+              label="Database Pool Timeout (seconds)"
+              hint="How long a request waits for a free PostgreSQL connection before failing (at least 1). Restart the API and Celery worker to apply."
+              error={errorFor("db_pool_timeout_seconds")}
+            >
+              <Input
+                id="db-pool-timeout-seconds"
+                type="number"
+                min="1"
+                value={String(values.db_pool_timeout_seconds ?? "")}
+                onChange={(e) => handleNumberChange("db_pool_timeout_seconds", e.target.value)}
+                disabled={saving}
+              />
+            </Field>
+
+            <Field
+              id="db-statement-timeout-ms"
+              label="Database Statement Timeout (ms)"
+              hint="Server-side PostgreSQL statement timeout per connection (0 disables). Restart the API and Celery worker to apply."
+              error={errorFor("db_statement_timeout_ms")}
+            >
+              <Input
+                id="db-statement-timeout-ms"
+                type="number"
+                min="0"
+                value={String(values.db_statement_timeout_ms ?? "")}
+                onChange={(e) => handleNumberChange("db_statement_timeout_ms", e.target.value)}
+                disabled={saving}
+              />
+            </Field>
           </div>
         </Card>
 
@@ -378,39 +598,21 @@ export function InfrastructureSettingsPage() {
           </div>
           <div className="mb-4 space-y-2">
             <p className="text-sm text-fg-muted">
-              Celery broker, worker concurrency, database pool timeouts, log level, and log format
-              are bootstrap environment settings. Set them on the containers (
-              <code>CELERY_BROKER_URL</code>, <code>CELERY_WORKER_CONCURRENCY</code>,{" "}
-              <code>CELERY_LOG_LEVEL</code>, <code>LOG_FORMAT</code>) and recreate the containers to
-              apply changes.
+              Celery broker and result backend URLs are bootstrap environment settings (
+              <code>CELERY_BROKER_URL</code>, <code>CELERY_RESULT_BACKEND</code>). They cannot be
+              edited in the Settings UI; set them on the containers and recreate them to apply
+              changes. Logging, worker concurrency, and database pool timeouts are editable above.
             </p>
             <Alert variant="warning">
               <div className="flex gap-2">
                 <AlertCircle className="mt-0.5 h-5 w-5 shrink-0" aria-hidden="true" />
                 <p className="text-sm">
-                  These values are read at process startup and cannot be edited in the Settings UI.
+                  Bootstrap values are read at process startup and cannot be edited in the Settings
+                  UI.
                 </p>
               </div>
             </Alert>
           </div>
-          <dl className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-            <div>
-              <dt className="text-xs font-medium uppercase tracking-wide text-fg-muted">
-                Celery Log Level
-              </dt>
-              <dd className="mt-1 text-sm text-fg">
-                <code>{settings?.celery_log_level ?? "—"}</code>
-              </dd>
-            </div>
-            <div>
-              <dt className="text-xs font-medium uppercase tracking-wide text-fg-muted">
-                Log Format
-              </dt>
-              <dd className="mt-1 text-sm text-fg">
-                <code>{settings?.log_format ?? "—"}</code>
-              </dd>
-            </div>
-          </dl>
         </Card>
 
         <div className="border-t border-border pt-4">

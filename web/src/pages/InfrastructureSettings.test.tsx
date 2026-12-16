@@ -11,6 +11,10 @@ const useSettingsFormMock = vi.mocked(useSettingsForm);
 const BASE_SETTINGS = {
   celery_log_level: "info",
   log_format: "json",
+  celery_worker_concurrency: 1,
+  db_pool_timeout_seconds: 30,
+  db_statement_timeout_ms: 60000,
+  max_bulk_operations: 100,
   history_retention_enabled: true,
   sync_run_retention_days: 365,
   audit_log_retention_days: 365,
@@ -28,6 +32,12 @@ const BASE_VALUES = {
   yt_dlp_timeout: 300,
   ytmusic_explore_timeout_seconds: 30,
   session_ttl_hours: 168,
+  max_bulk_operations: 100,
+  celery_log_level: "info",
+  log_format: "json",
+  celery_worker_concurrency: 1,
+  db_pool_timeout_seconds: 30,
+  db_statement_timeout_ms: 60000,
   history_retention_enabled: true,
   sync_run_retention_days: 365,
   audit_log_retention_days: 365,
@@ -83,19 +93,26 @@ describe("InfrastructureSettings", () => {
     setupForm();
   });
 
-  it("renders read-only deployment-managed logging values instead of editable inputs", () => {
+  it("renders editable logging, worker concurrency, DB pool, and bulk limit controls", () => {
     render(<InfrastructureSettingsPage />);
 
     expect(screen.getByRole("heading", { name: "Retention" })).toBeInTheDocument();
     expect(screen.getByText("Worker restart required")).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Logging" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Worker & Database" })).toBeInTheDocument();
     expect(screen.getByText("Deployment-managed Settings")).toBeInTheDocument();
-    expect(screen.getByText("info")).toBeInTheDocument();
-    expect(screen.getByText("json")).toBeInTheDocument();
-    expect(screen.queryByRole("combobox")).not.toBeInTheDocument();
+    expect(screen.getByText(/CELERY_BROKER_URL/)).toBeInTheDocument();
+    expect(screen.queryByText("Celery Log Level")).not.toBeInTheDocument();
+    expect(screen.getByLabelText("Log Level")).toHaveValue("info");
+    expect(screen.getByLabelText("Log Format")).toHaveValue("json");
+    expect(screen.getByLabelText("Worker Concurrency")).toHaveValue(1);
+    expect(screen.getByLabelText("Database Pool Timeout (seconds)")).toHaveValue(30);
+    expect(screen.getByLabelText("Database Statement Timeout (ms)")).toHaveValue(60000);
+    expect(screen.getByLabelText("Bulk Operation Limit")).toHaveValue(100);
     expect(screen.getByLabelText("Explore Timeout")).toHaveValue(30);
   });
 
-  it("saves only changed retention keys and omits deployment-managed logging fields", async () => {
+  it("saves only changed restart-bound keys and omits unchanged logging/worker/DB fields", async () => {
     setupForm({
       values: {
         ...BASE_VALUES,
@@ -111,12 +128,16 @@ describe("InfrastructureSettings", () => {
     expect(lastPayload).not.toBeNull();
     expect(lastPayload).not.toHaveProperty("celery_log_level");
     expect(lastPayload).not.toHaveProperty("log_format");
+    expect(lastPayload).not.toHaveProperty("celery_worker_concurrency");
+    expect(lastPayload).not.toHaveProperty("db_pool_timeout_seconds");
+    expect(lastPayload).not.toHaveProperty("db_statement_timeout_ms");
     expect(lastPayload).toMatchObject({
       source_playlist_cache_ttl_seconds: 600,
       explore_cache_ttl_seconds: 900,
       yt_dlp_timeout: 300,
       ytmusic_explore_timeout_seconds: 30,
       session_ttl_hours: 168,
+      max_bulk_operations: 100,
       sync_run_retention_days: 90,
     });
     expect(lastPayload).not.toHaveProperty("history_retention_enabled");
@@ -124,7 +145,39 @@ describe("InfrastructureSettings", () => {
     expect(lastPayload).not.toHaveProperty("retention_batch_size");
   });
 
-  it("renders the accessible restart notice listing affected settings after save", () => {
+  it("sends changed logging, concurrency, and DB timeout controls", async () => {
+    setupForm({
+      values: {
+        ...BASE_VALUES,
+        celery_log_level: "debug",
+        log_format: "console",
+        celery_worker_concurrency: 3,
+        db_pool_timeout_seconds: 12,
+        db_statement_timeout_ms: 0,
+      },
+    });
+    render(<InfrastructureSettingsPage />);
+
+    fireEvent.change(screen.getByLabelText("Log Level"), { target: { value: "debug" } });
+    expect(setFieldMock).toHaveBeenCalledWith("celery_log_level", "debug");
+    fireEvent.change(screen.getByLabelText("Log Format"), { target: { value: "console" } });
+    expect(setFieldMock).toHaveBeenCalledWith("log_format", "console");
+
+    fireEvent.click(screen.getByRole("button", { name: /save changes/i }));
+
+    await waitFor(() => expect(saveMock).toHaveBeenCalledTimes(1));
+    expect(lastPayload).toMatchObject({
+      celery_log_level: "debug",
+      log_format: "console",
+      celery_worker_concurrency: 3,
+      db_pool_timeout_seconds: 12,
+      db_statement_timeout_ms: 0,
+    });
+    expect(lastPayload).not.toHaveProperty("sync_run_retention_days");
+    expect(lastPayload).not.toHaveProperty("retention_batch_size");
+  });
+
+  it("renders retention restart notice listing affected settings after save", () => {
     setupForm({ restartRequired: ["sync_run_retention_days", "retention_batch_size"] });
     render(<InfrastructureSettingsPage />);
 
@@ -136,9 +189,38 @@ describe("InfrastructureSettings", () => {
     expect(notice).toHaveTextContent(/worker maintenance sweeps use the stored values/i);
   });
 
+  it("renders an API+worker restart notice for logging and DB pool changes", () => {
+    setupForm({
+      restartRequired: ["celery_log_level", "db_pool_timeout_seconds"],
+    });
+    render(<InfrastructureSettingsPage />);
+
+    const notice = screen.getByRole("status", { name: "" });
+    expect(notice).toHaveTextContent("Restart the API and Celery worker processes");
+    expect(notice).toHaveTextContent("Log level");
+    expect(notice).toHaveTextContent("Database pool timeout");
+    expect(notice).toHaveTextContent(/read when the API and Celery worker processes start/i);
+  });
+
+  it("renders a worker-only restart notice for worker concurrency", () => {
+    setupForm({ restartRequired: ["celery_worker_concurrency"] });
+    render(<InfrastructureSettingsPage />);
+
+    const notice = screen.getByRole("status", { name: "" });
+    expect(notice).toHaveTextContent("Restart the Celery worker to apply");
+    expect(notice).toHaveTextContent("Worker concurrency");
+    expect(notice).toHaveTextContent(/applied when the Celery worker process starts/i);
+  });
+
   it("validates numeric ranges and renders a focused error summary with matching inline errors", async () => {
     setupForm({
-      values: { ...BASE_VALUES, retention_batch_size: 0, ytmusic_explore_timeout_seconds: 0 },
+      values: {
+        ...BASE_VALUES,
+        retention_batch_size: 0,
+        ytmusic_explore_timeout_seconds: 0,
+        max_bulk_operations: 1001,
+        db_statement_timeout_ms: -1,
+      },
     });
     render(<InfrastructureSettingsPage />);
 
@@ -155,13 +237,24 @@ describe("InfrastructureSettings", () => {
     expect(
       screen.getByRole("link", { name: "Enter a whole number of at least 1" }),
     ).toHaveAttribute("href", "#ytmusic-explore-timeout");
+    expect(screen.getAllByText("Enter a whole number between 1 and 1000")).toHaveLength(2);
+    expect(
+      screen.getByRole("link", { name: "Enter a whole number between 1 and 1000" }),
+    ).toHaveAttribute("href", "#max-bulk-operations");
+    expect(screen.getAllByText("Enter a whole number of at least 0")).toHaveLength(2);
+    expect(
+      screen.getByRole("link", { name: "Enter a whole number of at least 0" }),
+    ).toHaveAttribute("href", "#db-statement-timeout-ms");
     expect(document.title).toBe("Error: Infrastructure");
     expect(saveMock).not.toHaveBeenCalled();
   });
 
   it("maps server field errors to inline errors and summary links", () => {
     setupForm({
-      fieldErrors: { audit_log_retention_days: "Server validation message" },
+      fieldErrors: {
+        audit_log_retention_days: "Server validation message",
+        celery_log_level: "Log level validation message",
+      },
     });
     render(<InfrastructureSettingsPage />);
 
@@ -169,6 +262,11 @@ describe("InfrastructureSettings", () => {
     expect(screen.getByRole("link", { name: "Server validation message" })).toHaveAttribute(
       "href",
       "#audit-log-retention-days",
+    );
+    expect(screen.getAllByText("Log level validation message")).toHaveLength(2);
+    expect(screen.getByRole("link", { name: "Log level validation message" })).toHaveAttribute(
+      "href",
+      "#celery-log-level",
     );
   });
 

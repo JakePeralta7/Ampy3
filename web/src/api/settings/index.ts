@@ -13,14 +13,19 @@ export interface AppSettings {
   jellyfin_user_id: string;
   ytmusic_auth_set: boolean;
 
-  // Infrastructure
+  // Infrastructure (logging/concurrency/DB pool knobs persist now and apply
+  // after the affected API/worker process restarts; max_bulk_operations is live)
   yt_dlp_timeout: number;
   ytmusic_explore_timeout_seconds: number;
   celery_log_level: string;
   log_format: string;
+  celery_worker_concurrency: number;
+  db_pool_timeout_seconds: number;
+  db_statement_timeout_ms: number;
   source_playlist_cache_ttl_seconds: number;
   explore_cache_ttl_seconds: number;
   session_ttl_hours: number;
+  max_bulk_operations: number;
 
   // Retention (persisted immediately; Celery worker restart required)
   history_retention_enabled: boolean;

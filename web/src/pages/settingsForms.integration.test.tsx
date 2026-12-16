@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import type { AppSettings } from "../api/settings";
 import { server } from "../test/server";
+import { InfrastructureSettingsPage } from "./InfrastructureSettings";
 import { SecuritySettingsPage } from "./SecuritySettings";
 import { ServerSettingsPage } from "./ServerSettings";
 
@@ -20,9 +21,13 @@ const BASE_SETTINGS: AppSettings = {
   ytmusic_explore_timeout_seconds: 30,
   celery_log_level: "info",
   log_format: "json",
+  celery_worker_concurrency: 1,
+  db_pool_timeout_seconds: 30,
+  db_statement_timeout_ms: 60000,
   source_playlist_cache_ttl_seconds: 300,
   explore_cache_ttl_seconds: 900,
   session_ttl_hours: 168,
+  max_bulk_operations: 100,
   history_retention_enabled: true,
   sync_run_retention_days: 365,
   audit_log_retention_days: 365,
@@ -171,5 +176,51 @@ describe("settings forms (real hook + MSW)", () => {
     );
     expect(screen.queryByText("Please fix the following problem")).not.toBeInTheDocument();
     expect(document.title).not.toBe("Error: Security");
+  });
+
+  it("saves changed logging/concurrency controls and shows the API+worker restart notice", async () => {
+    let stored: AppSettings = { ...BASE_SETTINGS };
+    let receivedBody: Record<string, unknown> | null = null;
+    server.use(
+      http.get("/api/v1/settings/", () => HttpResponse.json(stored)),
+      http.put("/api/v1/settings/", async ({ request }) => {
+        receivedBody = (await request.json()) as Record<string, unknown>;
+        stored = {
+          ...stored,
+          ...(receivedBody as Partial<AppSettings>),
+          restart_required: ["celery_log_level", "celery_worker_concurrency"],
+        };
+        return HttpResponse.json(stored);
+      }),
+    );
+    renderWithQuery(<InfrastructureSettingsPage />);
+
+    const logLevel = await screen.findByLabelText("Log Level");
+    const concurrency = screen.getByLabelText("Worker Concurrency");
+    expect(logLevel).toHaveValue("info");
+    expect(concurrency).toHaveValue(1);
+
+    fireEvent.change(logLevel, { target: { value: "debug" } });
+    fireEvent.change(concurrency, { target: { value: "3" } });
+    expect(screen.getByRole("button", { name: "Reset" })).toBeEnabled();
+    fireEvent.click(screen.getByRole("button", { name: /save changes/i }));
+
+    await waitFor(() => expect(receivedBody).not.toBeNull());
+    expect(receivedBody).toMatchObject({
+      celery_log_level: "debug",
+      celery_worker_concurrency: 3,
+    });
+    // Unchanged restart-bound keys are omitted so the server only reports
+    // keys whose values actually changed.
+    expect(receivedBody).not.toHaveProperty("log_format");
+    expect(receivedBody).not.toHaveProperty("db_pool_timeout_seconds");
+    expect(receivedBody).not.toHaveProperty("db_statement_timeout_ms");
+    expect(receivedBody).not.toHaveProperty("sync_run_retention_days");
+
+    const heading = await screen.findByText("Restart required to apply changes");
+    const notice = heading.closest('[role="status"]') as HTMLElement;
+    expect(notice).toHaveTextContent("Restart the API and Celery worker processes");
+    expect(notice).toHaveTextContent("Log level");
+    expect(notice).toHaveTextContent("Worker concurrency");
   });
 });
