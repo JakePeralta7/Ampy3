@@ -10,12 +10,14 @@ on the app in ``src.main``.
 from fastapi import FastAPI
 
 from src.app.api.router import API_PREFIX, api_router
+from src.app.auth.oidc_router import router as oidc_auth_router
 from src.app.auth.router import router as auth_router
 
 __all__ = [
     "API_PREFIX",
     "api_router",
     "auth_router",
+    "oidc_auth_router",
     "register_routers",
 ]
 
@@ -23,4 +25,5 @@ __all__ = [
 def register_routers(app: FastAPI) -> None:
     """Register all API routers with the FastAPI application."""
     app.include_router(auth_router)
+    app.include_router(oidc_auth_router)
     app.include_router(api_router, prefix=API_PREFIX)

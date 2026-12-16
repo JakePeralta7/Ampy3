@@ -130,6 +130,71 @@ async def _try_register_owner(plex_user_id: str, auth_token: str) -> bool:
             return False
 
 
+async def _get_owner_oidc_binding() -> tuple[str | None, str | None]:
+    """Return the stored OIDC owner (issuer, subject) pair, if present."""
+    async with AsyncSessionLocal() as session:
+        from sqlalchemy import select
+
+        rows = (
+            (
+                await session.execute(
+                    select(Config).where(
+                        Config.key.in_(("owner_oidc_issuer", "owner_oidc_subject"))
+                    )
+                )
+            )
+            .scalars()
+            .all()
+        )
+        values = {row.key: row.value for row in rows}
+        return values.get("owner_oidc_issuer"), values.get("owner_oidc_subject")
+
+
+async def _try_register_oidc_owner(owner_id: str, issuer: str, subject: str) -> bool:
+    """Atomically claim the owner role for an OIDC identity.
+
+    Inserts the synthetic ``owner_plex_user_id`` key and the OIDC binding rows
+    in one transaction. ``config.key`` is a primary key, so a concurrent
+    first login (Plex or OIDC) that won the race yields IntegrityError; the
+    rows roll back and the caller re-reads the stored owner instead.
+    """
+    async with AsyncSessionLocal() as session:
+        session.add(Config(key="owner_plex_user_id", value=owner_id))
+        session.add(Config(key="owner_oidc_issuer", value=issuer))
+        session.add(Config(key="owner_oidc_subject", value=subject))
+        try:
+            await session.commit()
+            return True
+        except IntegrityError:
+            await session.rollback()
+            return False
+
+
+async def claim_or_verify_oidc_owner(issuer: str, subject: str) -> tuple[str | None, bool]:
+    """Claim the owner for an OIDC subject, or verify it is the stored owner.
+
+    Returns ``(owner_id, newly_registered)``; ``(None, False)`` means the
+    instance is already owned by a different Plex or OIDC identity (never
+    auto-linked). Losing a concurrent first-claim race re-reads the stored
+    owner and applies the same exact issuer+subject check.
+    """
+    from src.app.auth.oidc import oidc_owner_identity
+
+    identity = oidc_owner_identity(issuer, subject)
+    owner_id = await _get_owner_id()
+    if owner_id is None:
+        if await _try_register_oidc_owner(identity, issuer, subject):
+            return identity, True
+        # Another login won the claim race; re-read before deciding.
+        owner_id = await _get_owner_id()
+        if owner_id is None:
+            return None, False
+    stored_issuer, stored_subject = await _get_owner_oidc_binding()
+    if stored_issuer == issuer and stored_subject == subject:
+        return owner_id, False
+    return None, False
+
+
 async def get_owner_plex_token() -> str | None:
     """Return the owner's Plex token, or ``None`` if not stored."""
     async with AsyncSessionLocal() as session:

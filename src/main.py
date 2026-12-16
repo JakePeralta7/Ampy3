@@ -53,6 +53,9 @@ setup_logging(level="debug" if settings.debug else "info", log_format=settings.l
 PUBLIC_PATHS = {
     "/api/auth/plex/login",
     "/api/auth/plex/callback",
+    "/api/auth/oidc/config",
+    "/api/auth/oidc/login",
+    "/api/auth/oidc/callback",
     # First-boot setup is public; the endpoint itself rejects calls once a
     # secret_key row exists (409), so this is safe to expose pre-auth.
     "/api/v1/settings/setup",
@@ -90,8 +93,10 @@ def _unconfigured_allows(request: Request) -> bool:
     of bouncing an unauthenticated fresh install to the login page.
     """
     path = request.url.path.rstrip("/") or "/"
-    return (request.method == "POST" and path == "/api/v1/settings/setup") or (
-        request.method == "GET" and path == "/api/v1/settings/setup-status"
+    return (
+        (request.method == "POST" and path == "/api/v1/settings/setup")
+        or (request.method == "GET" and path == "/api/v1/settings/setup-status")
+        or (request.method == "GET" and path == "/api/auth/oidc/config")
     )
 
 
