@@ -103,5 +103,13 @@ ENV_ONLY_CONFIG_KEYS: frozenset[str] = frozenset(
         # The master-key wrap key is deployment-only: a config-table row must
         # never be able to override (or supply) it.
         "ampy3_secret_wrap_key",
+        # Optional OIDC single sign-on is deployment configuration (env-only);
+        # config-table rows must never be able to set or override these keys.
+        "oidc_enabled",
+        "oidc_issuer_url",
+        "oidc_client_id",
+        "oidc_client_secret",
+        "oidc_redirect_uri",
+        "oidc_allowed_groups",
     }
 )

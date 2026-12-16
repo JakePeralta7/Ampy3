@@ -32,6 +32,7 @@ logger = logging.getLogger(__name__)
 
 _MULTIFERNET: MultiFernet | None = None
 _SESSION_KEY: bytes | None = None
+_OIDC_STATE_KEY: bytes | None = None
 
 # Stored master-key format when a wrap key is configured.
 WRAPPED_SECRET_PREFIX = "wrapped:v1:"
@@ -46,9 +47,10 @@ def reset_crypto_caches() -> None:
     already loaded: it was decrypted under the previous master key, so the
     next caller must re-read it under the current key.
     """
-    global _MULTIFERNET, _SESSION_KEY
+    global _MULTIFERNET, _SESSION_KEY, _OIDC_STATE_KEY
     _MULTIFERNET = None
     _SESSION_KEY = None
+    _OIDC_STATE_KEY = None
     ytauth = sys.modules.get("src.app.services.ytauth")
     if ytauth is not None:
         try:
@@ -102,7 +104,9 @@ def _fernet_for_wrap_key(wrap_key: str) -> Fernet:
 
 def is_wrapped_secret_key(value: str | None) -> bool:
     """Whether a stored ``secret_key`` value uses the ``wrapped:v1:`` form."""
-    return bool(value) and value.startswith(WRAPPED_SECRET_PREFIX)
+    if not value:
+        return False
+    return value.startswith(WRAPPED_SECRET_PREFIX)
 
 
 def _warn_unwrapped_secret() -> None:
@@ -229,6 +233,23 @@ def get_csrf_signing_key() -> bytes:
     """
     _require_secret("CSRF signing")
     return _derive_key(b"csrf-signing-v1")
+
+
+def get_oidc_state_signing_key() -> bytes:
+    """Get the OIDC state-cookie signing key derived via HKDF.
+
+    Used for the HMAC-SHA256 signature over the short-lived OIDC flow
+    state cookie (state, verifier, nonce, next). Domain-separated from
+    session signing and CSRF keys so signatures cannot be replayed across
+    purposes. Cached and cleared by reset_crypto_caches(); an empty
+    SECRET_KEY is a hard error (fail closed rather than derive a
+    well-known key).
+    """
+    _require_secret("OIDC state signing")
+    global _OIDC_STATE_KEY
+    if _OIDC_STATE_KEY is None:
+        _OIDC_STATE_KEY = _derive_key(b"oidc-state-signing-v1")
+    return _OIDC_STATE_KEY
 
 
 def get_pin_binding_key() -> bytes:

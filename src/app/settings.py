@@ -151,6 +151,27 @@ class Settings(_TargetConfigBase):  # type: ignore[misc]
     secret_key: str = ""
     session_ttl_hours: int = Field(default=168, ge=1, le=8760)
 
+    # Optional OIDC single sign-on (deployment-only env vars; see
+    # ENV_ONLY_CONFIG_KEYS). Blank equals unset. OIDC is a second sign-in
+    # for the single-owner account; the client secret is optional for
+    # public PKCE clients.
+    oidc_enabled: bool = False
+    oidc_issuer_url: str = ""
+    oidc_client_id: str = ""
+    oidc_client_secret: str = ""
+    oidc_redirect_uri: str = ""
+    oidc_allowed_groups: str = ""
+
+    @property
+    def oidc_configured(self) -> bool:
+        """Whether OIDC is enabled and has its required endpoints/client set."""
+        return bool(
+            self.oidc_enabled
+            and self.oidc_issuer_url
+            and self.oidc_client_id
+            and self.oidc_redirect_uri
+        )
+
     # Network / Reverse proxy (editable via UI, stored in config table)
     behind_proxy: bool = False
     # NoDecode: pydantic-settings would otherwise JSON-decode the env value
@@ -199,6 +220,19 @@ class Settings(_TargetConfigBase):  # type: ignore[misc]
             return validate_app_url(value if isinstance(value, str) else "")
         except InvalidServerUrlError as exc:
             raise ValueError(str(exc)) from exc
+
+    @field_validator(
+        "oidc_issuer_url",
+        "oidc_client_id",
+        "oidc_client_secret",
+        "oidc_redirect_uri",
+        "oidc_allowed_groups",
+        mode="after",
+    )
+    @classmethod
+    def _strip_oidc_strings(cls, value: str) -> str:
+        # Blank/whitespace-only equals unset for env-only OIDC settings.
+        return value.strip()
 
     @field_validator("trusted_proxies", mode="before")
     @classmethod
