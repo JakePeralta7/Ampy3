@@ -110,6 +110,7 @@ changes are recorded in git history and GitHub releases.
   Vite tooling relative-import workaround
   (`build(web): bump @jakeperalta7/ui-components to 1.0.2; drop Vite tooling
   relative-import workaround`).
+- Web build: bumped `@jakeperalta7/ui-components` to `1.0.3`.
 
 ### Removed
 
