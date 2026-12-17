@@ -33,6 +33,7 @@ import pytest
 from alembic.config import Config
 from alembic.script import ScriptDirectory
 from sqlalchemy import create_engine, inspect, text
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import create_async_engine
 
 import src.app.models  # noqa: F401
@@ -42,6 +43,12 @@ from src.app.db import Base
 
 BASELINE = "001_orm_schema_baseline"
 MBID_COLUMNS = ("source_mbid", "source_artist_mbid", "source_album_mbid")
+INTEGRATION_TABLES = (
+    "integration_connection",
+    "dispatch_artist_task",
+    "dispatch_track_pointer",
+    "dispatch_delivery",
+)
 SKIP_REASON = (
     "AMPY3_TEST_DATABASE_URL not set: PostgreSQL migration tests run in the CI migration job"
 )
@@ -325,6 +332,120 @@ async def test_unmanaged_tables_boot_upgrades_instead_of_stamping_head_postgres(
                 row[0] for row in conn.execute(text("SELECT version_num FROM alembic_version"))
             ]
         assert versions == [head]
+        _assert_schema_matches_metadata(engine)
+    finally:
+        engine.dispose()
+
+
+def test_009_creates_integration_tables_postgres(monkeypatch):
+    """009 creates (and downgrades) the four integration tables on PostgreSQL."""
+    sync_url = _pg_sync_url()
+    monkeypatch.setattr("src.app.settings.settings", SimpleNamespace(sync_database_url=sync_url))
+    head = _head_revision(sync_url)
+    engine = create_engine(sync_url)
+    try:
+        _reset_engine(engine)
+        Base.metadata.create_all(engine)
+        # Simulate a pre-009 database: the tables do not exist yet.
+        with engine.begin() as conn:
+            for table in reversed(INTEGRATION_TABLES):
+                conn.execute(text(f"DROP TABLE {table} CASCADE"))
+            conn.execute(text("CREATE TABLE alembic_version (version_num VARCHAR(32) NOT NULL)"))
+            conn.execute(
+                text(
+                    "INSERT INTO alembic_version (version_num) VALUES ('008_sync_run_latest_index')"
+                )
+            )
+
+        cfg = _alembic_config_for(sync_url)
+        command.upgrade(cfg, "head")
+
+        with engine.connect() as conn:
+            versions = [
+                row[0] for row in conn.execute(text("SELECT version_num FROM alembic_version"))
+            ]
+            assert versions == [head]
+            inspector = inspect(conn)
+            for table in INTEGRATION_TABLES:
+                assert inspector.has_table(table)
+                reflected = {column["name"] for column in inspector.get_columns(table)}
+                assert reflected == {column.name for column in Base.metadata.tables[table].columns}
+            assert "uq_dispatch_artist_task_active" in {
+                index["name"] for index in inspector.get_indexes("dispatch_artist_task")
+            }
+
+        # Dedupe uniqueness is real on PostgreSQL.
+        with engine.begin() as conn:
+            connection_id = conn.execute(
+                text(
+                    "INSERT INTO integration_connection "
+                    "(integration_id, target_id, created_by) "
+                    "VALUES ('dispatch', 'Plex', 'operator-1') RETURNING id"
+                )
+            ).scalar_one()
+            conn.execute(
+                text(
+                    "INSERT INTO dispatch_delivery "
+                    "(connection_id, kind, dedupe_key, correlation_id) "
+                    "VALUES (:cid, 'run', 'run:1', 'corr-1')"
+                ),
+                {"cid": connection_id},
+            )
+        with pytest.raises(IntegrityError), engine.begin() as conn:
+            conn.execute(
+                text(
+                    "INSERT INTO dispatch_delivery "
+                    "(connection_id, kind, dedupe_key, correlation_id) "
+                    "VALUES (:cid, 'run', 'run:1', 'corr-2')"
+                ),
+                {"cid": connection_id},
+            )
+
+        # The artist-task unique index is partial: one live episode per artist,
+        # a second one once the first is terminal.
+        with engine.begin() as conn:
+            conn.execute(
+                text(
+                    "INSERT INTO dispatch_artist_task "
+                    "(connection_id, project_id, artist_key, artist_display, "
+                    "dispatch_task_id, state) "
+                    "VALUES (:cid, 1, 'artist-1', 'Artist', 10, 'active')"
+                ),
+                {"cid": connection_id},
+            )
+        with pytest.raises(IntegrityError), engine.begin() as conn:
+            conn.execute(
+                text(
+                    "INSERT INTO dispatch_artist_task "
+                    "(connection_id, project_id, artist_key, artist_display, "
+                    "dispatch_task_id, state) "
+                    "VALUES (:cid, 1, 'artist-1', 'Artist', 11, 'failed')"
+                ),
+                {"cid": connection_id},
+            )
+        with engine.begin() as conn:
+            conn.execute(
+                text(
+                    "UPDATE dispatch_artist_task SET state = 'resolved' "
+                    "WHERE artist_key = 'artist-1'"
+                )
+            )
+            conn.execute(
+                text(
+                    "INSERT INTO dispatch_artist_task "
+                    "(connection_id, project_id, artist_key, artist_display, "
+                    "dispatch_task_id, state) "
+                    "VALUES (:cid, 1, 'artist-1', 'Artist', 12, 'active')"
+                ),
+                {"cid": connection_id},
+            )
+
+        # Downgrade is real, and re-upgrading restores the metadata schema.
+        command.downgrade(cfg, "008_sync_run_latest_index")
+        with engine.connect() as conn:
+            remaining = set(inspect(conn).get_table_names())
+        assert not set(INTEGRATION_TABLES) & remaining
+        command.upgrade(cfg, "head")
         _assert_schema_matches_metadata(engine)
     finally:
         engine.dispose()

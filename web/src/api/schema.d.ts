@@ -333,6 +333,150 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/integrations": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Integrations
+         * @description Registered integrations with capabilities and secret-free field metadata.
+         */
+        get: operations["list_integrations_api_v1_integrations_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/integrations/{integration_id}/connections": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Connections
+         * @description One secret-free connection row per sync target.
+         */
+        get: operations["list_connections_api_v1_integrations__integration_id__connections_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/integrations/{integration_id}/connections/{target_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Save Connection
+         * @description Create or update the connection; secrets are write-only.
+         */
+        put: operations["save_connection_api_v1_integrations__integration_id__connections__target_id__put"];
+        post?: never;
+        /**
+         * Disconnect Connection
+         * @description Soft-disconnect: clear secrets, disable, abandon local pointers.
+         */
+        delete: operations["disconnect_connection_api_v1_integrations__integration_id__connections__target_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/integrations/{integration_id}/connections/{target_id}/push": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Push Connection
+         * @description Accept one manual reconcile delivery (deduped per connection-minute).
+         */
+        post: operations["push_connection_api_v1_integrations__integration_id__connections__target_id__push_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/integrations/{integration_id}/connections/{target_id}/retry": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Retry Connection
+         * @description Reset dead deliveries to pending after an operator fix.
+         */
+        post: operations["retry_connection_api_v1_integrations__integration_id__connections__target_id__retry_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/integrations/{integration_id}/connections/{target_id}/tasks": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Managed Tasks
+         * @description Operator-visible managed artist tasks, optionally filtered by state.
+         */
+        get: operations["list_managed_tasks_api_v1_integrations__integration_id__connections__target_id__tasks_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/integrations/{integration_id}/connections/{target_id}/test": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Test Connection
+         * @description Probe Dispatch with draft values; persist nothing.
+         */
+        post: operations["test_connection_api_v1_integrations__integration_id__connections__target_id__test_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/match-rules": {
         parameters: {
             query?: never;
@@ -1427,6 +1571,288 @@ export interface components {
         HTTPValidationError: {
             /** Detail */
             detail?: components["schemas"]["ValidationError"][];
+        };
+        /**
+         * IntegrationConfigFieldOut
+         * @description Presentation metadata for one config field (never its value).
+         */
+        IntegrationConfigFieldOut: {
+            /** Hint */
+            hint?: string | null;
+            /** Key */
+            key: string;
+            /** Label */
+            label: string;
+            /** Max */
+            max?: number | null;
+            /** Min */
+            min?: number | null;
+            /** Options */
+            options?: string[] | null;
+            /** Placeholder */
+            placeholder?: string | null;
+            /** Required */
+            required: boolean;
+            /** Secret */
+            secret: boolean;
+            /** Type */
+            type: string;
+        };
+        /**
+         * IntegrationConnectionOut
+         * @description Secret-free view of one target's connection (configured or not).
+         *
+         *     ``project_name``/``resolve_status_name`` are resolved live by the draft test
+         *     endpoint (nothing stores them), so they stay ``None`` here.
+         */
+        IntegrationConnectionOut: {
+            /**
+             * Allow Insecure Http
+             * @default false
+             */
+            allow_insecure_http: boolean;
+            /**
+             * Allow Private Network
+             * @default false
+             */
+            allow_private_network: boolean;
+            /** Auto Push */
+            auto_push: boolean;
+            /** Base Url */
+            base_url?: string | null;
+            /** Configured */
+            configured: boolean;
+            /** Created By */
+            created_by?: string | null;
+            /** Enabled */
+            enabled: boolean;
+            /**
+             * History Retention Days
+             * @default 365
+             */
+            history_retention_days: number;
+            /**
+             * Include Ad Hoc
+             * @default false
+             */
+            include_ad_hoc: boolean;
+            /** Integration Id */
+            integration_id: string;
+            /** Last Error Code */
+            last_error_code?: string | null;
+            /** Last Error Summary */
+            last_error_summary?: string | null;
+            last_reconcile?: components["schemas"]["IntegrationLastReconcile"] | null;
+            /** Last Success At */
+            last_success_at?: string | null;
+            /** Last Used At */
+            last_used_at?: string | null;
+            /** Managed Task Counts */
+            managed_task_counts?: {
+                [key: string]: number;
+            };
+            /**
+             * Max Track Subtasks
+             * @default 20
+             */
+            max_track_subtasks: number;
+            /**
+             * Min Unique Tracks Per Artist
+             * @default 1
+             */
+            min_unique_tracks_per_artist: number;
+            /** Project Id */
+            project_id?: number | null;
+            /** Project Name */
+            project_name?: string | null;
+            /** Resolve Status Id */
+            resolve_status_id?: number | null;
+            /** Resolve Status Name */
+            resolve_status_name?: string | null;
+            /** Revision */
+            revision: number;
+            /** State */
+            state: string;
+            /**
+             * Subtask After Runs
+             * @default 2
+             */
+            subtask_after_runs: number;
+            /** Target Id */
+            target_id: string;
+            /** Target Name */
+            target_name: string;
+            /**
+             * Token Set
+             * @default false
+             */
+            token_set: boolean;
+            /**
+             * Track Subtask Mode
+             * @default off
+             */
+            track_subtask_mode: string;
+        };
+        /**
+         * IntegrationConnectionTestRequest
+         * @description Draft values for a connection test; anything omitted falls back to stored.
+         */
+        IntegrationConnectionTestRequest: {
+            /** Config */
+            config?: {
+                [key: string]: unknown;
+            };
+        };
+        /**
+         * IntegrationConnectionUpdate
+         * @description PUT body: connection controls plus a partial config document.
+         *
+         *     Secret semantics inside ``config``: omitted or empty keeps the stored
+         *     value, a non-empty value replaces it, and an explicit ``null`` clears it.
+         */
+        IntegrationConnectionUpdate: {
+            /** Auto Push */
+            auto_push?: boolean | null;
+            /** Config */
+            config?: {
+                [key: string]: unknown;
+            };
+            /**
+             * Confirm Abandon
+             * @default false
+             */
+            confirm_abandon: boolean;
+            /** Enabled */
+            enabled?: boolean | null;
+            /** Expected Revision */
+            expected_revision?: number | null;
+        };
+        /**
+         * IntegrationLastReconcile
+         * @description Summary of the most recent delivery attempt for one connection.
+         */
+        IntegrationLastReconcile: {
+            /**
+             * Attempts
+             * @default 0
+             */
+            attempts: number;
+            /** Created At */
+            created_at?: string | null;
+            /** Delivery Id */
+            delivery_id?: number | null;
+            /** Error Code */
+            error_code?: string | null;
+            /** Kind */
+            kind?: string | null;
+            /** State */
+            state?: string | null;
+            /** Updated At */
+            updated_at?: string | null;
+        };
+        /**
+         * IntegrationManagedTaskOut
+         * @description Operator-visible managed artist task.
+         */
+        IntegrationManagedTaskOut: {
+            /** Artist Display */
+            artist_display: string;
+            /** Artist Key */
+            artist_key: string;
+            /** Attempts */
+            attempts: number;
+            /** Correlation Id */
+            correlation_id: string | null;
+            /** Created At */
+            created_at: string | null;
+            /** Dispatch Task Id */
+            dispatch_task_id: number;
+            /** Dispatch Task Key */
+            dispatch_task_key: string | null;
+            /** Episode */
+            episode: number;
+            /** Id */
+            id: number;
+            /** Last Status Category */
+            last_status_category: string | null;
+            /** Last Status Id */
+            last_status_id: number | null;
+            /** Listed Count */
+            listed_count: number;
+            /** Project Id */
+            project_id: number;
+            /** State */
+            state: string;
+            /** Updated At */
+            updated_at: string | null;
+        };
+        /**
+         * IntegrationOut
+         * @description One registered integration and its metadata-driven settings surface.
+         */
+        IntegrationOut: {
+            /** Capabilities */
+            capabilities: string[];
+            /** Config Fields */
+            config_fields: components["schemas"]["IntegrationConfigFieldOut"][];
+            /** Display Name */
+            display_name: string;
+            /** Id */
+            id: string;
+        };
+        /**
+         * IntegrationPushResponse
+         * @description Accepted manual-push delivery (202).
+         */
+        IntegrationPushResponse: {
+            /** Correlation Id */
+            correlation_id: string;
+            /** Delivery Id */
+            delivery_id: number;
+        };
+        /**
+         * IntegrationRetryResponse
+         * @description How many dead deliveries were reset for another attempt.
+         */
+        IntegrationRetryResponse: {
+            /** Reset */
+            reset: number;
+        };
+        /**
+         * IntegrationStatusOption
+         * @description A Dispatch project status, as returned by a draft test.
+         */
+        IntegrationStatusOption: {
+            /** Category */
+            category: string;
+            /** Id */
+            id: number;
+            /**
+             * Is Default
+             * @default false
+             */
+            is_default: boolean;
+            /** Name */
+            name: string;
+        };
+        /**
+         * IntegrationTestResponse
+         * @description Draft connection-test result: metadata on success, safe error otherwise.
+         */
+        IntegrationTestResponse: {
+            /** Error Code */
+            error_code?: string | null;
+            /** Error Message */
+            error_message?: string | null;
+            /** Ok */
+            ok: boolean;
+            /** Project Id */
+            project_id?: number | null;
+            /** Project Name */
+            project_name?: string | null;
+            resolve_status?: components["schemas"]["IntegrationStatusOption"] | null;
+            /** Statuses */
+            statuses?: components["schemas"]["IntegrationStatusOption"][];
         };
         /**
          * MatchRuleClone
@@ -2714,6 +3140,261 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ExploreItemOut"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_integrations_api_v1_integrations_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IntegrationOut"][];
+                };
+            };
+        };
+    };
+    list_connections_api_v1_integrations__integration_id__connections_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                integration_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IntegrationConnectionOut"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    save_connection_api_v1_integrations__integration_id__connections__target_id__put: {
+        parameters: {
+            query?: never;
+            header?: {
+                "If-Match"?: string | null;
+            };
+            path: {
+                integration_id: string;
+                target_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["IntegrationConnectionUpdate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IntegrationConnectionOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    disconnect_connection_api_v1_integrations__integration_id__connections__target_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                integration_id: string;
+                target_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeleteResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    push_connection_api_v1_integrations__integration_id__connections__target_id__push_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                integration_id: string;
+                target_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IntegrationPushResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    retry_connection_api_v1_integrations__integration_id__connections__target_id__retry_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                integration_id: string;
+                target_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IntegrationRetryResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_managed_tasks_api_v1_integrations__integration_id__connections__target_id__tasks_get: {
+        parameters: {
+            query?: {
+                state?: string | null;
+            };
+            header?: never;
+            path: {
+                integration_id: string;
+                target_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IntegrationManagedTaskOut"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    test_connection_api_v1_integrations__integration_id__connections__target_id__test_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                integration_id: string;
+                target_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["IntegrationConnectionTestRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IntegrationTestResponse"];
                 };
             };
             /** @description Validation Error */

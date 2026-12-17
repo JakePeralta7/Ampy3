@@ -23,7 +23,7 @@ from src.app.core.startup import invalidate_setup_token
 from src.app.core.targets.registry import TargetRegistry
 from src.app.core.urls import InvalidServerUrlError, validate_app_url
 from src.app.db import AsyncSessionLocal, ensure_local_stub_session, revoke_local_stub_session
-from src.app.models import Config, UserSession
+from src.app.models import Config, IntegrationConnection, UserSession
 from src.app.schemas.settings import SettingsOut, build_settings_out_model
 from src.app.services.crypto import (
     DecryptionError,
@@ -665,6 +665,44 @@ class SettingsService:
                     None,
                 )
 
+            # Integration connections hold write-only secrets as a JSON map of
+            # declared key -> Fernet ciphertext. Decrypt every value up front
+            # for the same abort-rather-than-strand reason: replacing the master
+            # key while leaving old ciphertext would permanently lose the
+            # Dispatch token.
+            stmt = select(IntegrationConnection)
+            integration_result = await session.execute(stmt)
+            integration_rows = integration_result.scalars().all()
+            decrypted_integration_secrets: dict[int, dict[str, str]] = {}
+            undecryptable_integration_ids: list[int] = []
+            for irow in integration_rows:
+                stored = dict(irow.secrets or {})
+                decrypted: dict[str, str] = {}
+                for secret_name, secret_value in stored.items():
+                    if not secret_value:
+                        continue
+                    try:
+                        decrypted[secret_name] = decrypt_token(secret_value)
+                    except DecryptionError:
+                        undecryptable_integration_ids.append(irow.id)
+                        break
+                else:
+                    if decrypted:
+                        decrypted_integration_secrets[irow.id] = decrypted
+
+            if undecryptable_integration_ids:
+                ids_str = ", ".join(
+                    str(connection_id)
+                    for connection_id in sorted(set(undecryptable_integration_ids))
+                )
+                return (
+                    False,
+                    "Cannot rotate the secret key: failed to decrypt "
+                    f"integration_connection.secrets for connection(s) {ids_str}. "
+                    "Re-enter these credentials in Settings and retry.",
+                    None,
+                )
+
             # Encrypt with an explicit key so the working key stays unchanged
             # until the new ciphertext and the master key are committed together.
             for row in rows:
@@ -679,6 +717,16 @@ class SettingsService:
                 if plaintext is None:
                     continue
                 srow.plex_token = encrypt_token_with_key(plaintext, new_secret_key)
+
+            for irow in integration_rows:
+                decrypted = decrypted_integration_secrets.get(irow.id)
+                if not decrypted:
+                    continue
+                # Reassign the whole map: in-place JSON mutation is not tracked.
+                irow.secrets = {
+                    secret_name: encrypt_token_with_key(plaintext, new_secret_key) or ""
+                    for secret_name, plaintext in decrypted.items()
+                }
 
             # Update the secret_key row itself in the same transaction as
             # the re-encrypted values, rewrapped under the current wrap key

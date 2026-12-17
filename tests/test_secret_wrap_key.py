@@ -260,11 +260,13 @@ async def test_rotation_rewraps_and_reencrypts_config_and_sessions(monkeypatch):
         plex_token=crypto_mod.encrypt_token_with_key("session-plex-token", MASTER),
     )
     stub_row = SimpleNamespace(id="sess-stub", plex_user_id="local", plex_token="")
-    # execute order: sensitive config, user_sessions, secret_key row.
+    # execute order: sensitive config, user_sessions, integration connections,
+    # secret_key row.
     fake = _QueueSession(
         [
             _FakeResult(rows=[plex_row]),
             _FakeResult(rows=[session_row, stub_row]),
+            _FakeResult(rows=[]),
             _FakeResult(scalar=secret_row),
         ]
     )

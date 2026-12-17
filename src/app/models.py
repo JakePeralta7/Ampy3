@@ -16,9 +16,14 @@ from sqlalchemy import (
     func,
     text,
 )
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from src.app.db import Base
+
+# JSONB on PostgreSQL (the deployment database); plain JSON on SQLite so the
+# ORM metadata stays createable in the local test harness.
+JsonB = JSONB().with_variant(JSON(), "sqlite")
 
 # ─── Column Mixins ───────────────────────────────────────────────
 
@@ -399,3 +404,153 @@ class SyncRunTrackTarget(Base):
         return (
             f"<SyncRunTrackTarget(id={self.id}, target={self.target_id}, item_id='{self.item_id}')>"
         )
+
+
+# ─── Dispatch integration ────────────────────────────────────────
+# The four tables behind the optional Dispatch integration. They never hold
+# Dispatch's own records: Dispatch ids are plain integers (no cross-app FK),
+# and ``integration_connection.secrets`` holds Fernet ciphertext only.
+
+
+class IntegrationConnection(TimestampMixin, Base):
+    """One configured connection between an Ampy3 target and an integration."""
+
+    __tablename__ = "integration_connection"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    integration_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    target_id: Mapped[str] = mapped_column(String(50), nullable=False)
+    enabled: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    auto_push: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    # Non-secret settings; declared sensitive keys live in ``secrets``.
+    config: Mapped[dict[str, Any]] = mapped_column(JsonB, default=dict, nullable=False)
+    # Declared sensitive key -> Fernet ciphertext. Written only by
+    # ``services.integration_service``.
+    secrets: Mapped[dict[str, str]] = mapped_column(JsonB, default=dict, nullable=False)
+    revision: Mapped[int] = mapped_column(Integer, default=1, nullable=False)
+    state: Mapped[str] = mapped_column(String(32), default="ok", nullable=False)
+    # Operator attribution (the Ampy3 user who saved the connection) and the
+    # owner used for sync eligibility; v4's ``configured_by`` does not exist.
+    created_by: Mapped[str] = mapped_column(String(64), nullable=False)
+    last_used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_success_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_error_code: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    last_error_summary: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+    __table_args__ = (
+        UniqueConstraint("integration_id", "target_id", name="uq_integration_connection_target"),
+    )
+
+    def __repr__(self) -> str:
+        return (
+            f"<IntegrationConnection(id={self.id}, integration='{self.integration_id}', "
+            f"target='{self.target_id}', enabled={self.enabled})>"
+        )
+
+
+class DispatchArtistTask(TimestampMixin, Base):
+    """A Dispatch artist task managed by one Ampy3 connection."""
+
+    __tablename__ = "dispatch_artist_task"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    connection_id: Mapped[int] = mapped_column(
+        ForeignKey("integration_connection.id", ondelete="CASCADE"), nullable=False
+    )
+    project_id: Mapped[int] = mapped_column(Integer, nullable=False)
+    artist_key: Mapped[str] = mapped_column(String(255), nullable=False)
+    artist_display: Mapped[str] = mapped_column(String(255), nullable=False)
+    episode: Mapped[int] = mapped_column(Integer, default=1, nullable=False)
+    dispatch_task_id: Mapped[int] = mapped_column(Integer, nullable=False)
+    dispatch_task_key: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    last_status_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    last_status_category: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    last_task_version: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    content_hash: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    state: Mapped[str] = mapped_column(String(32), nullable=False)
+    listed_count: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    correlation_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    attempts: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+
+    __table_args__ = (
+        # At most one live task per artist/project: terminal and abandoned
+        # episodes are excluded so a new episode can start after cooldown.
+        Index(
+            "uq_dispatch_artist_task_active",
+            "connection_id",
+            "project_id",
+            "artist_key",
+            unique=True,
+            postgresql_where=text("state IN ('active', 'failed', 'operator_owned')"),
+            sqlite_where=text("state IN ('active', 'failed', 'operator_owned')"),
+        ),
+    )
+
+    def __repr__(self) -> str:
+        return (
+            f"<DispatchArtistTask(id={self.id}, artist='{self.artist_key}', "
+            f"state='{self.state}', episode={self.episode})>"
+        )
+
+
+class DispatchTrackPointer(TimestampMixin, Base):
+    """Per-track reconcile state for one connection and source sync row."""
+
+    __tablename__ = "dispatch_track_pointer"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    connection_id: Mapped[int] = mapped_column(
+        ForeignKey("integration_connection.id", ondelete="CASCADE"), nullable=False
+    )
+    sync_id: Mapped[int] = mapped_column(Integer, nullable=False)
+    track_key: Mapped[str] = mapped_column(String(128), nullable=False)
+    artist_key: Mapped[str] = mapped_column(String(255), nullable=False)
+    artist_display: Mapped[str] = mapped_column(String(255), nullable=False)
+    track_metadata: Mapped[dict[str, Any]] = mapped_column(JsonB, default=dict, nullable=False)
+    state: Mapped[str] = mapped_column(String(32), nullable=False)
+    unmatched_run_count: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    parent_artist_task_id: Mapped[int | None] = mapped_column(
+        ForeignKey("dispatch_artist_task.id", ondelete="SET NULL"), nullable=True
+    )
+    dispatch_subtask_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    subtask_state: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    subtask_decision_reason: Mapped[str | None] = mapped_column(String(32), nullable=True)
+
+    __table_args__ = (
+        UniqueConstraint("connection_id", "sync_id", "track_key", name="uq_dispatch_track_pointer"),
+    )
+
+    def __repr__(self) -> str:
+        return (
+            f"<DispatchTrackPointer(id={self.id}, track='{self.track_key}', state='{self.state}')>"
+        )
+
+
+class DispatchDelivery(TimestampMixin, Base):
+    """Durable outbox row for one reconcile/manual-push unit of work."""
+
+    __tablename__ = "dispatch_delivery"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    connection_id: Mapped[int] = mapped_column(
+        ForeignKey("integration_connection.id", ondelete="CASCADE"), nullable=False
+    )
+    kind: Mapped[str] = mapped_column(String(32), nullable=False)
+    dedupe_key: Mapped[str] = mapped_column(String(128), nullable=False)
+    # Ids only: never tokens, headers or free-form peer payloads.
+    payload: Mapped[dict[str, Any]] = mapped_column(JsonB, default=dict, nullable=False)
+    state: Mapped[str] = mapped_column(String(16), default="pending", nullable=False)
+    lease_token: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    lease_expires_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    attempts: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    next_attempt_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    correlation_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    last_error_code: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    last_error_summary: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+    __table_args__ = (UniqueConstraint("dedupe_key", name="uq_dispatch_delivery_dedupe_key"),)
+
+    def __repr__(self) -> str:
+        return f"<DispatchDelivery(id={self.id}, kind='{self.kind}', state='{self.state}')>"

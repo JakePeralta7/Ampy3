@@ -3,8 +3,8 @@
 from types import SimpleNamespace
 
 import pytest
-from fastapi import HTTPException
 
+from src.app.models import Config, IntegrationConnection, UserSession
 from src.app.services import crypto
 from src.app.services.settings_service import SettingsService
 
@@ -28,12 +28,24 @@ class FakeResult:
 
 
 class FakeSession:
-    def __init__(self, rows, secret_row, fail_commit=False):
+    """Routes each SELECT to a scripted result by the entity it queries."""
+
+    def __init__(
+        self,
+        rows,
+        secret_row,
+        *,
+        integration_rows=(),
+        session_rows=(),
+        fail_commit=False,
+    ):
         self.rows = rows
         self.secret_row = secret_row
+        self.integration_rows = list(integration_rows)
+        self.session_rows = list(session_rows)
         self.fail_commit = fail_commit
-        self.execute_count = 0
         self.committed = False
+        self._config_reads = 0
 
     async def __aenter__(self):
         return self
@@ -42,10 +54,17 @@ class FakeSession:
         return False
 
     async def execute(self, statement):
-        self.execute_count += 1
-        if self.execute_count == 1:
-            return FakeResult(rows=self.rows)
-        return FakeResult(scalar=self.secret_row)
+        entity = statement.column_descriptions[0]["entity"]
+        if entity is Config:
+            self._config_reads += 1
+            if self._config_reads == 1:
+                return FakeResult(rows=self.rows)
+            return FakeResult(scalar=self.secret_row)
+        if entity is UserSession:
+            return FakeResult(rows=self.session_rows)
+        if entity is IntegrationConnection:
+            return FakeResult(rows=self.integration_rows)
+        raise AssertionError(f"unexpected entity {entity}")
 
     async def commit(self):
         if self.fail_commit:
@@ -57,9 +76,27 @@ def _row(key, value):
     return SimpleNamespace(key=key, value=value, updated_at=None)
 
 
-def _prepare_service(monkeypatch, rows, secret_row, *, fail_commit=False):
-    """Set up a SettingsService with mocked session factory."""
-    session = FakeSession(rows, secret_row, fail_commit=fail_commit)
+def _connection(connection_id, secrets):
+    return SimpleNamespace(id=connection_id, secrets=secrets)
+
+
+def _prepare_service(
+    monkeypatch,
+    rows,
+    secret_row,
+    *,
+    integration_rows=(),
+    session_rows=(),
+    fail_commit=False,
+):
+    """Set up a SettingsService with a routed fake session."""
+    session = FakeSession(
+        rows,
+        secret_row,
+        integration_rows=integration_rows,
+        session_rows=session_rows,
+        fail_commit=fail_commit,
+    )
     resets: list[bool] = []
 
     # Patch the service's session factory
@@ -75,12 +112,8 @@ def _prepare_service(monkeypatch, rows, secret_row, *, fail_commit=False):
     from src.app import settings as settings_module
 
     monkeypatch.setattr(settings_module.settings, "secret_key", OLD_KEY)
-    # Don't mock load_overrides - let it run (will fail on fake data
-    # but that's fine for these tests)
 
-    # Create service instance
-    service = SettingsService()
-    return service, session, resets
+    return SettingsService(), session, resets
 
 
 async def test_rotation_re_encrypts_values_and_switches_key_after_commit(monkeypatch):
@@ -135,3 +168,59 @@ async def test_rotation_does_not_switch_key_when_commit_fails(monkeypatch):
     from src.app import settings as settings_module
 
     assert settings_module.settings.secret_key == OLD_KEY
+
+
+# ── Integration connection secrets ─────────────────────────────
+
+
+async def test_rotation_re_encrypts_integration_connection_secrets(monkeypatch):
+    secret = _row("secret_key", OLD_KEY)
+    connection = _connection(
+        7,
+        {
+            "token": crypto.encrypt_token_with_key("dispatch-token", OLD_KEY),
+            "extra": crypto.encrypt_token_with_key("extra-value", OLD_KEY),
+        },
+    )
+    old_ciphertexts = dict(connection.secrets)
+    service, session, resets = _prepare_service(
+        monkeypatch, [], secret, integration_rows=[connection]
+    )
+
+    success, message, _ = await service.rotate_secret_key(NEW_KEY)
+
+    assert success, message
+    assert session.committed
+    assert resets == [True]
+    assert all(connection.secrets[key] != old_ciphertexts[key] for key in old_ciphertexts)
+    assert (
+        crypto._fernet_for(NEW_KEY).decrypt(connection.secrets["token"].encode()).decode()
+        == "dispatch-token"
+    )
+    assert (
+        crypto._fernet_for(NEW_KEY).decrypt(connection.secrets["extra"].encode()).decode()
+        == "extra-value"
+    )
+
+
+async def test_rotation_aborts_when_integration_secret_cannot_be_decrypted(monkeypatch):
+    plex = _row("plex_token", crypto.encrypt_token_with_key("plex-secret", OLD_KEY))
+    secret = _row("secret_key", OLD_KEY)
+    connection = _connection(9, {"token": crypto.encrypt_token_with_key("foreign", "x" * 32)})
+    service, session, resets = _prepare_service(
+        monkeypatch, [plex], secret, integration_rows=[connection]
+    )
+
+    success, message, _ = await service.rotate_secret_key(NEW_KEY)
+
+    assert not success
+    assert "integration_connection.secrets" in message
+    assert "9" in message
+    assert not session.committed
+    assert resets == []
+    from src.app import settings as settings_module
+
+    assert settings_module.settings.secret_key == OLD_KEY
+    assert secret.value == OLD_KEY
+    # The config secret was decrypted but must not have been rewritten.
+    assert crypto._fernet_for(OLD_KEY).decrypt(plex.value.encode()).decode() == "plex-secret"

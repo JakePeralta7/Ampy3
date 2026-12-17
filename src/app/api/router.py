@@ -19,6 +19,7 @@ from fastapi import APIRouter
 
 from src.app.api.audit import router as audit_router
 from src.app.api.explore import router as explore_router
+from src.app.api.integrations import router as integrations_router
 from src.app.api.match_rules import router as match_rules_router
 from src.app.api.playlists import router as playlists_router
 from src.app.api.schedules import router as schedules_router
@@ -36,6 +37,7 @@ API_PREFIX = "/api/v1"
 api_router = APIRouter()
 api_router.include_router(audit_router)
 api_router.include_router(explore_router)
+api_router.include_router(integrations_router)
 api_router.include_router(match_rules_router)
 api_router.include_router(playlists_router)
 api_router.include_router(schedules_router)
