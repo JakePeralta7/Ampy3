@@ -53,6 +53,11 @@ _DISPATCH_LOCK_TTL_SECONDS = 14_400
 _PRUNE_HISTORY_SCHEDULE_ID = "prune_history"
 _PRUNE_HISTORY_START_TIME = datetime(2024, 1, 1, tzinfo=UTC)
 
+# Daily Dispatch delivery/lease/retention sweep (Task 9). Same fixed anchor
+# and non-``sync_`` id convention so schedule reloads preserve it.
+_DISPATCH_INTEGRATION_SWEEP_SCHEDULE_ID = "dispatch_integration_sweep"
+_DISPATCH_INTEGRATION_SWEEP_START_TIME = datetime(2024, 1, 1, tzinfo=UTC)
+
 
 def _dispatch_lock_key(schedule_id: int) -> str:
     return f"ampy3:dispatch_lock:{schedule_id}"
@@ -440,6 +445,13 @@ def _dispatch_prune_history() -> str | None:
     return result.id
 
 
+def _dispatch_integration_sweep() -> str | None:
+    """Enqueue ``dispatch_integration_sweep_task`` (module-level for APScheduler)."""
+    from src.app.services.schedule_service import enqueue_dispatch_integration_sweep
+
+    return enqueue_dispatch_integration_sweep()
+
+
 class SchedulerService(ServiceBase):
     """Service for managing APScheduler instance and scheduled tasks.
 
@@ -540,6 +552,7 @@ class SchedulerService(ServiceBase):
         logger.info("APScheduler started")
         await cls.reload_schedules()
         await cls._register_prune_history(scheduler)
+        await cls._register_dispatch_integration_sweep(scheduler)
         await cls._validate_schedules()
 
     @classmethod
@@ -738,6 +751,31 @@ class SchedulerService(ServiceBase):
             logger.info("Registered job %s: daily retention prune", spec["id"])
         except Exception:
             logger.error("Failed to register daily prune_history job", exc_info=True)
+
+    @classmethod
+    def _dispatch_integration_sweep_spec(cls) -> dict[str, Any]:
+        """Build the daily Dispatch integration sweep job specification."""
+        return {
+            "id": _DISPATCH_INTEGRATION_SWEEP_SCHEDULE_ID,
+            "trigger": IntervalTrigger(days=1, start_time=_DISPATCH_INTEGRATION_SWEEP_START_TIME),
+            "kwargs": {},
+        }
+
+    @classmethod
+    async def _register_dispatch_integration_sweep(cls, scheduler: AsyncScheduler) -> None:
+        """Register the daily Dispatch delivery/lease/retention sweep job."""
+        spec = cls._dispatch_integration_sweep_spec()
+        try:
+            await scheduler.add_schedule(
+                _dispatch_integration_sweep,
+                trigger=spec["trigger"],
+                id=spec["id"],
+                kwargs=spec["kwargs"],
+                conflict_policy=ConflictPolicy.replace,
+            )
+            logger.info("Registered job %s: daily Dispatch integration sweep", spec["id"])
+        except Exception:
+            logger.error("Failed to register daily dispatch_integration_sweep job", exc_info=True)
 
     @classmethod
     async def trigger_sync_now(cls, sync: ScheduledPlaylistSync) -> Any:

@@ -580,6 +580,28 @@ async def trigger_schedule_now(
     return result, sync
 
 
+def enqueue_dispatch_integration_sweep() -> str | None:
+    """Enqueue the daily Dispatch delivery/lease/retention sweep.
+
+    Runs in the web-process APScheduler job; the sweep itself executes on a
+    Celery worker (sync engine). Broker failures are logged and swallowed so
+    the scheduler loop and the next daily tick are unaffected.
+    """
+    try:
+        from src.app.worker.integration_tasks import dispatch_integration_sweep_task
+
+        result = dispatch_integration_sweep_task.delay()
+        logger.info("Enqueued dispatch_integration_sweep_task: %s", result.id)
+        return result.id
+    except Exception:
+        logger.error("Failed to enqueue dispatch_integration_sweep_task", exc_info=True)
+        return None
+
+
+# Alias matching the APScheduler job/schedule id.
+dispatch_integration_sweep = enqueue_dispatch_integration_sweep
+
+
 async def user_owns_schedule(sync_id: int, user_id: str) -> bool:
     """Return whether *sync_id* exists and belongs to *user_id*.
 
@@ -606,6 +628,8 @@ __all__ = [
     "calculate_next_sync",
     "create_schedule",
     "delete_schedule",
+    "dispatch_integration_sweep",
+    "enqueue_dispatch_integration_sweep",
     "fetch_schedule",
     "fetch_schedules",
     "list_schedules",

@@ -483,7 +483,7 @@ def test_build_client_decrypts_stored_token_and_injects_audit(monkeypatch) -> No
 
     assert isinstance(captured["token"], SecretStr)
     assert captured["token"].get_secret_value() == "stored-token"
-    assert [plugin.id for plugin in captured["plugins"]] == ["ampy3_audit"]
+    assert [plugin.id for plugin in captured["plugins"]] == ["correlation", "ampy3_audit"]
     assert captured["allow_private_network"] is False
     assert captured["allow_insecure_http"] is False
 

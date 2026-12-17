@@ -131,7 +131,10 @@ async def test_update_replaces_targets_and_recomputes_next_run(session):
     assert updated.schedule_interval == "weekly"
     # SQLite drops tzinfo on read, so compare against "now" instead of the
     # seeded row: a weekly interval must land ~7 days ahead.
-    remaining = updated.next_sync_at - datetime.now(UTC)
+    next_sync_at = updated.next_sync_at
+    if next_sync_at.tzinfo is None:
+        next_sync_at = next_sync_at.replace(tzinfo=UTC)
+    remaining = next_sync_at - datetime.now(UTC)
     assert timedelta(days=6, hours=23) < remaining < timedelta(days=7, hours=1)
     assert await _targets(session, sync_id) == ["Jellyfin"]
 

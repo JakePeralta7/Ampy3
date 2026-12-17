@@ -19,12 +19,15 @@ def _client_kwargs(config: DispatchConnectionConfig, token: str) -> dict[str, An
     The audit plugin is imported here (not at module scope) so building the
     registry never pulls the plugin layer in before a client is needed.
     """
-    from src.app.core.integrations.dispatch.audit_plugin import AuditPlugin
+    from src.app.core.integrations.dispatch.audit_plugin import (
+        Ampy3CorrelationPlugin,
+        AuditPlugin,
+    )
 
     return {
         "base_url": config.base_url,
         "token": SecretStr(token),
-        "plugins": [AuditPlugin()],
+        "plugins": [Ampy3CorrelationPlugin(), AuditPlugin()],
         "allow_private_network": config.allow_private_network,
         "allow_insecure_http": config.allow_insecure_http,
     }

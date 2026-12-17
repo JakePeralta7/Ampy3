@@ -47,6 +47,19 @@ def audit_events(monkeypatch) -> list[dict]:
     return events
 
 
+@pytest.fixture(autouse=True)
+def enqueued_deliveries(monkeypatch) -> list[int]:
+    """Keep unit tests off the Celery broker; Task 9 enqueues after commit."""
+    calls: list[int] = []
+
+    async def fake_enqueue(delivery_id: int) -> bool:
+        calls.append(delivery_id)
+        return True
+
+    monkeypatch.setattr(integration_service, "_enqueue_delivery_async", fake_enqueue)
+    return calls
+
+
 async def _save(
     session,
     config=None,

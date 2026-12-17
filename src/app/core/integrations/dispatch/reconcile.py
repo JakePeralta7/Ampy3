@@ -256,14 +256,21 @@ class WriteBudget:
 
     max_artist_writes: int | None = None
     max_subtask_writes: int | None = None
+    max_artist_creations: int | None = None
     artist_writes: int = 0
     subtask_writes: int = 0
+    artist_creations: int = 0
 
     def can_artist(self) -> bool:
         return self.max_artist_writes is None or self.artist_writes < self.max_artist_writes
 
     def can_subtask(self) -> bool:
         return self.max_subtask_writes is None or self.subtask_writes < self.max_subtask_writes
+
+    def can_create(self) -> bool:
+        return (
+            self.max_artist_creations is None or self.artist_creations < self.max_artist_creations
+        )
 
     def reserve_artist(self) -> bool:
         if not self.can_artist():
@@ -276,6 +283,9 @@ class WriteBudget:
             return False
         self.subtask_writes += 1
         return True
+
+    def record_creation(self) -> None:
+        self.artist_creations += 1
 
 
 @dataclass(frozen=True, slots=True)
@@ -329,6 +339,8 @@ class ReconcileReport:
     events: list[dict[str, Any]] = field(default_factory=list)
     connection_error_code: str | None = None
     connection_error_message: str | None = None
+    connection_error_status: int | None = None
+    connection_error_retry_after: float | None = None
     skipped_reason: str | None = None
 
 
@@ -792,6 +804,8 @@ class ReconcileEngine:
         code = self._error_code(exc)
         report.connection_error_code = code
         report.connection_error_message = exc.message
+        report.connection_error_status = getattr(exc, "status", None)
+        report.connection_error_retry_after = getattr(exc, "retry_after", None)
         if code not in report.issues:
             report.issues.append(code)
 
@@ -2229,6 +2243,10 @@ class ReconcileEngine:
             )
             return
 
+        if budget is not None and not budget.can_create():
+            report.deferred += 1
+            report.issues.append("artist_creation_cap")
+            return
         if budget is not None and not budget.can_artist():
             report.deferred += 1
             report.issues.append("artist_write_budget")
@@ -2320,6 +2338,8 @@ class ReconcileEngine:
             updated_at=now,
         )
         tasks.append(task)
+        if budget is not None:
+            budget.record_creation()
         self._attach_pointers(task, tracks, pointers)
         report.created += 1
         _event(

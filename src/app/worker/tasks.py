@@ -15,6 +15,7 @@ from sqlalchemy import select
 from src.app.constants import DEFAULT_SOURCE, DEFAULT_TARGET
 from src.app.core.errors import RuleConfigError
 from src.app.models import Config, SyncRun
+from src.app.services import integration_service
 from src.app.services.audit import log_event_sync
 from src.app.services.config_fingerprint import _config_fingerprint
 from src.app.services.sync_tasks import (
@@ -843,6 +844,17 @@ def sync_target_task(
                 stats.get("failed", 0),
                 time.monotonic() - t0,
             )
+            try:
+                integration_service.after_sync_completed(
+                    sync_id=sync_id, target_id=target_id, user_id=user_id
+                )
+            except Exception:
+                logger.warning(
+                    "Dispatch integration after-sync hook failed for sync %s target %s",
+                    sync_id,
+                    target_id,
+                    exc_info=True,
+                )
             unregister_sync_task(sync_id, self.request.id)
             return {"status": "SUCCESS", "stats": stats}
         except SyncScheduleMissingError as e:
