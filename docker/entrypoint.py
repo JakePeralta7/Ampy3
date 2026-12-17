@@ -170,7 +170,7 @@ def get_proxy_config() -> tuple[bool, list[str]]:
 
 def build_uvicorn_cmd() -> list[str]:
     """Build uvicorn command with proxy configuration."""
-    cmd = ["uvicorn", "main:app", "--host", "0.0.0.0", "--port", "8000"]
+    cmd = ["uvicorn", "main:app", "--host", "0.0.0.0", "--port", "80"]
 
     behind_proxy, trusted_proxies = get_proxy_config()
 
@@ -191,7 +191,7 @@ def build_uvicorn_cmd() -> list[str]:
     # Check if initial setup is required
     setup_needed = check_setup_required()
     if setup_needed:
-        print("Setup required: navigate to http://localhost:8000 to configure", file=sys.stderr)
+        print("Setup required: navigate to http://localhost/ to configure", file=sys.stderr)
     else:
         print("Setup completed, starting normally", file=sys.stderr)
 

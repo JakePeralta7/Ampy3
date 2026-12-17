@@ -75,7 +75,7 @@ USER appuser
 FROM base AS web
 
 COPY --from=web-builder /app/web/dist /app/web/dist
-EXPOSE 8000
+EXPOSE 80
 ENTRYPOINT ["python", "/app/docker/entrypoint.py"]
 
 # --- Worker image (no frontend) ---
