@@ -25,7 +25,7 @@ RUN rm -rf node_modules
 
 
 # --- Python dependency builder ---
-FROM python:3.14-slim@sha256:f57c4c23b985d95deea5bc5249e2f9c8a512b4cc9d5d3fd31900cbd2f5f0a604 AS builder
+FROM python:3.15-slim@sha256:b70a7fb3e60ceaf202ec9643be7d05cfddd334840ec58c54cda64242d743e41d AS builder
 
 # Install cryptography from binary wheels to avoid requiring Rust toolchain
 # (wheels available for manylinux; only falls back to source on unsupported archs)
@@ -39,7 +39,7 @@ RUN pip install --no-cache-dir --require-hashes --prefer-binary \
 
 
 # --- Base production image (shared by web + worker) ---
-FROM python:3.14-slim@sha256:f57c4c23b985d95deea5bc5249e2f9c8a512b4cc9d5d3fd31900cbd2f5f0a604 AS base
+FROM python:3.15-slim@sha256:b70a7fb3e60ceaf202ec9643be7d05cfddd334840ec58c54cda64242d743e41d AS base
 
 RUN apt-get update && \
     apt-get install -y --no-install-recommends ffmpeg curl postgresql-client && \
