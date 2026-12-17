@@ -22,11 +22,13 @@ from src.app.core.integrations.dispatch.managed_block import (
     END_MARKER,
     build_initial_description,
     build_managed_content,
+    description_hash,
     document_node,
     inline_text,
     paragraph_node,
 )
 from src.app.core.integrations.dispatch.reconcile import (
+    RESERVED_TRACK_METADATA_KEYS,
     RESOLVE_UNAVAILABLE_PROMPT,
     ArtistTaskRecord,
     PointerState,
@@ -36,6 +38,7 @@ from src.app.core.integrations.dispatch.reconcile import (
     TaskState,
     TrackPointerRecord,
     WriteBudget,
+    attach_pointers_to_task,
     select_resolve_status,
 )
 from src.app.core.integrations.dispatch.subtasks import (
@@ -1895,6 +1898,461 @@ def test_subtask_writes_count_against_write_budget() -> None:
     assert report.subtask_writes == 1
     assert budget.subtask_writes == 1
     assert any("subtask_write_budget" in issue for issue in report.issues)
+
+
+def _subtask_meta(track_key: str, *, episode: int = 1) -> dict[str, Any]:
+    return {
+        "ampy3": {
+            "source": "ampy3",
+            "kind": "subtask",
+            "connection_id": CONNECTION_ID,
+            "target_id": "Plex",
+            "artist_key": make_artist_key("Example Artist"),
+            "artist_display": "Example Artist",
+            "episode": episode,
+            "track_key": track_key,
+            "canonical_url": "https://ampy3.example/syncs?sync=42&tab=Plex",
+            "parent_task_id": 101,
+        }
+    }
+
+
+def test_new_episode_failure_does_not_mutate_resolved_terminal() -> None:
+    entries = [_entry(item_id="t1", title="Alpha")]
+    terminal_at = NOW - timedelta(days=8)
+    terminal = _active_answer(
+        state=TaskState.RESOLVED,
+        episode=1,
+        attempts=3,
+        terminal_at=terminal_at,
+        updated_at=terminal_at,
+        last_status_id=5,
+        last_status_category="done",
+    )
+    pointer = _pointer(
+        track_key=compute_track_key_for(entries[0]),
+        state=PointerState.MATCHED,
+        parent_artist_task_id=None,
+        unmatched_run_count=0,
+    )
+    transport = FakeTransport(
+        [
+            make_response(200, _user_json()),
+            _error(500, "internal_error", "dispatch down"),
+        ]
+    )
+    engine = _make_engine(transport)
+    report = engine.reconcile(tracks=entries, tasks=[terminal], pointers=[pointer])
+
+    assert report.connection_error_code == "server_error"
+    assert report.connection_error_message == "dispatch down"
+    assert report.failed == 1
+    assert report.created == 0
+    assert terminal.state == TaskState.RESOLVED
+    assert terminal.attempts == 3
+    assert terminal.terminal_at == terminal_at
+    assert terminal.updated_at == terminal_at
+    assert terminal.last_status_id == 5
+    assert terminal.last_status_category == "done"
+    assert "task_failed" not in [event["event"] for event in report.events]
+
+
+def test_adopted_subtask_stale_description_is_updated_on_next_reconcile() -> None:
+    entries = [_entry(item_id="t1", title="Alpha")]
+    track_key = compute_track_key_for(entries[0])
+    task = _active_answer()
+    pointer = _pointer(track_key=track_key, unmatched_run_count=2)
+    desired_parent = _expected_document(entries)
+    desired_subtask = build_subtask_description(
+        track_key=track_key,
+        title="Alpha",
+        artist="Example Artist",
+        album="First Record",
+        playlist_name="Morning Mix",
+        sync_id=42,
+        target_id="Plex",
+        app_url=APP_URL,
+        duration_ms=180_000,
+    )
+    stale_subtask = document_node(paragraph_node("stale subtask metadata"))
+    meta = _subtask_meta(track_key)
+    adopted = _task_json(
+        task_id=820,
+        parent_task_id=101,
+        title="Alpha — First Record",
+        description_json=stale_subtask,
+        custom_fields=meta,
+        status_id=1,
+        version=1,
+    )
+    transport = FakeTransport(
+        [
+            _detail_response(
+                task_id=101,
+                description_json=desired_parent,
+                version=2,
+                subtasks=[adopted],
+            ),
+            make_response(200, _user_json()),
+            _items_response([adopted]),
+        ]
+    )
+    engine = _make_engine(transport, track_subtask_mode="always")
+    first = engine.reconcile(tracks=entries, tasks=[task], pointers=[pointer])
+    assert first.subtasks_adopted == 1
+    assert pointer.dispatch_subtask_id == 820
+    # The adopted hash is the remote stale description, not the desired one.
+    stale_hash = description_hash(stale_subtask)
+    assert pointer.subtask_content_hash == stale_hash
+    assert pointer.subtask_content_hash != subtask_content_hash(desired_subtask)
+    assert pointer.track_metadata["subtask_content_hash"] == stale_hash
+    assert not [r for r in transport.requests if r.method == "POST"]
+
+    transport.queue(
+        _detail_response(
+            task_id=101,
+            description_json=desired_parent,
+            version=2,
+            subtasks=[adopted],
+        ),
+        _task_response(
+            task_id=820,
+            parent_task_id=101,
+            title="Alpha — First Record",
+            description_json=desired_subtask,
+            status_id=1,
+            version=2,
+        ),
+    )
+    second = engine.reconcile(tracks=entries, tasks=[task], pointers=[pointer])
+    assert second.subtasks_updated == 1
+    desired_hash = subtask_content_hash(desired_subtask)
+    assert pointer.subtask_content_hash == desired_hash
+    assert pointer.track_metadata["subtask_content_hash"] == desired_hash
+    patch = next(r for r in transport.requests if r.method == "PATCH")
+    patch_body = _request_json(patch)
+    assert patch_body["description_json"] == desired_subtask
+    assert patch_body["version"] == 1
+    assert "title" not in patch_body
+
+
+def test_adopted_done_subtask_is_operator_owned_not_active() -> None:
+    entries = [_entry(item_id="t1", title="Alpha")]
+    track_key = compute_track_key_for(entries[0])
+    task = _active_answer()
+    pointer = _pointer(track_key=track_key, unmatched_run_count=2)
+    desired_parent = _expected_document(entries)
+    meta = _subtask_meta(track_key)
+    done_subtask_doc = document_node(paragraph_node("done remote subtask"))
+    adopted_done = _task_json(
+        task_id=821,
+        parent_task_id=101,
+        title="Alpha — First Record",
+        description_json=done_subtask_doc,
+        custom_fields=meta,
+        status_id=5,
+        category="done",
+        version=1,
+    )
+    transport = FakeTransport(
+        [
+            _detail_response(
+                task_id=101,
+                description_json=desired_parent,
+                version=2,
+                subtasks=[adopted_done],
+            ),
+            make_response(200, _user_json()),
+            _items_response([adopted_done]),
+        ]
+    )
+    engine = _make_engine(transport, track_subtask_mode="always")
+    report = engine.reconcile(tracks=entries, tasks=[task], pointers=[pointer])
+    assert pointer.dispatch_subtask_id == 821
+    assert pointer.subtask_state == SubtaskState.OPERATOR_OWNED
+    assert pointer.subtask_decision_reason == REASON_OPERATOR_OWNED
+    assert report.subtasks_operator_owned == 1
+    assert report.subtasks_created == 0
+    assert pointer.subtask_content_hash == description_hash(done_subtask_doc)
+
+    transport.queue(
+        _detail_response(
+            task_id=101,
+            description_json=desired_parent,
+            version=2,
+            subtasks=[adopted_done],
+        )
+    )
+    before = len(transport.requests)
+    second = engine.reconcile(tracks=entries, tasks=[task], pointers=[pointer])
+    assert second.subtasks_created == 0
+    assert pointer.subtask_state == SubtaskState.OPERATOR_OWNED
+    assert [r.method for r in transport.requests[before:]] == ["GET"]
+
+
+def test_parent_auto_resolve_not_blocked_by_deferred_subtask_budget() -> None:
+    entries = [_entry(item_id="t1", title="Alpha")]
+    track_key = compute_track_key_for(entries[0])
+    task = _active_answer()
+    pointer = _pointer(
+        track_key=track_key,
+        dispatch_subtask_id=830,
+        subtask_state=SubtaskState.ACTIVE,
+        subtask_status_id=1,
+    )
+    subtask_doc = build_subtask_description(
+        track_key=track_key,
+        title="Alpha",
+        artist="Example Artist",
+        album="First Record",
+        playlist_name="Morning Mix",
+        sync_id=42,
+        target_id="Plex",
+        app_url=APP_URL,
+        duration_ms=180_000,
+    )
+    subtask = _task_json(
+        task_id=830,
+        parent_task_id=101,
+        title="Alpha — First Record",
+        description_json=subtask_doc,
+        status_id=1,
+        version=1,
+    )
+    transport = FakeTransport(
+        [
+            _detail_response(task_id=101, version=2, subtasks=[subtask]),
+            _statuses_response((1, "todo", "Todo"), (5, "done", "Done")),
+            _task_response(task_id=101, status_id=5, category="done", version=3),
+        ]
+    )
+    engine = _make_engine(transport, track_subtask_mode="always", resolve_status_id=5)
+    budget = WriteBudget(max_artist_writes=1, max_subtask_writes=0)
+    matched = _entry(item_id="t1", title="Alpha", matched=True)
+    report = engine.reconcile(
+        tracks=[matched], tasks=[task], pointers=[pointer], write_budget=budget
+    )
+    assert report.resolved == 1
+    assert task.state == TaskState.RESOLVED
+    assert report.deferred >= 1
+    assert "subtask_write_budget" in report.issues
+    assert "subtask_resolve_deferred" in report.warnings
+    assert pointer.subtask_state == SubtaskState.ACTIVE
+    assert not [r for r in transport.requests if r.method == "PATCH" and "/tasks/830" in r.url]
+    parent_patches = [r for r in transport.requests if r.method == "PATCH"]
+    assert len(parent_patches) == 1
+    assert "/tasks/101" in parent_patches[0].url
+
+
+def test_abandon_preserves_suppressed_pointers_across_reconnect() -> None:
+    old_track = _entry(track_id=1, item_id="old", title="Old")
+    other_track = _entry(track_id=2, item_id="other", title="Other")
+    terminal_at = NOW - timedelta(days=8)
+    task = _active_answer(
+        state=TaskState.CLOSED_EXTERNALLY,
+        terminal_at=terminal_at,
+        updated_at=terminal_at,
+        last_status_id=5,
+        last_status_category="done",
+    )
+    suppressed = _pointer(
+        track_key=compute_track_key_for(old_track),
+        state=PointerState.SUPPRESSED,
+        parent_artist_task_id=1,
+    )
+    active_pointer = _pointer(
+        track_key=compute_track_key_for(other_track),
+        state=PointerState.UNMATCHED,
+        parent_artist_task_id=1,
+    )
+    transport = FakeTransport([])
+    engine = _make_engine(transport)
+    report = engine.reconcile(
+        tracks=[old_track, other_track],
+        tasks=[task],
+        pointers=[suppressed, active_pointer],
+        connection_active=False,
+    )
+    assert report.abandoned == 0
+    assert task.state == TaskState.CLOSED_EXTERNALLY
+    assert suppressed.state == PointerState.SUPPRESSED
+    assert active_pointer.state == PointerState.ABANDONED
+    assert transport.requests == []
+
+    # Re-enable: suppressed memory survives, so the suppressed track is not resurrected.
+    transport2 = FakeTransport([])
+    engine2 = _make_engine(transport2)
+    reenabled = engine2.reconcile(
+        tracks=[old_track], tasks=[task], pointers=[suppressed, active_pointer]
+    )
+    assert reenabled.created == 0
+    assert suppressed.state == PointerState.SUPPRESSED
+    assert transport2.requests == []
+
+
+def test_pointer_bookkeeping_round_trips_through_reserved_metadata() -> None:
+    pointer = _pointer(
+        track_key="ampy3-track:v1:rt",
+        dispatch_subtask_id=840,
+        subtask_state=SubtaskState.ACTIVE,
+        subtask_status_id=1,
+        subtask_content_hash="hash-a",
+        subtask_last_version=4,
+        track_metadata={"title": "Source title", "subtask_status_id": 99},
+    )
+    pointer.write_bookkeeping_to_metadata()
+    assert pointer.track_metadata["title"] == "Source title"
+    assert pointer.track_metadata["subtask_status_id"] == 1
+    assert pointer.track_metadata["subtask_content_hash"] == "hash-a"
+    assert pointer.track_metadata["subtask_last_version"] == 4
+
+    restored = TrackPointerRecord(
+        connection_id=pointer.connection_id,
+        sync_id=pointer.sync_id,
+        track_key=pointer.track_key,
+        artist_key=pointer.artist_key,
+        track_metadata=dict(pointer.track_metadata),
+        dispatch_subtask_id=840,
+        subtask_state=SubtaskState.ACTIVE,
+    )
+    assert restored.subtask_status_id is None
+    assert restored.subtask_content_hash is None
+    assert restored.subtask_last_version is None
+    restored.load_bookkeeping_from_metadata()
+    assert restored.subtask_status_id == 1
+    assert restored.subtask_content_hash == "hash-a"
+    assert restored.subtask_last_version == 4
+
+    pointer.subtask_status_id = None
+    pointer.subtask_content_hash = None
+    pointer.subtask_last_version = None
+    pointer.write_bookkeeping_to_metadata()
+    assert all(key not in pointer.track_metadata for key in RESERVED_TRACK_METADATA_KEYS)
+    assert pointer.track_metadata["title"] == "Source title"
+
+
+def test_reserved_metadata_hydrates_on_reload_and_marks_moved_subtask_operator_owned() -> None:
+    entries = [_entry(item_id="t1", title="Alpha")]
+    track_key = compute_track_key_for(entries[0])
+    task = _active_answer()
+    pointer = TrackPointerRecord(
+        connection_id=CONNECTION_ID,
+        sync_id=42,
+        track_key=track_key,
+        artist_key=make_artist_key("Example Artist"),
+        artist_display="Example Artist",
+        track_metadata={
+            "title": "Old title",
+            "subtask_status_id": 1,
+            "subtask_content_hash": "old-hash",
+            "subtask_last_version": 2,
+        },
+        state=PointerState.UNMATCHED,
+        unmatched_run_count=1,
+        parent_artist_task_id=1,
+        dispatch_subtask_id=841,
+        subtask_state=SubtaskState.ACTIVE,
+    )
+    desired_parent = _expected_document(entries)
+    moved_subtask = _task_json(
+        task_id=841,
+        parent_task_id=101,
+        title="Alpha — First Record",
+        description_json=document_node(paragraph_node("stale")),
+        status_id=2,
+        category="in_progress",
+        version=4,
+    )
+    transport = FakeTransport(
+        [
+            _detail_response(
+                task_id=101,
+                description_json=desired_parent,
+                version=2,
+                subtasks=[moved_subtask],
+            )
+        ]
+    )
+    engine = _make_engine(transport, track_subtask_mode="always")
+    report = engine.reconcile(tracks=entries, tasks=[task], pointers=[pointer])
+    assert pointer.subtask_status_id == 1
+    assert pointer.subtask_state == SubtaskState.OPERATOR_OWNED
+    assert report.subtasks_operator_owned == 1
+    assert pointer.track_metadata["title"] == "Alpha"
+    assert pointer.track_metadata["subtask_status_id"] == 1
+    assert pointer.track_metadata["subtask_content_hash"] == "old-hash"
+    assert pointer.track_metadata["subtask_last_version"] == 2
+    assert [r.method for r in transport.requests] == ["GET"]
+
+
+def test_attach_pointers_to_task_and_reloaded_task_id_ownership() -> None:
+    entries = [_entry(item_id="t1", title="Alpha")]
+    track_key = compute_track_key_for(entries[0])
+    desired_parent = _expected_document(entries)
+    desired_subtask_doc = build_subtask_description(
+        track_key=track_key,
+        title="Alpha",
+        artist="Example Artist",
+        album="First Record",
+        playlist_name="Morning Mix",
+        sync_id=42,
+        target_id="Plex",
+        app_url=APP_URL,
+        duration_ms=180_000,
+    )
+    pointer = _pointer(
+        track_key=track_key,
+        parent_artist_task_id=None,
+        dispatch_subtask_id=842,
+        subtask_state=SubtaskState.ACTIVE,
+        subtask_status_id=1,
+        subtask_content_hash=subtask_content_hash(desired_subtask_doc),
+        subtask_last_version=1,
+    )
+    task = _active_answer(id=55, dispatch_task_id=101)
+    subtask = _task_json(
+        task_id=842,
+        parent_task_id=101,
+        title="Alpha — First Record",
+        description_json=desired_subtask_doc,
+        status_id=1,
+        version=1,
+    )
+    transport = FakeTransport(
+        [
+            _detail_response(
+                task_id=101,
+                description_json=desired_parent,
+                version=2,
+                subtasks=[subtask],
+            )
+        ]
+    )
+    engine = _make_engine(transport, track_subtask_mode="always")
+    report = engine.reconcile(tracks=entries, tasks=[task], pointers=[pointer])
+    assert report.operator_owned == 0
+    assert task.state == TaskState.ACTIVE
+    assert report.unchanged == 1
+    assert pointer.subtask_state == SubtaskState.ACTIVE
+    assert [r.method for r in transport.requests] == ["GET"]
+    assert pointer.track_metadata["subtask_status_id"] == 1
+    assert pointer.track_metadata["subtask_content_hash"] == subtask_content_hash(
+        desired_subtask_doc
+    )
+    assert pointer.track_metadata["subtask_last_version"] == 1
+
+    # Explicit Task 9 helper attaches DB-assigned ids after flush.
+    task2 = _active_answer(id=None, dispatch_task_id=101)
+    p2 = _pointer(track_key=track_key, parent_artist_task_id=None)
+    assert attach_pointers_to_task(task2, 77, [p2]) == 1
+    assert task2.id == 77
+    assert p2.parent_artist_task_id == 77
+    assert attach_pointers_to_task(task2, 77, [p2]) == 0
+    suppressed = _pointer(
+        track_key=track_key, parent_artist_task_id=None, state=PointerState.SUPPRESSED
+    )
+    assert attach_pointers_to_task(task2, 79, [suppressed]) == 0
+    assert suppressed.parent_artist_task_id is None
 
 
 def test_subtask_recovery_adopts_and_surfaces_duplicates() -> None:

@@ -6,6 +6,27 @@ product rules: identity/grouping, threshold, managed-block updates, subtask
 policy, auto-resolve, ownership/conflict handling and the cooldown state
 machine. It performs no database access and Task 9 persists the mutated
 records.
+
+Task 9 persistence contract
+---------------------------
+* ``ArtistTaskRecord`` maps 1:1 to ``dispatch_artist_task`` (``id`` is the
+  local DB PK; leave it ``None`` during creation). ``dispatch_task_id`` is the
+  remote Dispatch task id and is always available after create/adopt.
+* After inserting a newly created/adopted task row, call
+  :func:`attach_pointers_to_task` with the assigned DB ``task.id`` so every
+  pointer created for that episode gets ``parent_artist_task_id = task.id``.
+  While a pointer still has ``parent_artist_task_id IS NULL``,
+  ``_pointers_for_task`` treats it as owned by the connection/target's live
+  task for the same ``artist_key`` (so a reload between attach steps cannot
+  turn managed subtasks into human subtasks).
+* ``TrackPointerRecord`` maps to ``dispatch_track_pointer``. The DB has no
+  dedicated columns for subtask move/update bookkeeping, so reserved keys
+  ``subtask_status_id``, ``subtask_content_hash`` and
+  ``subtask_last_version`` live inside ``track_metadata``. Call
+  ``pointer.write_bookkeeping_to_metadata()`` before writing the row and
+  ``pointer.load_bookkeeping_from_metadata()`` after reading it (the engine
+  calls both automatically); the reserved keys survive source-metadata
+  refreshes and are removed when a new episode resets the subtask.
 """
 
 from __future__ import annotations
@@ -46,6 +67,7 @@ from src.app.core.integrations.dispatch.managed_block import (
     build_managed_content,
     canonical_link,
     clean_text,
+    description_hash,
     extract_managed_content,
     find_managed_block,
     order_tracks,
@@ -124,6 +146,13 @@ SUPPRESSING_TERMINAL_STATES = frozenset(
     }
 )
 ABANDONABLE_TASK_STATES = frozenset({TaskState.ACTIVE, TaskState.FAILED, TaskState.OPERATOR_OWNED})
+# Reserved keys inside ``TrackPointerRecord.track_metadata`` so Task 9 can
+# round-trip subtask move/update bookkeeping through the existing JSON column.
+RESERVED_TRACK_METADATA_KEYS = (
+    "subtask_status_id",
+    "subtask_content_hash",
+    "subtask_last_version",
+)
 
 
 @dataclass
@@ -167,12 +196,58 @@ class TrackPointerRecord:
     dispatch_subtask_id: int | None = None
     subtask_state: str | None = None
     subtask_decision_reason: str | None = None
-    # Subtask bookkeeping that has no dedicated column; Task 9 may persist
-    # these inside ``track_metadata`` if it wants move detection after reload.
+    # Subtask bookkeeping with no dedicated DB column: persisted as reserved
+    # keys inside ``track_metadata`` (see RESERVED_TRACK_METADATA_KEYS and the
+    # write/load helpers below).
     subtask_status_id: int | None = None
     subtask_content_hash: str | None = None
     subtask_last_version: int | None = None
     id: int | None = None
+
+    def write_bookkeeping_to_metadata(self) -> None:
+        """Mirror the reserved subtask bookkeeping fields into ``track_metadata``."""
+        meta = dict(self.track_metadata or {})
+        for key in RESERVED_TRACK_METADATA_KEYS:
+            value = getattr(self, key)
+            if value is None:
+                meta.pop(key, None)
+            else:
+                meta[key] = value
+        self.track_metadata = meta
+
+    def load_bookkeeping_from_metadata(self) -> None:
+        """Hydrate missing subtask bookkeeping fields from reserved metadata keys."""
+        meta = self.track_metadata or {}
+        for key in RESERVED_TRACK_METADATA_KEYS:
+            if getattr(self, key) is None and meta.get(key) is not None:
+                setattr(self, key, meta[key])
+
+
+def attach_pointers_to_task(
+    task: ArtistTaskRecord, task_id: int, pointers: Sequence[TrackPointerRecord]
+) -> int:
+    """Bind pointers created for *task* to the DB-assigned ``task.id``.
+
+    Task 9 calls this immediately after flushing a newly created/adopted
+    ``dispatch_artist_task`` row. Only non-suppressed, non-abandoned pointers
+    for the same connection and artist with no parent or the same parent are
+    attached; returns the number of pointers attached.
+    """
+    task.id = task_id if task.id is None else task.id
+    attached = 0
+    for pointer in pointers:
+        if pointer.connection_id != task.connection_id:
+            continue
+        if pointer.artist_key != task.artist_key:
+            continue
+        if pointer.state in (PointerState.SUPPRESSED, PointerState.ABANDONED):
+            continue
+        if pointer.parent_artist_task_id not in (None, task.id):
+            continue
+        if pointer.parent_artist_task_id != task.id:
+            pointer.parent_artist_task_id = task.id
+            attached += 1
+    return attached
 
 
 @dataclass
@@ -397,6 +472,8 @@ class ReconcileEngine:
             and task.project_id == self._config.project_id
         ]
         conn_pointers = [p for p in pointers if p.connection_id == self._connection_id]
+        for pointer in conn_pointers:
+            pointer.load_bookkeeping_from_metadata()
 
         if not connection_active:
             self._abandon_all(conn_tasks, conn_pointers, report, now)
@@ -442,7 +519,9 @@ class ReconcileEngine:
                     if artist_key is not None:
                         pointer.artist_key = artist_key
                         pointer.artist_display = (entry.artist or "").strip()[:255]
-                        pointer.track_metadata = self._track_metadata(entry)
+                        pointer.track_metadata = self._merge_track_metadata(
+                            pointer.track_metadata, entry
+                        )
             else:
                 if pointer.state not in (
                     PointerState.SUPPRESSED,
@@ -480,7 +559,7 @@ class ReconcileEngine:
                 reappeared_keys.add(key)
             pointer.artist_key = artist_key
             pointer.artist_display = (entry.artist or "").strip()[:255]
-            pointer.track_metadata = self._track_metadata(entry)
+            pointer.track_metadata = self._merge_track_metadata(pointer.track_metadata, entry)
             if pointer.state == PointerState.SUPPRESSED:
                 continue
             if pointer.state == PointerState.FLAPPING:
@@ -578,13 +657,14 @@ class ReconcileEngine:
                         now=now,
                     )
             except DispatchClientError as exc:
-                target_task = live_task
-                if target_task is None and terminal_tasks:
-                    target_task = max(terminal_tasks, key=lambda task: task.episode)
-                if target_task is not None:
-                    self._mark_failed(target_task, exc, report, now)
+                # Terminal episodes are immutable: a failure while creating a
+                # new episode after cooldown records a connection error but
+                # never rewrites resolved/closed/deleted/abandoned history.
+                if live_task is not None:
+                    self._mark_failed(live_task, exc, report, now)
                 else:
                     self._record_connection_error(exc, report)
+                    report.failed += 1
                 break
             if report.connection_error_code is not None:
                 break
@@ -607,6 +687,15 @@ class ReconcileEngine:
         }
 
     @staticmethod
+    def _merge_track_metadata(existing: dict[str, Any] | None, entry: TrackEntry) -> dict[str, Any]:
+        merged = ReconcileEngine._track_metadata(entry)
+        existing = existing or {}
+        for key in RESERVED_TRACK_METADATA_KEYS:
+            if key in existing:
+                merged[key] = existing[key]
+        return merged
+
+    @staticmethod
     def _pointers_for_task(
         pointers: Sequence[TrackPointerRecord], task: ArtistTaskRecord
     ) -> list[TrackPointerRecord]:
@@ -618,6 +707,14 @@ class ReconcileEngine:
                 continue
             if task.id is not None:
                 if pointer.parent_artist_task_id == task.id:
+                    owned.append(pointer)
+                elif (
+                    pointer.parent_artist_task_id is None
+                    and task.state in LIVE_TASK_STATES
+                    and pointer.state not in (PointerState.SUPPRESSED, PointerState.ABANDONED)
+                ):
+                    # Newly created rows may not have been attached yet after a
+                    # Task 9 reload/id assignment; the live task owns them.
                     owned.append(pointer)
             else:
                 if (
@@ -674,7 +771,7 @@ class ReconcileEngine:
                 report.abandoned += 1
                 _event(report, "task_abandoned", artist_key=task.artist_key)
         for pointer in pointers:
-            if pointer.state != PointerState.ABANDONED:
+            if pointer.state not in (PointerState.ABANDONED, PointerState.SUPPRESSED):
                 pointer.state = PointerState.ABANDONED
 
     @staticmethod
@@ -1001,7 +1098,9 @@ class ReconcileEngine:
                 now=now,
             )
             if outcome == "deferred":
-                return
+                if "subtask_resolve_deferred" not in report.warnings:
+                    report.warnings.append("subtask_resolve_deferred")
+                continue
 
         self._resolve_parent_task(
             task=task,
@@ -1413,6 +1512,7 @@ class ReconcileEngine:
                 pointer.subtask_content_hash = new_hash
                 pointer.subtask_last_version = _field(subtask, "version")
                 pointer.subtask_status_id = _field(subtask, "status_id")
+                pointer.write_bookkeeping_to_metadata()
             return
 
         if not self._reserve_subtask(report, budget):
@@ -1464,6 +1564,7 @@ class ReconcileEngine:
             pointer.subtask_content_hash = new_hash
             pointer.subtask_last_version = _field(result.data, "version")
             pointer.subtask_status_id = _field(result.data, "status_id")
+            pointer.write_bookkeeping_to_metadata()
         report.subtasks_updated += 1
         _event(report, "subtask_updated", artist_key=task.artist_key, subtask_id=subtask_id)
 
@@ -1486,6 +1587,7 @@ class ReconcileEngine:
                 pointer.subtask_last_version = _field(fresh, "version")
                 pointer.subtask_status_id = _field(fresh, "status_id")
                 pointer.subtask_decision_reason = REASON_EXISTS
+                pointer.write_bookkeeping_to_metadata()
             report.subtasks_updated += 1
             return
         report.deferred += 1
@@ -1550,7 +1652,7 @@ class ReconcileEngine:
             track=track,
             track_pointers=track_pointers,
             report=report,
-            new_hash=new_hash,
+            now=now,
         )
         if adopted is not None:
             return True
@@ -1578,7 +1680,7 @@ class ReconcileEngine:
                 track=track,
                 track_pointers=track_pointers,
                 report=report,
-                new_hash=new_hash,
+                now=now,
             )
             if adopted is not None:
                 return True
@@ -1619,7 +1721,7 @@ class ReconcileEngine:
         track: GroupedTrack,
         track_pointers: list[TrackPointerRecord],
         report: ReconcileReport,
-        new_hash: str,
+        now: datetime,
     ) -> Any | None:
         owner_id = self._owner_id()
         result = self._client.tasks.list(self._config.project_id, q=track.title, limit=100)
@@ -1659,13 +1761,19 @@ class ReconcileEngine:
                 count=len(matches),
             )
         adopted = matches[0]
+        adopted_description = _field(adopted, "description_json")
+        adopted_hash = (
+            description_hash(adopted_description) if isinstance(adopted_description, dict) else None
+        )
         self._store_subtask_fields(
             track_pointers=track_pointers,
             task=task,
             data=adopted,
-            content_hash=new_hash,
+            content_hash=adopted_hash,
             reason=REASON_EXISTS,
         )
+        if _category(_field(adopted, "status")) == "done":
+            self._mark_subtask_operator_owned(track_pointers, report, now)
         report.subtasks_adopted += 1
         report.adopted += 1
         _event(
@@ -1693,6 +1801,7 @@ class ReconcileEngine:
             pointer.subtask_last_version = _field(data, "version")
             pointer.subtask_content_hash = content_hash
             pointer.parent_artist_task_id = task.id
+            pointer.write_bookkeeping_to_metadata()
 
     def _mark_subtask_operator_owned(
         self,
@@ -1710,6 +1819,7 @@ class ReconcileEngine:
                 changed = True
             pointer.subtask_state = SubtaskState.OPERATOR_OWNED
             pointer.subtask_decision_reason = REASON_OPERATOR_OWNED
+            pointer.write_bookkeeping_to_metadata()
         if changed:
             report.subtasks_operator_owned += 1
             _event(
@@ -1752,7 +1862,9 @@ class ReconcileEngine:
                 now=now,
             )
             if outcome == "deferred":
-                return
+                if "subtask_resolve_deferred" not in report.warnings:
+                    report.warnings.append("subtask_resolve_deferred")
+                continue
 
     def _resolve_subtask(
         self,
@@ -1870,6 +1982,7 @@ class ReconcileEngine:
             if version is not None:
                 pointer.subtask_last_version = version
             pointer.subtask_decision_reason = None
+            pointer.write_bookkeeping_to_metadata()
         report.subtasks_resolved += 1
         _event(report, "subtask_resolved", subtask_id=track_pointers[0].dispatch_subtask_id)
 
@@ -1957,6 +2070,7 @@ class ReconcileEngine:
                 pointer.subtask_status_id = None
                 pointer.subtask_content_hash = None
                 pointer.subtask_last_version = None
+                pointer.write_bookkeeping_to_metadata()
         self._create_artist_task(
             artist_key=terminal.artist_key,
             artist_display=group.artist_display,
