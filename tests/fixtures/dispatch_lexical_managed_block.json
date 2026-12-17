@@ -1,0 +1,161 @@
+{
+  "provenance": {
+    "source": "Dispatch rich-text editor (TaskDetail -> RichTextEditor, Lexical)",
+    "captured_from": "E:\\Git\\Dispatch\\web (web/node_modules/lexical)",
+    "dispatch_commit": "fbd08c25beff3a81a99eef4eb33664a3fe1b0a46",
+    "lexical_version": "0.54.0",
+    "captured_at": "2026-12-17",
+    "purpose": "Structural golden shape for Ampy3 managed description blocks; captured from Dispatch's own editor serialization, not by importing Dispatch code."
+  },
+  "document": {
+    "root": {
+      "children": [
+        {
+          "children": [
+            {
+              "detail": 0,
+              "format": 0,
+              "mode": "normal",
+              "style": "",
+              "text": "Managed by Ampy3. You can edit outside the markers; the block below is regenerated.",
+              "type": "text",
+              "version": 1
+            }
+          ],
+          "direction": null,
+          "format": "",
+          "indent": 0,
+          "textFormat": 0,
+          "textStyle": "",
+          "type": "paragraph",
+          "version": 1
+        },
+        {
+          "children": [
+            {
+              "detail": 0,
+              "format": 0,
+              "mode": "normal",
+              "style": "",
+              "text": "<!-- ampy3:managed:begin v1 -->",
+              "type": "text",
+              "version": 1
+            }
+          ],
+          "direction": null,
+          "format": "",
+          "indent": 0,
+          "textFormat": 0,
+          "textStyle": "",
+          "type": "paragraph",
+          "version": 1
+        },
+        {
+          "children": [
+            {
+              "detail": 0,
+              "format": 0,
+              "mode": "normal",
+              "style": "",
+              "text": "Ampy3 could not match these tracks in Plex:",
+              "type": "text",
+              "version": 1
+            }
+          ],
+          "direction": null,
+          "format": "",
+          "indent": 0,
+          "textFormat": 0,
+          "textStyle": "",
+          "type": "paragraph",
+          "version": 1
+        },
+        {
+          "children": [],
+          "direction": null,
+          "format": "",
+          "indent": 0,
+          "textFormat": 0,
+          "textStyle": "",
+          "type": "paragraph",
+          "version": 1
+        },
+        {
+          "children": [
+            {
+              "children": [
+                {
+                  "detail": 0,
+                  "format": 0,
+                  "mode": "normal",
+                  "style": "",
+                  "text": "Alpha — First Record · Morning Mix · https://ampy3.example/syncs?sync=42&tab=Plex",
+                  "type": "text",
+                  "version": 1
+                }
+              ],
+              "indent": 0,
+              "value": 1,
+              "direction": null,
+              "format": "",
+              "type": "listitem",
+              "version": 1
+            },
+            {
+              "children": [
+                {
+                  "detail": 0,
+                  "format": 0,
+                  "mode": "normal",
+                  "style": "",
+                  "text": "Beta — Second Record · Evening Mix · https://ampy3.example/syncs?sync=43&tab=Plex (also in 1 playlists)",
+                  "type": "text",
+                  "version": 1
+                }
+              ],
+              "indent": 0,
+              "value": 2,
+              "direction": null,
+              "format": "",
+              "type": "listitem",
+              "version": 1
+            }
+          ],
+          "listType": "bullet",
+          "start": 1,
+          "tag": "ul",
+          "direction": null,
+          "format": "",
+          "indent": 0,
+          "type": "list",
+          "version": 1
+        },
+        {
+          "children": [
+            {
+              "detail": 0,
+              "format": 0,
+              "mode": "normal",
+              "style": "",
+              "text": "<!-- ampy3:managed:end -->",
+              "type": "text",
+              "version": 1
+            }
+          ],
+          "direction": null,
+          "format": "",
+          "indent": 0,
+          "textFormat": 0,
+          "textStyle": "",
+          "type": "paragraph",
+          "version": 1
+        }
+      ],
+      "direction": null,
+      "format": "",
+      "indent": 0,
+      "type": "root",
+      "version": 1
+    }
+  }
+}

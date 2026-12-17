@@ -15,6 +15,9 @@ from src.app.core.matching.legacy import (  # noqa: F401
     _normalize_album,
     normalize,
 )
+from src.app.core.matching.legacy import (  # noqa: F401
+    _normalize_artist_name as normalize_artist_name,
+)
 from src.app.core.matching.strategies import (
     AlbumMatch,
     CompositeMatch,
@@ -29,6 +32,7 @@ __all__ = [
     "AlbumMatch",
     "CompositeMatch",
     "normalize",
+    "normalize_artist_name",
     "VERSION_TOKENS",
     "_normalize_album",
     "_extract_primary_artist",
