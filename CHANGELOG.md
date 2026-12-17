@@ -106,6 +106,10 @@ changes are recorded in git history and GitHub releases.
   named `ampy3`.
 - Dependabot configuration unified (grouped weekly updates), with dependency
   bumps landing for the Python, web, and GitHub Actions packages.
+- Web build: bumped `@jakeperalta7/ui-components` to `1.0.2` and dropped the
+  Vite tooling relative-import workaround
+  (`build(web): bump @jakeperalta7/ui-components to 1.0.2; drop Vite tooling
+  relative-import workaround`).
 
 ### Removed
 

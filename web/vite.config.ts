@@ -1,14 +1,8 @@
 import { fileURLToPath } from "node:url";
+import { createHostViteConfig } from "@jakeperalta7/ui-components/tooling/host-vite.mjs";
 import tailwindcss from "@tailwindcss/vite";
 import react from "@vitejs/plugin-react";
 import { defineConfig, loadEnv } from "vite";
-// Imported by path into node_modules rather than the bare package specifier
-// (@jakeperalta7/ui-components/tooling/host-vite.mjs): Vite's config bundler
-// externalizes bare imports, and Node 26 refuses to strip TypeScript types
-// for files under node_modules - the package's tooling/theme-init.mjs imports
-// src/theme-init.ts. A relative specifier stays inside the config bundle, so
-// Vite transforms that TS import normally.
-import { createHostViteConfig } from "./node_modules/@jakeperalta7/ui-components/tooling/host-vite.mjs";
 
 const iconsDir = fileURLToPath(new URL("./icons", import.meta.url));
 const publicDir = fileURLToPath(new URL("./public", import.meta.url));
