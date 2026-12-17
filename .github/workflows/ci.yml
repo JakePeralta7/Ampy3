@@ -342,6 +342,9 @@ jobs:
         with:
           python-version: ${{ env.PYTHON_VERSION }}
 
+      - name: Vulnerability scan (uv audit)
+        run: uv audit
+
       - name: Audit locked dependencies
         # PYSEC-2026-282 affects the only APScheduler 4.x release available
         # (4.0.0a6) and upstream has published no fixed version. Accepted and
