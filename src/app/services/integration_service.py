@@ -16,7 +16,7 @@ from datetime import UTC, datetime
 from typing import Any
 
 from pydantic import SecretStr, ValidationError
-from sqlalchemy import func, select, update
+from sqlalchemy import func, or_, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -59,6 +59,9 @@ DELIVERY_STATE_DEAD = "dead"
 
 _ABANDONABLE_TASK_STATES = ("active", "failed", "operator_owned")
 _OPEN_DELIVERY_STATES = (DELIVERY_STATE_PENDING, DELIVERY_STATE_IN_FLIGHT)
+# Deliveries retired by disconnect / a confirmed project change carry these
+# reason codes and must never be resurrected by the operator retry.
+_RETIRED_DELIVERY_REASONS = ("connection_disconnected", "project_changed")
 
 
 # ── Lookup helpers ───────────────────────────────────────────────
@@ -138,6 +141,8 @@ async def _managed_task_counts(session: AsyncSession, connection_id: int) -> dic
 async def _last_reconcile(
     session: AsyncSession, connection_id: int
 ) -> IntegrationLastReconcile | None:
+    # Delivery summary only: payloads are ids-only, so reconcile counts land
+    # with Task 9's delivery processing.
     stmt = (
         select(DispatchDelivery)
         .where(DispatchDelivery.connection_id == connection_id)
@@ -677,16 +682,33 @@ async def retry_connection(
 ) -> IntegrationRetryResponse:
     """Reset dead deliveries to pending after an operator fix.
 
+    Only deliveries that failed on their own are reset. Rows retired because
+    the connection was disconnected or its project abandoned (terminal
+    ``last_error_code``) stay dead, and a disabled or token-less connection
+    cannot be retried at all -- otherwise Task 9's worker would act on
+    deliveries aimed at a retired project.
+
     The actual re-processing is Task 9's delivery worker; this restores the
     durable state so the next sweep picks the rows up.
     """
     _integration(integration_id)
     connection = await _require_connection(session, integration_id, target_id)
+    if not connection.enabled or not (connection.secrets or {}).get("token"):
+        raise ConflictError(
+            "The connection must be enabled with a saved token before retrying.",
+            details={"code": "connection_not_configured"},
+        )
     result = await session.execute(
         update(DispatchDelivery)
         .where(
             DispatchDelivery.connection_id == connection.id,
             DispatchDelivery.state == DELIVERY_STATE_DEAD,
+            # NULL is "failed on its own"; only explicit retirement reasons
+            # are excluded (NOT IN is NULL-unsafe without the OR).
+            or_(
+                DispatchDelivery.last_error_code.is_(None),
+                DispatchDelivery.last_error_code.not_in(_RETIRED_DELIVERY_REASONS),
+            ),
         )
         .values(
             state=DELIVERY_STATE_PENDING,

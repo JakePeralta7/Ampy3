@@ -519,7 +519,7 @@ async def test_push_requires_enabled_configured_connection(session, monkeypatch)
 
 
 async def test_retry_resets_dead_deliveries_only(session):
-    await _save(session)
+    await _save(session, enabled=True)
     row = await _row(session)
     dead = [
         DispatchDelivery(
@@ -556,6 +556,73 @@ async def test_retry_resets_dead_deliveries_only(session):
     for delivery in untouched:
         await session.refresh(delivery)
         assert delivery.state in ("done", "pending")
+
+
+async def test_retry_refused_when_connection_disabled_or_token_missing(session):
+    await _save(session)  # disabled, token present
+
+    with pytest.raises(ConflictError) as excinfo:
+        await integrations_api.retry_connection("dispatch", TARGET, db=session, _user=USER)
+    assert excinfo.value.details == {"code": "connection_not_configured"}
+
+    await _save(session, enabled=True, expected=1)
+    row = await _row(session)
+    row.secrets = {}
+    await session.commit()
+
+    with pytest.raises(ConflictError, match="enabled with a saved token"):
+        await integrations_api.retry_connection("dispatch", TARGET, db=session, _user=USER)
+
+
+async def test_retry_after_disconnect_does_not_resurrect_delivery(session):
+    await _save(session, enabled=True)
+    row = await _row(session)
+    delivery = DispatchDelivery(
+        connection_id=row.id,
+        kind="run",
+        dedupe_key="run:1",
+        correlation_id="corr-1",
+        state="pending",
+    )
+    session.add(delivery)
+    await session.commit()
+
+    await integrations_api.disconnect_connection("dispatch", TARGET, db=session, user=USER)
+    await session.refresh(delivery)
+    assert delivery.state == "dead"
+    assert delivery.last_error_code == "connection_disconnected"
+
+    with pytest.raises(ConflictError):
+        await integrations_api.retry_connection("dispatch", TARGET, db=session, _user=USER)
+
+    await session.refresh(delivery)
+    assert delivery.state == "dead"
+
+
+async def test_retry_after_project_change_does_not_resurrect_old_delivery(session):
+    await _save(session, enabled=True)
+    row = await _row(session)
+    delivery = DispatchDelivery(
+        connection_id=row.id,
+        kind="run",
+        dedupe_key="run:1",
+        correlation_id="corr-1",
+        state="pending",
+    )
+    session.add(delivery)
+    await session.commit()
+
+    await _save(session, {"project_id": 12}, enabled=True, expected=1, confirm=True)
+    await session.refresh(delivery)
+    assert delivery.state == "dead"
+    assert delivery.last_error_code == "project_changed"
+
+    response = await integrations_api.retry_connection("dispatch", TARGET, db=session, _user=USER)
+
+    assert response.reset == 0
+    await session.refresh(delivery)
+    assert delivery.state == "dead"
+    assert delivery.last_error_code == "project_changed"
 
 
 async def test_tasks_listing_filters_by_state(session):

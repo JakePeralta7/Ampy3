@@ -1602,8 +1602,10 @@ export interface components {
          * IntegrationConnectionOut
          * @description Secret-free view of one target's connection (configured or not).
          *
-         *     ``project_name``/``resolve_status_name`` are resolved live by the draft test
-         *     endpoint (nothing stores them), so they stay ``None`` here.
+         *     ``project_name``/``resolve_status_name`` stay ``None``: nothing stores
+         *     names and this endpoint never calls Dispatch. The draft test endpoint
+         *     returns them for the Task 10 UI. ``last_reconcile`` is a delivery summary
+         *     until Task 9 records reconcile counts.
          */
         IntegrationConnectionOut: {
             /**
@@ -1730,6 +1732,10 @@ export interface components {
         /**
          * IntegrationLastReconcile
          * @description Summary of the most recent delivery attempt for one connection.
+         *
+         *     The delivery payload is ids-only, so per-run reconcile counts
+         *     (created/updated/resolved) are not recorded yet; Task 9's delivery
+         *     processing will populate them.
          */
         IntegrationLastReconcile: {
             /**
