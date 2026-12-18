@@ -31,7 +31,7 @@ from src.app.services import crypto, integration_service
 
 TOKEN = "dispatch-secret-token-value"
 NEW_TOKEN = "dispatch-replacement-token"
-BASE = "https://dispatch.example.test"
+BASE = "https://93.184.216.34"
 TARGET = "Plex"
 USER = CurrentUser(plex_user_id="operator-1", username="operator")
 

@@ -27,7 +27,8 @@ from src.app.services import crypto
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 INTEGRATIONS_DIR = REPO_ROOT / "src" / "app" / "core" / "integrations"
-BASE_URL = "https://dispatch.example.test"
+# Public IP literal keeps fake-transport tests offline under the URL guard.
+BASE_URL = "https://93.184.216.34"
 
 
 @pytest.fixture

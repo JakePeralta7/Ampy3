@@ -51,7 +51,8 @@ from src.app.services import crypto as crypto_module
 from src.app.services import integration_service
 from src.app.settings import settings
 
-BASE_URL = "https://dispatch.example.test"
+# Public IP literal keeps fake-transport tests offline under the URL guard.
+BASE_URL = "https://93.184.216.34"
 PROJECT_ID = 11
 TARGET = "Plex"
 TOKEN = "conflict-secret-dispatch-token"

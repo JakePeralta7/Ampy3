@@ -52,7 +52,8 @@ from src.app.core.integrations.dispatch.subtasks import (
     subtask_content_hash,
 )
 
-BASE_URL = "https://dispatch.example.test"
+# Public IP literal keeps fake-transport tests offline under the URL guard.
+BASE_URL = "https://93.184.216.34"
 APP_URL = "https://ampy3.example"
 NOW = datetime(2026, 12, 18, 12, 0, tzinfo=UTC)
 TS = "2026-12-18T12:00:00Z"

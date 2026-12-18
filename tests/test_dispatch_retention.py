@@ -26,7 +26,7 @@ def _seed_connection(factory, *, days: int = 365) -> int:
             enabled=True,
             auto_push=True,
             config={
-                "base_url": "https://dispatch.example.test",
+                "base_url": "https://93.184.216.34",
                 "project_id": 11,
                 "history_retention_days": days,
             },

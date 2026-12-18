@@ -40,7 +40,7 @@ from src.app.settings import settings
 
 TARGET = "Plex"
 USER = CurrentUser(plex_user_id="operator-1", username="operator")
-BASE = "https://dispatch.example.test"
+BASE = "https://93.184.216.34"
 NOW = datetime(2026, 12, 18, 12, 0, tzinfo=UTC)
 
 

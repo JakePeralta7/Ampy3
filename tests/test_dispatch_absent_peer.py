@@ -55,7 +55,10 @@ from src.app.schemas.integrations import (
 from src.app.services import crypto, get_sync_service, integration_service
 from src.app.settings import settings
 
-BASE_URL = "https://dispatch.example.test"
+# Public IP literals keep offline fake-transport tests independent of DNS while
+# still satisfying the dispatch-client URL guard.
+BASE_URL = "https://93.184.216.34"
+DRAFT_URL = "https://93.184.216.35"
 PROJECT_ID = 11
 TARGET = "Plex"
 TOKEN = "super-secret-dispatch-token-value"
@@ -766,7 +769,7 @@ async def test_draft_connection_test_probes_and_persists_nothing(session, monkey
         TARGET,
         body=IntegrationConnectionTestRequest(
             config={
-                "base_url": "https://draft.example.test",
+                "base_url": DRAFT_URL,
                 "project_id": PROJECT_ID,
                 "resolve_status_id": 5,
                 "token": "draft-secret-token",
@@ -782,9 +785,9 @@ async def test_draft_connection_test_probes_and_persists_nothing(session, monkey
     assert response.resolve_status is not None and response.resolve_status.id == 5
     assert [status.name for status in response.statuses] == ["Done"]
     assert [request.url for request in transport.requests] == [
-        "https://draft.example.test/api/v1/auth/me",
-        f"https://draft.example.test/api/v1/projects/{PROJECT_ID}",
-        f"https://draft.example.test/api/v1/projects/{PROJECT_ID}/statuses",
+        f"{DRAFT_URL}/api/v1/auth/me",
+        f"{DRAFT_URL}/api/v1/projects/{PROJECT_ID}",
+        f"{DRAFT_URL}/api/v1/projects/{PROJECT_ID}/statuses",
     ]
     assert "draft-secret-token" not in response.model_dump_json()
     await session.refresh(connection)

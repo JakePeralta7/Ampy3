@@ -74,7 +74,7 @@ def _seed_connection(
             enabled=enabled,
             auto_push=auto_push,
             config={
-                "base_url": "https://dispatch.example.test",
+                "base_url": "https://93.184.216.34",
                 "project_id": 11,
             },
             secrets={"token": crypto.encrypt_token(token)} if token else {},
