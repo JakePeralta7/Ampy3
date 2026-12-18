@@ -15,6 +15,9 @@ class AppError(Exception):
 
     status_code: int = 500
     default_message: str = "Internal error"
+    # Stable machine-readable code for the canonical problem envelope. When a
+    # subclass leaves it unset the API derives one from the HTTP status.
+    code: str | None = None
 
     def __init__(
         self,
@@ -52,6 +55,7 @@ class UnknownTargetError(ValidationFailedError):
     """A target id was supplied that is not a registered sync target."""
 
     default_message = "Unknown target"
+    code = "unknown_target"
 
 
 class UnauthorizedError(AppError):
@@ -86,6 +90,7 @@ class TargetNotConfiguredError(ConflictError):
     """The target exists but its required configuration is missing."""
 
     default_message = "Target not configured"
+    code = "target_not_configured"
 
 
 class UpstreamUnavailableError(AppError):
@@ -105,6 +110,7 @@ class RuleConfigError(AppError):
 
     status_code = 422
     default_message = "Match rule configuration is invalid"
+    code = "rule_config_error"
 
     def __init__(
         self,

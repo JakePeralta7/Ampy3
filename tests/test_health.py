@@ -176,7 +176,9 @@ def test_readiness_slow_dep_times_out_into_503(monkeypatch):
 def test_probe_shaped_paths_json_404_not_spa(path):
     response = _client().get(path)
     assert response.status_code == 404
-    assert response.headers["Content-Type"].startswith("application/json")
+    assert response.headers["Content-Type"].startswith(
+        ("application/json", "application/problem+json")
+    )
     assert "text/html" not in response.headers["Content-Type"]
 
 
@@ -186,7 +188,9 @@ def test_unknown_api_paths_json_404(monkeypatch, path):
     with _app_configured(True):
         response = _client().get(path)
     assert response.status_code == 404
-    assert response.headers["Content-Type"].startswith("application/json")
+    assert response.headers["Content-Type"].startswith(
+        ("application/json", "application/problem+json")
+    )
 
 
 @pytest.mark.skipif(

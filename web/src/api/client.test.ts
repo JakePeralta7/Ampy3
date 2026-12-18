@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { resetUnauthorized, UNAUTHORIZED_EVENT, type UnauthorizedDetail } from "../lib/authEvents";
-import { apiGet, apiPost, isUnauthorizedError } from "./client";
+import { ApiError, apiGet, apiPost, isUnauthorizedError } from "./client";
 
 const fetchMock = vi.fn();
 
@@ -175,6 +175,177 @@ describe("apiRequest", () => {
     });
   });
 
+  it("parses the canonical problem envelope and exposes code, title and request id", async () => {
+    fetchMock.mockResolvedValue(
+      jsonResponse(
+        {
+          type: "about:blank",
+          title: "Unprocessable Entity",
+          status: 422,
+          detail: "Request validation failed",
+          instance: "/api/v1/thing",
+          code: "validation_error",
+          request_id: "req-42",
+          errors: [
+            { field: "count", code: "greater_than_equal", detail: "Input should be at least 1" },
+            { field: "name", code: "missing", detail: "Field required" },
+          ],
+        },
+        422,
+        "Unprocessable Entity",
+      ),
+    );
+
+    const error = await apiGet("/thing").catch((e: unknown) => e);
+
+    expect(error).toBeInstanceOf(ApiError);
+    expect((error as ApiError).code).toBe("validation_error");
+    expect((error as ApiError).title).toBe("Unprocessable Entity");
+    expect((error as ApiError).requestId).toBe("req-42");
+    expect((error as Error).message).toBe("Request validation failed");
+    expect((error as ApiError).fieldErrors).toEqual({
+      count: "Input should be at least 1",
+      name: "Field required",
+    });
+  });
+
+  it("formats canonical field errors when no detail string is present", async () => {
+    fetchMock.mockResolvedValue(
+      jsonResponse(
+        {
+          code: "validation_error",
+          errors: [{ field: "base_url", code: "invalid", detail: "Enter a valid URL" }],
+        },
+        422,
+        "Unprocessable Entity",
+      ),
+    );
+
+    const error = await apiGet("/thing").catch((e: unknown) => e);
+
+    expect((error as Error).message).toBe("base_url: Enter a valid URL");
+    expect((error as ApiError).fieldErrors).toEqual({ base_url: "Enter a valid URL" });
+  });
+
+  it("accepts the legacy message shape", async () => {
+    fetchMock.mockResolvedValue(jsonResponse({ message: "legacy boom" }, 400, "Bad Request"));
+
+    await expect(apiGet("/thing")).rejects.toThrow("legacy boom");
+  });
+
+  it("accepts a legacy fields map without dropping it", async () => {
+    fetchMock.mockResolvedValue(
+      jsonResponse(
+        { detail: "invalid", fields: { token: "Required" } },
+        422,
+        "Unprocessable Entity",
+      ),
+    );
+
+    const error = await apiGet("/thing").catch((e: unknown) => e);
+
+    expect((error as ApiError).fieldErrors).toEqual({ token: "Required" });
+  });
+
+  it("keeps a bare detail string as the message", async () => {
+    fetchMock.mockResolvedValue(jsonResponse({ detail: "nope" }, 404, "Not Found"));
+
+    await expect(apiGet("/thing")).rejects.toThrow("nope");
+  });
+
+  it("parses the canonical 401 envelope while still signalling unauthorized", async () => {
+    const events: UnauthorizedDetail[] = [];
+    const listener = (event: Event) =>
+      events.push((event as CustomEvent<UnauthorizedDetail>).detail);
+    window.addEventListener(UNAUTHORIZED_EVENT, listener);
+    fetchMock.mockResolvedValue(
+      jsonResponse(
+        {
+          type: "about:blank",
+          title: "Unauthorized",
+          status: 401,
+          detail: "Session expired",
+          instance: "/api/v1/syncs/",
+          code: "unauthorized",
+          request_id: "req-401",
+        },
+        401,
+        "Unauthorized",
+      ),
+    );
+
+    try {
+      const error = await apiGet("/thing").catch((e: unknown) => e);
+
+      expect((error as ApiError).status).toBe(401);
+      expect((error as Error).message).toBe("Session expired");
+      expect((error as ApiError).code).toBe("unauthorized");
+      expect((error as ApiError).requestId).toBe("req-401");
+      expect((error as ApiError).title).toBe("Unauthorized");
+      expect(events).toEqual([{ from: "/" }]);
+    } finally {
+      window.removeEventListener(UNAUTHORIZED_EVENT, listener);
+    }
+  });
+
+  it("keeps the middleware's not_configured 401 code and detail", async () => {
+    fetchMock.mockResolvedValue(
+      jsonResponse(
+        {
+          type: "about:blank",
+          title: "Unauthorized",
+          status: 401,
+          detail: "not configured",
+          instance: "/api/v1/settings/",
+          code: "not_configured",
+        },
+        401,
+        "Unauthorized",
+      ),
+    );
+
+    const error = await apiGet("/settings").catch((e: unknown) => e);
+
+    expect((error as Error).message).toBe("not configured");
+    expect((error as ApiError).code).toBe("not_configured");
+  });
+
+  it("falls back to the unauthenticated message for an empty 401 body", async () => {
+    fetchMock.mockResolvedValue(jsonResponse({}, 401, "Unauthorized"));
+
+    await expect(apiGet("/thing")).rejects.toThrow("unauthenticated");
+  });
+
+  it("retries once on a canonical csrf_error 403", async () => {
+    // biome-ignore lint/suspicious/noDocumentCookie: test sets the stale CSRF cookie the client reads
+    document.cookie = "ampy3_csrf=stale-token";
+    fetchMock
+      .mockImplementationOnce(async () => {
+        // biome-ignore lint/suspicious/noDocumentCookie: test simulates the server minting a fresh token on the 403 response
+        document.cookie = "ampy3_csrf=fresh-token";
+        return jsonResponse(
+          {
+            type: "about:blank",
+            title: "Forbidden",
+            status: 403,
+            detail: "Request blocked",
+            code: "csrf_error",
+          },
+          403,
+          "Forbidden",
+        );
+      })
+      .mockResolvedValueOnce(jsonResponse({ updated: true }));
+
+    await expect(apiPost("/write", { value: 1 })).resolves.toEqual({ updated: true });
+
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    const retryInit = fetchMock.mock.calls[1][1] as RequestInit;
+    expect(new Headers(retryInit.headers).get("X-CSRF-Token")).toBe("fresh-token");
+
+    // biome-ignore lint/suspicious/noDocumentCookie: test clears the cookie set above
+    document.cookie = "ampy3_csrf=; expires=Thu, 01 Jan 1970 00:00:00 GMT";
+  });
   it("echoes the CSRF cookie on mutating requests only", async () => {
     // biome-ignore lint/suspicious/noDocumentCookie: test sets the CSRF cookie the client reads
     document.cookie = "ampy3_csrf=token-123";

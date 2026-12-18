@@ -20,6 +20,7 @@
     "check:tokens": "node node_modules/@jakeperalta7/ui-components/scripts/check-tokens.mjs src",
     "check:contrast": "node node_modules/@jakeperalta7/ui-components/scripts/check-contrast.mjs src/accent.css",
     "check:bundle": "node scripts/check-bundle.mjs",
+    "check:api": "pnpm run gen:api && git diff --exit-code -- src/api/schema.d.ts",
     "format": "biome format --write .",
     "gen:api": "pnpm --filter ampy3-gen-api exec openapi-typescript ../src/api/openapi.json -o ../src/api/schema.d.ts"
   },

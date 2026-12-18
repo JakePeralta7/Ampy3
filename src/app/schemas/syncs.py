@@ -5,7 +5,7 @@ from typing import Any
 from pydantic import BaseModel, Field
 
 from src.app.constants import DEFAULT_SOURCE, DEFAULT_TARGET
-from src.app.schemas.playlists import TrackTarget
+from src.app.schemas.playlists import TrackDetail, TrackTarget
 
 
 class SyncTriggerRequest(BaseModel):
@@ -48,7 +48,7 @@ class SyncTracksResponse(BaseModel):
     tracks: list[dict[str, Any]]
     matched_tracks: list[dict[str, Any]]
     unmatched_tracks: list[dict[str, Any]]
-    track_details: list[Any]  # list[TrackDetail] — avoids circular import
+    track_details: list[TrackDetail]
     total_count: int
     matched_count: int
     failed_count: int

@@ -3,43 +3,14 @@
  */
 
 import { apiDelete, apiGet, apiPost, apiPut } from "../client";
+import type { components } from "../schema";
 
-export interface ScheduledSync {
-  id: number;
-  source: string;
-  target_ids: string[];
-  source_url: string;
-  target_playlist_name: string;
-  schedule_interval: string;
-  is_active: boolean;
-  last_synced_at: string | null;
-  next_sync_at: string | null;
-  created_at: string;
-  updated_at: string;
-  error_message: string | null;
-  status: string | null;
-}
+type Schemas = components["schemas"];
 
-export interface CreateScheduledSyncInput {
-  source: string;
-  target_ids: string[];
-  source_url: string;
-  target_playlist_name: string;
-  schedule_interval: string;
-}
-
-export interface UpdateScheduledSyncInput {
-  target_ids?: string[];
-  target_playlist_name?: string;
-  schedule_interval?: string;
-  is_active?: boolean;
-}
-
-export interface BulkResponse {
-  processed: number;
-  task_ids?: string[];
-  skipped_ids?: number[];
-}
+export type ScheduledSync = Schemas["ScheduledSyncOut"];
+export type CreateScheduledSyncInput = Schemas["CreateScheduledSyncInput"];
+export type UpdateScheduledSyncInput = Schemas["UpdateScheduledSyncInput"];
+export type BulkResponse = Schemas["BulkResponse"];
 
 export const scheduledSyncsAPI = {
   listScheduledSyncs: (
@@ -57,11 +28,11 @@ export const scheduledSyncsAPI = {
   updateScheduledSync: (syncId: number, input: UpdateScheduledSyncInput): Promise<ScheduledSync> =>
     apiPut<ScheduledSync>(`/v1/schedules/${syncId}`, input),
 
-  deleteScheduledSync: (syncId: number): Promise<{ id: number; success: boolean }> =>
-    apiDelete<{ id: number; success: boolean }>(`/v1/schedules/${syncId}`),
+  deleteScheduledSync: (syncId: number): Promise<Schemas["DeleteResponse"]> =>
+    apiDelete<Schemas["DeleteResponse"]>(`/v1/schedules/${syncId}`),
 
-  triggerSyncNow: (syncId: number): Promise<{ task_id: string; message: string }> =>
-    apiPost<{ task_id: string; message: string }>(`/v1/schedules/${syncId}/sync-now`, {}),
+  triggerSyncNow: (syncId: number): Promise<Schemas["SyncNowResponse"]> =>
+    apiPost<Schemas["SyncNowResponse"]>(`/v1/schedules/${syncId}/sync-now`, {}),
 
   bulkSyncNow: (ids: number[]): Promise<BulkResponse> =>
     apiPost<BulkResponse>("/v1/schedules/bulk/sync-now", { ids }),
