@@ -16,7 +16,7 @@ from src.app.models import (
     SyncRun,
     SyncRunTrack,
 )
-from src.app.worker import phases
+from src.app.worker import match_persist, phases
 from src.app.worker.matcher import TrackMatcher
 from src.app.worker.phases import FinalizePhase, MatchPhase
 from src.app.worker.playlist_sync import PlaylistSync
@@ -109,7 +109,7 @@ class _TitleEngine:
 def _patch_engine(monkeypatch, engine) -> None:  # noqa: ANN001
     monkeypatch.setattr(phases, "get_active_rules_sync", lambda: [object()])
     monkeypatch.setattr(phases, "MatchEngine", lambda target: engine)
-    monkeypatch.setattr(phases, "run_async", lambda coro: asyncio.run(coro))
+    monkeypatch.setattr(match_persist, "run_async", lambda coro: asyncio.run(coro))
 
 
 def test_match_phase_duplicates_matched_per_position(monkeypatch):
@@ -421,7 +421,7 @@ def test_manual_matcher_propagates_infra_errors(monkeypatch):
 
     monkeypatch.setattr(matcher_mod, "get_active_rules_sync", lambda: [object()])
     monkeypatch.setattr(matcher_mod, "MatchEngine", _DownEngine)
-    monkeypatch.setattr("src.app.worker.session.run_async", lambda coro: asyncio.run(coro))
+    monkeypatch.setattr(match_persist, "run_async", lambda coro: asyncio.run(coro))
 
     with pytest.raises(UpstreamUnavailableError):
         TrackMatcher(ctx).match("src1")
@@ -452,7 +452,7 @@ def test_manual_matcher_persists_match_score_like_bulk(monkeypatch):
     monkeypatch.setattr(matcher_mod, "get_active_rules_sync", lambda: [object()])
     monkeypatch.setattr(matcher_mod, "MatchEngine", _OkEngine)
     monkeypatch.setattr(matcher_mod, "log_event_sync", lambda **_kw: None)
-    monkeypatch.setattr("src.app.worker.session.run_async", lambda coro: asyncio.run(coro))
+    monkeypatch.setattr(match_persist, "run_async", lambda coro: asyncio.run(coro))
 
     result = TrackMatcher(ctx).match("src1")
 

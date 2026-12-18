@@ -20,7 +20,7 @@ from src.app.models import (
     SyncRunTrack,
     SyncRunTrackTarget,
 )
-from src.app.worker import phases
+from src.app.worker import match_persist, phases
 from src.app.worker.errors import FinalizeError
 from src.app.worker.phases import FetchPhase, FinalizePhase, MatchPhase
 
@@ -313,7 +313,7 @@ class TestMatchPhase:
 
         monkeypatch.setattr(phases, "get_active_rules_sync", lambda: [object()])
         monkeypatch.setattr(phases, "MatchEngine", lambda target: _FakeEngine())
-        monkeypatch.setattr(phases, "run_async", lambda coro: asyncio.run(coro))
+        monkeypatch.setattr(match_persist, "run_async", lambda coro: asyncio.run(coro))
 
         result = MatchPhase().execute(ctx, {"track_items": ["src1"]})
 
@@ -336,7 +336,7 @@ class TestMatchPhase:
 
         monkeypatch.setattr(phases, "get_active_rules_sync", lambda: [object()])
         monkeypatch.setattr(phases, "MatchEngine", lambda target: _UnreachableEngine())
-        monkeypatch.setattr(phases, "run_async", lambda coro: asyncio.run(coro))
+        monkeypatch.setattr(match_persist, "run_async", lambda coro: asyncio.run(coro))
 
         # An unreachable target must fail the phase, not silently turn every
         # track into "no match".
