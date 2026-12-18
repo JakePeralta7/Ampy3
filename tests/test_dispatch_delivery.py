@@ -1269,6 +1269,14 @@ def test_circuit_probe_failure_defers_blocked_deliveries_with_countdown(
     assert outcome == "retry"
     connection = _connection(sync_db_factory, connection_id)
     assert connection.state == "circuit_open"
+    probe = _delivery(sync_db_factory, probe_id)
+    probe_next = probe.next_attempt_at
+    if probe_next.tzinfo is None:
+        probe_next = probe_next.replace(tzinfo=UTC)
+    assert probe_next == NOW + timedelta(minutes=15)
+    probe_call = next(item for item in enqueued if item["delivery_id"] == probe_id)
+    assert probe_call["countdown"] == 900.0
+    assert probe_call["countdown"] == (probe_next - NOW).total_seconds()
     blocked = _delivery(sync_db_factory, blocked_id)
     assert blocked.state == "pending"
     next_at = blocked.next_attempt_at
@@ -1278,6 +1286,62 @@ def test_circuit_probe_failure_defers_blocked_deliveries_with_countdown(
     assert any(
         item["delivery_id"] == blocked_id and item["countdown"] == 900.0 for item in enqueued
     )
+
+
+@pytest.mark.parametrize(
+    ("response_kind", "attempts"),
+    [
+        ("transport", 3),  # attempt 4 backoff is 1h (+ jitter) > 15m circuit
+        ("rate_limited", 1),  # Retry-After 1800s > 15m circuit
+    ],
+)
+def test_circuit_open_keeps_later_backoff_or_retry_after_countdown(
+    sync_db_factory, monkeypatch, enqueued, response_kind, attempts
+) -> None:
+    connection_id = _seed_connection(sync_db_factory, state="circuit_open")
+    with sync_db_factory() as db:
+        conn = db.get(IntegrationConnection, connection_id)
+        conn.last_error_code = "server_error"
+        conn.last_used_at = NOW - timedelta(minutes=16)
+        db.commit()
+    _seed_sync(sync_db_factory)
+    delivery_id = _seed_delivery(
+        sync_db_factory,
+        connection_id,
+        correlation_id=f"corr-later-{response_kind}",
+        attempts=attempts,
+    )
+    response = (
+        TransportError("still down")
+        if response_kind == "transport"
+        else _error(429, "rate_limited", "slow down", headers={"retry-after": "1800"})
+    )
+    _patch_client(monkeypatch, FakeTransport([response]))
+
+    outcome = integration_service.process_delivery(
+        delivery_id, now=NOW, session_factory=sync_db_factory
+    )
+
+    assert outcome == "retry"
+    delivery = _delivery(sync_db_factory, delivery_id)
+    assert delivery.state == "pending"
+    next_at = delivery.next_attempt_at
+    if next_at.tzinfo is None:
+        next_at = next_at.replace(tzinfo=UTC)
+    expected_delay = (next_at - NOW).total_seconds()
+    assert expected_delay > 900.0
+    call = next(item for item in enqueued if item["delivery_id"] == delivery_id)
+    assert call["countdown"] == pytest.approx(expected_delay, abs=0.001)
+    connection = _connection(sync_db_factory, connection_id)
+    assert connection.state == "circuit_open"
+
+    # At the scheduled retry time the delivery is due (not skipped_not_due)
+    # and the circuit-open window has elapsed, so it can probe immediately.
+    _patch_client(monkeypatch, FakeTransport([TransportError("probe failed")]))
+    later_outcome = integration_service.process_delivery(
+        delivery_id, now=next_at, session_factory=sync_db_factory
+    )
+    assert later_outcome != "skipped_not_due"
 
 
 @pytest.mark.parametrize("circuit_state", ["circuit_open", "half_open"])

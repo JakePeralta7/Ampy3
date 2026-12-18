@@ -2305,7 +2305,10 @@ def process_delivery(
                         if current_next is None or current_next < open_until:
                             delivery_row.next_attempt_at = open_until
                             delivery_row.updated_at = reference
-                        retry_delay = max(0.0, (open_until - reference).total_seconds())
+                            retry_delay = max(0.0, (open_until - reference).total_seconds())
+                        # A retry already scheduled after open_until keeps its
+                        # original delay/countdown so the enqueued task matches
+                        # the persisted next_attempt_at exactly.
                     for pending_id, delay in _defer_pending_for_circuit(
                         db,
                         connection_id,
