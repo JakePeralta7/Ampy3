@@ -88,6 +88,21 @@ function formatErrorEntries(errors: unknown): string[] {
   return [];
 }
 
+function buildApiError(response: Response, body: ApiErrorBody, fallbackMessage?: string): ApiError {
+  const formatted = formatApiError(body, response.status, response.statusText);
+  const isHttpFallback = formatted === `HTTP ${response.status}: ${response.statusText}`;
+  return new ApiError(
+    isHttpFallback && fallbackMessage ? fallbackMessage : formatted,
+    response.status,
+    extractFieldErrors(body.detail, body.errors, body.fields),
+    {
+      code: stringValue(body.code),
+      requestId: stringValue(body.request_id),
+      title: stringValue(body.title),
+    },
+  );
+}
+
 function formatApiError(body: ApiErrorBody, status: number, statusText: string): string {
   const detail = body.detail;
   if (typeof detail === "string" && detail) return detail;
@@ -310,12 +325,11 @@ export async function apiRequest<T = unknown>(
       });
 
       if (!response.ok) {
+        const errorData = (await response.json().catch(() => ({}))) as ApiErrorBody;
         if (response.status === 401) {
           if (!suppressUnauthorized) emitUnauthorized();
-          throw new ApiError("unauthenticated", 401);
+          throw buildApiError(response, errorData, "unauthenticated");
         }
-        const errorData = (await response.json().catch(() => ({}))) as ApiErrorBody;
-        const message = formatApiError(errorData, response.status, response.statusText);
         if (
           response.status === 403 &&
           attempt === 0 &&
@@ -324,16 +338,7 @@ export async function apiRequest<T = unknown>(
         ) {
           continue;
         }
-        const fieldErrors = extractFieldErrors(
-          errorData.detail,
-          errorData.errors,
-          errorData.fields,
-        );
-        throw new ApiError(message, response.status, fieldErrors, {
-          code: stringValue(errorData.code),
-          requestId: stringValue(errorData.request_id),
-          title: stringValue(errorData.title),
-        });
+        throw buildApiError(response, errorData);
       }
 
       return await response.json();
