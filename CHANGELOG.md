@@ -61,9 +61,8 @@ changes are recorded in git history and GitHub releases.
 ### Changed
 
 - Dispatch integration: moving a managed task (or managed track subtask)
-  between non-done statuses (Todo <-> In Progress) is normal board workflow
-  and stays managed; closing, deleting, human open subtasks, or an unknown
-  status category remain terminal/operator-owned conflicts.
+  to any non-done status is normal board workflow and stays managed; closing,
+  deleting, or human open subtasks remain terminal/operator-owned conflicts.
 - Runtime settings moved to PostgreSQL UI ownership: OIDC, retention,
   `ytmusic_explore_timeout_seconds`, `plex_client_id`, startup-bound logging
   level/format, worker concurrency, DB pool/statement timeouts, and the

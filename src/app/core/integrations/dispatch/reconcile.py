@@ -90,7 +90,6 @@ if TYPE_CHECKING:
     from src.app.core.integrations.dispatch.config import DispatchConnectionConfig
 
 COOLDOWN_DAYS = 7
-NON_DONE_TASK_CATEGORIES = frozenset({"todo", "in_progress"})
 RESOLVE_UNAVAILABLE_PROMPT = "choose a done status in Ampy3 Settings"
 
 
@@ -901,10 +900,10 @@ class ReconcileEngine:
     ) -> bool:
         """Apply an observed task status; return True if it consumed the task.
 
-        Moving a managed task between non-done columns (todo <-> in_progress)
-        is normal board workflow: record the observed status and keep managing
-        the task. A done status closes it externally; a missing or unknown
-        category fails closed to operator_owned.
+        Moving a managed task to any non-done column is normal board workflow:
+        record the observed status and keep managing the task. A done status
+        closes it externally; a missing category or status id fails closed to
+        operator_owned.
         """
         status = _field(detail, "status")
         category = _category(status) if status is not None else ""
@@ -912,7 +911,7 @@ class ReconcileEngine:
         if category == "done":
             self._transition_closed_externally(task, pointers, report, now)
             return True
-        if category not in NON_DONE_TASK_CATEGORIES or status_id is None:
+        if not category or status_id is None:
             self._transition_operator_owned(task, report, now)
             return True
         task.last_status_id = status_id
@@ -926,12 +925,12 @@ class ReconcileEngine:
     ) -> bool:
         """Record a non-done subtask column as workflow state.
 
-        Returns False for done or unknown statuses so callers mark the subtask
+        Returns False for done or missing statuses so callers mark the subtask
         operator-owned (done subtask resolution is Ampy3's own write path).
         """
         category = _category(_field(subtask, "status"))
         status_id = _field(subtask, "status_id")
-        if category not in NON_DONE_TASK_CATEGORIES or status_id is None:
+        if not category or category == "done" or status_id is None:
             return False
         changed = False
         for pointer in track_pointers:

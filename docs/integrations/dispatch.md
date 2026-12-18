@@ -79,8 +79,8 @@ follow the same rule for non-done column moves.
 If an operator closes or deletes a managed task in Dispatch, Ampy3 detects the
 conflict and stops writing to it: closed/deleted tasks become terminal and
 their listed tracks are suppressed (suppressed tracks are not resurrected,
-including across a reconnect). A human-added open subtask (or an unknown status
-category) makes the parent operator-owned and stops writes. Tracks of a resolved
+including across a reconnect). A human-added open subtask makes the parent
+operator-owned and stops writes. Tracks of a resolved
 task that reappear within the 7-day cooldown are marked flapping instead of
 creating a new task. After the cooldown, a genuinely new unmatched track opens
 a new episode (a new task) — a terminal task is never reopened.
