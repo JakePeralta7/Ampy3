@@ -533,6 +533,7 @@ async def save_connection(
     if project_changed and not body.confirm_abandon:
         raise _project_change_conflict()
 
+    previous_state = connection.state if connection is not None else None
     if connection is None:
         connection = IntegrationConnection(
             integration_id=integration_id,
@@ -549,7 +550,18 @@ async def save_connection(
         connection.enabled = body.enabled
     if body.auto_push is not None:
         connection.auto_push = body.auto_push
-    connection.state = CONNECTION_STATE_OK if connection.enabled else CONNECTION_STATE_DISABLED
+    # Preserve an active delivery circuit for unrelated saves. Explicit
+    # enable/disable, token replacement or token clearing reset it; a token
+    # clear also drops a stale credential-rejected error.
+    if body.enabled is not None or token_replaced or token_cleared or connection is None:
+        connection.state = CONNECTION_STATE_OK if connection.enabled else CONNECTION_STATE_DISABLED
+    elif previous_state in ("circuit_open", "half_open"):
+        connection.state = previous_state
+    else:
+        connection.state = CONNECTION_STATE_OK if connection.enabled else CONNECTION_STATE_DISABLED
+    if (token_replaced or token_cleared) and connection.last_error_code == "credential_rejected":
+        connection.last_error_code = None
+        connection.last_error_summary = None
     reenqueue_ids: list[int] = []
     if project_changed:
         await session.flush()
@@ -557,17 +569,19 @@ async def save_connection(
             session, connection.id, reason="project_changed", include_dead=True
         )
     elif token_replaced and connection.enabled:
-        # A rejected credential parked deliveries as dead. Updating the token
-        # restores operation: re-arm only those credential-rejected rows; old
-        # project/retired rows stay terminal.
+        # Updating the token restores operation: reset dead credential rows
+        # and re-arm any pending deliveries that were blocked by the circuit.
         now = datetime.now(UTC)
         rows = (
             (
                 await session.execute(
                     select(DispatchDelivery).where(
                         DispatchDelivery.connection_id == connection.id,
-                        DispatchDelivery.state == DELIVERY_STATE_DEAD,
-                        DispatchDelivery.last_error_code == "credential_rejected",
+                        or_(
+                            DispatchDelivery.state == DELIVERY_STATE_PENDING,
+                            (DispatchDelivery.state == DELIVERY_STATE_DEAD)
+                            & (DispatchDelivery.last_error_code == "credential_rejected"),
+                        ),
                     )
                 )
             )
@@ -575,19 +589,17 @@ async def save_connection(
             .all()
         )
         for row in rows:
+            if row.state == DELIVERY_STATE_DEAD:
+                row.attempts = 0
+                row.last_error_code = None
+                row.last_error_summary = None
             row.state = DELIVERY_STATE_PENDING
-            row.attempts = 0
             row.next_attempt_at = None
             row.lease_token = None
             row.lease_expires_at = None
-            row.last_error_code = None
-            row.last_error_summary = None
             row.updated_at = now
-            reenqueue_ids.append(row.id)
-        if connection.last_error_code == "credential_rejected":
-            connection.last_error_code = None
-            connection.last_error_summary = None
-            connection.state = CONNECTION_STATE_OK
+            if row.id not in reenqueue_ids:
+                reenqueue_ids.append(row.id)
     try:
         await session.commit()
     except IntegrityError:
@@ -650,6 +662,9 @@ async def disconnect_connection(
     connection.secrets = {}
     connection.enabled = False
     connection.state = CONNECTION_STATE_DISCONNECTED
+    if connection.last_error_code == "credential_rejected":
+        connection.last_error_code = None
+        connection.last_error_summary = None
     connection.revision += 1
     await _abandon_managed_rows(session, connection.id, reason="connection_disconnected")
     await session.commit()
@@ -1030,8 +1045,6 @@ def after_sync_completed(*, sync_id: int, target_id: str, user_id: str | None) -
             if connection.integration_id not in capable_ids:
                 continue
             if not (connection.secrets or {}).get("token"):
-                continue
-            if connection.state in ("circuit_open", "half_open"):
                 continue
             config = dict(connection.config or {})
             if sync_row.user_id != connection.created_by:
@@ -1683,6 +1696,133 @@ def _retire_delivery(
     delivery.updated_at = now
 
 
+def _connection_for_update_query(connection_id: int) -> Any:
+    """Row-lock query serialising delivery work per connection."""
+    return (
+        select(IntegrationConnection)
+        .where(IntegrationConnection.id == connection_id)
+        .with_for_update()
+    )
+
+
+def _load_connection_locked(db: Any, connection_id: int) -> IntegrationConnection | None:
+    """Load a connection while holding its row lock until the transaction ends."""
+    return db.execute(_connection_for_update_query(connection_id)).scalars().first()
+
+
+def _recover_stale_lease(db: Any, delivery: DispatchDelivery, *, reference: datetime) -> bool:
+    """Conditionally recover one stale in-flight lease.
+
+    The UPDATE re-checks the row state and exact lease token in SQL so a
+    worker that completed (or re-claimed) the delivery between the sweep's
+    read and write is never clobbered.
+    """
+    old_token = delivery.lease_token
+    final_attempt = int(delivery.attempts or 0) >= MAX_DELIVERY_ATTEMPTS
+    values: dict[str, Any] = {
+        "state": DELIVERY_STATE_DEAD if final_attempt else DELIVERY_STATE_PENDING,
+        "lease_token": None,
+        "lease_expires_at": None,
+        "next_attempt_at": None,
+        "updated_at": reference,
+    }
+    if final_attempt:
+        values["last_error_code"] = delivery.last_error_code or "lease_expired"
+        values["last_error_summary"] = "Delivery lease expired after the final attempt."
+    conditions = [
+        DispatchDelivery.id == delivery.id,
+        DispatchDelivery.state == DELIVERY_STATE_IN_FLIGHT,
+    ]
+    if old_token is None:
+        conditions.append(DispatchDelivery.lease_token.is_(None))
+    else:
+        conditions.append(DispatchDelivery.lease_token == old_token)
+    result = db.execute(
+        update(DispatchDelivery)
+        .where(*conditions)
+        .values(**values)
+        .execution_options(synchronize_session=False)
+    )
+    if (result.rowcount or 0) != 1:
+        return False
+    db.execute(
+        update(IntegrationConnection)
+        .where(
+            IntegrationConnection.id == delivery.connection_id,
+            IntegrationConnection.state == "half_open",
+        )
+        .values(state="circuit_open", last_used_at=reference)
+        .execution_options(synchronize_session=False)
+    )
+    return True
+
+
+def _safe_enqueue_delivery(delivery_id: int, *, countdown: float | None = None) -> bool:
+    try:
+        return _enqueue_delivery(delivery_id, countdown=countdown)
+    except Exception:
+        logger.warning(
+            "Failed to enqueue Dispatch delivery %s; sweep will pick it up",
+            delivery_id,
+            exc_info=True,
+        )
+        return False
+
+
+def _pending_due_delivery_ids(
+    db: Any, connection_id: int, delivery_id: int, *, reference: datetime
+) -> list[int]:
+    rows = (
+        db.execute(
+            select(DispatchDelivery)
+            .where(
+                DispatchDelivery.connection_id == connection_id,
+                DispatchDelivery.state == DELIVERY_STATE_PENDING,
+                DispatchDelivery.id != delivery_id,
+            )
+            .order_by(DispatchDelivery.id)
+        )
+        .scalars()
+        .all()
+    )
+    due: list[int] = []
+    for row in rows:
+        next_attempt = _as_utc(row.next_attempt_at)
+        if next_attempt is None or next_attempt <= reference:
+            due.append(row.id)
+    return due
+
+
+def _defer_pending_for_circuit(
+    db: Any, connection_id: int, delivery_id: int, *, open_until: datetime, reference: datetime
+) -> list[tuple[int, float]]:
+    rows = (
+        db.execute(
+            select(DispatchDelivery)
+            .where(
+                DispatchDelivery.connection_id == connection_id,
+                DispatchDelivery.state == DELIVERY_STATE_PENDING,
+                DispatchDelivery.id != delivery_id,
+            )
+            .order_by(DispatchDelivery.id)
+        )
+        .scalars()
+        .all()
+    )
+    deferred: list[tuple[int, float]] = []
+    for row in rows:
+        current_next = _as_utc(row.next_attempt_at)
+        target = open_until
+        if current_next is not None and current_next > target:
+            target = current_next
+        if current_next is None or current_next < open_until:
+            row.next_attempt_at = open_until
+            row.updated_at = reference
+        delay = max(0.0, (target - reference).total_seconds())
+        deferred.append((row.id, delay))
+    return deferred
+
+
 def process_delivery(
     delivery_id: int,
     *,
@@ -1701,6 +1841,8 @@ def process_delivery(
     payload_snapshot: dict[str, Any] = {}
     prior_connection_state = CONNECTION_STATE_OK
     actor_user_id: str | None = None
+    post_commit_enqueue: list[tuple[int, float | None]] = []
+    early_outcome: str | None = None
 
     with factory() as db:
         delivery = (
@@ -1712,15 +1854,7 @@ def process_delivery(
         )
         if delivery is None:
             return "missing"
-        connection = (
-            db.execute(
-                select(IntegrationConnection)
-                .where(IntegrationConnection.id == delivery.connection_id)
-                .with_for_update()
-            )
-            .scalars()
-            .first()
-        )
+        connection = _load_connection_locked(db, delivery.connection_id)
         if connection is None:
             _retire_delivery(
                 db,
@@ -1829,28 +1963,39 @@ def process_delivery(
             open_until = opened + CIRCUIT_OPEN_DURATION
             if reference < open_until:
                 current_next = _as_utc(delivery.next_attempt_at)
+                target_until = open_until
+                if current_next is not None and current_next > target_until:
+                    target_until = current_next
                 if current_next is None or current_next < open_until:
                     delivery.next_attempt_at = open_until
                     delivery.updated_at = reference
                     db.commit()
-                return "skipped_circuit_open"
-            connection.state = "half_open"
-            prior_connection_state = "half_open"
+                delay = max(0.0, (target_until - reference).total_seconds())
+                post_commit_enqueue.append((delivery_id, delay if delay > 0 else None))
+                early_outcome = "skipped_circuit_open"
+            else:
+                connection.state = "half_open"
+                prior_connection_state = "half_open"
 
-        lease_token = uuid.uuid4().hex
-        delivery.attempts = int(delivery.attempts or 0) + 1
-        delivery.state = DELIVERY_STATE_IN_FLIGHT
-        delivery.lease_token = lease_token
-        delivery.lease_expires_at = reference + LEASE_DURATION
-        delivery.updated_at = reference
-        connection.last_used_at = reference
-        correlation_id = delivery.correlation_id
-        connection_id = connection.id
-        target_id = connection.target_id
-        attempts = delivery.attempts
-        payload_snapshot = dict(delivery.payload or {})
-        actor_user_id = connection.created_by
-        db.commit()
+        if early_outcome is None:
+            lease_token = uuid.uuid4().hex
+            delivery.attempts = int(delivery.attempts or 0) + 1
+            delivery.state = DELIVERY_STATE_IN_FLIGHT
+            delivery.lease_token = lease_token
+            delivery.lease_expires_at = reference + LEASE_DURATION
+            delivery.updated_at = reference
+            connection.last_used_at = reference
+            correlation_id = delivery.correlation_id
+            connection_id = connection.id
+            target_id = connection.target_id
+            attempts = delivery.attempts
+            payload_snapshot = dict(delivery.payload or {})
+            actor_user_id = connection.created_by
+            db.commit()
+    if early_outcome is not None:
+        for enqueue_id, countdown in post_commit_enqueue:
+            _safe_enqueue_delivery(enqueue_id, countdown=countdown)
+        return early_outcome
 
     audit_events: list[tuple[str, str, dict[str, Any]]] = []
     retry_delay: float | None = None
@@ -1861,7 +2006,7 @@ def process_delivery(
     failure_summary: str | None = None
     try:
         with factory() as db:
-            connection = db.get(IntegrationConnection, connection_id)
+            connection = _load_connection_locked(db, connection_id)
             if connection is None:
                 raise LookupError("connection vanished")
             token_plain, ciphertext = _secret_material(connection)
@@ -2001,6 +2146,12 @@ def process_delivery(
                     CONNECTION_STATE_OK if connection.enabled else CONNECTION_STATE_DISABLED
                 )
                 connection.last_used_at = reference
+                if prior_connection_state in ("circuit_open", "half_open"):
+                    db.flush()
+                    for pending_id in _pending_due_delivery_ids(
+                        db, connection_id, delivery_id, reference=reference
+                    ):
+                        post_commit_enqueue.append((pending_id, None))
                 db.commit()
                 outcome = "done_skipped"
                 counts = _counts_dict(report)
@@ -2041,6 +2192,12 @@ def process_delivery(
                 connection.last_success_at = reference
                 connection.last_error_code = None
                 connection.last_error_summary = None
+                if prior_connection_state in ("circuit_open", "half_open"):
+                    db.flush()
+                    for pending_id in _pending_due_delivery_ids(
+                        db, connection_id, delivery_id, reference=reference
+                    ):
+                        post_commit_enqueue.append((pending_id, None))
                 db.commit()
                 outcome = "done"
                 counts = _counts_dict(report)
@@ -2141,6 +2298,22 @@ def process_delivery(
                         connection.state = CONNECTION_STATE_OK
                 elif connection.state in ("circuit_open", "half_open"):
                     connection.state = CONNECTION_STATE_OK
+                if connection.state == "circuit_open" and error_code != "credential_rejected":
+                    open_until = reference + CIRCUIT_OPEN_DURATION
+                    if delivery_row is not None and delivery_row.state == DELIVERY_STATE_PENDING:
+                        current_next = _as_utc(delivery_row.next_attempt_at)
+                        if current_next is None or current_next < open_until:
+                            delivery_row.next_attempt_at = open_until
+                            delivery_row.updated_at = reference
+                        retry_delay = max(0.0, (open_until - reference).total_seconds())
+                    for pending_id, delay in _defer_pending_for_circuit(
+                        db,
+                        connection_id,
+                        delivery_id,
+                        open_until=open_until,
+                        reference=reference,
+                    ):
+                        post_commit_enqueue.append((pending_id, delay if delay > 0 else None))
                 db.commit()
                 counts = _counts_dict(report)
                 details = {
@@ -2182,7 +2355,7 @@ def process_delivery(
         )
         with factory() as db:
             delivery_row = db.get(DispatchDelivery, delivery_id)
-            connection = db.get(IntegrationConnection, connection_id)
+            connection = _load_connection_locked(db, connection_id)
             if delivery_row is not None and delivery_row.lease_token == lease_token:
                 if attempts >= MAX_DELIVERY_ATTEMPTS:
                     delivery_row.state = DELIVERY_STATE_DEAD
@@ -2224,14 +2397,9 @@ def process_delivery(
 
     _log_audit_events(audit_events, actor_user_id=actor_user_id)
     if retry_delay is not None:
-        try:
-            _enqueue_delivery(delivery_id, countdown=retry_delay)
-        except Exception:
-            logger.warning(
-                "Failed to enqueue Dispatch delivery retry %s; sweep will pick it up",
-                delivery_id,
-                exc_info=True,
-            )
+        _safe_enqueue_delivery(delivery_id, countdown=retry_delay)
+    for enqueue_id, countdown in post_commit_enqueue:
+        _safe_enqueue_delivery(enqueue_id, countdown=countdown)
     return outcome
 
 
@@ -2262,23 +2430,10 @@ def sweep_dispatch_deliveries(
             stale_by_age = updated is not None and reference - updated >= LEASE_DURATION
             if not (stale_by_lease or stale_by_age):
                 continue
-            connection = db.get(IntegrationConnection, delivery.connection_id)
-            delivery.lease_token = None
-            delivery.lease_expires_at = None
-            delivery.updated_at = reference
-            if connection is not None and connection.state == "half_open":
-                connection.state = "circuit_open"
-                connection.last_used_at = reference
-            if int(delivery.attempts or 0) >= MAX_DELIVERY_ATTEMPTS:
-                delivery.state = DELIVERY_STATE_DEAD
-                delivery.last_error_code = delivery.last_error_code or "lease_expired"
-                delivery.last_error_summary = "Delivery lease expired after the final attempt."
-                delivery.next_attempt_at = None
-            else:
-                delivery.state = DELIVERY_STATE_PENDING
-                delivery.next_attempt_at = None
-            recovered += 1
+            if _recover_stale_lease(db, delivery, reference=reference):
+                recovered += 1
         db.commit()
+        db.expire_all()
         pending = (
             db.execute(
                 select(DispatchDelivery)

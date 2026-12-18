@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -1153,6 +1154,419 @@ def test_circuit_opens_after_five_failures_then_allows_one_probe(
     assert connection.last_error_code is None
     assert connection.last_success_at is not None
     assert len([r for r in transport_probe.requests if r.method == "POST"]) == 1
+
+
+def test_circuit_open_skip_enqueues_with_countdown_until_open_until(
+    sync_db_factory, monkeypatch, enqueued
+) -> None:
+    connection_id = _seed_connection(
+        sync_db_factory,
+        extras={},
+        state="circuit_open",
+    )
+    with sync_db_factory() as db:
+        conn = db.get(IntegrationConnection, connection_id)
+        conn.last_used_at = NOW
+        conn.last_error_code = "server_error"
+        conn.last_error_summary = "peer down"
+        db.commit()
+    delivery_id = _seed_delivery(sync_db_factory, connection_id, correlation_id="corr-skip-open")
+    _patch_client(monkeypatch, FakeTransport([]))
+    later = NOW + timedelta(minutes=5)
+
+    outcome = integration_service.process_delivery(
+        delivery_id, now=later, session_factory=sync_db_factory
+    )
+
+    assert outcome == "skipped_circuit_open"
+    delivery = _delivery(sync_db_factory, delivery_id)
+    assert delivery.state == "pending"
+    next_at = delivery.next_attempt_at
+    if next_at.tzinfo is None:
+        next_at = next_at.replace(tzinfo=UTC)
+    assert next_at == NOW + timedelta(minutes=15)
+    assert enqueued
+    call = next(item for item in enqueued if item["delivery_id"] == delivery_id)
+    assert call["countdown"] == 600.0
+    assert call["countdown"] <= 900.0  # no 24h starvation
+
+
+def test_circuit_open_credential_skip_stays_pending_until_token_update(
+    sync_db_factory, monkeypatch, enqueued
+) -> None:
+    connection_id = _seed_connection(sync_db_factory, state="circuit_open")
+    with sync_db_factory() as db:
+        conn = db.get(IntegrationConnection, connection_id)
+        conn.last_error_code = "credential_rejected"
+        conn.last_used_at = NOW
+        db.commit()
+    delivery_id = _seed_delivery(sync_db_factory, connection_id, correlation_id="corr-skip-cred")
+    _patch_client(monkeypatch, FakeTransport([]))
+
+    outcome = integration_service.process_delivery(
+        delivery_id, now=NOW + timedelta(hours=2), session_factory=sync_db_factory
+    )
+
+    assert outcome == "skipped_circuit_credential"
+    delivery = _delivery(sync_db_factory, delivery_id)
+    assert delivery.state == "pending"
+    assert all(item["delivery_id"] != delivery_id for item in enqueued)
+
+
+def test_circuit_probe_success_requeues_blocked_due_deliveries(
+    sync_db_factory, monkeypatch, enqueued
+) -> None:
+    connection_id = _seed_connection(sync_db_factory, state="circuit_open")
+    with sync_db_factory() as db:
+        conn = db.get(IntegrationConnection, connection_id)
+        conn.last_error_code = "server_error"
+        conn.last_used_at = NOW - timedelta(minutes=16)
+        db.commit()
+    probe_id = _seed_delivery(sync_db_factory, connection_id, correlation_id="corr-probe")
+    blocked_id = _seed_delivery(
+        sync_db_factory,
+        connection_id,
+        correlation_id="corr-blocked",
+        next_attempt_at=NOW - timedelta(minutes=1),
+    )
+    _patch_client(monkeypatch, FakeTransport([]))
+
+    outcome = integration_service.process_delivery(
+        probe_id, now=NOW, session_factory=sync_db_factory
+    )
+
+    assert outcome == "done"
+    connection = _connection(sync_db_factory, connection_id)
+    assert connection.state == "ok"
+    assert any(item["delivery_id"] == blocked_id and item["countdown"] is None for item in enqueued)
+    blocked = _delivery(sync_db_factory, blocked_id)
+    assert blocked.state == "pending"
+
+
+def test_circuit_probe_failure_defers_blocked_deliveries_with_countdown(
+    sync_db_factory, monkeypatch, enqueued
+) -> None:
+    connection_id = _seed_connection(sync_db_factory, state="circuit_open")
+    with sync_db_factory() as db:
+        conn = db.get(IntegrationConnection, connection_id)
+        conn.last_error_code = "server_error"
+        conn.last_used_at = NOW - timedelta(minutes=16)
+        db.commit()
+    probe_id = _seed_delivery(sync_db_factory, connection_id, correlation_id="corr-probe-fail")
+    blocked_id = _seed_delivery(
+        sync_db_factory,
+        connection_id,
+        correlation_id="corr-blocked-fail",
+        next_attempt_at=NOW - timedelta(minutes=1),
+    )
+    _seed_sync(sync_db_factory)
+    _patch_client(monkeypatch, FakeTransport([TransportError("still down")]))
+
+    outcome = integration_service.process_delivery(
+        probe_id, now=NOW, session_factory=sync_db_factory
+    )
+
+    assert outcome == "retry"
+    connection = _connection(sync_db_factory, connection_id)
+    assert connection.state == "circuit_open"
+    blocked = _delivery(sync_db_factory, blocked_id)
+    assert blocked.state == "pending"
+    next_at = blocked.next_attempt_at
+    if next_at.tzinfo is None:
+        next_at = next_at.replace(tzinfo=UTC)
+    assert next_at == NOW + timedelta(minutes=15)
+    assert any(
+        item["delivery_id"] == blocked_id and item["countdown"] == 900.0 for item in enqueued
+    )
+
+
+@pytest.mark.parametrize("circuit_state", ["circuit_open", "half_open"])
+async def test_unrelated_save_preserves_active_circuit_state(
+    session, monkeypatch, circuit_state
+) -> None:
+    from src.app.schemas.integrations import IntegrationConnectionUpdate
+
+    async def fake_log_event(*args, **kwargs):
+        return None
+
+    async def fake_enqueue(delivery_id: int) -> bool:
+        return True
+
+    monkeypatch.setattr(integration_service, "log_event", fake_log_event)
+    monkeypatch.setattr(integration_service, "_enqueue_delivery_async", fake_enqueue)
+    conn = IntegrationConnection(
+        integration_id="dispatch",
+        target_id=TARGET,
+        enabled=True,
+        auto_push=True,
+        config={"base_url": BASE_URL, "project_id": PROJECT_ID},
+        secrets={"token": crypto.encrypt_token(TOKEN)},
+        revision=1,
+        state=circuit_state,
+        last_error_code="server_error",
+        last_error_summary="circuit open",
+        created_by=USER,
+    )
+    session.add(conn)
+    await session.commit()
+
+    await integration_service.save_connection(
+        session,
+        integration_id="dispatch",
+        target_id=TARGET,
+        body=IntegrationConnectionUpdate(
+            config={"min_unique_tracks_per_artist": 3}, expected_revision=1
+        ),
+        if_match=None,
+        actor_user_id=USER,
+    )
+
+    await session.refresh(conn)
+    assert conn.state == circuit_state
+    assert conn.last_error_code == "server_error"
+    assert conn.config["min_unique_tracks_per_artist"] == 3
+
+
+async def test_explicit_enable_or_disable_resets_circuit(session, monkeypatch) -> None:
+    from src.app.schemas.integrations import IntegrationConnectionUpdate
+
+    async def fake_log_event(*args, **kwargs):
+        return None
+
+    async def fake_enqueue(delivery_id: int) -> bool:
+        return True
+
+    monkeypatch.setattr(integration_service, "log_event", fake_log_event)
+    monkeypatch.setattr(integration_service, "_enqueue_delivery_async", fake_enqueue)
+    conn = IntegrationConnection(
+        integration_id="dispatch",
+        target_id=TARGET,
+        enabled=True,
+        auto_push=True,
+        config={"base_url": BASE_URL, "project_id": PROJECT_ID},
+        secrets={"token": crypto.encrypt_token(TOKEN)},
+        revision=1,
+        state="circuit_open",
+        last_error_code="server_error",
+        created_by=USER,
+    )
+    session.add(conn)
+    await session.commit()
+
+    await integration_service.save_connection(
+        session,
+        integration_id="dispatch",
+        target_id=TARGET,
+        body=IntegrationConnectionUpdate(enabled=True, expected_revision=1),
+        if_match=None,
+        actor_user_id=USER,
+    )
+    await session.refresh(conn)
+    assert conn.state == "ok"
+
+    conn.state = "circuit_open"
+    await session.commit()
+    await integration_service.save_connection(
+        session,
+        integration_id="dispatch",
+        target_id=TARGET,
+        body=IntegrationConnectionUpdate(enabled=False, expected_revision=2),
+        if_match=None,
+        actor_user_id=USER,
+    )
+    await session.refresh(conn)
+    assert conn.state == "disabled"
+
+
+async def test_token_clear_clears_stale_credential_error_and_token_replace_requeues_pending(
+    session, monkeypatch
+) -> None:
+    from src.app.schemas.integrations import IntegrationConnectionUpdate
+
+    async def fake_log_event(*args, **kwargs):
+        return None
+
+    queued: list[int] = []
+
+    async def fake_enqueue(delivery_id: int) -> bool:
+        queued.append(delivery_id)
+        return True
+
+    monkeypatch.setattr(integration_service, "log_event", fake_log_event)
+    monkeypatch.setattr(integration_service, "_enqueue_delivery_async", fake_enqueue)
+    conn = IntegrationConnection(
+        integration_id="dispatch",
+        target_id=TARGET,
+        enabled=True,
+        auto_push=True,
+        config={"base_url": BASE_URL, "project_id": PROJECT_ID},
+        secrets={"token": crypto.encrypt_token(TOKEN)},
+        revision=1,
+        state="circuit_open",
+        last_error_code="credential_rejected",
+        last_error_summary="token rejected",
+        created_by=USER,
+    )
+    session.add(conn)
+    await session.commit()
+    dead = DispatchDelivery(
+        connection_id=conn.id,
+        kind="run",
+        dedupe_key="run:dead-cred",
+        correlation_id="corr-dead",
+        state="dead",
+        attempts=1,
+        last_error_code="credential_rejected",
+        payload={"connection_id": conn.id, "target_id": TARGET, "project_id": PROJECT_ID},
+    )
+    blocked = DispatchDelivery(
+        connection_id=conn.id,
+        kind="run",
+        dedupe_key="run:blocked-pending",
+        correlation_id="corr-blocked",
+        state="pending",
+        attempts=1,
+        next_attempt_at=NOW + timedelta(hours=2),
+        payload={"connection_id": conn.id, "target_id": TARGET, "project_id": PROJECT_ID},
+    )
+    session.add_all([dead, blocked])
+    await session.commit()
+
+    await integration_service.save_connection(
+        session,
+        integration_id="dispatch",
+        target_id=TARGET,
+        body=IntegrationConnectionUpdate(
+            config={"token": "replacement-token"}, expected_revision=1
+        ),
+        if_match=None,
+        actor_user_id=USER,
+    )
+
+    await session.refresh(conn)
+    await session.refresh(dead)
+    await session.refresh(blocked)
+    assert conn.state == "ok"
+    assert conn.last_error_code is None
+    assert dead.state == "pending" and dead.attempts == 0
+    assert blocked.state == "pending" and blocked.next_attempt_at is None
+    assert set(queued) == {dead.id, blocked.id}
+
+    # Clearing the token (on a disabled connection) drops stale credential state.
+    conn.enabled = False
+    conn.state = "circuit_open"
+    conn.last_error_code = "credential_rejected"
+    conn.last_error_summary = "token rejected"
+    await session.commit()
+    await integration_service.save_connection(
+        session,
+        integration_id="dispatch",
+        target_id=TARGET,
+        body=IntegrationConnectionUpdate(config={"token": None}, expected_revision=2),
+        if_match=None,
+        actor_user_id=USER,
+    )
+    await session.refresh(conn)
+    assert conn.state == "disabled"
+    assert conn.last_error_code is None
+    assert conn.last_error_summary is None
+    assert "token" not in (conn.secrets or {})
+
+
+def test_stale_lease_recovery_never_clobbers_completed_or_reclaimed_rows(
+    sync_db_factory,
+) -> None:
+    connection_id = _seed_connection(sync_db_factory)
+    completed_id = _seed_delivery(
+        sync_db_factory,
+        connection_id,
+        correlation_id="corr-lease-done",
+        state="in_flight",
+        attempts=1,
+        lease_token="old-lease",
+        lease_expires_at=NOW - timedelta(seconds=1),
+    )
+    stale_completed = SimpleNamespace(
+        id=completed_id,
+        connection_id=connection_id,
+        lease_token="old-lease",
+        attempts=1,
+        last_error_code=None,
+    )
+    with sync_db_factory() as db:
+        row = db.get(DispatchDelivery, completed_id)
+        row.state = "done"
+        row.lease_token = None
+        row.lease_expires_at = None
+        row.last_error_code = None
+        db.commit()
+    with sync_db_factory() as db:
+        assert integration_service._recover_stale_lease(db, stale_completed, reference=NOW) is False
+        db.commit()
+    completed = _delivery(sync_db_factory, completed_id)
+    assert completed.state == "done"
+    assert completed.lease_token is None
+
+    reclaimed_id = _seed_delivery(
+        sync_db_factory,
+        connection_id,
+        correlation_id="corr-lease-reclaimed",
+        state="in_flight",
+        attempts=1,
+        lease_token="new-lease",
+        lease_expires_at=NOW - timedelta(seconds=1),
+    )
+    stale_snapshot = SimpleNamespace(
+        id=reclaimed_id,
+        connection_id=connection_id,
+        lease_token="old-lease",
+        attempts=1,
+        last_error_code=None,
+    )
+    with sync_db_factory() as db:
+        assert integration_service._recover_stale_lease(db, stale_snapshot, reference=NOW) is False
+        db.commit()
+    reclaimed = _delivery(sync_db_factory, reclaimed_id)
+    assert reclaimed.state == "in_flight"
+    assert reclaimed.lease_token == "new-lease"
+
+
+def test_connection_lock_query_and_processing_use_for_update(sync_db_factory, monkeypatch) -> None:
+    from sqlalchemy.dialects import postgresql
+
+    stmt = integration_service._connection_for_update_query(7)
+    assert stmt._for_update_arg is not None
+    compiled = str(stmt.compile(dialect=postgresql.dialect()))
+    assert "integration_connection" in compiled
+    assert "FOR UPDATE" in compiled
+
+    connection_id = _seed_connection(sync_db_factory)
+    _seed_sync(sync_db_factory)
+    delivery_id = _seed_delivery(sync_db_factory, connection_id, correlation_id="corr-lock")
+    transport = FakeTransport(
+        [
+            make_response(200, _user_json()),
+            _items_response([]),
+            _task_response(task_id=555, version=1),
+        ]
+    )
+    _patch_client(monkeypatch, transport)
+    locked_calls: list[int] = []
+    real_locked = integration_service._load_connection_locked
+
+    def recording_locked(db, conn_id):
+        locked_calls.append(conn_id)
+        return real_locked(db, conn_id)
+
+    monkeypatch.setattr(integration_service, "_load_connection_locked", recording_locked)
+
+    outcome = integration_service.process_delivery(
+        delivery_id, now=NOW, session_factory=sync_db_factory
+    )
+
+    assert outcome == "done"
+    # Claim transaction and the full reconcile session both lock the row.
+    assert locked_calls.count(connection_id) >= 2
 
 
 def test_lease_recovery_resets_stale_in_flight_and_sweep_delivers(

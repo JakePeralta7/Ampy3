@@ -243,6 +243,40 @@ def test_after_sync_completed_ignores_failed_run_and_disabled_connections(
     )
 
 
+def test_after_sync_completed_inserts_delivery_while_circuit_open(
+    sync_db_factory, monkeypatch, audit_events
+) -> None:
+    connection_id = _seed_connection(sync_db_factory)
+    with sync_db_factory() as db:
+        connection = db.get(IntegrationConnection, connection_id)
+        connection.state = "circuit_open"
+        connection.last_error_code = "server_error"
+        connection.last_error_summary = "peer down"
+        db.commit()
+    sync_id, run_id = _seed_sync_and_run(sync_db_factory)
+    monkeypatch.setattr(
+        integration_service, "_sync_session_factory", lambda *_a, **_k: sync_db_factory
+    )
+    enqueued: list[int] = []
+    monkeypatch.setattr(
+        integration_service,
+        "_enqueue_delivery",
+        lambda delivery_id, **_k: enqueued.append(delivery_id) or True,
+    )
+
+    count = integration_service.after_sync_completed(
+        sync_id=sync_id, target_id=TARGET, user_id=USER
+    )
+
+    assert count == 1
+    with sync_db_factory() as db:
+        delivery = db.execute(select(DispatchDelivery)).scalar_one()
+    assert delivery.dedupe_key == f"run:{run_id}"
+    assert delivery.payload["run_id"] == run_id
+    assert delivery.state == "pending"
+    assert enqueued == [delivery.id]
+
+
 def test_after_sync_completed_handles_missing_sync_without_error(
     sync_db_factory, monkeypatch, audit_events
 ) -> None:
