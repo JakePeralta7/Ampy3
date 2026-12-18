@@ -872,6 +872,43 @@ async def test_async_tls_verification_cannot_be_disabled() -> None:
         await async_client.aclose()
 
 
+async def test_manual_push_failed_run_warning_visible_through_get_connections(
+    file_db, monkeypatch
+) -> None:
+    async_factory, sync_factory = file_db
+    connection_id = _seed_connection(sync_factory)
+    sync_id = _seed_sync(sync_factory, tracks=[])
+    _seed_run(sync_factory, sync_id, status="failed")
+    delivery_id = _seed_delivery(
+        sync_factory,
+        connection_id,
+        kind="manual_push",
+        correlation_id="corr-manual-failed-warning",
+    )
+    transport = FakeTransport([])
+    _patch_client(monkeypatch, transport)
+
+    outcome = integration_service.process_delivery(
+        delivery_id, now=NOW, session_factory=sync_factory
+    )
+
+    assert outcome == "done"
+    assert transport.requests == []
+    delivery = _delivery(sync_factory, delivery_id)
+    assert delivery.payload["warnings"] == ["latest_run_failed"]
+    async with async_factory() as db:
+        rows = await integrations_api.list_connections(
+            "dispatch",
+            db=db,
+            _user=CurrentUser(plex_user_id=USER, username="operator"),
+        )
+    plex = next(row for row in rows if row.target_id == TARGET)
+    assert plex.last_reconcile is not None
+    assert plex.last_reconcile.warnings == ["latest_run_failed"]
+    assert plex.last_reconcile.counts["created"] == 0
+    assert plex.last_reconcile.skipped["deferred"] == 0
+
+
 # ── Token never leaks via GET/OpenAPI/errors/logs/audit/queries ────────
 
 

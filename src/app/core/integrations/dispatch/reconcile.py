@@ -516,14 +516,15 @@ class ReconcileEngine:
         pointer_by_key = {(p.sync_id, p.track_key): p for p in conn_pointers}
         previously_matched = {p.track_key for p in conn_pointers if p.state == PointerState.MATCHED}
 
-        # Mark matched/removed pointers first.
+        # Mark matched/removed pointers first. Suppressed/abandoned pointers
+        # are immutable suppression/retention memory: refreshing their
+        # metadata would bump updated_at and defeat retention pruning.
         for pointer in conn_pointers:
+            if pointer.state in (PointerState.SUPPRESSED, PointerState.ABANDONED):
+                continue
             entry = observed.get((pointer.sync_id, pointer.track_key))
             if entry is not None:
-                if entry.matched and pointer.state not in (
-                    PointerState.SUPPRESSED,
-                    PointerState.ABANDONED,
-                ):
+                if entry.matched:
                     pointer.state = PointerState.MATCHED
                     pointer.unmatched_run_count = 0
                 if not entry.matched:
@@ -535,12 +536,8 @@ class ReconcileEngine:
                             pointer.track_metadata, entry
                         )
             else:
-                if pointer.state not in (
-                    PointerState.SUPPRESSED,
-                    PointerState.ABANDONED,
-                ):
-                    pointer.state = PointerState.SOURCE_REMOVED
-                    pointer.unmatched_run_count = 0
+                pointer.state = PointerState.SOURCE_REMOVED
+                pointer.unmatched_run_count = 0
 
         reappeared_keys: set[str] = set()
         count_run = trigger is ReconcileTrigger.COMPLETED_RUN
@@ -566,6 +563,8 @@ class ReconcileEngine:
                 pointers.append(pointer)
                 conn_pointers.append(pointer)
                 pointer_by_key[(entry.sync_id, key)] = pointer
+            elif pointer.state in (PointerState.SUPPRESSED, PointerState.ABANDONED):
+                continue
             was_matched = pointer.state in (PointerState.MATCHED, PointerState.REAPPEARED)
             if was_matched or key in previously_matched:
                 reappeared_keys.add(key)
@@ -764,7 +763,19 @@ class ReconcileEngine:
     def _suppress_task_pointers(
         task: ArtistTaskRecord, pointers: Sequence[TrackPointerRecord]
     ) -> None:
-        for pointer in ReconcileEngine._pointers_for_task(pointers, task):
+        # Only pointers already owned by this task (attached in an earlier
+        # episode/reconcile) are suppression memory. A newly created pointer
+        # from the current run is still unattached and must stay UNMATCHED so
+        # the new track is picked up by the next episode.
+        if task.id is None:
+            return
+        for pointer in pointers:
+            if pointer.connection_id != task.connection_id:
+                continue
+            if pointer.artist_key != task.artist_key:
+                continue
+            if pointer.parent_artist_task_id != task.id:
+                continue
             if pointer.state not in (PointerState.ABANDONED,):
                 pointer.state = PointerState.SUPPRESSED
 
@@ -1008,7 +1019,6 @@ class ReconcileEngine:
     ) -> None:
         if task.dispatch_task_id is None:
             return
-        self._attach_pointers(task, tracks, pointers)
         try:
             detail = self._client.tasks.get(task.dispatch_task_id).data
         except NotFoundError:
@@ -1023,6 +1033,11 @@ class ReconcileEngine:
             now=now,
         ):
             return
+
+        # Attach only after the existing task is known to still be ours and
+        # active; an external close/delete must not swallow a never-listed
+        # track created in this same delivery.
+        self._attach_pointers(task, tracks, pointers)
 
         self._subtask_map = {
             int(_field(subtask, "id")): subtask
@@ -1590,9 +1605,16 @@ class ReconcileEngine:
         report: ReconcileReport,
         now: datetime,
     ) -> None:
+        prior_status_id = track_pointers[0].subtask_status_id if track_pointers else None
         fresh = self._get_subtask(subtask_id)
         if fresh is None:
             self._mark_subtask_operator_owned(track_pointers, report, now, deleted=True)
+            return
+        if _category(_field(fresh, "status")) == "done":
+            self._mark_subtask_operator_owned(track_pointers, report, now)
+            return
+        if prior_status_id is not None and _field(fresh, "status_id") != prior_status_id:
+            self._mark_subtask_operator_owned(track_pointers, report, now)
             return
         if _field(fresh, "description_json") == desired_description:
             new_hash = subtask_content_hash(desired_description)

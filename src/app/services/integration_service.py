@@ -85,6 +85,9 @@ MAX_SCAN_UNMATCHED_ROWS = 100
 LEASE_DURATION = timedelta(minutes=30)
 CIRCUIT_FAILURE_THRESHOLD = 5
 CIRCUIT_OPEN_DURATION = timedelta(minutes=15)
+# A sibling that arrives while a half-open probe is in flight is retried
+# shortly instead of waiting for the daily sweep if the probe vanishes.
+CIRCUIT_PROBE_SKIP_RETRY_SECONDS = 60.0
 # 1 min, 5 min, 15 min, 1 h, 6 h with bounded jitter.
 DELIVERY_BACKOFF_SECONDS: tuple[float, ...] = (60.0, 300.0, 900.0, 3600.0, 21600.0)
 MAX_RETRY_AFTER_SECONDS = DELIVERY_BACKOFF_SECONDS[-1]
@@ -203,11 +206,34 @@ async def _managed_task_counts(session: AsyncSession, connection_id: int) -> dic
     return {state: count for state, count in (await session.execute(stmt)).all()}
 
 
+def _bounded_int_map(value: Any, allowed: tuple[str, ...]) -> dict[str, int]:
+    if not isinstance(value, dict):
+        return {}
+    result: dict[str, int] = {}
+    for key in allowed:
+        if key not in value:
+            continue
+        try:
+            result[key] = max(0, int(value[key]))
+        except TypeError, ValueError:
+            continue
+    return result
+
+
+def _bounded_warning_list(value: Any) -> list[str]:
+    if not isinstance(value, list):
+        return []
+    result: list[str] = []
+    for raw in value[:20]:
+        cleaned = " ".join(str(raw or "").split())[:300]
+        if cleaned and cleaned not in result:
+            result.append(cleaned)
+    return result
+
+
 async def _last_reconcile(
     session: AsyncSession, connection_id: int
 ) -> IntegrationLastReconcile | None:
-    # Delivery summary only: payloads are ids-only, so reconcile counts land
-    # with Task 9's delivery processing.
     stmt = (
         select(DispatchDelivery)
         .where(DispatchDelivery.connection_id == connection_id)
@@ -217,6 +243,7 @@ async def _last_reconcile(
     delivery = (await session.execute(stmt)).scalar_one_or_none()
     if delivery is None:
         return None
+    payload = delivery.payload if isinstance(delivery.payload, dict) else {}
     return IntegrationLastReconcile(
         delivery_id=delivery.id,
         kind=delivery.kind,
@@ -225,6 +252,9 @@ async def _last_reconcile(
         error_code=delivery.last_error_code,
         created_at=delivery.created_at,
         updated_at=delivery.updated_at,
+        counts=_bounded_int_map(payload.get("counts"), _COUNT_FIELDS),
+        skipped=_bounded_int_map(payload.get("skipped"), _SKIPPED_FIELDS),
+        warnings=_bounded_warning_list(payload.get("warnings")),
     )
 
 
@@ -247,8 +277,18 @@ async def connection_to_out(
             auto_push=True,
             state="unconfigured",
             revision=0,
+            config={},
         )
-    config = dict(connection.config or {})
+    try:
+        sensitive = set(_integration(integration_id).sensitive_keys) | {"token"}
+    except NotFoundError:
+        sensitive = {"token"}
+    stored_config = {
+        str(key): value
+        for key, value in dict(connection.config or {}).items()
+        if str(key) not in sensitive
+    }
+    config = stored_config
     return IntegrationConnectionOut(
         integration_id=connection.integration_id,
         target_id=connection.target_id,
@@ -258,6 +298,7 @@ async def connection_to_out(
         auto_push=connection.auto_push,
         state=connection.state,
         revision=connection.revision,
+        config=stored_config,
         base_url=config.get("base_url"),
         project_id=config.get("project_id"),
         project_name=None,
@@ -325,16 +366,21 @@ def _coerce_secret(value: Any) -> str:
 
 
 def _validation_error(exc: ValidationError) -> ValidationFailedError:
-    """Map a pydantic rejection to a 422 that never echoes submitted values."""
-    issues = [
-        {
-            "loc": [str(part) for part in error.get("loc", ())],
-            "msg": str(error.get("msg", "Invalid value")),
-        }
-        for error in exc.errors()
-    ]
+    """Map a pydantic rejection to a 422 that never echoes submitted values.
+
+    ``details`` is a string-keyed ``{field_path: message}`` map so the HTTP
+    envelope is ``{"detail": ..., "errors": {"base_url": "..."}}``.
+    """
+    issues: list[dict[str, Any]] = []
+    errors: dict[str, str] = {}
+    for error in exc.errors():
+        loc = ".".join(str(part) for part in error.get("loc", ())) or "config"
+        msg = str(error.get("msg", "Invalid value"))
+        issues.append({"loc": loc.split("."), "msg": msg})
+        if loc not in errors:
+            errors[loc] = msg
     summary = "; ".join(f"{'.'.join(issue['loc']) or 'config'}: {issue['msg']}" for issue in issues)
-    return ValidationFailedError(f"Invalid integration configuration: {summary}", details=issues)
+    return ValidationFailedError(f"Invalid integration configuration: {summary}", details=errors)
 
 
 def _revision_conflict() -> ConflictError:
@@ -521,7 +567,7 @@ async def save_connection(
     if enabled and not new_secrets.get("token"):
         raise ValidationFailedError(
             "A Dispatch token is required to enable this connection.",
-            details=[{"loc": ["token"], "msg": "Required to enable the connection"}],
+            details={"token": "Required to enable the connection"},
         )
 
     previous_project = (connection.config or {}).get("project_id") if connection else None
@@ -1254,19 +1300,46 @@ def _counts_dict(report: Any) -> dict[str, int]:
     return {name: int(getattr(report, name, 0) or 0) for name in _COUNT_FIELDS}
 
 
+_SKIPPED_FIELDS = (
+    "below_threshold",
+    "below_threshold_tracks",
+    "missing_artist",
+    "unstable",
+    "skipped_operator_owned",
+    "deferred",
+)
+
+
 def _skipped_dict(report: Any) -> dict[str, int]:
-    return {
-        "below_threshold": int(getattr(report, "below_threshold", 0) or 0),
-        "below_threshold_tracks": int(getattr(report, "below_threshold_tracks", 0) or 0),
-        "missing_artist": int(getattr(report, "missing_artist", 0) or 0),
-        "unstable": int(getattr(report, "unstable", 0) or 0),
-        "skipped_operator_owned": int(getattr(report, "skipped_operator_owned", 0) or 0),
-        "deferred": int(getattr(report, "deferred", 0) or 0),
-    }
+    return {name: int(getattr(report, name, 0) or 0) for name in _SKIPPED_FIELDS}
+
+
+def _bounded_warnings(
+    report: Any,
+    *,
+    token_plain: str | None = None,
+    ciphertext: str | None = None,
+) -> list[str]:
+    cleaned: list[str] = []
+    for raw in list(getattr(report, "warnings", None) or [])[:20]:
+        message = _bounded_summary(
+            str(raw or ""),
+            token_plain=token_plain,
+            ciphertext=ciphertext,
+            limit=300,
+        )
+        if message and message not in cleaned:
+            cleaned.append(message)
+    return cleaned
 
 
 def _updated_payload(
-    payload: dict[str, Any], report: Any, *, dispatch_request_id: str | None
+    payload: dict[str, Any],
+    report: Any,
+    *,
+    dispatch_request_id: str | None,
+    token_plain: str | None = None,
+    ciphertext: str | None = None,
 ) -> dict[str, Any]:
     updated = dict(payload or {})
     updated["counts"] = _counts_dict(report)
@@ -1278,6 +1351,8 @@ def _updated_payload(
     issues = [str(issue)[:64] for issue in (getattr(report, "issues", None) or [])][:20]
     if issues:
         updated["issues"] = issues
+    warnings = _bounded_warnings(report, token_plain=token_plain, ciphertext=ciphertext)
+    updated["warnings"] = warnings
     return updated
 
 
@@ -1448,16 +1523,30 @@ def _persist_dispatch_records(
             pointer.id = row.id
             pointer_map[row.id] = row
         else:
-            row.artist_key = pointer.artist_key
-            row.artist_display = pointer.artist_display
-            row.track_metadata = dict(pointer.track_metadata or {})
-            row.state = str(pointer.state)
-            row.unmatched_run_count = pointer.unmatched_run_count
-            row.parent_artist_task_id = pointer.parent_artist_task_id
-            row.dispatch_subtask_id = pointer.dispatch_subtask_id
-            row.subtask_state = pointer.subtask_state
-            row.subtask_decision_reason = pointer.subtask_decision_reason
-            row.updated_at = now
+            metadata = dict(pointer.track_metadata or {})
+            state = str(pointer.state)
+            changed = (
+                row.artist_key != pointer.artist_key
+                or row.artist_display != pointer.artist_display
+                or dict(row.track_metadata or {}) != metadata
+                or row.state != state
+                or row.unmatched_run_count != pointer.unmatched_run_count
+                or row.parent_artist_task_id != pointer.parent_artist_task_id
+                or row.dispatch_subtask_id != pointer.dispatch_subtask_id
+                or row.subtask_state != pointer.subtask_state
+                or row.subtask_decision_reason != pointer.subtask_decision_reason
+            )
+            if changed:
+                row.artist_key = pointer.artist_key
+                row.artist_display = pointer.artist_display
+                row.track_metadata = metadata
+                row.state = state
+                row.unmatched_run_count = pointer.unmatched_run_count
+                row.parent_artist_task_id = pointer.parent_artist_task_id
+                row.dispatch_subtask_id = pointer.dispatch_subtask_id
+                row.subtask_state = pointer.subtask_state
+                row.subtask_decision_reason = pointer.subtask_decision_reason
+                row.updated_at = now
 
 
 def _build_track_entries(
@@ -1823,6 +1912,108 @@ def _defer_pending_for_circuit(
     return deferred
 
 
+def _delivery_scope_retirement(
+    payload: dict[str, Any], connection: IntegrationConnection
+) -> tuple[str, str, str] | None:
+    current_project = dict(connection.config or {}).get("project_id")
+    if payload.get("connection_id") is not None and payload.get("connection_id") != connection.id:
+        return (
+            "retired_config",
+            "config_error",
+            "Delivery connection scope does not match the configured connection.",
+        )
+    if payload.get("target_id") is not None and payload.get("target_id") != connection.target_id:
+        return (
+            "retired_config",
+            "config_error",
+            "Delivery target scope does not match the configured connection.",
+        )
+    if payload.get("project_id") is not None and payload.get("project_id") != current_project:
+        return (
+            "retired_project",
+            "project_changed",
+            "Delivery belongs to a previous Dispatch project and was retired.",
+        )
+    return None
+
+
+def _delivery_connection_retirement(
+    connection: IntegrationConnection,
+) -> tuple[str, str, str] | None:
+    if not connection.enabled or connection.state == CONNECTION_STATE_DISCONNECTED:
+        return (
+            "retired_disconnected",
+            "connection_disconnected",
+            "Connection is disabled or disconnected; delivery retired.",
+        )
+    if not (connection.secrets or {}).get("token"):
+        return (
+            "retired_no_token",
+            "connection_disconnected",
+            "Connection has no stored token; delivery retired.",
+        )
+    return None
+
+
+def _connection_still_accepts_delivery(
+    connection: IntegrationConnection, payload: dict[str, Any]
+) -> bool:
+    if not connection.enabled or connection.state == CONNECTION_STATE_DISCONNECTED:
+        return False
+    if not (connection.secrets or {}).get("token"):
+        return False
+    return _delivery_scope_retirement(payload, connection) is None
+
+
+def _requeue_due_pending_siblings(
+    db: Any, connection_id: int, delivery_id: int, *, reference: datetime
+) -> list[tuple[int, float | None]]:
+    db.flush()
+    return [
+        (pending_id, None)
+        for pending_id in _pending_due_delivery_ids(
+            db, connection_id, delivery_id, reference=reference
+        )
+    ]
+
+
+def _open_circuit_and_defer_siblings(
+    db: Any,
+    connection: IntegrationConnection,
+    *,
+    delivery_id: int,
+    delivery_row: DispatchDelivery | None,
+    reference: datetime,
+    current_delay: float | None,
+) -> tuple[float | None, list[tuple[int, float | None]]]:
+    """Reopen the circuit and defer/enqueue every pending sibling row.
+
+    Centralised so every failure path (transient circuit error, permanent
+    non-circuit probe failure, unexpected exception) treats siblings the same.
+    """
+    connection.state = "circuit_open"
+    open_until = reference + CIRCUIT_OPEN_DURATION
+    retry_delay = current_delay
+    db.flush()
+    if delivery_row is not None and delivery_row.state == DELIVERY_STATE_PENDING:
+        current_next = _as_utc(delivery_row.next_attempt_at)
+        if current_next is None or current_next < open_until:
+            delivery_row.next_attempt_at = open_until
+            delivery_row.updated_at = reference
+            retry_delay = max(0.0, (open_until - reference).total_seconds())
+    deferred = [
+        (pending_id, delay if delay > 0 else None)
+        for pending_id, delay in _defer_pending_for_circuit(
+            db,
+            connection.id,
+            delivery_id,
+            open_until=open_until,
+            reference=reference,
+        )
+    ]
+    return retry_delay, deferred
+
+
 def process_delivery(
     delivery_id: int,
     *,
@@ -1881,64 +2072,14 @@ def process_delivery(
             return "skipped_not_due"
 
         payload = dict(delivery.payload or {})
-        config_dict = dict(connection.config or {})
-        current_project = config_dict.get("project_id")
-        if (
-            payload.get("connection_id") is not None
-            and payload.get("connection_id") != connection.id
-        ):
-            _retire_delivery(
-                db,
-                delivery,
-                reason="config_error",
-                summary="Delivery connection scope does not match the configured connection.",
-                now=reference,
-            )
+        retirement = _delivery_scope_retirement(payload, connection)
+        if retirement is None:
+            retirement = _delivery_connection_retirement(connection)
+        if retirement is not None:
+            outcome, reason, summary = retirement
+            _retire_delivery(db, delivery, reason=reason, summary=summary, now=reference)
             db.commit()
-            return "retired_config"
-        if (
-            payload.get("target_id") is not None
-            and payload.get("target_id") != connection.target_id
-        ):
-            _retire_delivery(
-                db,
-                delivery,
-                reason="config_error",
-                summary="Delivery target scope does not match the configured connection.",
-                now=reference,
-            )
-            db.commit()
-            return "retired_config"
-        if payload.get("project_id") is not None and payload.get("project_id") != current_project:
-            _retire_delivery(
-                db,
-                delivery,
-                reason="project_changed",
-                summary="Delivery belongs to a previous Dispatch project and was retired.",
-                now=reference,
-            )
-            db.commit()
-            return "retired_project"
-        if not connection.enabled or connection.state == CONNECTION_STATE_DISCONNECTED:
-            _retire_delivery(
-                db,
-                delivery,
-                reason="connection_disconnected",
-                summary="Connection is disabled or disconnected; delivery retired.",
-                now=reference,
-            )
-            db.commit()
-            return "retired_disconnected"
-        if not (connection.secrets or {}).get("token"):
-            _retire_delivery(
-                db,
-                delivery,
-                reason="connection_disconnected",
-                summary="Connection has no stored token; delivery retired.",
-                now=reference,
-            )
-            db.commit()
-            return "retired_no_token"
+            return outcome
 
         if delivery.attempts >= MAX_DELIVERY_ATTEMPTS:
             delivery.state = DELIVERY_STATE_DEAD
@@ -1955,8 +2096,11 @@ def process_delivery(
 
         prior_connection_state = connection.state
         if connection.state == "half_open":
-            return "skipped_circuit_probe"
-        if connection.state == "circuit_open":
+            # Another worker owns the half-open probe. Re-enqueue shortly so a
+            # probe that vanishes cannot starve this sibling until the sweep.
+            post_commit_enqueue.append((delivery_id, CIRCUIT_PROBE_SKIP_RETRY_SECONDS))
+            early_outcome = "skipped_circuit_probe"
+        elif connection.state == "circuit_open":
             if connection.last_error_code == "credential_rejected":
                 return "skipped_circuit_credential"
             opened = _as_utc(connection.last_used_at) or reference
@@ -2006,9 +2150,50 @@ def process_delivery(
     failure_summary: str | None = None
     try:
         with factory() as db:
+            # Claim committed and released its locks; re-validate everything
+            # under the processing transaction's locks. A concurrent project
+            # change, disconnect or lease hand-off must cause zero outbound
+            # calls and must not mutate the connection.
             connection = _load_connection_locked(db, connection_id)
+            delivery_row = (
+                db.execute(
+                    select(DispatchDelivery)
+                    .where(DispatchDelivery.id == delivery_id)
+                    .with_for_update()
+                )
+                .scalars()
+                .first()
+            )
+            if (
+                delivery_row is None
+                or delivery_row.state != DELIVERY_STATE_IN_FLIGHT
+                or delivery_row.lease_token != lease_token
+            ):
+                return "skipped_lease_lost"
             if connection is None:
-                raise LookupError("connection vanished")
+                _retire_delivery(
+                    db,
+                    delivery_row,
+                    reason="config_error",
+                    summary="Connection no longer exists.",
+                    now=reference,
+                )
+                db.commit()
+                return "retired_config"
+            retirement = _delivery_scope_retirement(payload_snapshot, connection)
+            if retirement is None:
+                retirement = _delivery_connection_retirement(connection)
+            if retirement is not None:
+                outcome, reason, summary = retirement
+                _retire_delivery(
+                    db,
+                    delivery_row,
+                    reason=reason,
+                    summary=summary,
+                    now=reference,
+                )
+                db.commit()
+                return outcome
             token_plain, ciphertext = _secret_material(connection)
             from src.app.core.integrations.dispatch.audit_plugin import (
                 begin_dispatch_request_context,
@@ -2141,17 +2326,19 @@ def process_delivery(
                         delivery_row.payload or {},
                         report,
                         dispatch_request_id=dispatch_request_id,
+                        token_plain=token_plain,
+                        ciphertext=ciphertext,
                     )
                 connection.state = (
                     CONNECTION_STATE_OK if connection.enabled else CONNECTION_STATE_DISABLED
                 )
                 connection.last_used_at = reference
                 if prior_connection_state in ("circuit_open", "half_open"):
-                    db.flush()
-                    for pending_id in _pending_due_delivery_ids(
-                        db, connection_id, delivery_id, reference=reference
-                    ):
-                        post_commit_enqueue.append((pending_id, None))
+                    post_commit_enqueue.extend(
+                        _requeue_due_pending_siblings(
+                            db, connection_id, delivery_id, reference=reference
+                        )
+                    )
                 db.commit()
                 outcome = "done_skipped"
                 counts = _counts_dict(report)
@@ -2184,6 +2371,8 @@ def process_delivery(
                         delivery_row.payload or {},
                         report,
                         dispatch_request_id=dispatch_request_id,
+                        token_plain=token_plain,
+                        ciphertext=ciphertext,
                     )
                 connection.state = (
                     CONNECTION_STATE_OK if connection.enabled else CONNECTION_STATE_DISABLED
@@ -2193,11 +2382,11 @@ def process_delivery(
                 connection.last_error_code = None
                 connection.last_error_summary = None
                 if prior_connection_state in ("circuit_open", "half_open"):
-                    db.flush()
-                    for pending_id in _pending_due_delivery_ids(
-                        db, connection_id, delivery_id, reference=reference
-                    ):
-                        post_commit_enqueue.append((pending_id, None))
+                    post_commit_enqueue.extend(
+                        _requeue_due_pending_siblings(
+                            db, connection_id, delivery_id, reference=reference
+                        )
+                    )
                 db.commit()
                 outcome = "done"
                 counts = _counts_dict(report)
@@ -2257,6 +2446,8 @@ def process_delivery(
                             delivery_row.payload or {},
                             report,
                             dispatch_request_id=dispatch_request_id,
+                            token_plain=token_plain,
+                            ciphertext=ciphertext,
                         )
                     outcome = "dead"
                     retry_delay = None
@@ -2278,12 +2469,18 @@ def process_delivery(
                             delivery_row.payload or {},
                             report,
                             dispatch_request_id=dispatch_request_id,
+                            token_plain=token_plain,
+                            ciphertext=ciphertext,
                         )
                     outcome = "retry"
                     retry_delay = delay
                 connection.last_used_at = reference
                 connection.last_error_code = error_code
                 connection.last_error_summary = failure_summary
+                connection_was_circuit = prior_connection_state in (
+                    "circuit_open",
+                    "half_open",
+                )
                 if error_code == "credential_rejected":
                     connection.state = "circuit_open"
                 elif error_code in _CIRCUIT_FAILURE_CODES:
@@ -2299,24 +2496,26 @@ def process_delivery(
                 elif connection.state in ("circuit_open", "half_open"):
                     connection.state = CONNECTION_STATE_OK
                 if connection.state == "circuit_open" and error_code != "credential_rejected":
-                    open_until = reference + CIRCUIT_OPEN_DURATION
-                    if delivery_row is not None and delivery_row.state == DELIVERY_STATE_PENDING:
-                        current_next = _as_utc(delivery_row.next_attempt_at)
-                        if current_next is None or current_next < open_until:
-                            delivery_row.next_attempt_at = open_until
-                            delivery_row.updated_at = reference
-                            retry_delay = max(0.0, (open_until - reference).total_seconds())
-                        # A retry already scheduled after open_until keeps its
-                        # original delay/countdown so the enqueued task matches
-                        # the persisted next_attempt_at exactly.
-                    for pending_id, delay in _defer_pending_for_circuit(
+                    # A retry already scheduled after open_until keeps its
+                    # original delay/countdown so the enqueued task matches
+                    # the persisted next_attempt_at exactly.
+                    retry_delay, deferred = _open_circuit_and_defer_siblings(
                         db,
-                        connection_id,
-                        delivery_id,
-                        open_until=open_until,
+                        connection,
+                        delivery_id=delivery_id,
+                        delivery_row=delivery_row,
                         reference=reference,
-                    ):
-                        post_commit_enqueue.append((pending_id, delay if delay > 0 else None))
+                        current_delay=retry_delay,
+                    )
+                    post_commit_enqueue.extend(deferred)
+                elif connection_was_circuit and connection.state != "circuit_open":
+                    # The probe failed with a permanent non-circuit error (or
+                    # otherwise closed the circuit): release due siblings.
+                    post_commit_enqueue.extend(
+                        _requeue_due_pending_siblings(
+                            db, connection_id, delivery_id, reference=reference
+                        )
+                    )
                 db.commit()
                 counts = _counts_dict(report)
                 details = {
@@ -2359,7 +2558,8 @@ def process_delivery(
         with factory() as db:
             delivery_row = db.get(DispatchDelivery, delivery_id)
             connection = _load_connection_locked(db, connection_id)
-            if delivery_row is not None and delivery_row.lease_token == lease_token:
+            lease_owned = delivery_row is not None and delivery_row.lease_token == lease_token
+            if lease_owned:
                 if attempts >= MAX_DELIVERY_ATTEMPTS:
                     delivery_row.state = DELIVERY_STATE_DEAD
                     delivery_row.next_attempt_at = None
@@ -2376,12 +2576,22 @@ def process_delivery(
                 delivery_row.last_error_code = failure_error_code
                 delivery_row.last_error_summary = failure_summary
                 delivery_row.updated_at = reference
-            if connection is not None:
+            if connection is not None and _connection_still_accepts_delivery(
+                connection, payload_snapshot
+            ):
                 connection.last_used_at = reference
                 connection.last_error_code = failure_error_code
                 connection.last_error_summary = failure_summary
                 if prior_connection_state == "half_open" or connection.state == "half_open":
-                    connection.state = "circuit_open"
+                    retry_delay, deferred = _open_circuit_and_defer_siblings(
+                        db,
+                        connection,
+                        delivery_id=delivery_id,
+                        delivery_row=delivery_row if lease_owned else None,
+                        reference=reference,
+                        current_delay=retry_delay,
+                    )
+                    post_commit_enqueue.extend(deferred)
             db.commit()
         audit_events = [
             (

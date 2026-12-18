@@ -263,6 +263,10 @@ def test_config_fields_projection_is_metadata_only() -> None:
     assert by_key["min_unique_tracks_per_artist"]["min"] == 1
     assert by_key["min_unique_tracks_per_artist"]["max"] == 10
     assert by_key["include_ad_hoc"]["type"] == "boolean"
+    assert by_key["project_id"]["confirm_on_change"] is True
+    assert by_key["resolve_status_id"]["options_source"] == "draft_test_statuses"
+    assert "confirm_on_change" not in by_key["base_url"]
+    assert "options_source" not in by_key["base_url"]
     # Never a configured value: metadata carries names, labels and hints only.
     assert all(not {"value", "default", "current"} & set(field) for field in fields)
 

@@ -26,6 +26,8 @@ class IntegrationConfigFieldOut(BaseModel):
     min: int | float | None = None
     max: int | float | None = None
     options: list[str] | None = None
+    confirm_on_change: bool = False
+    options_source: str | None = None
 
 
 class IntegrationOut(BaseModel):
@@ -61,9 +63,9 @@ class IntegrationTestResponse(BaseModel):
 class IntegrationLastReconcile(BaseModel):
     """Summary of the most recent delivery attempt for one connection.
 
-    The delivery payload is ids-only, so per-run reconcile counts
-    (created/updated/resolved) are not recorded yet; Task 9's delivery
-    processing will populate them.
+    ``counts``/``skipped``/``warnings`` project the bounded reconcile summary
+    stored in the delivery payload; older deliveries without one return empty
+    mappings/lists.
     """
 
     delivery_id: int | None = None
@@ -73,6 +75,9 @@ class IntegrationLastReconcile(BaseModel):
     error_code: str | None = None
     created_at: datetime | None = None
     updated_at: datetime | None = None
+    counts: dict[str, int] = Field(default_factory=dict)
+    skipped: dict[str, int] = Field(default_factory=dict)
+    warnings: list[str] = Field(default_factory=list)
 
 
 class IntegrationConnectionOut(BaseModel):
@@ -80,8 +85,9 @@ class IntegrationConnectionOut(BaseModel):
 
     ``project_name``/``resolve_status_name`` stay ``None``: nothing stores
     names and this endpoint never calls Dispatch. The draft test endpoint
-    returns them for the Task 10 UI. ``last_reconcile`` is a delivery summary
-    until Task 9 records reconcile counts.
+    returns them for the Task 10 UI. ``config`` is the secret-free generic
+    persisted config mapping (all stored non-secret values, future fields
+    included); the typed fields below derive from it for compatibility.
     """
 
     integration_id: str
@@ -92,6 +98,7 @@ class IntegrationConnectionOut(BaseModel):
     auto_push: bool
     state: str
     revision: int
+    config: dict[str, Any] = Field(default_factory=dict)
     base_url: str | None = None
     project_id: int | None = None
     project_name: str | None = None

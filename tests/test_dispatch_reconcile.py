@@ -7,6 +7,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 from urllib.parse import parse_qs, urlsplit
 
+import pytest
 from dispatch_client import DispatchClient, RetryPolicy, TransportError
 from dispatch_client.testing import FakeTransport, make_response
 from pydantic import SecretStr
@@ -769,6 +770,110 @@ def test_timeout_unconfirmed_defers_without_blind_retry() -> None:
     assert len([r for r in transport.requests if r.method == "PATCH"]) == 1
     assert "timeout_unconfirmed" in report.issues
     assert task.state == TaskState.ACTIVE
+
+
+@pytest.mark.parametrize("external", ["closed", "deleted"])
+def test_same_reconcile_external_close_keeps_never_listed_track_unmatched(
+    external: str,
+) -> None:
+    old = _entry(track_id=1, item_id="old", title="Old Song")
+    new = _entry(track_id=2, item_id="new", title="New Song")
+    old_key = compute_track_key_for(old)
+    new_key = compute_track_key_for(new)
+    old_pointer = _pointer(
+        track_key=old_key,
+        state=PointerState.UNMATCHED,
+        parent_artist_task_id=1,
+    )
+    pointers = [old_pointer]
+    task = _active_answer()
+    response = (
+        _detail_response(task_id=101, status_id=5, category="done", version=2)
+        if external == "closed"
+        else _error(404, "not_found", "task missing")
+    )
+    transport = FakeTransport([response])
+    engine = _make_engine(transport)
+    report = engine.reconcile(tracks=[old, new], tasks=[task], pointers=pointers)
+
+    new_pointer = next(pointer for pointer in pointers if pointer.track_key == new_key)
+    assert old_pointer.state == PointerState.SUPPRESSED
+    assert new_pointer.state == PointerState.UNMATCHED
+    assert new_pointer.parent_artist_task_id is None
+    if external == "closed":
+        assert report.closed_externally == 1
+    else:
+        assert report.deleted_externally == 1
+
+
+@pytest.mark.parametrize(
+    ("fresh_status_id", "fresh_category"),
+    [(2, "in_progress"), (5, "done")],
+)
+def test_subtask_timeout_confirmation_detects_human_move_before_re_get(
+    fresh_status_id: int, fresh_category: str
+) -> None:
+    entries = [_entry(track_id=1, item_id="t1", title="Alpha")]
+    track_key = compute_track_key_for(entries[0])
+    desired_parent = _expected_document(entries)
+    desired_subtask = build_subtask_description(
+        track_key=track_key,
+        title="Alpha",
+        artist="Example Artist",
+        album="First Record",
+        playlist_name="Morning Mix",
+        sync_id=42,
+        target_id="Plex",
+        app_url=APP_URL,
+        duration_ms=180_000,
+    )
+    old_subtask_doc = document_node(paragraph_node("old metadata"))
+    pointer = _pointer(
+        track_key=track_key,
+        dispatch_subtask_id=804,
+        subtask_state=SubtaskState.ACTIVE,
+        subtask_status_id=1,
+        subtask_content_hash="old-hash",
+    )
+    task = _active_answer()
+    subtask = _task_json(
+        task_id=804,
+        parent_task_id=101,
+        title="Alpha — First Record",
+        description_json=old_subtask_doc,
+        status_id=1,
+        category="todo",
+        version=2,
+    )
+    transport = FakeTransport(
+        [
+            _detail_response(
+                task_id=101,
+                description_json=desired_parent,
+                version=2,
+                subtasks=[subtask],
+            ),
+            TransportError("timeout after possible commit"),
+            _detail_response(
+                task_id=804,
+                parent_task_id=101,
+                description_json=desired_subtask,
+                status_id=fresh_status_id,
+                category=fresh_category,
+                version=3,
+            ),
+        ]
+    )
+    engine = _make_engine(transport, track_subtask_mode="always")
+    report = engine.reconcile(tracks=entries, tasks=[task], pointers=[pointer])
+
+    assert pointer.subtask_state == SubtaskState.OPERATOR_OWNED
+    assert pointer.subtask_decision_reason == REASON_OPERATOR_OWNED
+    assert report.subtasks_operator_owned == 1
+    assert report.subtasks_updated == 0
+    # The human move is not overwritten as the new status baseline.
+    assert pointer.subtask_status_id == 1
+    assert pointer.subtask_content_hash == "old-hash"
 
 
 # ── Auto-resolve and status edge cases ──────────────────────────

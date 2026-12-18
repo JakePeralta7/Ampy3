@@ -52,10 +52,12 @@ class DispatchConnectionConfig(BaseModel):
         "project_id": {
             "label": "Project ID",
             "hint": "Dispatch project that receives Ampy3's managed artist tasks.",
+            "confirm_on_change": True,
         },
         "resolve_status_id": {
             "label": "Resolve status ID",
             "hint": "Done-category status used when an artist is fully matched.",
+            "options_source": "draft_test_statuses",
         },
         "include_ad_hoc": {
             "label": "Include ad-hoc syncs",

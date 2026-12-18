@@ -93,10 +93,11 @@ class BaseIntegration(ABC):
         """Project ``config_model`` into frontend field metadata.
 
         Each entry is ``{key, label, type, secret, required}`` plus any of
-        ``placeholder``/``hint``/``min``/``max``/``options`` that applies.
-        Presentation overrides are read from an optional ``FIELD_METADATA``
-        mapping on the config model; bounds and literal options are inferred
-        from the pydantic field when not declared.
+        ``placeholder``/``hint``/``min``/``max``/``options``/
+        ``confirm_on_change``/``options_source`` that applies. Presentation
+        overrides are read from an optional ``FIELD_METADATA`` mapping on the
+        config model; bounds and literal options are inferred from the
+        pydantic field when not declared.
         """
         presentation = getattr(cls.config_model, "FIELD_METADATA", {}) or {}
         fields: list[dict[str, Any]] = []
@@ -129,6 +130,11 @@ class BaseIntegration(ABC):
                     entry[name] = bounds[name]
             if options is not None:
                 entry["options"] = list(options)
+            if meta.get("confirm_on_change"):
+                entry["confirm_on_change"] = True
+            options_source = meta.get("options_source")
+            if options_source:
+                entry["options_source"] = str(options_source)
             fields.append(entry)
         return fields
 

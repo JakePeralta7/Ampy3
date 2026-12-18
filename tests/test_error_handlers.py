@@ -28,6 +28,10 @@ def _client() -> TestClient:
     def _invalid() -> None:
         raise ValidationFailedError("bad yaml", details=["name: required"])
 
+    @app.get("/invalid-map")
+    def _invalid_map() -> None:
+        raise ValidationFailedError("bad field", details={"base_url": "Invalid URL"})
+
     @app.get("/upstream")
     def _upstream() -> None:
         raise UpstreamUnavailableError("plex is down")
@@ -51,6 +55,16 @@ def test_validation_failure_maps_to_422_with_details():
 
     assert response.status_code == 422
     assert response.json() == {"detail": "bad yaml", "errors": ["name: required"]}
+
+
+def test_validation_failure_maps_to_422_with_field_map():
+    response = _client().get("/invalid-map")
+
+    assert response.status_code == 422
+    assert response.json() == {
+        "detail": "bad field",
+        "errors": {"base_url": "Invalid URL"},
+    }
 
 
 def test_upstream_failure_maps_to_502():

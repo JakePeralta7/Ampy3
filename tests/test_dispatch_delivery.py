@@ -337,6 +337,35 @@ def _connection(factory, connection_id: int) -> IntegrationConnection:
         return db.get(IntegrationConnection, connection_id)
 
 
+class _InterleavedSessionFactory:
+    """Run a callback between the claim transaction and processing txn."""
+
+    def __init__(self, base_factory, callback) -> None:
+        self._base = base_factory
+        self._callback = callback
+        self._calls = 0
+
+    def __call__(self):
+        from contextlib import contextmanager
+
+        @contextmanager
+        def _session():
+            index = self._calls
+            self._calls += 1
+            with self._base() as session:
+                yield session
+            if index == 0:
+                self._callback()
+
+        return _session()
+
+
+def _utc(value: datetime | None) -> datetime | None:
+    if value is None:
+        return None
+    return value.replace(tzinfo=UTC) if value.tzinfo is None else value.astimezone(UTC)
+
+
 # ── Create, persistence, correlation, audit, repeat zero-write ──
 
 
@@ -1191,6 +1220,27 @@ def test_circuit_open_skip_enqueues_with_countdown_until_open_until(
     assert call["countdown"] <= 900.0  # no 24h starvation
 
 
+def test_half_open_probe_sibling_reenqueued_with_bounded_delay(
+    sync_db_factory, monkeypatch, enqueued
+) -> None:
+    connection_id = _seed_connection(sync_db_factory, state="half_open")
+    delivery_id = _seed_delivery(sync_db_factory, connection_id, correlation_id="corr-probe-skip")
+    transport = FakeTransport([])
+    _patch_client(monkeypatch, transport)
+
+    outcome = integration_service.process_delivery(
+        delivery_id, now=NOW, session_factory=sync_db_factory
+    )
+
+    assert outcome == "skipped_circuit_probe"
+    assert transport.requests == []
+    delivery = _delivery(sync_db_factory, delivery_id)
+    assert delivery.state == "pending"
+    call = next(item for item in enqueued if item["delivery_id"] == delivery_id)
+    assert call["countdown"] is not None
+    assert 0 < call["countdown"] <= 900.0
+
+
 def test_circuit_open_credential_skip_stays_pending_until_token_update(
     sync_db_factory, monkeypatch, enqueued
 ) -> None:
@@ -1286,6 +1336,231 @@ def test_circuit_probe_failure_defers_blocked_deliveries_with_countdown(
     assert any(
         item["delivery_id"] == blocked_id and item["countdown"] == 900.0 for item in enqueued
     )
+
+
+def test_circuit_probe_422_failure_releases_due_siblings(
+    sync_db_factory, monkeypatch, enqueued
+) -> None:
+    connection_id = _seed_connection(sync_db_factory, state="circuit_open")
+    with sync_db_factory() as db:
+        conn = db.get(IntegrationConnection, connection_id)
+        conn.last_error_code = "server_error"
+        conn.last_used_at = NOW - timedelta(minutes=16)
+        db.commit()
+    _seed_sync(sync_db_factory)
+    probe_id = _seed_delivery(sync_db_factory, connection_id, correlation_id="corr-probe-422")
+    blocked_id = _seed_delivery(
+        sync_db_factory,
+        connection_id,
+        correlation_id="corr-blocked-422",
+        next_attempt_at=NOW - timedelta(minutes=1),
+    )
+    transport = FakeTransport(
+        [
+            make_response(200, _user_json()),
+            _items_response([]),
+            _error(422, "validation_failed", "title rejected"),
+        ]
+    )
+    _patch_client(monkeypatch, transport)
+
+    outcome = integration_service.process_delivery(
+        probe_id, now=NOW, session_factory=sync_db_factory
+    )
+
+    assert outcome == "dead"
+    connection = _connection(sync_db_factory, connection_id)
+    assert connection.state == "ok"
+    assert connection.last_error_code == "validation_failed"
+    probe = _delivery(sync_db_factory, probe_id)
+    assert probe.state == "dead"
+    assert probe.last_error_code == "validation_failed"
+    blocked = _delivery(sync_db_factory, blocked_id)
+    assert blocked.state == "pending"
+    assert any(item["delivery_id"] == blocked_id and item["countdown"] is None for item in enqueued)
+    assert all(item["delivery_id"] != probe_id for item in enqueued)
+
+
+def test_circuit_probe_unexpected_exception_reopens_and_defers_siblings(
+    sync_db_factory, monkeypatch, enqueued
+) -> None:
+    connection_id = _seed_connection(sync_db_factory, state="circuit_open")
+    with sync_db_factory() as db:
+        conn = db.get(IntegrationConnection, connection_id)
+        conn.last_error_code = "server_error"
+        conn.last_used_at = NOW - timedelta(minutes=16)
+        db.commit()
+    probe_id = _seed_delivery(sync_db_factory, connection_id, correlation_id="corr-probe-boom")
+    blocked_id = _seed_delivery(
+        sync_db_factory,
+        connection_id,
+        correlation_id="corr-blocked-boom",
+        next_attempt_at=NOW - timedelta(minutes=1),
+    )
+    transport = FakeTransport([])
+    _patch_client(monkeypatch, transport)
+    monkeypatch.setattr(
+        integration_service,
+        "_load_dispatch_records",
+        lambda *_args, **_kwargs: (_ for _ in ()).throw(RuntimeError("boom")),
+    )
+
+    outcome = integration_service.process_delivery(
+        probe_id, now=NOW, session_factory=sync_db_factory
+    )
+
+    assert outcome == "retry"
+    assert transport.requests == []
+    connection = _connection(sync_db_factory, connection_id)
+    assert connection.state == "circuit_open"
+    assert connection.last_error_code == "internal_error"
+    probe = _delivery(sync_db_factory, probe_id)
+    assert probe.state == "pending"
+    assert _utc(probe.next_attempt_at) == NOW + timedelta(minutes=15)
+    blocked = _delivery(sync_db_factory, blocked_id)
+    assert blocked.state == "pending"
+    assert _utc(blocked.next_attempt_at) == NOW + timedelta(minutes=15)
+    assert any(item["delivery_id"] == probe_id and item["countdown"] == 900.0 for item in enqueued)
+    assert any(
+        item["delivery_id"] == blocked_id and item["countdown"] == 900.0 for item in enqueued
+    )
+
+
+def test_concurrent_project_change_after_claim_retires_without_outbound_calls(
+    sync_db_factory, monkeypatch
+) -> None:
+    connection_id = _seed_connection(sync_db_factory)
+    _seed_sync(sync_db_factory)
+    delivery_id = _seed_delivery(sync_db_factory, connection_id, correlation_id="corr-race-proj")
+    marker = NOW - timedelta(days=1)
+
+    def _change_project() -> None:
+        with sync_db_factory() as db:
+            conn = db.get(IntegrationConnection, connection_id)
+            conn.config = {**(conn.config or {}), "project_id": 12}
+            conn.last_used_at = marker
+            db.commit()
+
+    transport = FakeTransport([])
+    _patch_client(monkeypatch, transport)
+    outcome = integration_service.process_delivery(
+        delivery_id,
+        now=NOW,
+        session_factory=_InterleavedSessionFactory(sync_db_factory, _change_project),
+    )
+
+    assert outcome == "retired_project"
+    assert transport.requests == []
+    delivery = _delivery(sync_db_factory, delivery_id)
+    assert delivery.state == "dead"
+    assert delivery.last_error_code == "project_changed"
+    assert delivery.lease_token is None
+    connection = _connection(sync_db_factory, connection_id)
+    assert connection.config["project_id"] == 12
+    assert connection.state == "ok"
+    assert connection.last_error_code is None
+    assert _utc(connection.last_used_at) == marker
+
+
+def test_concurrent_disconnect_after_claim_retires_without_mutating_connection(
+    sync_db_factory, monkeypatch
+) -> None:
+    connection_id = _seed_connection(sync_db_factory)
+    _seed_sync(sync_db_factory)
+    delivery_id = _seed_delivery(sync_db_factory, connection_id, correlation_id="corr-race-disc")
+    marker = NOW - timedelta(days=1)
+
+    def _disconnect() -> None:
+        with sync_db_factory() as db:
+            conn = db.get(IntegrationConnection, connection_id)
+            conn.enabled = False
+            conn.state = "disconnected"
+            conn.secrets = {}
+            conn.last_error_code = None
+            conn.last_error_summary = None
+            conn.last_used_at = marker
+            db.commit()
+
+    transport = FakeTransport([])
+    _patch_client(monkeypatch, transport)
+    outcome = integration_service.process_delivery(
+        delivery_id,
+        now=NOW,
+        session_factory=_InterleavedSessionFactory(sync_db_factory, _disconnect),
+    )
+
+    assert outcome == "retired_disconnected"
+    assert transport.requests == []
+    delivery = _delivery(sync_db_factory, delivery_id)
+    assert delivery.state == "dead"
+    assert delivery.last_error_code == "connection_disconnected"
+    assert delivery.lease_token is None
+    connection = _connection(sync_db_factory, connection_id)
+    assert connection.state == "disconnected"
+    assert connection.enabled is False
+    assert connection.last_error_code is None
+    assert connection.last_error_summary is None
+    assert _utc(connection.last_used_at) == marker
+
+
+def test_unchanged_pointer_timestamp_survives_delivery_and_retention_prunes_it(
+    sync_db_factory, monkeypatch
+) -> None:
+    connection_id = _seed_connection(sync_db_factory, extras={"history_retention_days": 1})
+    sync_id = _seed_sync(sync_db_factory)
+    old = NOW - timedelta(days=5)
+    artist_key = make_artist_key("Example Artist")
+    track_key = compute_track_key(source="deezer", item_id="t1")
+    with sync_db_factory() as db:
+        task = DispatchArtistTask(
+            connection_id=connection_id,
+            project_id=PROJECT_ID,
+            artist_key=artist_key,
+            artist_display="Example Artist",
+            dispatch_task_id=101,
+            state="resolved",
+            created_at=old,
+            updated_at=old,
+        )
+        db.add(task)
+        db.flush()
+        pointer = DispatchTrackPointer(
+            connection_id=connection_id,
+            sync_id=sync_id,
+            track_key=track_key,
+            artist_key=artist_key,
+            artist_display="Example Artist",
+            track_metadata={},
+            state="suppressed",
+            unmatched_run_count=0,
+            parent_artist_task_id=task.id,
+            created_at=old,
+            updated_at=old,
+        )
+        db.add(pointer)
+        db.commit()
+        pointer_id = pointer.id
+        task_id = task.id
+
+    delivery_id = _seed_delivery(sync_db_factory, connection_id, correlation_id="corr-retain")
+    transport = FakeTransport([])
+    _patch_client(monkeypatch, transport)
+    outcome = integration_service.process_delivery(
+        delivery_id, now=NOW, session_factory=sync_db_factory
+    )
+
+    assert outcome == "done"
+    assert transport.requests == []
+    with sync_db_factory() as db:
+        pointer = db.get(DispatchTrackPointer, pointer_id)
+        task = db.get(DispatchArtistTask, task_id)
+        assert _utc(pointer.updated_at) == old
+        assert _utc(task.updated_at) == old
+
+    counts = integration_service.run_dispatch_retention_sweep(
+        now=NOW, session_factory=sync_db_factory
+    )
+    assert counts == {"artist_tasks": 1, "track_pointers": 1}
 
 
 @pytest.mark.parametrize(

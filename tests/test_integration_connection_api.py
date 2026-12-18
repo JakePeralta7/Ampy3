@@ -326,6 +326,47 @@ async def test_connections_list_one_secret_free_row_per_target(session):
     assert row.secrets["token"] not in dumped
 
 
+async def test_connection_response_roundtrips_generic_config_without_secrets(session):
+    await _save(session, enabled=True)
+    row = await _row(session)
+    row.config = {**row.config, "future_field": "stored-value"}
+    await session.commit()
+
+    rows = await integrations_api.list_connections("dispatch", db=session, _user=USER)
+    plex = next(row for row in rows if row.target_id == TARGET)
+
+    assert plex.config["base_url"] == BASE
+    assert plex.config["project_id"] == 11
+    assert plex.config["future_field"] == "stored-value"
+    assert "token" not in plex.config
+    assert plex.base_url == plex.config["base_url"]
+    assert plex.project_id == plex.config["project_id"]
+    dumped = json.dumps(plex.model_dump(mode="json"))
+    assert TOKEN not in dumped
+    assert row.secrets["token"] not in dumped
+
+
+async def test_validation_failure_details_are_string_keyed_field_map(session):
+    with pytest.raises(ValidationFailedError) as excinfo:
+        await _save(session, {"base_url": BASE, "project_id": 0, "token": TOKEN})
+
+    assert excinfo.value.status_code == 422
+    assert isinstance(excinfo.value.details, dict)
+    assert "project_id" in excinfo.value.details
+    assert excinfo.value.details["project_id"]
+    assert TOKEN not in json.dumps(excinfo.value.details, default=str)
+
+    with pytest.raises(ValidationFailedError) as url_exc:
+        await _save(session, {"base_url": "not-a-url", "project_id": 11, "token": TOKEN})
+    assert isinstance(url_exc.value.details, dict)
+    assert "config" in url_exc.value.details
+    assert "base URL" in url_exc.value.details["config"]
+
+    with pytest.raises(ValidationFailedError) as token_exc:
+        await _save(session, {"base_url": BASE, "project_id": 11}, enabled=True)
+    assert token_exc.value.details == {"token": "Required to enable the connection"}
+
+
 async def test_connections_list_rejects_unknown_integration(session):
     with pytest.raises(NotFoundError, match="Unknown integration"):
         await integrations_api.list_connections("nope", db=session, _user=USER)

@@ -1577,6 +1577,11 @@ export interface components {
          * @description Presentation metadata for one config field (never its value).
          */
         IntegrationConfigFieldOut: {
+            /**
+             * Confirm On Change
+             * @default false
+             */
+            confirm_on_change: boolean;
             /** Hint */
             hint?: string | null;
             /** Key */
@@ -1589,6 +1594,8 @@ export interface components {
             min?: number | null;
             /** Options */
             options?: string[] | null;
+            /** Options Source */
+            options_source?: string | null;
             /** Placeholder */
             placeholder?: string | null;
             /** Required */
@@ -1604,8 +1611,9 @@ export interface components {
          *
          *     ``project_name``/``resolve_status_name`` stay ``None``: nothing stores
          *     names and this endpoint never calls Dispatch. The draft test endpoint
-         *     returns them for the Task 10 UI. ``last_reconcile`` is a delivery summary
-         *     until Task 9 records reconcile counts.
+         *     returns them for the Task 10 UI. ``config`` is the secret-free generic
+         *     persisted config mapping (all stored non-secret values, future fields
+         *     included); the typed fields below derive from it for compatibility.
          */
         IntegrationConnectionOut: {
             /**
@@ -1622,6 +1630,10 @@ export interface components {
             auto_push: boolean;
             /** Base Url */
             base_url?: string | null;
+            /** Config */
+            config?: {
+                [key: string]: unknown;
+            };
             /** Configured */
             configured: boolean;
             /** Created By */
@@ -1733,9 +1745,9 @@ export interface components {
          * IntegrationLastReconcile
          * @description Summary of the most recent delivery attempt for one connection.
          *
-         *     The delivery payload is ids-only, so per-run reconcile counts
-         *     (created/updated/resolved) are not recorded yet; Task 9's delivery
-         *     processing will populate them.
+         *     ``counts``/``skipped``/``warnings`` project the bounded reconcile summary
+         *     stored in the delivery payload; older deliveries without one return empty
+         *     mappings/lists.
          */
         IntegrationLastReconcile: {
             /**
@@ -1743,6 +1755,10 @@ export interface components {
              * @default 0
              */
             attempts: number;
+            /** Counts */
+            counts?: {
+                [key: string]: number;
+            };
             /** Created At */
             created_at?: string | null;
             /** Delivery Id */
@@ -1751,10 +1767,16 @@ export interface components {
             error_code?: string | null;
             /** Kind */
             kind?: string | null;
+            /** Skipped */
+            skipped?: {
+                [key: string]: number;
+            };
             /** State */
             state?: string | null;
             /** Updated At */
             updated_at?: string | null;
+            /** Warnings */
+            warnings?: string[];
         };
         /**
          * IntegrationManagedTaskOut

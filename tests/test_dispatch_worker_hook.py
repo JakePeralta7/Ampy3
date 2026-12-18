@@ -288,6 +288,36 @@ def test_after_sync_completed_handles_missing_sync_without_error(
     )
 
 
+def test_worker_bootstrap_registers_dispatch_tasks_from_celery_entrypoint() -> None:
+    """The production `celery -A app.worker.app` entrypoint must know our tasks."""
+    import os
+    import subprocess
+    import sys
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parents[1]
+    env = dict(os.environ)
+    env["PYTHONPATH"] = os.pathsep.join([str(root / "src"), str(root)])
+    env.setdefault("DATABASE_USERNAME", "ampy3-test")
+    env.setdefault("DATABASE_PASSWORD", "ampy3-test-password")
+    env.setdefault("APP_ENV", "development")
+    script = (
+        "from app.worker.app import celery_app\n"
+        "names = set(celery_app.tasks)\n"
+        "assert 'dispatch_reconcile_task' in names, sorted(names)\n"
+        "assert 'dispatch_integration_sweep_task' in names, sorted(names)\n"
+    )
+    result = subprocess.run(
+        [sys.executable, "-c", script],
+        cwd=root,
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+    assert result.returncode == 0, result.stderr
+
+
 def test_dispatch_reconcile_task_calls_service_in_sync_worker(monkeypatch) -> None:
     from src.app.worker import integration_tasks
 
