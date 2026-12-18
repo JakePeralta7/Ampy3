@@ -16,6 +16,7 @@ export const DISPATCH_INTEGRATION: IntegrationOut = {
       type: "url",
       secret: false,
       required: true,
+      confirm_on_change: false,
       placeholder: "https://dispatch.example.com",
       hint: "Base URL of your Dispatch instance.",
     },
@@ -27,6 +28,7 @@ export const DISPATCH_INTEGRATION: IntegrationOut = {
       required: true,
       hint: "Dispatch project that receives Ampy3's managed artist tasks.",
       min: 0,
+      confirm_on_change: true,
     },
     {
       key: "resolve_status_id",
@@ -34,8 +36,10 @@ export const DISPATCH_INTEGRATION: IntegrationOut = {
       type: "integer",
       secret: false,
       required: false,
+      confirm_on_change: false,
       hint: "Done-category status used when an artist is fully matched.",
       min: 0,
+      options_source: "draft_test_statuses",
     },
     {
       key: "include_ad_hoc",
@@ -43,6 +47,7 @@ export const DISPATCH_INTEGRATION: IntegrationOut = {
       type: "boolean",
       secret: false,
       required: false,
+      confirm_on_change: false,
       hint: "Reconcile one-off syncs too, not only scheduled ones.",
     },
     {
@@ -51,6 +56,7 @@ export const DISPATCH_INTEGRATION: IntegrationOut = {
       type: "boolean",
       secret: false,
       required: false,
+      confirm_on_change: false,
       hint: "Warning: allows loopback/private addresses for a local Dispatch.",
     },
     {
@@ -59,6 +65,7 @@ export const DISPATCH_INTEGRATION: IntegrationOut = {
       type: "boolean",
       secret: false,
       required: false,
+      confirm_on_change: false,
       hint: "Warning: sends the token over unencrypted HTTP.",
     },
     {
@@ -67,6 +74,7 @@ export const DISPATCH_INTEGRATION: IntegrationOut = {
       type: "integer",
       secret: false,
       required: false,
+      confirm_on_change: false,
       hint: "Create an artist task only when this many unique tracks are unmatched.",
       min: 1,
       max: 10,
@@ -77,6 +85,7 @@ export const DISPATCH_INTEGRATION: IntegrationOut = {
       type: "select",
       secret: false,
       required: false,
+      confirm_on_change: false,
       hint: "off: never; auto: after persistence; always: every unique track.",
       options: ["off", "auto", "always"],
     },
@@ -86,6 +95,7 @@ export const DISPATCH_INTEGRATION: IntegrationOut = {
       type: "integer",
       secret: false,
       required: false,
+      confirm_on_change: false,
       hint: "Consecutive unmatched runs before auto subtasks are created.",
       min: 1,
     },
@@ -95,6 +105,7 @@ export const DISPATCH_INTEGRATION: IntegrationOut = {
       type: "integer",
       secret: false,
       required: false,
+      confirm_on_change: false,
       hint: "0 disables the cap.",
       min: 0,
     },
@@ -104,6 +115,7 @@ export const DISPATCH_INTEGRATION: IntegrationOut = {
       type: "integer",
       secret: false,
       required: false,
+      confirm_on_change: false,
       hint: "How long resolved pointers and deliveries are kept.",
       min: 1,
     },
@@ -113,6 +125,7 @@ export const DISPATCH_INTEGRATION: IntegrationOut = {
       type: "password",
       secret: true,
       required: false,
+      confirm_on_change: false,
       placeholder: "Dispatch API token",
       hint: "Write-only: stored encrypted and never shown again.",
     },
@@ -122,7 +135,8 @@ export const DISPATCH_INTEGRATION: IntegrationOut = {
 export function makeConnection(
   overrides: Partial<IntegrationConnection> & Record<string, unknown> = {},
 ): IntegrationConnection {
-  return {
+  const { config: configOverride, ...rest } = overrides;
+  const connection: Record<string, unknown> = {
     integration_id: "dispatch",
     target_id: "Plex",
     target_name: "Plex",
@@ -157,11 +171,32 @@ export function makeConnection(
       state: "done",
       attempts: 1,
       error_code: null,
+      counts: {},
+      skipped: {},
+      warnings: [],
       created_at: "2026-12-17T09:59:00Z",
       updated_at: "2026-12-17T10:00:00Z",
     },
-    ...overrides,
-  } as IntegrationConnection;
+    ...rest,
+  };
+  const storedConfig: Record<string, unknown> = {
+    base_url: connection.base_url,
+    project_id: connection.project_id,
+    resolve_status_id: connection.resolve_status_id,
+    include_ad_hoc: connection.include_ad_hoc,
+    allow_private_network: connection.allow_private_network,
+    allow_insecure_http: connection.allow_insecure_http,
+    min_unique_tracks_per_artist: connection.min_unique_tracks_per_artist,
+    track_subtask_mode: connection.track_subtask_mode,
+    subtask_after_runs: connection.subtask_after_runs,
+    max_track_subtasks: connection.max_track_subtasks,
+    history_retention_days: connection.history_retention_days,
+    ...(configOverride && typeof configOverride === "object"
+      ? (configOverride as Record<string, unknown>)
+      : {}),
+  };
+  connection.config = storedConfig;
+  return connection as IntegrationConnection;
 }
 
 export function makeManagedTask(

@@ -1,11 +1,14 @@
 /**
  * Pure draft/validation helpers for the metadata-driven connection card.
  *
- * Every form control is derived from `IntegrationConfigField` metadata. The
- * only conventions beyond the metadata are wire conventions shared by the
- * integration API: a secret field named `x` exposes its `x_set` boolean, and a
- * `*_status_id` field can be populated with the statuses returned by a draft
- * connection test. No integration field list is hard-coded here.
+ * Every form control, its initial value and its persisted payload are derived
+ * from `IntegrationConfigField` metadata and `connection.config` (the generic
+ * secret-free persisted config mapping). The only conventions beyond metadata
+ * are wire conventions shared by the integration API: a secret field named `x`
+ * exposes its `x_set` boolean, `confirm_on_change` marks fields that require
+ * confirmation before changing, and `options_source: "draft_test_statuses"`
+ * marks a field populated by a draft connection test. No integration field
+ * list or key suffix is hard-coded here.
  */
 
 import type {
@@ -39,22 +42,32 @@ export function isSecretConfigured(
   return Boolean(connectionRecord(connection)[`${field.key}_set`]);
 }
 
-export function isStatusIdField(field: IntegrationConfigField): boolean {
-  return field.key.endsWith("_status_id");
+export function fieldUsesDraftTestStatuses(field: IntegrationConfigField): boolean {
+  return field.options_source === "draft_test_statuses";
+}
+
+export function connectionConfigValue(connection: IntegrationConnection, key: string): unknown {
+  const config = connection.config;
+  if (config && typeof config === "object" && Object.hasOwn(config, key)) {
+    return config[key];
+  }
+  // Compatibility fallback for responses/fixtures that only carry the legacy
+  // typed projection of a non-secret field. `config` always wins when present.
+  const record = connectionRecord(connection);
+  return Object.hasOwn(record, key) ? record[key] : undefined;
 }
 
 export function buildDraft(
   connection: IntegrationConnection,
   fields: IntegrationConfigField[],
 ): ConnectionDraft {
-  const record = connectionRecord(connection);
   const draft: ConnectionDraft = {};
   for (const field of fields) {
     if (field.secret) {
       draft[field.key] = "";
       continue;
     }
-    const raw = record[field.key];
+    const raw = connectionConfigValue(connection, field.key);
     if (field.type === "boolean") {
       draft[field.key] = Boolean(raw);
     } else {

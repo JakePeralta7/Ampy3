@@ -1278,13 +1278,17 @@ async def test_plex_callback_redirects_without_tokens_and_explains_unauthorized(
         assert denied.headers["location"] == "/login?error=not_authorized"
         assert "token" not in denied.headers["location"].lower()
 
-        # Successful Plex login redirects to "/" (the SPA restores the exact
-        # sync/target deep link locally from sessionStorage), never in the URL.
+        # Redirect contract only: a successful callback always answers 307 to
+        # "/" and never puts tokens or a return path in the redirect URL.
+        # Persisting/restoring an SPA deep link is client-side sessionStorage
+        # behaviour covered by web/src/contexts/AuthContext.test.tsx, not by
+        # this backend test.
         monkeypatch.setattr(auth_router, "_get_owner_id", AsyncMock(return_value="42"))
         await auth_router._store_pin_binding(fake_valkey, "client-id", 123, "ABCD")
         success = await auth_router.plex_callback(_plex_callback_request())
         assert success.status_code == 307
         assert success.headers["location"] == "/"
         assert "token" not in success.headers["location"].lower()
+        assert "sync" not in success.headers["location"].lower()
     finally:
         crypto_module.reset_crypto_caches()

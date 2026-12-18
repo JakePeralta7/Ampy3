@@ -52,7 +52,7 @@ from src.app.schemas.integrations import (
     IntegrationConnectionTestRequest,
     IntegrationConnectionUpdate,
 )
-from src.app.services import crypto, integration_service
+from src.app.services import crypto, get_sync_service, integration_service
 from src.app.settings import settings
 
 BASE_URL = "https://dispatch.example.test"
@@ -870,6 +870,195 @@ async def test_async_tls_verification_cannot_be_disabled() -> None:
         assert ssl_context.verify_mode == ssl.CERT_REQUIRED
     finally:
         await async_client.aclose()
+
+
+# ── Sync execution with fake source/target while Dispatch is unreachable ──
+
+
+def _install_fake_sync_io(monkeypatch):
+    import src.app.worker.playlist_sync as playlist_sync_module
+    from src.app.core.models import PlaylistMetadata, TrackMetadata
+    from src.app.worker import phases as phases_module
+    from src.app.worker import tasks as worker_tasks
+    from src.app.worker.phases import FinalizePhase
+
+    class FakeSource:
+        source_id = "deezer"
+        display_name = "Deezer"
+
+        @classmethod
+        def supports_url(cls, url):  # noqa: ANN001
+            return True
+
+        async def get_playlist(self, url):  # noqa: ANN001
+            return PlaylistMetadata(
+                source_id="deezer-1",
+                source="deezer",
+                title="Mix",
+                tracks=[
+                    TrackMetadata(
+                        title="Alpha",
+                        artist_name="Example Artist",
+                        duration_ms=180_000,
+                        source_id="src-1",
+                    )
+                ],
+                external_url=url,
+            )
+
+    class FakeTarget:
+        async def test_connection(self):
+            return None
+
+    class FakePlaylistSync:
+        def __init__(self, ctx):  # noqa: ANN001
+            self.ctx = ctx
+
+        async def sync(self, sync_id, title, item_ids, source_url):  # noqa: ANN001
+            return "pl-fake-1"
+
+        def get_existing_playlist_id(self, sync_id):  # noqa: ANN001
+            return "pl-fake-1"
+
+    async def fake_get_sync_target(target_id):  # noqa: ANN001
+        return FakeTarget()
+
+    monkeypatch.setattr(phases_module.SourceRegistry, "get", lambda _source_id: FakeSource)
+    monkeypatch.setattr(phases_module, "get_active_rules_sync", lambda: [])
+    monkeypatch.setattr("src.app.services.get_sync_target", fake_get_sync_target)
+    monkeypatch.setattr(playlist_sync_module, "PlaylistSync", FakePlaylistSync)
+    monkeypatch.setattr(FinalizePhase, "_update_stats", lambda self, db, ctx: None)
+    monkeypatch.setattr(worker_tasks, "_refresh_config_if_changed", lambda: None)
+    monkeypatch.setattr(worker_tasks, "log_event_sync", lambda **kwargs: None)
+    monkeypatch.setattr(worker_tasks, "register_sync_task", lambda *a, **k: None)
+    monkeypatch.setattr(worker_tasks, "unregister_sync_task", lambda *a, **k: None)
+    monkeypatch.setattr(worker_tasks, "set_fetch_phase", lambda *a, **k: None)
+    return worker_tasks
+
+
+def _run_fake_sync_pipeline(monkeypatch, sync_factory, *, sync_id: int, user_id: str):
+    import src.app.db as app_db_module
+    import src.app.worker.session as worker_session
+
+    worker_tasks = _install_fake_sync_io(monkeypatch)
+    monkeypatch.setattr(app_db_module, "SessionLocal", sync_factory)
+    monkeypatch.setattr(worker_session, "SessionLocal", sync_factory)
+    monkeypatch.setattr(
+        integration_service, "_sync_session_factory", lambda *_a, **_k: sync_factory
+    )
+
+    child_results: list[dict] = []
+
+    def fake_delay(**kwargs):
+        result = worker_tasks.sync_target_task.run(**kwargs)
+        child_results.append(result)
+        return type("AsyncResult", (), {"id": f"child-{len(child_results)}"})()
+
+    original_delay = worker_tasks.sync_target_task.delay
+    worker_tasks.sync_target_task.delay = fake_delay
+    try:
+        parent_result = worker_tasks.sync_playlists_task.run(
+            playlist_url="https://www.deezer.com/playlist/1",
+            source="deezer",
+            target_ids=[TARGET],
+            sync_id=sync_id,
+            target_playlist_name="Mix",
+            execution_id=f"exec-{sync_id}",
+            user_id=user_id,
+        )
+    finally:
+        worker_tasks.sync_target_task.delay = original_delay
+    return parent_result, child_results
+
+
+async def test_unreachable_peer_sync_execution_keeps_sync_terminal_and_creates_delivery(
+    file_db, monkeypatch, enqueued, audit_events
+) -> None:
+    async_factory, sync_factory = file_db
+    connection_id = _seed_connection(sync_factory)
+    sync_id = _seed_sync(sync_factory, tracks=[])
+
+    # During the sync itself no Dispatch client may be constructed.
+    def forbid_client(*_args, **_kwargs):
+        raise AssertionError("sync path built a Dispatch client")
+
+    monkeypatch.setattr(client_factory, "build_client", forbid_client)
+    monkeypatch.setattr(client_factory, "build_draft_client", forbid_client)
+
+    parent_result, child_results = _run_fake_sync_pipeline(
+        monkeypatch, sync_factory, sync_id=sync_id, user_id=USER
+    )
+    assert parent_result == {
+        "status": "DISPATCHED",
+        "sync_id": sync_id,
+        "execution_id": f"exec-{sync_id}",
+    }
+    assert len(child_results) == 1
+    assert child_results[0]["status"] == "SUCCESS"
+    assert child_results[0]["stats"]["matched"] == 0
+    assert child_results[0]["stats"]["failed"] == 1
+
+    with sync_factory() as db:
+        run = db.execute(select(SyncRun).where(SyncRun.sync_id == sync_id)).scalars().one()
+        assert run.status == "completed"
+        assert run.error_message is None
+        delivery = (
+            db.execute(
+                select(DispatchDelivery).where(DispatchDelivery.connection_id == connection_id)
+            )
+            .scalars()
+            .one()
+        )
+        delivery_id = delivery.id
+        assert delivery.kind == "run"
+        assert delivery.dedupe_key == f"run:{run.id}"
+        assert delivery.state == "pending"
+        assert delivery.payload["run_id"] == run.id
+    assert [call["delivery_id"] for call in enqueued] == [delivery_id]
+
+    async with async_factory() as session:
+        service = get_sync_service()
+        history = await service.get_sync_history(sync_id, USER, session=session)
+        unmatched = await service.get_unmatched_tracks(USER, session=session)
+    assert [(item.sync_id, item.target_id, item.status) for item in history] == [
+        (sync_id, TARGET, "completed")
+    ]
+    assert [track.source_title for track in unmatched] == ["Alpha"]
+
+    # Dispatch is now unreachable: the delivery exhausts retries and opens the
+    # circuit, while the completed SyncRun remains terminal and unchanged.
+    transport = FakeTransport([TransportError("dispatch unreachable")] * 5)
+    _patch_client(monkeypatch, transport)
+    now = NOW
+    outcomes: list[str] = []
+    for _ in range(5):
+        outcomes.append(
+            integration_service.process_delivery(delivery_id, now=now, session_factory=sync_factory)
+        )
+        row = _delivery(sync_factory, delivery_id)
+        if row.next_attempt_at is not None:
+            now = _utc(row.next_attempt_at)
+    assert outcomes == ["retry", "retry", "retry", "retry", "dead"]
+    assert _delivery(sync_factory, delivery_id).state == "dead"
+    connection = _connection(sync_factory, connection_id)
+    assert connection.state == "circuit_open"
+    assert connection.last_error_code == "transport_error"
+    assert TOKEN not in (connection.last_error_summary or "")
+
+    with sync_factory() as db:
+        run = db.get(SyncRun, run.id)
+        assert run is not None and run.status == "completed"
+        assert run.error_message is None
+    async with async_factory() as session:
+        history = await get_sync_service().get_sync_history(sync_id, USER, session=session)
+    assert [item.status for item in history] == ["completed"]
+
+    monkeypatch.setattr(db_module, "async_engine", _FakeDbEngine())
+    app_transport = httpx.ASGITransport(app=main.app)
+    async with httpx.AsyncClient(transport=app_transport, base_url="http://testserver") as client:
+        ready = await client.get("/readyz")
+    assert ready.status_code == 200
+    assert ready.json() == {"status": "ready", "checks": {"database": "ok"}}
 
 
 async def test_manual_push_failed_run_warning_visible_through_get_connections(

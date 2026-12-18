@@ -4,6 +4,7 @@ import { useNavigate } from "react-router-dom";
 import { apiGet, apiPost } from "../api/client";
 import { QUERY_KEYS } from "../api/query-keys";
 import {
+  authNavigation,
   onUnauthorized,
   RETURN_TO_KEY,
   resetUnauthorized,
@@ -94,7 +95,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     } else {
       sessionStorage.removeItem(RETURN_TO_KEY);
     }
-    window.location.href = "/api/auth/plex/login";
+    authNavigation.plexLogin();
   };
 
   const logout = async () => {
@@ -104,7 +105,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       // cookie may already be cleared
     }
     queryClient.setQueryData<MeResponse | null>(QUERY_KEYS.authMe, null);
-    window.location.href = "/login";
+    authNavigation.loginPage();
   };
 
   return (

@@ -30,15 +30,13 @@ import {
   buildDraft,
   type ConnectionDraft,
   emptySecretDrafts,
+  fieldUsesDraftTestStatuses,
   isConnectionDirty,
   isSecretConfigured,
-  isStatusIdField,
   type SecretDraftState,
   statusOptionsFromTest,
 } from "./connectionDraft";
 import { ManagedTasksSection } from "./ManagedTasksSection";
-
-const PROJECT_FIELD_KEY = "project_id";
 
 const REVISION_CONFLICT_MESSAGE =
   "This connection changed since it was loaded. Reload to get the latest revision, then review your changes and try again.";
@@ -125,14 +123,32 @@ export function ConnectionCard({ integration, connection, onReload }: Connection
   );
   const canOperate = connection.configured && connection.enabled && connection.token_set;
   const hasCapability = (capability: string) => integration.capabilities.includes(capability);
-  const baselineProject =
-    typeof baseline[PROJECT_FIELD_KEY] === "string" ? String(baseline[PROJECT_FIELD_KEY]) : "";
-  const draftProject =
-    typeof draft[PROJECT_FIELD_KEY] === "string" ? String(draft[PROJECT_FIELD_KEY]) : "";
-  const projectChanged =
-    connection.configured && baselineProject !== "" && draftProject !== baselineProject;
+  const confirmOnChangeFields = fields.filter((field) => field.confirm_on_change && !field.secret);
+  const confirmChangeRequired =
+    connection.configured &&
+    confirmOnChangeFields.some((field) => {
+      const baselineValue = baseline[field.key];
+      const draftValue = draft[field.key];
+      if (draftValue === baselineValue) return false;
+      if (field.type === "boolean") {
+        return baselineValue !== undefined && draftValue !== baselineValue;
+      }
+      return typeof baselineValue === "string" && baselineValue !== "";
+    });
+
+  const invalidateDraftTestResult = () => {
+    setTestResult(null);
+  };
 
   const setDraftField = (key: string, value: string | boolean) => {
+    const field = fields.find((candidate) => candidate.key === key);
+    // Selecting a value sourced from the draft test (e.g. a resolve status)
+    // does not change the connection-defining inputs, so keep the test result
+    // and its options. Every other edit invalidates the tested project/status
+    // metadata.
+    if (!field || !fieldUsesDraftTestStatuses(field)) {
+      invalidateDraftTestResult();
+    }
     setDraft((prev) => ({ ...prev, [key]: value }));
     setFieldErrors((prev) => {
       if (!(key in prev)) return prev;
@@ -144,6 +160,7 @@ export function ConnectionCard({ integration, connection, onReload }: Connection
   };
 
   const setSecretField = (key: string, value: string) => {
+    invalidateDraftTestResult();
     setSecretDrafts((prev) => ({
       ...prev,
       [key]: { value, clear: false },
@@ -158,6 +175,7 @@ export function ConnectionCard({ integration, connection, onReload }: Connection
   };
 
   const setSecretClear = (key: string, clear: boolean) => {
+    invalidateDraftTestResult();
     setSecretDrafts((prev) => ({
       ...prev,
       [key]: { value: clear ? "" : (prev[key]?.value ?? ""), clear },
@@ -174,6 +192,7 @@ export function ConnectionCard({ integration, connection, onReload }: Connection
     setConflict(false);
     setError(null);
     setSuccessMessage(null);
+    invalidateDraftTestResult();
   };
 
   const validateAndBuild = () => {
@@ -190,6 +209,7 @@ export function ConnectionCard({ integration, connection, onReload }: Connection
     setSuccessMessage(null);
     setConflict(false);
     setError(null);
+    invalidateDraftTestResult();
     const config = validateAndBuild();
     if (!config) return;
     setTesting(true);
@@ -267,7 +287,7 @@ export function ConnectionCard({ integration, connection, onReload }: Connection
     setConflict(false);
     setError(null);
     if (!validateAndBuild()) return;
-    if (projectChanged) {
+    if (confirmChangeRequired) {
       setConfirmProjectOpen(true);
       return;
     }
@@ -413,7 +433,7 @@ export function ConnectionCard({ integration, connection, onReload }: Connection
       );
     }
 
-    if (isStatusIdField(field)) {
+    if (fieldUsesDraftTestStatuses(field)) {
       const stringValue = typeof value === "string" ? value : "";
       const hasCurrent = statusOptions.some((option) => String(option.id) === stringValue);
       const statusHint = [

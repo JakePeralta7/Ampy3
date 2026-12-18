@@ -59,6 +59,35 @@ interface ConnectionStatusBannerProps {
   integrationName: string;
 }
 
+const MAX_RECONCILE_COUNTER_ENTRIES = 12;
+const MAX_RECONCILE_WARNINGS = 5;
+const MAX_WARNING_LENGTH = 300;
+
+function boundedReconcileCounters(
+  values: Record<string, number> | undefined,
+): Array<[string, number]> {
+  return Object.entries(values ?? {})
+    .filter(([, count]) => typeof count === "number" && Number.isFinite(count))
+    .sort(([a], [b]) => a.localeCompare(b))
+    .slice(0, MAX_RECONCILE_COUNTER_ENTRIES);
+}
+
+function boundedWarnings(warnings: string[] | undefined): string[] {
+  return (warnings ?? [])
+    .map((warning) => String(warning).trim())
+    .filter(Boolean)
+    .slice(0, MAX_RECONCILE_WARNINGS)
+    .map((warning) =>
+      warning.length > MAX_WARNING_LENGTH
+        ? `${warning.slice(0, MAX_WARNING_LENGTH - 1)}…`
+        : warning,
+    );
+}
+
+function formatCounters(entries: Array<[string, number]>): string {
+  return entries.map(([name, count]) => `${name}: ${count}`).join(", ");
+}
+
 export function ConnectionStatusBanner({
   connection,
   integrationName,
@@ -72,6 +101,9 @@ export function ConnectionStatusBanner({
   const taskCounts = Object.entries(connection.managed_task_counts ?? {}).sort(([a], [b]) =>
     a.localeCompare(b),
   );
+  const reconcileCounts = boundedReconcileCounters(reconcile?.counts);
+  const reconcileSkipped = boundedReconcileCounters(reconcile?.skipped);
+  const reconcileWarnings = boundedWarnings(reconcile?.warnings);
 
   return (
     <div className="space-y-3" data-testid="connection-status">
@@ -116,7 +148,33 @@ export function ConnectionStatusBanner({
               : "No deliveries yet"}
           </dd>
         </div>
+        {reconcileCounts.length > 0 && (
+          <div>
+            <dt className="font-medium text-fg">Reconcile counts</dt>
+            <dd>{formatCounters(reconcileCounts)}</dd>
+          </div>
+        )}
+        {reconcileSkipped.length > 0 && (
+          <div>
+            <dt className="font-medium text-fg">Reconcile skipped</dt>
+            <dd>{formatCounters(reconcileSkipped)}</dd>
+          </div>
+        )}
       </dl>
+
+      {reconcileWarnings.length > 0 && (
+        <Alert variant="warning" role="status" className="flex gap-2">
+          <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+          <div className="space-y-1 text-sm">
+            <p className="font-medium">Reconcile warnings</p>
+            <ul className="list-disc space-y-1 pl-4">
+              {reconcileWarnings.map((warning) => (
+                <li key={warning}>{warning}</li>
+              ))}
+            </ul>
+          </div>
+        </Alert>
+      )}
 
       {hasError && (
         <Alert variant="error" role="status" className="flex gap-2">

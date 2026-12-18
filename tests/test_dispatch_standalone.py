@@ -14,13 +14,16 @@ from unittest.mock import AsyncMock
 import dispatch_client
 import httpx
 import pytest
-from sqlalchemy import select
+from sqlalchemy import create_engine, select
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
+from sqlalchemy.orm import sessionmaker
 
 from src import main
 from src.app import db as db_module
 from src.app.api import integrations as integrations_api
 from src.app.auth.dependencies import CurrentUser
 from src.app.core.errors import ConflictError, NotFoundError, ValidationFailedError
+from src.app.db import Base
 from src.app.models import (
     DispatchDelivery,
     IntegrationConnection,
@@ -307,3 +310,268 @@ def test_post_sync_hook_inserts_nothing_without_a_connection(sync_db_factory, mo
     assert inserted == 0
     with sync_db_factory() as db:
         assert db.execute(select(DispatchDelivery)).scalars().all() == []
+
+
+# ── Focused sync execution with fake source/target and Dispatch absent ──
+
+
+@pytest.fixture
+async def file_db(tmp_path):
+    """One SQLite file visible to both async views and the sync worker."""
+    path = tmp_path / "standalone-sync.db"
+    async_engine = create_async_engine(f"sqlite+aiosqlite:///{path.as_posix()}")
+    async with async_engine.begin() as conn:
+        await conn.run_sync(Base.metadata.create_all)
+    async_factory = async_sessionmaker(async_engine, class_=AsyncSession, expire_on_commit=False)
+    sync_engine = create_engine(f"sqlite:///{path.as_posix()}")
+    sync_factory = sessionmaker(bind=sync_engine, expire_on_commit=False)
+    try:
+        yield async_factory, sync_factory
+    finally:
+        await async_engine.dispose()
+        sync_engine.dispose()
+
+
+def _install_fake_sync_io(monkeypatch, *, fail_target: bool = False):
+    """Fake source/target seams around the real worker pipeline and phases."""
+    import src.app.worker.playlist_sync as playlist_sync_module
+    from src.app.core.models import PlaylistMetadata, TrackMetadata
+    from src.app.worker import phases as phases_module
+    from src.app.worker import tasks as worker_tasks
+    from src.app.worker.phases import FinalizePhase
+
+    class FakeSource:
+        source_id = "deezer"
+        display_name = "Deezer"
+
+        @classmethod
+        def supports_url(cls, url):  # noqa: ANN001
+            return True
+
+        async def get_playlist(self, url):  # noqa: ANN001
+            return PlaylistMetadata(
+                source_id="deezer-1",
+                source="deezer",
+                title="Morning Mix",
+                tracks=[
+                    TrackMetadata(
+                        title="Alpha",
+                        artist_name="Example Artist",
+                        duration_ms=180_000,
+                        source_id="src-1",
+                    )
+                ],
+                external_url=url,
+            )
+
+    class FakeTarget:
+        async def test_connection(self):
+            if fail_target:
+                raise RuntimeError("fake media target offline")
+            return None
+
+    class FakePlaylistSync:
+        captured: list = []
+
+        def __init__(self, ctx):  # noqa: ANN001
+            self.ctx = ctx
+
+        async def sync(self, sync_id, title, item_ids, source_url):  # noqa: ANN001
+            type(self).captured.append(list(item_ids))
+            return "pl-fake-1"
+
+        def get_existing_playlist_id(self, sync_id):  # noqa: ANN001
+            return "pl-fake-1"
+
+    FakePlaylistSync.captured = []
+
+    async def fake_get_sync_target(target_id):  # noqa: ANN001
+        return FakeTarget()
+
+    monkeypatch.setattr(phases_module.SourceRegistry, "get", lambda _source_id: FakeSource)
+    monkeypatch.setattr(phases_module, "get_active_rules_sync", lambda: [])
+    monkeypatch.setattr("src.app.services.get_sync_target", fake_get_sync_target)
+    monkeypatch.setattr(playlist_sync_module, "PlaylistSync", FakePlaylistSync)
+    monkeypatch.setattr(FinalizePhase, "_update_stats", lambda self, db, ctx: None)
+    monkeypatch.setattr(worker_tasks, "_refresh_config_if_changed", lambda: None)
+    monkeypatch.setattr(worker_tasks, "log_event_sync", lambda **kwargs: None)
+    monkeypatch.setattr(worker_tasks, "register_sync_task", lambda *a, **k: None)
+    monkeypatch.setattr(worker_tasks, "unregister_sync_task", lambda *a, **k: None)
+    monkeypatch.setattr(worker_tasks, "set_fetch_phase", lambda *a, **k: None)
+    return worker_tasks, FakePlaylistSync
+
+
+def _run_fake_sync(monkeypatch, sync_factory, *, sync_id: int, user_id: str, fail_target=False):
+    import src.app.db as app_db_module
+    import src.app.worker.session as worker_session
+
+    worker_tasks, playlist_sync = _install_fake_sync_io(monkeypatch, fail_target=fail_target)
+    monkeypatch.setattr(app_db_module, "SessionLocal", sync_factory)
+    monkeypatch.setattr(worker_session, "SessionLocal", sync_factory)
+    monkeypatch.setattr(
+        integration_service, "_sync_session_factory", lambda *_a, **_k: sync_factory
+    )
+    monkeypatch.setattr(integration_service, "_enqueue_delivery", lambda *_a, **_k: True)
+
+    child_results: list[dict] = []
+
+    def fake_delay(**kwargs):
+        result = worker_tasks.sync_target_task.run(**kwargs)
+        child_results.append(result)
+        return type("AsyncResult", (), {"id": f"child-{len(child_results)}"})()
+
+    original_delay = worker_tasks.sync_target_task.delay
+    worker_tasks.sync_target_task.delay = fake_delay
+    try:
+        parent_result = worker_tasks.sync_playlists_task.run(
+            playlist_url="https://www.deezer.com/playlist/1",
+            source="deezer",
+            target_ids=[TARGET],
+            sync_id=sync_id,
+            target_playlist_name="Morning Mix",
+            execution_id=f"exec-{sync_id}",
+            user_id=user_id,
+        )
+    finally:
+        worker_tasks.sync_target_task.delay = original_delay
+    return parent_result, child_results, playlist_sync
+
+
+async def test_sync_execution_completes_and_views_work_with_dispatch_absent(
+    file_db, monkeypatch
+) -> None:
+    async_factory, sync_factory = file_db
+    with sync_factory() as db:
+        sync = ScheduledPlaylistSync(
+            user_id="operator-1",
+            source="deezer",
+            source_url="https://www.deezer.com/playlist/1",
+            target_playlist_name="Morning Mix",
+            schedule_interval="daily",
+            is_active=True,
+            next_sync_at=NOW + timedelta(days=1),
+            last_synced_at=NOW,
+        )
+        db.add(sync)
+        db.commit()
+        sync_id = sync.id
+
+    parent_result, child_results, _ = _run_fake_sync(
+        monkeypatch, sync_factory, sync_id=sync_id, user_id="operator-1"
+    )
+
+    assert parent_result == {
+        "status": "DISPATCHED",
+        "sync_id": sync_id,
+        "execution_id": f"exec-{sync_id}",
+    }
+    assert len(child_results) == 1
+    assert child_results[0]["status"] == "SUCCESS"
+    assert child_results[0]["stats"]["matched"] == 0
+    assert child_results[0]["stats"]["failed"] == 1
+
+    with sync_factory() as db:
+        runs = db.execute(select(SyncRun).where(SyncRun.sync_id == sync_id)).scalars().all()
+        assert len(runs) == 1
+        assert runs[0].status == "completed"
+        assert runs[0].failed_count == 1
+        # No Dispatch connection: the post-sync hook safely created nothing.
+        assert db.execute(select(DispatchDelivery)).scalars().all() == []
+
+    async with async_factory() as session:
+        service = get_sync_service()
+        history = await service.get_sync_history(sync_id, "operator-1", session=session)
+        unmatched = await service.get_unmatched_tracks("operator-1", session=session)
+    assert [(run.sync_id, run.target_id, run.status) for run in history] == [
+        (sync_id, TARGET, "completed")
+    ]
+    assert [track.source_title for track in unmatched] == ["Alpha"]
+
+    monkeypatch.setattr(db_module, "async_engine", _FakeEngine())
+    transport = httpx.ASGITransport(app=main.app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
+        with _app_configured(True):
+            ready = await client.get("/readyz")
+    assert ready.status_code == 200
+    assert ready.json() == {"status": "ready", "checks": {"database": "ok"}}
+
+
+async def test_sync_execution_failure_and_post_sync_hook_exception_are_isolated(
+    file_db, monkeypatch
+) -> None:
+    async_factory, sync_factory = file_db
+    with sync_factory() as db:
+        sync = ScheduledPlaylistSync(
+            user_id="operator-1",
+            source="deezer",
+            source_url="https://www.deezer.com/playlist/1",
+            target_playlist_name="Morning Mix",
+            schedule_interval="daily",
+            is_active=True,
+            next_sync_at=NOW + timedelta(days=1),
+            last_synced_at=NOW,
+        )
+        db.add(sync)
+        db.commit()
+        failed_sync_id = sync.id
+
+    # 1) Target failure leaves the SyncRun failed while Dispatch stays absent.
+    parent_result, child_results, _ = _run_fake_sync(
+        monkeypatch,
+        sync_factory,
+        sync_id=failed_sync_id,
+        user_id="operator-1",
+        fail_target=True,
+    )
+    assert parent_result == {
+        "status": "DISPATCHED",
+        "sync_id": failed_sync_id,
+        "execution_id": f"exec-{failed_sync_id}",
+    }
+    assert child_results == [{"status": "CONNECTION_FAILED", "sync_id": failed_sync_id}]
+    with sync_factory() as db:
+        failed_run = (
+            db.execute(select(SyncRun).where(SyncRun.sync_id == failed_sync_id)).scalars().one()
+        )
+        assert failed_run.status == "failed"
+        assert "target" in (failed_run.error_message or "").lower()
+    async with async_factory() as session:
+        history = await get_sync_service().get_sync_history(
+            failed_sync_id, "operator-1", session=session
+        )
+    assert [run.status for run in history] == ["failed"]
+
+    # 2) An exploding post-sync hook must not alter a successful sync result.
+    with sync_factory() as db:
+        sync = ScheduledPlaylistSync(
+            user_id="operator-1",
+            source="deezer",
+            source_url="https://www.deezer.com/playlist/1",
+            target_playlist_name="Morning Mix",
+            schedule_interval="daily",
+            is_active=True,
+            next_sync_at=NOW + timedelta(days=1),
+            last_synced_at=NOW,
+        )
+        db.add(sync)
+        db.commit()
+        ok_sync_id = sync.id
+
+    def exploding_hook(**_kwargs):
+        raise RuntimeError("dispatch hook exploded")
+
+    monkeypatch.setattr(integration_service, "after_sync_completed", exploding_hook)
+    parent_result, child_results, _ = _run_fake_sync(
+        monkeypatch, sync_factory, sync_id=ok_sync_id, user_id="operator-1"
+    )
+    assert parent_result["status"] == "DISPATCHED"
+    assert len(child_results) == 1
+    assert child_results[0]["status"] == "SUCCESS"
+    assert child_results[0]["stats"]["matched"] == 0
+    assert child_results[0]["stats"]["failed"] == 1
+    with sync_factory() as db:
+        completed_run = (
+            db.execute(select(SyncRun).where(SyncRun.sync_id == ok_sync_id)).scalars().one()
+        )
+        assert completed_run.status == "completed"
+        assert completed_run.error_message is None

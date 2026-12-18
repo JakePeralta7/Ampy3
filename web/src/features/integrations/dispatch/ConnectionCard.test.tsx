@@ -53,14 +53,20 @@ function installStatefulPut(initial: IntegrationConnection, bodies: PutBody[]) {
       const next: Record<string, unknown> = {
         ...latest,
         revision: latest.revision + 1,
+        config: { ...(latest.config ?? {}) },
       };
+      const nextConfig = next.config as Record<string, unknown>;
       for (const [key, value] of Object.entries(body.config)) {
         if (key === "token") {
           next.token_set = typeof value === "string" && value.trim() !== "";
-        } else if (value !== null && value !== undefined) {
+          continue;
+        }
+        if (value !== null && value !== undefined) {
           next[key] = value;
+          nextConfig[key] = value;
         } else {
           next[key] = null;
+          delete nextConfig[key];
         }
       }
       if (typeof body.enabled === "boolean") next.enabled = body.enabled;
@@ -456,6 +462,198 @@ describe("ConnectionCard", () => {
     });
     expect(screen.getByText(/half-open; the next delivery probes/i)).toBeInTheDocument();
     expect(screen.getAllByText("server_error").length).toBeGreaterThan(0);
+  });
+
+  it("clears draft test results and status options when the project changes after a test", async () => {
+    server.use(
+      http.post(`${CONNECTIONS_PATH}/Plex/test`, () => HttpResponse.json(makeTestResponse())),
+    );
+    renderCard();
+
+    fireEvent.click(screen.getByRole("button", { name: /test connection/i }));
+    expect(await screen.findByText(/Connection test succeeded/i)).toBeInTheDocument();
+    expect(await screen.findByRole("option", { name: "Manual (manual)" })).toBeInTheDocument();
+
+    fireEvent.change(screen.getByLabelText("Project ID"), { target: { value: "34" } });
+
+    expect(screen.queryByText(/Connection test succeeded/i)).not.toBeInTheDocument();
+    expect(screen.queryByRole("option", { name: "Manual (manual)" })).not.toBeInTheDocument();
+    expect(screen.getByText(/Run Test connection to load statuses/i)).toBeInTheDocument();
+  });
+
+  it("clears draft test results and status options on Reset after a test", async () => {
+    server.use(
+      http.post(`${CONNECTIONS_PATH}/Plex/test`, () => HttpResponse.json(makeTestResponse())),
+    );
+    renderCard();
+
+    fireEvent.change(screen.getByLabelText("Dispatch URL"), {
+      target: { value: "https://draft.example.test" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: /test connection/i }));
+    expect(await screen.findByText(/Connection test succeeded/i)).toBeInTheDocument();
+    expect(await screen.findByRole("option", { name: "Manual (manual)" })).toBeInTheDocument();
+
+    const reset = screen.getByRole("button", { name: "Reset" });
+    expect(reset).toBeEnabled();
+    fireEvent.click(reset);
+
+    expect(screen.getByLabelText("Dispatch URL")).toHaveValue("https://dispatch.example.test");
+    expect(screen.queryByText(/Connection test succeeded/i)).not.toBeInTheDocument();
+    expect(screen.queryByRole("option", { name: "Manual (manual)" })).not.toBeInTheDocument();
+    expect(screen.getByText(/Run Test connection to load statuses/i)).toBeInTheDocument();
+  });
+
+  it("renders inline field errors and ARIA associations from the backend validation envelope", async () => {
+    server.use(
+      http.put(`${CONNECTIONS_PATH}/Plex`, () =>
+        HttpResponse.json(
+          {
+            detail: "Invalid integration configuration: base_url: Enter a valid URL",
+            errors: {
+              base_url: "Enter a valid URL",
+              token: "Enter a token to enable this connection",
+            },
+          },
+          { status: 422 },
+        ),
+      ),
+    );
+    renderCard();
+
+    fireEvent.change(screen.getByLabelText("Dispatch URL"), {
+      target: { value: "not-a-url" },
+    });
+    await saveChanges();
+
+    const urlError = await screen.findByText("Enter a valid URL");
+    const tokenError = screen.getByText("Enter a token to enable this connection");
+    expect(screen.getByText(/Invalid integration configuration/)).toBeInTheDocument();
+
+    const urlInput = screen.getByLabelText("Dispatch URL");
+    expect(urlInput).toHaveAttribute("aria-invalid", "true");
+    expect(urlError).toHaveAttribute("id", `${urlInput.id}-error`);
+    expect(urlInput.getAttribute("aria-describedby") ?? "").toContain(`${urlInput.id}-error`);
+
+    const tokenInput = screen.getByLabelText("API token");
+    expect(tokenInput).toHaveAttribute("aria-invalid", "true");
+    expect(tokenError).toHaveAttribute("id", `${tokenInput.id}-error`);
+    expect(tokenInput.getAttribute("aria-describedby") ?? "").toContain(`${tokenInput.id}-error`);
+  });
+
+  it("drives confirm-on-change and draft-test status options from field metadata", async () => {
+    const integration: IntegrationOut = {
+      ...DISPATCH_INTEGRATION,
+      config_fields: [
+        ...DISPATCH_INTEGRATION.config_fields.map((field) => {
+          if (field.key === "project_id") return { ...field, confirm_on_change: false };
+          if (field.key === "resolve_status_id") {
+            return {
+              ...field,
+              label: "Resolve status raw",
+              options_source: null,
+            };
+          }
+          return field;
+        }),
+        {
+          key: "workspace_id",
+          label: "Workspace ID",
+          type: "integer",
+          secret: false,
+          required: false,
+          confirm_on_change: true,
+          min: 0,
+        },
+        {
+          key: "completion_stage",
+          label: "Completion stage",
+          type: "integer",
+          secret: false,
+          required: false,
+          confirm_on_change: false,
+          options_source: "draft_test_statuses",
+          min: 0,
+        },
+      ],
+    };
+    const bodies: PutBody[] = [];
+    const connection = makeConnection({
+      config: { workspace_id: 4, completion_stage: 5, resolve_status_id: 5 },
+    });
+    installStatefulPut(connection, bodies);
+    server.use(
+      http.post(`${CONNECTIONS_PATH}/Plex/test`, () => HttpResponse.json(makeTestResponse())),
+    );
+    renderCard({ integration, connection });
+
+    const rawStatus = screen.getByLabelText("Resolve status raw");
+    expect(rawStatus.tagName).toBe("INPUT");
+    expect(rawStatus).toHaveValue(5);
+    const stageSelect = screen.getByLabelText("Completion stage");
+    expect(stageSelect.tagName).toBe("SELECT");
+    expect(stageSelect).toHaveValue("5");
+
+    fireEvent.click(screen.getByRole("button", { name: /test connection/i }));
+    expect(await screen.findByRole("option", { name: "Manual (manual)" })).toBeInTheDocument();
+    fireEvent.change(stageSelect, { target: { value: "9" } });
+    // Selecting a test-sourced value keeps the test result/options alive.
+    expect(screen.getByText(/Connection test succeeded/i)).toBeInTheDocument();
+    expect(screen.getByRole("option", { name: "Manual (manual)" })).toBeInTheDocument();
+
+    // project_id no longer carries confirm_on_change: save directly.
+    fireEvent.change(screen.getByLabelText("Project ID"), { target: { value: "34" } });
+    await saveChanges();
+    await waitFor(() => expect(bodies).toHaveLength(1));
+    expect(bodies[0]).toMatchObject({ confirm_abandon: false, config: { project_id: 34 } });
+    expect(screen.queryByText("Change Dispatch project?")).not.toBeInTheDocument();
+
+    // workspace_id carries confirm_on_change: confirmation is required.
+    fireEvent.change(screen.getByLabelText("Workspace ID"), { target: { value: "8" } });
+    await saveChanges();
+    expect(await screen.findByText("Change Dispatch project?")).toBeInTheDocument();
+    expect(bodies).toHaveLength(1);
+    fireEvent.click(screen.getByRole("button", { name: "Change project and save" }));
+    await waitFor(() => expect(bodies).toHaveLength(2));
+    expect(bodies[1]).toMatchObject({
+      confirm_abandon: true,
+      config: { workspace_id: 8, completion_stage: 9 },
+    });
+  });
+
+  it("surfaces bounded reconcile warnings, counts and skipped summaries", () => {
+    renderCard({
+      connection: makeConnection({
+        last_reconcile: {
+          delivery_id: 55,
+          kind: "manual_push",
+          state: "done",
+          attempts: 1,
+          error_code: null,
+          counts: { created: 2, unchanged: 0, resolved: 1 },
+          skipped: { deferred: 3, missing_artist: 0 },
+          warnings: [
+            "latest_run_failed",
+            "warning_2",
+            "warning_3",
+            "warning_4",
+            "warning_5",
+            "warning_6",
+          ],
+          created_at: null,
+          updated_at: null,
+        },
+      }),
+    });
+
+    expect(screen.getByText("Reconcile counts")).toBeInTheDocument();
+    expect(screen.getByText("created: 2, resolved: 1, unchanged: 0")).toBeInTheDocument();
+    expect(screen.getByText("Reconcile skipped")).toBeInTheDocument();
+    expect(screen.getByText("deferred: 3, missing_artist: 0")).toBeInTheDocument();
+    expect(screen.getByText("Reconcile warnings")).toBeInTheDocument();
+    expect(screen.getByText("latest_run_failed")).toBeInTheDocument();
+    expect(screen.getByText("warning_5")).toBeInTheDocument();
+    expect(screen.queryByText("warning_6")).not.toBeInTheDocument();
   });
 
   it("warns that disconnect abandons local bookkeeping and calls the API on confirm", async () => {

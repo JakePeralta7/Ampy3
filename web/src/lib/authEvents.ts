@@ -9,6 +9,20 @@
 export const UNAUTHORIZED_EVENT = "ampy3:unauthorized";
 export const RETURN_TO_KEY = "ampy3:returnTo";
 
+/**
+ * Browser-navigation seam for auth redirects. Kept as a mutable object so
+ * tests can observe/stub the full-page redirect without triggering jsdom
+ * navigation (which cannot be spied on directly).
+ */
+export const authNavigation = {
+  plexLogin() {
+    window.location.href = "/api/auth/plex/login";
+  },
+  loginPage() {
+    window.location.href = "/login";
+  },
+};
+
 export function safeReturnPath(value: unknown): string | null {
   if (typeof value !== "string" || !value.startsWith("/") || value.startsWith("//")) return null;
   return value;

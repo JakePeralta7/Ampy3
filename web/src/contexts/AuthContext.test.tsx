@@ -1,11 +1,13 @@
 import { QueryClientProvider } from "@tanstack/react-query";
-import { act, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { HttpResponse, http } from "msw";
 import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { createQueryClient } from "../api/query-client";
 import { QUERY_KEYS } from "../api/query-keys";
-import { emitUnauthorized, RETURN_TO_KEY } from "../lib/authEvents";
+import { ProtectedRoute } from "../components/auth/ProtectedRoute";
+import { authNavigation, emitUnauthorized, RETURN_TO_KEY } from "../lib/authEvents";
+import { LoginPage } from "../pages/Login";
 import { server } from "../test/server";
 import { AuthProvider, useAuth } from "./AuthContext";
 
@@ -35,6 +37,23 @@ function Probe() {
       <span>{`requireAuth:${String(requireAuth)}`}</span>
       <span>{`path:${location.pathname}${location.search}`}</span>
     </div>
+  );
+}
+
+function LoginButtons() {
+  const { login } = useAuth();
+  return (
+    <>
+      <button type="button" onClick={() => login("//evil.example/steal")}>
+        protocol-relative
+      </button>
+      <button type="button" onClick={() => login("https://evil.example")}>
+        external
+      </button>
+      <button type="button" onClick={() => login("/login")}>
+        login-self
+      </button>
+    </>
   );
 }
 
@@ -137,6 +156,100 @@ describe("AuthProvider (TanStack session probe)", () => {
 
     expect(await screen.findByText(`path:${deepLink}`)).toBeInTheDocument();
     expect(sessionStorage.getItem(RETURN_TO_KEY)).toBeNull();
+  });
+
+  it("captures ProtectedRoute's exact deep link through real login and restores it after auth", async () => {
+    const deepLink = "/syncs?sync=42&tab=Plex";
+    server.use(
+      http.get("/api/auth/me", () =>
+        HttpResponse.json({ detail: "unauthenticated" }, { status: 401 }),
+      ),
+    );
+    const navSpy = vi.spyOn(authNavigation, "plexLogin").mockImplementation(() => {});
+    const renderFlow = (entry: string) =>
+      render(
+        <QueryClientProvider client={clientHolder.current}>
+          <MemoryRouter initialEntries={[entry]}>
+            <AuthProvider>
+              <Routes>
+                <Route path="/" element={<Probe />} />
+                <Route path="/login" element={<LoginPage />} />
+                <Route
+                  path="/syncs"
+                  element={
+                    <ProtectedRoute>
+                      <Probe />
+                    </ProtectedRoute>
+                  }
+                />
+              </Routes>
+            </AuthProvider>
+          </MemoryRouter>
+        </QueryClientProvider>,
+      );
+
+    try {
+      const signedOut = renderFlow(deepLink);
+
+      const plexButton = await screen.findByRole("button", { name: /sign in with plex/i });
+      expect(screen.queryByText(`path:${deepLink}`)).not.toBeInTheDocument();
+      fireEvent.click(plexButton);
+
+      expect(navSpy).toHaveBeenCalledTimes(1);
+      expect(sessionStorage.getItem(RETURN_TO_KEY)).toBe(deepLink);
+      signedOut.unmount();
+
+      // Simulate the SPA reload after the Plex callback: authenticated /me
+      // arrives at "/" and the stored deep link is restored unchanged.
+      server.use(http.get("/api/auth/me", () => HttpResponse.json(ME)));
+      clientHolder.current = createTestClient();
+      renderFlow("/");
+
+      expect(await screen.findByText(`path:${deepLink}`)).toBeInTheDocument();
+      expect(sessionStorage.getItem(RETURN_TO_KEY)).toBeNull();
+    } finally {
+      navSpy.mockRestore();
+    }
+  });
+
+  it("never stores or follows unsafe return paths", async () => {
+    server.use(
+      http.get("/api/auth/me", () =>
+        HttpResponse.json({ detail: "unauthenticated" }, { status: 401 }),
+      ),
+    );
+    const navSpy = vi.spyOn(authNavigation, "plexLogin").mockImplementation(() => {});
+
+    try {
+      const first = render(
+        <QueryClientProvider client={clientHolder.current}>
+          <MemoryRouter>
+            <AuthProvider>
+              <LoginButtons />
+            </AuthProvider>
+          </MemoryRouter>
+        </QueryClientProvider>,
+      );
+
+      for (const label of ["protocol-relative", "external", "login-self"]) {
+        fireEvent.click(screen.getByRole("button", { name: label }));
+        expect(sessionStorage.getItem(RETURN_TO_KEY)).toBeNull();
+      }
+      expect(navSpy).toHaveBeenCalledTimes(3);
+      first.unmount();
+
+      // A hostile pre-existing sessionStorage value is removed and ignored.
+      sessionStorage.setItem(RETURN_TO_KEY, "//evil.example/steal");
+      server.use(http.get("/api/auth/me", () => HttpResponse.json(ME)));
+      clientHolder.current = createTestClient();
+      renderAuth("/");
+
+      expect(await screen.findByText("user:admin")).toBeInTheDocument();
+      expect(screen.getByText("path:/")).toBeInTheDocument();
+      expect(sessionStorage.getItem(RETURN_TO_KEY)).toBeNull();
+    } finally {
+      navSpy.mockRestore();
+    }
   });
 
   it("the global unauthorized handler clears the user and routes to /login without refetching /me", async () => {

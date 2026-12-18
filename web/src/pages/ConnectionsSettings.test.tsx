@@ -59,6 +59,7 @@ describe("ConnectionsSettingsPage", () => {
           type: "text",
           secret: false,
           required: false,
+          confirm_on_change: false,
           hint: "Added by backend metadata.",
         },
       ],
@@ -88,6 +89,80 @@ describe("ConnectionsSettingsPage", () => {
       screen.getByText("Create an artist task only when this many unique tracks are unmatched."),
     ).toBeInTheDocument();
     expect(container.textContent).not.toContain("never-render-this-secret-token");
+  });
+
+  it("prefills added metadata fields from connection.config and preserves them typed on save", async () => {
+    const integration: IntegrationOut = {
+      ...DISPATCH_INTEGRATION,
+      config_fields: [
+        ...DISPATCH_INTEGRATION.config_fields,
+        {
+          key: "extra_note",
+          label: "Extra note",
+          type: "text",
+          secret: false,
+          required: false,
+          confirm_on_change: false,
+          hint: "Added by backend metadata.",
+        },
+        {
+          key: "retry_budget",
+          label: "Retry budget",
+          type: "integer",
+          secret: false,
+          required: false,
+          confirm_on_change: false,
+          min: 1,
+          max: 10,
+        },
+      ],
+    };
+    const initial = makeConnection({
+      config: {
+        extra_note: "stored note",
+        retry_budget: 7,
+        orphan_unlisted: "not in metadata",
+      },
+    });
+    const puts: Record<string, unknown>[] = [];
+    let stored = initial;
+    server.use(
+      http.get("/api/v1/integrations", () => HttpResponse.json([integration])),
+      http.get("/api/v1/integrations/dispatch/connections", () => HttpResponse.json([stored])),
+      http.get("/api/v1/integrations/dispatch/connections/Plex/tasks", () => HttpResponse.json([])),
+      http.put("/api/v1/integrations/dispatch/connections/Plex", async ({ request }) => {
+        const body = (await request.json()) as { config: Record<string, unknown> };
+        puts.push(body.config);
+        stored = makeConnection({
+          revision: stored.revision + 1,
+          config: { ...stored.config, ...body.config },
+        });
+        return HttpResponse.json(stored);
+      }),
+    );
+    renderPage();
+
+    await screen.findByRole("heading", { name: "Plex" });
+    expect(screen.getByLabelText("Extra note")).toHaveValue("stored note");
+    expect(screen.getByLabelText("Retry budget")).toHaveValue(7);
+
+    fireEvent.change(screen.getByLabelText("Extra note"), {
+      target: { value: "updated note" },
+    });
+    fireEvent.change(screen.getByLabelText("Retry budget"), { target: { value: "9" } });
+    fireEvent.click(screen.getByRole("button", { name: /save changes/i }));
+
+    await waitFor(() => expect(puts).toHaveLength(1));
+    expect(puts[0]).toMatchObject({
+      extra_note: "updated note",
+      retry_budget: 9,
+      base_url: "https://dispatch.example.test",
+      project_id: 12,
+    });
+    expect(puts[0].retry_budget).toBe(9);
+    expect(puts[0]).not.toHaveProperty("orphan_unlisted");
+    expect(puts[0]).not.toHaveProperty("token");
+    expect(await screen.findByText("Connection saved.")).toBeInTheDocument();
   });
 
   it("tests draft values without persisting and populates resolve-status options from the response", async () => {

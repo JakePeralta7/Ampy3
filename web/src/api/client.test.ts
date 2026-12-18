@@ -148,6 +148,33 @@ describe("apiRequest", () => {
     });
   });
 
+  it("exposes field errors from the integration service's string-keyed 422 envelope", async () => {
+    fetchMock.mockResolvedValue(
+      jsonResponse(
+        {
+          detail: "Invalid integration configuration: base_url: Enter a valid URL",
+          errors: {
+            base_url: "Enter a valid URL",
+            token: "Required to enable the connection",
+          },
+        },
+        422,
+        "Unprocessable Entity",
+      ),
+    );
+
+    const error = await apiGet("/thing").catch((e: unknown) => e);
+
+    expect((error as { status: number }).status).toBe(422);
+    expect((error as Error).message).toBe(
+      "Invalid integration configuration: base_url: Enter a valid URL",
+    );
+    expect((error as { fieldErrors: Record<string, string> }).fieldErrors).toEqual({
+      base_url: "Enter a valid URL",
+      token: "Required to enable the connection",
+    });
+  });
+
   it("echoes the CSRF cookie on mutating requests only", async () => {
     // biome-ignore lint/suspicious/noDocumentCookie: test sets the CSRF cookie the client reads
     document.cookie = "ampy3_csrf=token-123";
