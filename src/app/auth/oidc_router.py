@@ -17,8 +17,7 @@ from urllib.parse import urlsplit
 from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse, RedirectResponse, Response
 
-from src.app.auth.csrf import set_csrf_cookie
-from src.app.auth.dependencies import SESSION_COOKIE
+from src.app.auth.csrf import set_session_cookie
 from src.app.auth.oidc import (
     OIDC_STATE_COOKIE,
     STATE_MAX_AGE_SECONDS,
@@ -292,22 +291,8 @@ async def oidc_callback(request: Request) -> Response:
     )
 
     resp = RedirectResponse(next_path)
-    resp.set_cookie(
-        SESSION_COOKIE,
-        cookie_value,
-        max_age=settings.session_ttl_hours * 3600,
-        httponly=True,
-        secure=_cookie_secure(request),
-        samesite="lax",
-        path="/",
-    )
+    set_session_cookie(resp, request, cookie_value, secure=_cookie_secure(request))
     resp.delete_cookie(OIDC_STATE_COOKIE, path="/")
-    set_csrf_cookie(
-        resp,
-        request,
-        secure=_cookie_secure(request),
-        binding_id=cookie_value.rpartition(".")[0],
-    )
 
     logger.info("User logged in: %s (%s)", display_name, owner_id)
     await log_event(
