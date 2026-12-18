@@ -28,7 +28,7 @@ Every service has a Docker-level healthcheck:
 
 - **`postgres`**: `pg_isready -U ${DATABASE_USERNAME}` every 10s
 - **`valkey`**: `redis-cli ping` every 10s
-- **`web`**: `curl -f http://localhost:8000/health` (liveness) every 30s with a 15s start period. The container healthcheck deliberately probes liveness, not readiness (`/health/ready`, now also canonical as `/readyz`): a database outage must not mark `web` unhealthy or restart-loop it, since restarting `web` cannot fix Postgres. Readiness remains for operators/external checkers.
+- **`web`**: `curl -f http://localhost:80/health` (liveness) every 30s with a 15s start period. The container healthcheck deliberately probes liveness, not readiness (`/health/ready`, now also canonical as `/readyz`): a database outage must not mark `web` unhealthy or restart-loop it, since restarting `web` cannot fix Postgres. Readiness remains for operators/external checkers.
 - **`worker`**: `celery -A app.worker.app inspect ping` (grepping for `pong`) every 30s with a long 120s start period, via an entrypoint-aware probe: while the instance is unconfigured the worker entrypoint waits for setup to complete before starting Celery, and that wait can last indefinitely on first boot — so the probe reports healthy until Celery is actually PID 1, then requires a pong. A running-but-dead worker therefore still goes unhealthy without fresh installs flapping.
 
 `web` and `worker` both wait for `postgres` and `valkey` to be `service_healthy` before starting.

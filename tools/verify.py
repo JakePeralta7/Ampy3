@@ -123,6 +123,10 @@ COMMANDS: list[tuple[str, ...]] = [
         "  src/app/backup.py\n",
     ),
     (
+        "Vulnerability scan (uv audit)",
+        "uv audit --ignore-until-fixed PYSEC-2026-282",
+    ),
+    (
         "Audit locked dependencies",
         'pip install "pip-audit==2.10.1"\n'
         "pip-audit -r requirements.lock --strict --progress-spinner off \\\n"

@@ -12,7 +12,7 @@ ruff format src/ tests/ scripts/ bump_version.py migrate.py docker/
 ruff format --check src/ tests/ scripts/ bump_version.py migrate.py docker/
 ```
 
-Line length is **100**, target version is **py314** (see `pyproject.toml`). Ruff handles both linting and formatting.
+Line length is **100**, target version is **py315** (see `pyproject.toml`). Ruff handles both linting and formatting.
 
 ## Python — Ruff
 

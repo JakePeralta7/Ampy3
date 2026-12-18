@@ -28,7 +28,7 @@ This repo doesn't enforce a convention. Recommended:
 
 These are baked into the existing code — please follow them.
 
-- **Python 3.14**, line length 100, Ruff (lint + format); mypy `--strict` is CI-enforced on a ratchet list of modules (see [Lint, format & test](lint-format-test.md)) — when you fix a module to pass, add it to the list.
+- **Python 3.15**, line length 100, Ruff (lint + format); mypy `--strict` is CI-enforced on a ratchet list of modules (see [Lint, format & test](lint-format-test.md)) — when you fix a module to pass, add it to the list.
 - **Async in FastAPI routes**, **sync in Celery tasks**. Don't mix.
 - **Type hints everywhere** — `pyproject.toml` sets mypy `strict = true`; CI enforces it on the ratchet-listed modules.
 - **Pydantic** for all request/response shapes — see `src/app/schemas/`.

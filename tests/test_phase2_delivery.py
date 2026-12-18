@@ -241,7 +241,7 @@ def test_compose_requires_credentials_and_pins_images():
 def test_dockerfile_uses_pinned_toolchain_and_includes_migrate_cli():
     dockerfile = (ROOT / "Dockerfile").read_text(encoding="utf-8")
     # Base images are tag+digest pinned so a moved tag cannot change the build.
-    assert "FROM python:3.14-slim@sha256:" in dockerfile
+    assert "FROM python:3.15-slim@sha256:" in dockerfile
     assert "FROM node:26-alpine@sha256:" in dockerfile
     assert "pnpm@12.21.0" in dockerfile
     assert "COPY migrate.py ./migrate.py" in dockerfile

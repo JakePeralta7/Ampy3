@@ -8,7 +8,11 @@ def _settings() -> Settings:
     # Explicit host: CI sets DATABASE_HOST=localhost for its service
     # Postgres, which must not leak into the default-host assertion below.
     return Settings(
-        _env_file=None, database_username="u", database_password="p", database_host="postgres"
+        _env_file=None,
+        database_username="u",
+        database_password="p",
+        database_host="postgres",
+        database_port=5432,
     )
 
 

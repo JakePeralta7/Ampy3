@@ -591,8 +591,9 @@ def enqueue_dispatch_integration_sweep() -> str | None:
         from src.app.worker.integration_tasks import dispatch_integration_sweep_task
 
         result = dispatch_integration_sweep_task.delay()
-        logger.info("Enqueued dispatch_integration_sweep_task: %s", result.id)
-        return result.id
+        task_id: str | None = result.id
+        logger.info("Enqueued dispatch_integration_sweep_task: %s", task_id)
+        return task_id
     except Exception:
         logger.error("Failed to enqueue dispatch_integration_sweep_task", exc_info=True)
         return None

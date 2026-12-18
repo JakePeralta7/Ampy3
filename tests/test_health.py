@@ -207,7 +207,7 @@ def test_compose_web_healthcheck_probes_liveness():
     compose = yaml.safe_load((REPO_ROOT / "compose.yaml").read_text())
     healthcheck = compose["services"]["web"]["healthcheck"]
     test_cmd = " ".join(str(part) for part in healthcheck["test"])
-    assert "http://localhost:8000/health" in test_cmd
+    assert "http://localhost:80/health" in test_cmd
     assert "/health/ready" not in test_cmd
     assert "readyz" not in test_cmd
     # Timings unchanged by the inversion fix.

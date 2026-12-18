@@ -60,6 +60,12 @@ changes are recorded in git history and GitHub releases.
 
 ### Changed
 
+- Dispatch integration now declares the published `dispatch-client==1.0.0`
+  package from PyPI as a runtime dependency; the hashed export lockfiles and
+  `uv.lock` were refreshed (`fastapi`, `pymdown-extensions`, and `ruff` adopt
+  the Dependabot bumps). CI now pins Python 3.15 consistently across the
+  toolchain and fixes the mypy ratchet, frontend generated-types toolchain,
+  MSW 3 test setup, and dependency-audit workflow after the Dependabot updates.
 - Dispatch integration: moving a managed task (or managed track subtask)
   to any non-done status is normal board workflow and stays managed; closing,
   deleting, or human open subtasks remain terminal/operator-owned conflicts.
