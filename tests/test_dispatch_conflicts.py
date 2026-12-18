@@ -442,16 +442,10 @@ async def file_db(tmp_path):
             "closed_externally",
             "suppressed",
         ),
-        (
-            "move",
-            _detail_response(task_id=101, status_id=2, category="in_progress", version=2),
-            "operator_owned",
-            "unmatched",
-        ),
         ("delete", _error(404, "not_found", "task missing"), "deleted_externally", "suppressed"),
     ],
 )
-def test_operator_close_move_delete_become_operator_owned_conflicts(
+def test_operator_close_delete_become_terminal_conflicts(
     sync_db_factory,
     monkeypatch,
     audit_events,
@@ -497,6 +491,104 @@ def test_operator_close_move_delete_become_operator_owned_conflicts(
 
 
 # ── Reappearance cooldown: flapping within, new episode after ───────────
+
+
+def test_operator_move_to_in_progress_keeps_task_managed(
+    sync_db_factory, monkeypatch, audit_events
+) -> None:
+    seeded = _create_active_task(sync_db_factory, monkeypatch)
+    delivery_id = _seed_delivery(
+        sync_db_factory, seeded["connection_id"], correlation_id="corr-move"
+    )
+    transport = FakeTransport(
+        [
+            _detail_response(
+                task_id=101,
+                status_id=2,
+                category="in_progress",
+                version=2,
+                description_json=seeded["create_body"]["description_json"],
+            )
+        ]
+    )
+    _patch_client(monkeypatch, transport)
+
+    outcome = integration_service.process_delivery(
+        delivery_id, now=NOW + timedelta(minutes=1), session_factory=sync_db_factory
+    )
+
+    assert outcome == "done"
+    assert [req.method for req in transport.requests] == ["GET"]
+    with sync_db_factory() as db:
+        task = db.get(DispatchArtistTask, seeded["task_id"])
+        pointer = db.get(DispatchTrackPointer, seeded["pointer_id"])
+        assert task is not None
+        assert task.state == "active"
+        assert task.last_status_id == 2
+        assert task.last_status_category == "in_progress"
+        assert pointer is not None and pointer.state == "unmatched"
+    delivery = _delivery(sync_db_factory, delivery_id)
+    assert delivery.payload["counts"]["unchanged"] == 1
+    assert delivery.payload["counts"]["operator_owned"] == 0
+    assert not [e for e in audit_events if e["event_type"].endswith("task_operator_owned")]
+
+
+def test_in_progress_task_auto_resolves_after_track_matches(
+    sync_db_factory, monkeypatch, audit_events
+) -> None:
+    seeded = _create_active_task(
+        sync_db_factory, monkeypatch, config_extras={"resolve_status_id": 5}
+    )
+    with sync_db_factory() as db:
+        track = db.execute(select(PlaylistTrack)).scalar_one()
+        db.add(
+            PlaylistTrackTarget(
+                playlist_track_id=track.id,
+                target_id=TARGET,
+                item_id="plex-matched-1",
+            )
+        )
+        db.commit()
+    delivery_id = _seed_delivery(
+        sync_db_factory, seeded["connection_id"], correlation_id="corr-move-resolve"
+    )
+    transport = FakeTransport(
+        [
+            _detail_response(
+                task_id=101,
+                status_id=2,
+                category="in_progress",
+                version=2,
+                description_json=seeded["create_body"]["description_json"],
+            ),
+            _statuses_response(
+                (1, "todo", "Todo"),
+                (2, "in_progress", "In Progress"),
+                (5, "done", "Done"),
+            ),
+            _task_response(task_id=101, status_id=5, category="done", version=3),
+        ]
+    )
+    _patch_client(monkeypatch, transport)
+
+    outcome = integration_service.process_delivery(
+        delivery_id, now=NOW + timedelta(minutes=1), session_factory=sync_db_factory
+    )
+
+    assert outcome == "done"
+    with sync_db_factory() as db:
+        task = db.get(DispatchArtistTask, seeded["task_id"])
+        assert task is not None
+        assert task.state == "resolved"
+        assert task.last_status_id == 5
+        assert task.last_status_category == "done"
+    patches = [req for req in transport.requests if req.method == "PATCH"]
+    assert len(patches) == 1
+    assert _request_json(patches[0]) == {"status_id": 5, "version": 2}
+    delivery = _delivery(sync_db_factory, delivery_id)
+    assert delivery.payload["counts"]["resolved"] == 1
+    assert delivery.payload["counts"]["operator_owned"] == 0
+    assert not [e for e in audit_events if e["event_type"].endswith("task_operator_owned")]
 
 
 def test_reappearance_within_cooldown_flaps_then_creates_new_episode_after_cooldown(

@@ -106,7 +106,8 @@ be tested with draft values before saving.
 
 When enabled, completed syncs reconcile unmatched tracks into artist tasks in
 Dispatch (with configurable per-artist threshold and off/auto/always track
-subtasks), track human closes/moves/deletes as operator-owned conflicts, and
+subtasks), keep managing tasks moved between non-done columns, track human
+closes/deletes and human subtasks as terminal/operator-owned conflicts, and
 auto-resolve fully matched tasks. **Push unmatched now** enqueues a manual
 reconcile; deliveries have bounded retries, a circuit breaker and visible
 errors, and never change a sync's terminal result if Dispatch is unreachable.

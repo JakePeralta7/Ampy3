@@ -70,14 +70,20 @@ creating a second task.
 
 ### Human edits and reappearance
 
-If an operator closes, moves (changes status) or deletes a managed task in
-Dispatch, Ampy3 detects the conflict and stops writing to it: closed/deleted
-tasks become terminal and their listed tracks are suppressed (suppressed tracks
-are not resurrected, including across a reconnect); moved tasks become
-operator-owned. Tracks of a resolved task that reappear within the 7-day
-cooldown are marked flapping instead of creating a new task. After the cooldown,
-a genuinely new unmatched track opens a new episode (a new task) — a terminal
-task is never reopened.
+Moving a managed task between non-done columns (for example Todo to In
+Progress) is normal board workflow: Ampy3 follows the observed status, keeps
+updating the managed block and subtasks, and still auto-resolves it to the
+done-category status when every listed track is matched. Managed track subtasks
+follow the same rule for non-done column moves.
+
+If an operator closes or deletes a managed task in Dispatch, Ampy3 detects the
+conflict and stops writing to it: closed/deleted tasks become terminal and
+their listed tracks are suppressed (suppressed tracks are not resurrected,
+including across a reconnect). A human-added open subtask (or an unknown status
+category) makes the parent operator-owned and stops writes. Tracks of a resolved
+task that reappear within the 7-day cooldown are marked flapping instead of
+creating a new task. After the cooldown, a genuinely new unmatched track opens
+a new episode (a new task) — a terminal task is never reopened.
 
 ## "Push unmatched now" and manual recovery
 

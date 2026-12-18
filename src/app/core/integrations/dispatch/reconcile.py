@@ -90,6 +90,7 @@ if TYPE_CHECKING:
     from src.app.core.integrations.dispatch.config import DispatchConnectionConfig
 
 COOLDOWN_DAYS = 7
+NON_DONE_TASK_CATEGORIES = frozenset({"todo", "in_progress"})
 RESOLVE_UNAVAILABLE_PROMPT = "choose a done status in Ampy3 Settings"
 
 
@@ -889,6 +890,62 @@ class ReconcileEngine:
         report.operator_owned += 1
         _event(report, "task_operator_owned", artist_key=task.artist_key)
 
+    def _accept_task_workflow_status(
+        self,
+        *,
+        task: ArtistTaskRecord,
+        detail: Any,
+        pointers: Sequence[TrackPointerRecord],
+        report: ReconcileReport,
+        now: datetime,
+    ) -> bool:
+        """Apply an observed task status; return True if it consumed the task.
+
+        Moving a managed task between non-done columns (todo <-> in_progress)
+        is normal board workflow: record the observed status and keep managing
+        the task. A done status closes it externally; a missing or unknown
+        category fails closed to operator_owned.
+        """
+        status = _field(detail, "status")
+        category = _category(status) if status is not None else ""
+        status_id = _field(detail, "status_id")
+        if category == "done":
+            self._transition_closed_externally(task, pointers, report, now)
+            return True
+        if category not in NON_DONE_TASK_CATEGORIES or status_id is None:
+            self._transition_operator_owned(task, report, now)
+            return True
+        task.last_status_id = status_id
+        task.last_status_category = category
+        return False
+
+    def _accept_subtask_workflow_status(
+        self,
+        track_pointers: Sequence[TrackPointerRecord],
+        subtask: Any,
+    ) -> bool:
+        """Record a non-done subtask column as workflow state.
+
+        Returns False for done or unknown statuses so callers mark the subtask
+        operator-owned (done subtask resolution is Ampy3's own write path).
+        """
+        category = _category(_field(subtask, "status"))
+        status_id = _field(subtask, "status_id")
+        if category not in NON_DONE_TASK_CATEGORIES or status_id is None:
+            return False
+        changed = False
+        for pointer in track_pointers:
+            if pointer.dispatch_subtask_id is None:
+                continue
+            if pointer.subtask_status_id != status_id:
+                pointer.subtask_status_id = status_id
+                changed = True
+        if changed:
+            for pointer in track_pointers:
+                if pointer.dispatch_subtask_id is not None:
+                    pointer.write_bookkeeping_to_metadata()
+        return True
+
     def _mark_resolved(
         self,
         task: ArtistTaskRecord,
@@ -918,20 +975,14 @@ class ReconcileEngine:
         now: datetime,
     ) -> bool:
         """Return True when a conflict transition consumed the reconcile of this task."""
-        status = _field(detail, "status")
-        category = _category(status) if status is not None else ""
-        status_id = _field(detail, "status_id")
-        if category == "done":
-            self._transition_closed_externally(task, pointers, report, now)
+        if self._accept_task_workflow_status(
+            task=task,
+            detail=detail,
+            pointers=pointers,
+            report=report,
+            now=now,
+        ):
             return True
-        if task.last_status_id is not None and status_id != task.last_status_id:
-            self._transition_operator_owned(task, report, now)
-            return True
-        if task.last_status_id is None:
-            task.last_status_id = status_id
-            task.last_status_category = category
-        elif category:
-            task.last_status_category = category
         managed_ids = {
             p.dispatch_subtask_id
             for p in self._pointers_for_task(pointers, task)
@@ -1299,13 +1350,13 @@ class ReconcileEngine:
         fresh = self._fetch_task_detail(task, pointers, report, now)
         if fresh is None:
             return False
-        status = _field(fresh, "status")
-        category = _category(status) if status is not None else ""
-        if category == "done":
-            self._transition_closed_externally(task, pointers, report, now)
-            return False
-        if task.last_status_id is not None and _field(fresh, "status_id") != task.last_status_id:
-            self._transition_operator_owned(task, report, now)
+        if self._accept_task_workflow_status(
+            task=task,
+            detail=fresh,
+            pointers=pointers,
+            report=report,
+            now=now,
+        ):
             return False
         fresh_doc = _field(fresh, "description_json")
         try:
@@ -1418,11 +1469,13 @@ class ReconcileEngine:
         if category == "done" and _field(fresh, "status_id") == done_status_id:
             self._mark_resolved(task, done_status_id, _field(fresh, "version"), report, now)
             return True
-        if category == "done":
-            self._transition_closed_externally(task, pointers, report, now)
-            return False
-        if task.last_status_id is not None and _field(fresh, "status_id") != task.last_status_id:
-            self._transition_operator_owned(task, report, now)
+        if self._accept_task_workflow_status(
+            task=task,
+            detail=fresh,
+            pointers=pointers,
+            report=report,
+            now=now,
+        ):
             return False
         report.deferred += 1
         report.issues.append("timeout_unconfirmed")
@@ -1535,13 +1588,7 @@ class ReconcileEngine:
         if subtask is None:
             self._mark_subtask_operator_owned(track_pointers, report, now, deleted=True)
             return
-        if _category(_field(subtask, "status")) == "done":
-            self._mark_subtask_operator_owned(track_pointers, report, now)
-            return
-        if (
-            representative.subtask_status_id is not None
-            and _field(subtask, "status_id") != representative.subtask_status_id
-        ):
+        if not self._accept_subtask_workflow_status(track_pointers, subtask):
             self._mark_subtask_operator_owned(track_pointers, report, now)
             return
 
@@ -1568,15 +1615,10 @@ class ReconcileEngine:
             )
         except VersionConflictError:
             fresh = self._get_subtask(subtask_id)
-            if fresh is None or _category(_field(fresh, "status")) == "done":
-                self._mark_subtask_operator_owned(
-                    track_pointers, report, now, deleted=fresh is None
-                )
+            if fresh is None:
+                self._mark_subtask_operator_owned(track_pointers, report, now, deleted=True)
                 return
-            if (
-                representative.subtask_status_id is not None
-                and _field(fresh, "status_id") != representative.subtask_status_id
-            ):
+            if not self._accept_subtask_workflow_status(track_pointers, fresh):
                 self._mark_subtask_operator_owned(track_pointers, report, now)
                 return
             if not self._reserve_subtask(report, budget):
@@ -1618,15 +1660,11 @@ class ReconcileEngine:
         report: ReconcileReport,
         now: datetime,
     ) -> None:
-        prior_status_id = track_pointers[0].subtask_status_id if track_pointers else None
         fresh = self._get_subtask(subtask_id)
         if fresh is None:
             self._mark_subtask_operator_owned(track_pointers, report, now, deleted=True)
             return
-        if _category(_field(fresh, "status")) == "done":
-            self._mark_subtask_operator_owned(track_pointers, report, now)
-            return
-        if prior_status_id is not None and _field(fresh, "status_id") != prior_status_id:
+        if not self._accept_subtask_workflow_status(track_pointers, fresh):
             self._mark_subtask_operator_owned(track_pointers, report, now)
             return
         if _field(fresh, "description_json") == desired_description:
@@ -1821,7 +1859,7 @@ class ReconcileEngine:
             content_hash=adopted_hash,
             reason=REASON_EXISTS,
         )
-        if _category(_field(adopted, "status")) == "done":
+        if not self._accept_subtask_workflow_status(track_pointers, adopted):
             self._mark_subtask_operator_owned(track_pointers, report, now)
         report.subtasks_adopted += 1
         report.adopted += 1
@@ -1933,13 +1971,7 @@ class ReconcileEngine:
         if subtask is None:
             self._mark_subtask_operator_owned(track_pointers, report, now, deleted=True)
             return "operator_owned"
-        if _category(_field(subtask, "status")) == "done":
-            self._mark_subtask_operator_owned(track_pointers, report, now)
-            return "operator_owned"
-        if (
-            pointer.subtask_status_id is not None
-            and _field(subtask, "status_id") != pointer.subtask_status_id
-        ):
+        if not self._accept_subtask_workflow_status(track_pointers, subtask):
             self._mark_subtask_operator_owned(track_pointers, report, now)
             return "operator_owned"
         if not self._reserve_subtask(report, budget):
@@ -1956,13 +1988,7 @@ class ReconcileEngine:
             if fresh is None:
                 self._mark_subtask_operator_owned(track_pointers, report, now, deleted=True)
                 return "operator_owned"
-            if _category(_field(fresh, "status")) == "done":
-                self._mark_subtask_operator_owned(track_pointers, report, now)
-                return "operator_owned"
-            if (
-                pointer.subtask_status_id is not None
-                and _field(fresh, "status_id") != pointer.subtask_status_id
-            ):
+            if not self._accept_subtask_workflow_status(track_pointers, fresh):
                 self._mark_subtask_operator_owned(track_pointers, report, now)
                 return "operator_owned"
             if not self._reserve_subtask(report, budget):
@@ -2009,7 +2035,7 @@ class ReconcileEngine:
                 track_pointers, done_status_id, _field(fresh, "version"), report, now
             )
             return "resolved"
-        if _category(status) == "done":
+        if not self._accept_subtask_workflow_status(track_pointers, fresh):
             self._mark_subtask_operator_owned(track_pointers, report, now)
             return "operator_owned"
         report.deferred += 1

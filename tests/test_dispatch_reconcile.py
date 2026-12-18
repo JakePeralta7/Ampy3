@@ -940,11 +940,26 @@ def test_resolve_path_external_close_keeps_new_track_unattached(
 
 
 @pytest.mark.parametrize(
-    ("fresh_status_id", "fresh_category"),
-    [(2, "in_progress"), (5, "done")],
+    (
+        "fresh_status_id",
+        "fresh_category",
+        "expected_state",
+        "expected_status_id",
+        "expected_operator_owned",
+        "expected_updated",
+    ),
+    [
+        (2, "in_progress", SubtaskState.ACTIVE, 2, 0, 1),
+        (5, "done", SubtaskState.OPERATOR_OWNED, 1, 1, 0),
+    ],
 )
-def test_subtask_timeout_confirmation_detects_human_move_before_re_get(
-    fresh_status_id: int, fresh_category: str
+def test_subtask_timeout_confirmation_rechecks_status_move_before_re_get(
+    fresh_status_id: int,
+    fresh_category: str,
+    expected_state: SubtaskState,
+    expected_status_id: int,
+    expected_operator_owned: int,
+    expected_updated: int,
 ) -> None:
     entries = [_entry(track_id=1, item_id="t1", title="Alpha")]
     track_key = compute_track_key_for(entries[0])
@@ -972,7 +987,7 @@ def test_subtask_timeout_confirmation_detects_human_move_before_re_get(
     subtask = _task_json(
         task_id=804,
         parent_task_id=101,
-        title="Alpha — First Record",
+        title="Alpha - First Record",
         description_json=old_subtask_doc,
         status_id=1,
         category="todo",
@@ -1000,13 +1015,16 @@ def test_subtask_timeout_confirmation_detects_human_move_before_re_get(
     engine = _make_engine(transport, track_subtask_mode="always")
     report = engine.reconcile(tracks=entries, tasks=[task], pointers=[pointer])
 
-    assert pointer.subtask_state == SubtaskState.OPERATOR_OWNED
-    assert pointer.subtask_decision_reason == REASON_OPERATOR_OWNED
-    assert report.subtasks_operator_owned == 1
-    assert report.subtasks_updated == 0
-    # The human move is not overwritten as the new status baseline.
-    assert pointer.subtask_status_id == 1
-    assert pointer.subtask_content_hash == "old-hash"
+    assert pointer.subtask_state == expected_state
+    assert pointer.subtask_status_id == expected_status_id
+    assert report.subtasks_operator_owned == expected_operator_owned
+    assert report.subtasks_updated == expected_updated
+    assert [r.method for r in transport.requests] == ["GET", "PATCH", "GET"]
+    if expected_operator_owned:
+        assert pointer.subtask_decision_reason == REASON_OPERATOR_OWNED
+        assert pointer.subtask_content_hash == "old-hash"
+    else:
+        assert pointer.subtask_content_hash == subtask_content_hash(desired_subtask)
 
 
 # ── Auto-resolve and status edge cases ──────────────────────────
@@ -1150,17 +1168,161 @@ def test_human_closed_task_becomes_closed_externally_and_suppresses_tracks() -> 
     assert [req.method for req in transport.requests] == ["GET"]
 
 
-def test_human_moved_task_becomes_operator_owned_no_writes() -> None:
+def test_human_moved_task_to_in_progress_keeps_management() -> None:
     entries = [_entry(item_id="t1", title="Alpha")]
+    desired = _expected_document(entries)
     task = _active_answer(last_status_id=1)
     transport = FakeTransport(
-        [_detail_response(task_id=101, status_id=2, category="in_progress", version=2)]
+        [
+            _detail_response(
+                task_id=101,
+                description_json=desired,
+                status_id=2,
+                category="in_progress",
+                version=2,
+            )
+        ]
     )
     engine = _make_engine(transport)
     report = engine.reconcile(tracks=entries, tasks=[task], pointers=[])
-    assert report.operator_owned == 1
-    assert task.state == TaskState.OPERATOR_OWNED
+    assert report.operator_owned == 0
+    assert report.unchanged == 1
+    assert task.state == TaskState.ACTIVE
+    assert task.last_status_id == 2
+    assert task.last_status_category == "in_progress"
     assert [req.method for req in transport.requests] == ["GET"]
+
+
+def test_human_moved_in_progress_task_still_resolves_to_done() -> None:
+    task = _active_answer(last_status_id=1)
+    transport = FakeTransport(
+        [
+            _detail_response(
+                task_id=101,
+                status_id=2,
+                category="in_progress",
+                version=2,
+            ),
+            _statuses_response((1, "todo", "Todo"), (5, "done", "Done")),
+            _task_response(task_id=101, status_id=5, category="done", version=3),
+        ]
+    )
+    engine = _make_engine(transport, resolve_status_id=5)
+    report = engine.reconcile(tracks=[], tasks=[task], pointers=[])
+    assert report.resolved == 1
+    assert report.operator_owned == 0
+    assert task.state == TaskState.RESOLVED
+    assert task.last_status_id == 5
+    assert task.last_status_category == "done"
+    patch = next(req for req in transport.requests if req.method == "PATCH")
+    assert _request_json(patch)["status_id"] == 5
+    assert _request_json(patch)["version"] == 2
+
+
+def test_description_conflict_accepts_human_move_and_retries() -> None:
+    alpha = _entry(item_id="alpha", title="Alpha")
+    beta = _entry(item_id="beta", title="Beta")
+    old_doc = _expected_document([alpha])
+    desired_doc = _expected_document([alpha, beta])
+    task = _active_answer()
+    transport = FakeTransport(
+        [
+            _detail_response(description_json=old_doc, version=2),
+            _error(409, "version_conflict", "stale"),
+            _detail_response(
+                description_json=old_doc,
+                status_id=2,
+                category="in_progress",
+                version=3,
+            ),
+            _task_response(
+                version=4,
+                status_id=2,
+                category="in_progress",
+                description_json=desired_doc,
+            ),
+        ]
+    )
+    engine = _make_engine(transport)
+    report = engine.reconcile(tracks=[alpha, beta], tasks=[task], pointers=[])
+    assert report.updated == 1
+    assert report.operator_owned == 0
+    assert task.state == TaskState.ACTIVE
+    assert task.last_status_id == 2
+    assert task.last_status_category == "in_progress"
+    patches = [req for req in transport.requests if req.method == "PATCH"]
+    assert [_request_json(req)["version"] for req in patches] == [2, 3]
+
+
+def test_resolve_conflict_accepts_human_move_to_in_progress() -> None:
+    task = _active_answer()
+    transport = FakeTransport(
+        [
+            _detail_response(task_id=101, version=2, status_id=1, category="todo"),
+            _statuses_response((1, "todo", "Todo"), (5, "done", "Done")),
+            _error(409, "version_conflict", "stale"),
+            _detail_response(task_id=101, version=3, status_id=2, category="in_progress"),
+            _task_response(task_id=101, status_id=5, category="done", version=4),
+        ]
+    )
+    engine = _make_engine(transport, resolve_status_id=5)
+    report = engine.reconcile(tracks=[], tasks=[task], pointers=[])
+    assert report.resolved == 1
+    assert report.operator_owned == 0
+    assert task.state == TaskState.RESOLVED
+    assert task.last_status_id == 5
+    patches = [req for req in transport.requests if req.method == "PATCH"]
+    assert [_request_json(req)["version"] for req in patches] == [2, 3]
+
+
+def test_description_timeout_accepts_human_move_to_in_progress() -> None:
+    alpha = _entry(item_id="alpha", title="Alpha")
+    beta = _entry(item_id="beta", title="Beta")
+    old_doc = _expected_document([alpha])
+    new_doc = _expected_document([alpha, beta])
+    task = _active_answer()
+    transport = FakeTransport(
+        [
+            _detail_response(description_json=old_doc, version=4),
+            TransportError("timeout after commit"),
+            _detail_response(
+                description_json=new_doc,
+                status_id=2,
+                category="in_progress",
+                version=5,
+            ),
+        ]
+    )
+    engine = _make_engine(transport)
+    report = engine.reconcile(tracks=[alpha, beta], tasks=[task], pointers=[])
+    assert report.updated == 1
+    assert report.operator_owned == 0
+    assert task.state == TaskState.ACTIVE
+    assert task.last_status_id == 2
+    assert task.last_status_category == "in_progress"
+    assert task.last_task_version == 5
+    assert len([req for req in transport.requests if req.method == "PATCH"]) == 1
+
+
+def test_resolve_timeout_accepts_human_move_to_in_progress() -> None:
+    task = _active_answer()
+    transport = FakeTransport(
+        [
+            _detail_response(task_id=101, version=2, status_id=1, category="todo"),
+            _statuses_response((1, "todo", "Todo"), (5, "done", "Done")),
+            TransportError("timeout after possible resolve"),
+            _detail_response(task_id=101, version=3, status_id=2, category="in_progress"),
+        ]
+    )
+    engine = _make_engine(transport, resolve_status_id=5)
+    report = engine.reconcile(tracks=[], tasks=[task], pointers=[])
+    assert report.resolved == 0
+    assert report.deferred == 1
+    assert report.operator_owned == 0
+    assert task.state == TaskState.ACTIVE
+    assert task.last_status_id == 2
+    assert task.last_status_category == "in_progress"
+    assert task.last_task_version == 3
 
 
 def test_human_open_subtask_becomes_operator_owned() -> None:
@@ -2082,7 +2244,7 @@ def test_subtask_metadata_update_and_operator_move_and_delete() -> None:
     assert "title" not in body
     assert pointer.subtask_content_hash == subtask_content_hash(new_subtask_doc)
 
-    # Human moved the subtask to another non-done column -> operator-owned.
+    # Human moved the subtask to another non-done column -> still managed.
     moved = _task_json(
         task_id=804,
         parent_task_id=101,
@@ -2096,8 +2258,12 @@ def test_subtask_metadata_update_and_operator_move_and_delete() -> None:
         _detail_response(task_id=101, description_json=desired, version=2, subtasks=[moved])
     )
     report_moved = engine.reconcile(tracks=entries, tasks=[task], pointers=[pointer])
-    assert pointer.subtask_state == SubtaskState.OPERATOR_OWNED
-    assert report_moved.subtasks_operator_owned == 1
+    assert pointer.subtask_state == SubtaskState.ACTIVE
+    assert pointer.subtask_status_id == 2
+    assert pointer.subtask_content_hash == subtask_content_hash(new_subtask_doc)
+    assert pointer.subtask_last_version == 4
+    assert report_moved.subtasks_operator_owned == 0
+    assert report_moved.subtasks_updated == 0
 
     # Human deleted the subtask -> operator-owned, never recreated.
     pointer2 = _pointer(
@@ -2469,7 +2635,7 @@ def test_pointer_bookkeeping_round_trips_through_reserved_metadata() -> None:
     assert pointer.track_metadata["title"] == "Source title"
 
 
-def test_reserved_metadata_hydrates_on_reload_and_marks_moved_subtask_operator_owned() -> None:
+def test_reserved_metadata_hydrates_on_reload_and_accepts_moved_subtask() -> None:
     entries = [_entry(item_id="t1", title="Alpha")]
     track_key = compute_track_key_for(entries[0])
     task = _active_answer()
@@ -2492,6 +2658,17 @@ def test_reserved_metadata_hydrates_on_reload_and_marks_moved_subtask_operator_o
         subtask_state=SubtaskState.ACTIVE,
     )
     desired_parent = _expected_document(entries)
+    desired_subtask = build_subtask_description(
+        track_key=track_key,
+        title="Alpha",
+        artist="Example Artist",
+        album="First Record",
+        playlist_name="Morning Mix",
+        sync_id=42,
+        target_id="Plex",
+        app_url=APP_URL,
+        duration_ms=180_000,
+    )
     moved_subtask = _task_json(
         task_id=841,
         parent_task_id=101,
@@ -2508,19 +2685,28 @@ def test_reserved_metadata_hydrates_on_reload_and_marks_moved_subtask_operator_o
                 description_json=desired_parent,
                 version=2,
                 subtasks=[moved_subtask],
-            )
+            ),
+            _task_response(
+                task_id=841,
+                parent_task_id=101,
+                description_json=desired_subtask,
+                status_id=2,
+                category="in_progress",
+                version=5,
+            ),
         ]
     )
     engine = _make_engine(transport, track_subtask_mode="always")
     report = engine.reconcile(tracks=entries, tasks=[task], pointers=[pointer])
-    assert pointer.subtask_status_id == 1
-    assert pointer.subtask_state == SubtaskState.OPERATOR_OWNED
-    assert report.subtasks_operator_owned == 1
+    assert pointer.subtask_status_id == 2
+    assert pointer.subtask_state == SubtaskState.ACTIVE
+    assert report.subtasks_operator_owned == 0
+    assert report.subtasks_updated == 1
     assert pointer.track_metadata["title"] == "Alpha"
-    assert pointer.track_metadata["subtask_status_id"] == 1
-    assert pointer.track_metadata["subtask_content_hash"] == "old-hash"
-    assert pointer.track_metadata["subtask_last_version"] == 2
-    assert [r.method for r in transport.requests] == ["GET"]
+    assert pointer.track_metadata["subtask_status_id"] == 2
+    assert pointer.track_metadata["subtask_content_hash"] == subtask_content_hash(desired_subtask)
+    assert pointer.track_metadata["subtask_last_version"] == 5
+    assert [r.method for r in transport.requests] == ["GET", "PATCH"]
 
 
 def test_attach_pointers_to_task_and_reloaded_task_id_ownership() -> None:
