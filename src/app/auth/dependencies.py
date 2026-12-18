@@ -12,11 +12,10 @@ from typing import Annotated, Any
 
 from fastapi import Depends, Request
 
+from src.app.auth.csrf import SESSION_COOKIE
 from src.app.core.errors import UnauthorizedError
 from src.app.core.startup import resolve_configured
 from src.app.settings import settings
-
-SESSION_COOKIE = "ampy3_session"
 
 
 @dataclass(frozen=True, slots=True)

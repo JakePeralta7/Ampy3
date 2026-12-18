@@ -46,7 +46,7 @@ from src.app.settings import settings
 
 CSRF_COOKIE = "ampy3_csrf"
 CSRF_HEADER = "x-csrf-token"
-SESSION_COOKIE_NAME = "ampy3_session"
+SESSION_COOKIE = "ampy3_session"
 
 ANONYMOUS_BINDING = "anonymous"
 LOCAL_BINDING = "local"
@@ -87,7 +87,7 @@ def csrf_binding_id(request: Request) -> str:
         return LOCAL_BINDING if resolve_configured(app_state, settings) else ANONYMOUS_BINDING
     cookie = ""
     try:
-        cookie = request.cookies.get(SESSION_COOKIE_NAME) or ""
+        cookie = request.cookies.get(SESSION_COOKIE) or ""
     except AttributeError:
         cookie = ""
     session_id = cookie.rpartition(".")[0] if cookie else ""
@@ -180,3 +180,33 @@ def set_csrf_cookie(
         samesite="lax",
         path="/",
     )
+
+
+def set_session_cookie(
+    response: Response,
+    request: Request,
+    raw_session_token: str,
+    *,
+    secure: bool,
+) -> None:
+    """Set the HttpOnly session cookie and rotate its CSRF companion."""
+    response.set_cookie(
+        SESSION_COOKIE,
+        raw_session_token,
+        max_age=settings.session_ttl_hours * 3600,
+        httponly=True,
+        secure=secure,
+        samesite="lax",
+        path="/",
+    )
+    set_csrf_cookie(
+        response,
+        request,
+        secure=secure,
+        binding_id=raw_session_token.rpartition(".")[0],
+    )
+
+
+def clear_session_cookie(response: Response) -> None:
+    """Expire the session cookie; the caller rotates CSRF for the new binding."""
+    response.delete_cookie(SESSION_COOKIE, path="/")

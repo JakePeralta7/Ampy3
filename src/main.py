@@ -14,6 +14,7 @@ from src.app.api import register_routers
 from src.app.api.error_handlers import register_exception_handlers
 from src.app.auth.csrf import (
     CSRF_COOKIE,
+    SESSION_COOKIE,
     csrf_binding_id,
     csrf_token_matches,
     requires_csrf,
@@ -76,8 +77,6 @@ PUBLIC_PATHS = {
     # guard needs it before a session exists, in both auth modes.
     "/api/v1/settings/setup-status",
 }
-
-SESSION_COOKIE = "ampy3_session"
 
 
 def enforce_startup_gate(*, allow_unconfigured: bool = False) -> None:

@@ -20,8 +20,14 @@ from fastapi.responses import JSONResponse, RedirectResponse
 from pydantic import BaseModel, Field
 from sqlalchemy.exc import IntegrityError
 
-from src.app.auth.csrf import ANONYMOUS_BINDING, LOCAL_BINDING, set_csrf_cookie
-from src.app.auth.dependencies import SESSION_COOKIE, CurrentUserDep
+from src.app.auth.csrf import (
+    ANONYMOUS_BINDING,
+    LOCAL_BINDING,
+    clear_session_cookie,
+    set_csrf_cookie,
+    set_session_cookie,
+)
+from src.app.auth.dependencies import CurrentUserDep
 from src.app.auth.tokens import create_session, destroy_session
 from src.app.core.trusted_proxies import forwarded_proto, resolve_client_ip
 from src.app.core.urls import InvalidServerUrlError, validate_server_url
@@ -722,26 +728,10 @@ async def plex_callback(
     redirect_target = "/setup?step=target" if setup_mode else "/"
 
     resp = RedirectResponse(redirect_target)
-    resp.set_cookie(
-        SESSION_COOKIE,
-        cookie_value,
-        max_age=settings.session_ttl_hours * 3600,
-        httponly=True,
-        secure=_cookie_secure(request),
-        samesite="lax",
-        path="/",
-    )
+    set_session_cookie(resp, request, cookie_value, secure=_cookie_secure(request))
     # Clear the temporary cookies
     resp.delete_cookie("plex_pin_data", path="/")
     resp.delete_cookie("plex_setup_mode", path="/")
-    # Rotate the CSRF token onto the new session binding: any pre-login
-    # (anonymous) token must not survive authentication.
-    set_csrf_cookie(
-        resp,
-        request,
-        secure=_cookie_secure(request),
-        binding_id=cookie_value.rpartition(".")[0],
-    )
 
     logger.info("User logged in: %s (%s)", username, plex_user_id)
     # Attribute explicitly: this handler runs pre-session (public path),
@@ -981,7 +971,7 @@ async def auth_logout(
         resource_id=user.plex_user_id or None,
     )
     resp = JSONResponse({"status": "ok"})
-    resp.delete_cookie(SESSION_COOKIE, path="/")
+    clear_session_cookie(resp)
     # Rotate the CSRF token off the destroyed session's binding.
     set_csrf_cookie(
         resp,
