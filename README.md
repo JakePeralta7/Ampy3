@@ -94,6 +94,35 @@ Single-owner binding rules:
 - Logout is local to Ampy3: it revokes the Ampy3 session and clears its cookies
   without ending the provider's own session.
 
+## Optional Dispatch integration
+
+Ampy3 works as a complete standalone app without Dispatch — nothing in setup,
+sync schedules, Explore, audit or health/readiness depends on it, and no
+Dispatch service is started. If you also run Dispatch, open **Settings →
+Connections** to optionally connect a sync target: each connection is
+UI-owned (stored in Ampy3's database, no Dispatch environment variables),
+uses a write-only encrypted API token and a Dispatch URL/project ID, and can
+be tested with draft values before saving.
+
+When enabled, completed syncs reconcile unmatched tracks into artist tasks in
+Dispatch (with configurable per-artist threshold and off/auto/always track
+subtasks), track human closes/moves/deletes as operator-owned conflicts, and
+auto-resolve fully matched tasks. **Push unmatched now** enqueues a manual
+reconcile; deliveries have bounded retries, a circuit breaker and visible
+errors, and never change a sync's terminal result if Dispatch is unreachable.
+**Disconnect** clears the stored token and abandons local bookkeeping while
+leaving Dispatch tasks untouched. Managed task descriptions link back to the
+exact Ampy3 sync/target view, including through Plex/OIDC sign-in, without
+putting tokens in URLs.
+
+See [docs/integrations/dispatch.md](docs/integrations/dispatch.md) for setup,
+threshold/subtask meanings, failure behavior, revocation and deep links. The
+opt-in live test is skipped unless the operator supplies an instance:
+
+```bash
+DISPATCH_INTEGRATION=1 DISPATCH_TEST_URL=... DISPATCH_TEST_TOKEN=... uv run --no-sync python -m pytest tests/test_dispatch_live.py -q
+```
+
 ## Screenshots
 
 ![Plex server setup](screenshots/plex-setup.png)

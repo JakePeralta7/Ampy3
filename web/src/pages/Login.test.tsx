@@ -131,6 +131,19 @@ describe("LoginPage OIDC sign-in action", () => {
     expect(plex.compareDocumentPosition(sso) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
+  it("keeps the exact sync/target deep link for Plex sign-in without tokens in the URL", async () => {
+    mockOidcConfig(false);
+    const from = "/syncs?sync=42&tab=Plex";
+    const { client } = renderLogin({ from });
+    await waitForConfigProbe(client);
+
+    const plex = screen.getByRole("button", { name: /sign in with plex/i });
+    fireEvent.click(plex);
+
+    expect(loginMock).toHaveBeenCalledWith(from);
+    expect(from).not.toMatch(/token/i);
+  });
+
   it("defaults the SSO next path to / when there is no post-login state", async () => {
     mockOidcConfig(true);
     const { client } = renderLogin();

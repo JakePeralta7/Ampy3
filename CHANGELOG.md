@@ -47,6 +47,16 @@ changes are recorded in git history and GitHub releases.
   `restart_required` keys rendered as an accessible restart notice naming the
   affected process(es) (Celery worker for retention/worker concurrency; API and
   Celery worker for logging and DB pool/statement timeouts).
+- Optional, standalone-first Dispatch integration: UI-owned per-target
+  connection settings in **Settings → Connections** (write-only encrypted
+  API token, draft connection test that persists nothing, threshold/subtask
+  controls, project-change and disconnect confirmation), durable post-sync and
+  manual-push delivery outbox with bounded retries, circuit breaker and
+  visible errors, managed artist tasks with human-conflict handling,
+  auto-resolve and subtasks, deep links to the exact Ampy3 sync/target view
+  through Plex/OIDC sign-in, and offline acceptance tests plus an opt-in live
+  Dispatch smoke test. Ampy3 remains fully standalone when Dispatch is absent;
+  see `docs/integrations/dispatch.md`.
 
 ### Changed
 

@@ -5,7 +5,7 @@ import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { createQueryClient } from "../api/query-client";
 import { QUERY_KEYS } from "../api/query-keys";
-import { emitUnauthorized } from "../lib/authEvents";
+import { emitUnauthorized, RETURN_TO_KEY } from "../lib/authEvents";
 import { server } from "../test/server";
 import { AuthProvider, useAuth } from "./AuthContext";
 
@@ -33,19 +33,20 @@ function Probe() {
     <div>
       <span>{loading ? "loading" : user ? `user:${user.username}` : "anon"}</span>
       <span>{`requireAuth:${String(requireAuth)}`}</span>
-      <span>{`path:${location.pathname}`}</span>
+      <span>{`path:${location.pathname}${location.search}`}</span>
     </div>
   );
 }
 
-function renderAuth() {
+function renderAuth(initialEntry = "/") {
   return render(
     <QueryClientProvider client={clientHolder.current}>
-      <MemoryRouter initialEntries={["/"]}>
+      <MemoryRouter initialEntries={[initialEntry]}>
         <AuthProvider>
           <Routes>
             <Route path="/" element={<Probe />} />
             <Route path="/login" element={<div>login-page</div>} />
+            <Route path="/syncs" element={<Probe />} />
           </Routes>
         </AuthProvider>
       </MemoryRouter>
@@ -64,6 +65,7 @@ const ME = {
 describe("AuthProvider (TanStack session probe)", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    sessionStorage.clear();
     clientHolder.current = createTestClient();
   });
 
@@ -124,6 +126,17 @@ describe("AuthProvider (TanStack session probe)", () => {
     await waitFor(() => expect(calls).toBeGreaterThan(1));
     expect(screen.getByText("user:admin")).toBeInTheDocument();
     expect(screen.queryByText("anon")).not.toBeInTheDocument();
+  });
+
+  it("restores the exact sync/target deep link after Plex sign-in", async () => {
+    const deepLink = "/syncs?sync=42&tab=Plex";
+    sessionStorage.setItem(RETURN_TO_KEY, deepLink);
+    server.use(http.get("/api/auth/me", () => HttpResponse.json(ME)));
+
+    renderAuth("/login");
+
+    expect(await screen.findByText(`path:${deepLink}`)).toBeInTheDocument();
+    expect(sessionStorage.getItem(RETURN_TO_KEY)).toBeNull();
   });
 
   it("the global unauthorized handler clears the user and routes to /login without refetching /me", async () => {

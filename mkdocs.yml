@@ -113,6 +113,8 @@ nav:
       - guides/sources-and-targets.md
       - guides/explore.md
       - guides/auth.md
+  - Integrations:
+      - integrations/dispatch.md
   - Operations:
       - operations/docker.md
       - operations/monitoring.md

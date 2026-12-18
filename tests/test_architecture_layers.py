@@ -7,6 +7,7 @@ cheap (source scans) so they can run in every test invocation.
 
 from __future__ import annotations
 
+import ast
 import re
 from pathlib import Path
 
@@ -14,6 +15,7 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 SRC = ROOT / "src" / "app"
+INTEGRATIONS = SRC / "core" / "integrations"
 
 API_IMPORT_RE = re.compile(
     r"^\s*(?:from|import)\s+(src\.app\.api(?:\.[A-Za-z0-9_.]+)?)",
@@ -81,6 +83,126 @@ def test_core_does_not_import_api(path: Path) -> None:
     """Core domain logic must not depend on HTTP handlers."""
     offenders = _api_imports(path)
     assert not offenders, f"{path.relative_to(ROOT)} imports the API layer: {offenders}"
+
+
+def _module_scope_imports(path: Path) -> list[str]:
+    """Module names imported at runtime module scope (TYPE_CHECKING excluded)."""
+    tree = ast.parse(path.read_text(encoding="utf-8"))
+    imports: list[str] = []
+
+    def visit(nodes: list[ast.stmt]) -> None:
+        for node in nodes:
+            if (
+                isinstance(node, ast.If)
+                and isinstance(node.test, ast.Name)
+                and node.test.id == "TYPE_CHECKING"
+            ):
+                continue
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+                continue
+            if isinstance(node, ast.Import):
+                imports.extend(alias.name for alias in node.names)
+            elif isinstance(node, ast.ImportFrom) and node.module:
+                imports.append(node.module)
+            elif isinstance(node, ast.If):
+                visit(node.body)
+                visit(node.orelse)
+            elif isinstance(node, ast.Try):
+                visit(node.body)
+                for handler in node.handlers:
+                    visit(handler.body)
+                visit(node.orelse)
+                visit(node.finalbody)
+
+    visit(tree.body)
+    return imports
+
+
+def _function_local_imports(path: Path) -> set[str]:
+    """Module names imported inside functions/methods (lazy-import seam)."""
+    tree = ast.parse(path.read_text(encoding="utf-8"))
+    imports: set[str] = set()
+    for node in ast.walk(tree):
+        if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            continue
+        for child in ast.walk(node):
+            if isinstance(child, ast.Import):
+                imports.update(alias.name for alias in child.names)
+            elif isinstance(child, ast.ImportFrom) and child.module:
+                imports.add(child.module)
+    return imports
+
+
+INTEGRATION_FRAMEWORK_FILES = [
+    INTEGRATIONS / "base.py",
+    INTEGRATIONS / "registry.py",
+]
+INTEGRATION_ADAPTER_FILES = [
+    path for path in _python_files(INTEGRATIONS) if path not in INTEGRATION_FRAMEWORK_FILES
+]
+INTEGRATION_RUNTIME_LAYERS = (
+    "src.app.services",
+    "src.app.db",
+    "src.app.models",
+    "src.app.api",
+    "src.app.worker",
+    "src.app.auth",
+)
+
+
+@pytest.mark.parametrize("path", INTEGRATION_FRAMEWORK_FILES, ids=_id)
+def test_integration_framework_never_imports_services_or_adapters(path: Path) -> None:
+    """Base/registry stay metadata-only so registry import never boots services."""
+    assert path.is_file()
+    imports = _module_scope_imports(path)
+    assert imports, f"{path.relative_to(ROOT)} has no module-scope imports?"
+    framework_only = {"__future__", "abc", "collections.abc", "enum", "typing", "pydantic"}
+    if path.name == "registry.py":
+        framework_only.add("src.app.core.registry")
+    offenders = sorted(name for name in imports if name not in framework_only)
+    assert not offenders, (
+        f"{path.relative_to(ROOT)} imports beyond the integration framework: {offenders}"
+    )
+
+
+def test_integration_adapter_files_cover_the_dispatch_modules() -> None:
+    """The adapter scan must cover real modules (never pass by empty parametrization)."""
+    expected = {
+        "core/integrations/dispatch/audit_plugin.py",
+        "core/integrations/dispatch/client_factory.py",
+        "core/integrations/dispatch/config.py",
+        "core/integrations/dispatch/grouping.py",
+        "core/integrations/dispatch/integration.py",
+        "core/integrations/dispatch/managed_block.py",
+        "core/integrations/dispatch/reconcile.py",
+        "core/integrations/dispatch/subtasks.py",
+    }
+    assert expected <= {_id(path) for path in INTEGRATION_ADAPTER_FILES}
+
+
+@pytest.mark.parametrize("path", INTEGRATION_ADAPTER_FILES, ids=_id)
+def test_integration_adapters_import_runtime_layers_lazily(path: Path) -> None:
+    """Adapters keep module scope cheap: services/models/DB are deferred imports."""
+    offenders = sorted(
+        name for name in _module_scope_imports(path) if name.startswith(INTEGRATION_RUNTIME_LAYERS)
+    )
+    assert not offenders, (
+        f"{path.relative_to(ROOT)} imports runtime layers at module scope: {offenders}. "
+        "Move them inside the function that needs them."
+    )
+
+
+def test_dispatch_adapter_uses_lazy_import_seams() -> None:
+    """The adapter's heavy collaborators are imported inside the call path."""
+    client_factory = INTEGRATIONS / "dispatch" / "client_factory.py"
+    integration = INTEGRATIONS / "dispatch" / "integration.py"
+
+    client_factory_local = _function_local_imports(client_factory)
+    assert "src.app.services.crypto" in client_factory_local
+    assert "dispatch_client" in client_factory_local
+
+    integration_local = _function_local_imports(integration)
+    assert "src.app.core.integrations.dispatch.client_factory" in integration_local
 
 
 @pytest.mark.parametrize("path", _python_files(SRC / "api"), ids=_id)
