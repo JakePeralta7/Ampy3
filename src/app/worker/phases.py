@@ -13,17 +13,15 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any
 
-from sqlalchemy import delete, select, text
+from sqlalchemy import select, text
 from sqlalchemy.orm import selectinload
 
 from src.app.constants import AD_HOC_INTERVAL, INTERVAL_DELTAS
-from src.app.core.models import TrackMetadata
 from src.app.core.services.matcher import MatchEngine, get_active_rules_sync
 from src.app.core.sources.registry import SourceRegistry
 from src.app.models import (
     MatchRule,
     PlaylistTrack,
-    PlaylistTrackTarget,
     ScheduledPlaylistSync,
     SyncRun,
     SyncRunTrack,
@@ -31,6 +29,13 @@ from src.app.models import (
 )
 from src.app.worker.context import MatchResult, SyncContext
 from src.app.worker.errors import FinalizeError, SyncScheduleMissingError
+from src.app.worker.match_persist import (
+    clear_target_match,
+    duration_seconds,
+    run_rules,
+    track_metadata_from_snapshot,
+    upsert_target_match,
+)
 from src.app.worker.session import run_async, savepoint, session_scope
 
 logger = logging.getLogger(__name__)
@@ -449,15 +454,10 @@ class MatchPhase(SyncPhase):
         savepoint rolls the batch back with prior matches intact.
         """
         if not snapshot.get("item_id"):
-            # Counted failed with a reason; drop any stale previous entry
-            # for this row (per-batch replace) so Finalize cannot sync it.
-            db.execute(
-                delete(PlaylistTrackTarget).where(
-                    PlaylistTrackTarget.playlist_track_id == snapshot["id"],
-                    PlaylistTrackTarget.target_id == ctx.target_id,
-                )
-            )
-            db.flush()
+            # Counted failed with a reason; the shared no-match rule drops
+            # any stale previous entry for this row (per-batch replace) so
+            # Finalize cannot sync it.
+            clear_target_match(db, snapshot["id"], ctx.target_id)
             return MatchResult(
                 matched=False,
                 message=(
@@ -466,64 +466,22 @@ class MatchPhase(SyncPhase):
                 ),
             )
 
-        track = TrackMetadata(
-            title=snapshot.get("source_title"),
-            artist_name=snapshot.get("source_artist"),
-            album_name=snapshot.get("source_album"),
-            duration_ms=snapshot.get("source_duration_ms"),
-            source_id=snapshot.get("item_id"),
-            isrc=snapshot.get("source_isrc"),
-        )
+        track = track_metadata_from_snapshot(snapshot)
 
-        match = self._match_with_rules(ctx, track, engine, rules)
+        match = run_rules(track, engine, rules)
 
         if not match:
-            db.execute(
-                delete(PlaylistTrackTarget).where(
-                    PlaylistTrackTarget.playlist_track_id == snapshot["id"],
-                    PlaylistTrackTarget.target_id == ctx.target_id,
-                )
-            )
-            db.flush()
+            # One no-match rule, shared with the manual path: a genuine
+            # no-match deletes the previous target row instead of leaving a
+            # stale match for the UI/Finalize to read.
+            clear_target_match(db, snapshot["id"], ctx.target_id)
             return MatchResult(
                 matched=False, message=f"No match for '{snapshot.get('source_title')}'"
             )
 
         match_item_id = match.get("item_id")
-        duration = match.get("duration") or (
-            match.get("duration_ms", 0) // 1000 if match.get("duration_ms") else None
-        )
-
-        from sqlalchemy.dialects.postgresql import insert as pg_insert
-
-        insert_stmt = (
-            pg_insert(PlaylistTrackTarget)
-            .values(
-                playlist_track_id=snapshot["id"],
-                target_id=ctx.target_id,
-                item_id=match_item_id,
-                title=match.get("title"),
-                artist_name=match.get("artist_name"),
-                album_name=match.get("album_name"),
-                duration=duration,
-                rule_id=match.get("_rule_id"),
-                match_score=match.get("score"),
-            )
-            .on_conflict_do_update(
-                constraint="uq_playlist_track_target",
-                set_={
-                    "item_id": match_item_id,
-                    "title": match.get("title"),
-                    "artist_name": match.get("artist_name"),
-                    "album_name": match.get("album_name"),
-                    "duration": duration,
-                    "rule_id": match.get("_rule_id"),
-                    "match_score": match.get("score"),
-                },
-            )
-        )
-        db.execute(insert_stmt)
-        db.flush()
+        duration = duration_seconds(match)
+        upsert_target_match(db, snapshot["id"], ctx.target_id, match)
 
         return MatchResult(
             matched=True,
@@ -536,60 +494,6 @@ class MatchPhase(SyncPhase):
             rule_id=match.get("_rule_id"),
             score=match.get("score"),
         )
-
-    def _match_track(  # noqa: ANN001
-        self,
-        db,
-        ctx: SyncContext,
-        item_id: str,
-        engine: MatchEngine | None,
-        rules: list[MatchRule] | None,
-    ) -> MatchResult:
-        """Match a single track by source item_id (legacy entry point).
-
-        Kept for direct callers: resolves the first row for *item_id*
-        with the same semantics as :meth:`_match_snapshot`.  The phase
-        itself uses the preloaded snapshots.
-        """
-        stmt = select(PlaylistTrack).where(
-            PlaylistTrack.sync_id == ctx.sync_id,
-            PlaylistTrack.item_id == item_id,
-        )
-        db_row = db.execute(stmt).scalars().first()
-        if not db_row:
-            return MatchResult(matched=False, message=f"Track not found (item={item_id})")
-        snapshot = {
-            "id": db_row.id,
-            "position": db_row.position,
-            "item_id": db_row.item_id,
-            "source_title": db_row.source_title,
-            "source_artist": db_row.source_artist,
-            "source_album": db_row.source_album,
-            "source_duration_ms": db_row.source_duration_ms,
-            "source_isrc": getattr(db_row, "source_isrc", None),
-        }
-        return self._match_snapshot(db, ctx, snapshot, engine, rules)
-
-    def _match_with_rules(
-        self,
-        ctx: SyncContext,
-        track: TrackMetadata,
-        engine: MatchEngine | None,
-        rules: list[MatchRule] | None,
-    ) -> dict[str, Any] | None:
-        """Try MatchEngine with active rules.
-
-        Returns ``None`` only when the engine genuinely produced no match.
-        Infrastructure failures (target unreachable, database error) are
-        propagated: counting them as "unmatched" hides a broken sync behind a
-        plausible-looking match rate.
-        """
-        if engine is None:
-            return None
-        matches = run_async(engine.run(track, rules=rules))
-        if matches:
-            return matches[0]
-        return None
 
 
 # ─── Phase 3: Finalize ────────────────────────────────────────
