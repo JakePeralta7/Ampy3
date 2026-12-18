@@ -443,6 +443,9 @@ class ReconcileEngine:
         self._owner_user_id = owner_user_id
         self._resolve_target_cache: ResolveTarget | None = None
         self._subtask_map: dict[int, Any] = {}
+        # Pointer objects first materialised during the current reconcile run;
+        # they must never be treated as prior suppression memory.
+        self._created_pointer_ids: set[int] = set()
 
     # ── Public entry point ───────────────────────────────────────
 
@@ -470,6 +473,7 @@ class ReconcileEngine:
         now = _utc(self._clock())
         assert now is not None
         self._resolve_target_cache = None
+        self._created_pointer_ids = set()
 
         if trigger is ReconcileTrigger.COMPLETED_RUN and run_status != "completed":
             report.skipped_reason = "run_not_completed"
@@ -486,6 +490,10 @@ class ReconcileEngine:
         conn_pointers = [p for p in pointers if p.connection_id == self._connection_id]
         for pointer in conn_pointers:
             pointer.load_bookkeeping_from_metadata()
+            if pointer.id is None and pointer.parent_artist_task_id is None:
+                # An unattached in-memory pointer passed in for this run is a
+                # same-delivery new track, not prior suppression memory.
+                self._created_pointer_ids.add(id(pointer))
 
         if not connection_active:
             self._abandon_all(conn_tasks, conn_pointers, report, now)
@@ -563,6 +571,7 @@ class ReconcileEngine:
                 pointers.append(pointer)
                 conn_pointers.append(pointer)
                 pointer_by_key[(entry.sync_id, key)] = pointer
+                self._created_pointer_ids.add(id(pointer))
             elif pointer.state in (PointerState.SUPPRESSED, PointerState.ABANDONED):
                 continue
             was_matched = pointer.state in (PointerState.MATCHED, PointerState.REAPPEARED)
@@ -759,18 +768,22 @@ class ReconcileEngine:
                 continue
             pointer.parent_artist_task_id = task.id
 
-    @staticmethod
     def _suppress_task_pointers(
-        task: ArtistTaskRecord, pointers: Sequence[TrackPointerRecord]
+        self, task: ArtistTaskRecord, pointers: Sequence[TrackPointerRecord]
     ) -> None:
         # Only pointers already owned by this task (attached in an earlier
-        # episode/reconcile) are suppression memory. A newly created pointer
-        # from the current run is still unattached and must stay UNMATCHED so
-        # the new track is picked up by the next episode.
+        # episode/reconcile) are suppression memory. A pointer first created
+        # during this reconcile run must be detached and left UNMATCHED so the
+        # new track is picked up by the next episode, even when an external
+        # close/delete is discovered after the initial GET (conflict/timeout).
         if task.id is None:
             return
         for pointer in pointers:
             if pointer.connection_id != task.connection_id:
+                continue
+            if id(pointer) in self._created_pointer_ids:
+                if pointer.parent_artist_task_id == task.id:
+                    pointer.parent_artist_task_id = None
                 continue
             if pointer.artist_key != task.artist_key:
                 continue

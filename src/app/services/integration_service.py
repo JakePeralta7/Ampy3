@@ -2151,10 +2151,11 @@ def process_delivery(
     try:
         with factory() as db:
             # Claim committed and released its locks; re-validate everything
-            # under the processing transaction's locks. A concurrent project
-            # change, disconnect or lease hand-off must cause zero outbound
-            # calls and must not mutate the connection.
-            connection = _load_connection_locked(db, connection_id)
+            # under the processing transaction's locks. Lock order matches the
+            # claim transaction (delivery then connection) so duplicate workers
+            # cannot deadlock with each other. A concurrent project change,
+            # disconnect or lease hand-off must cause zero outbound calls and
+            # must not mutate the connection.
             delivery_row = (
                 db.execute(
                     select(DispatchDelivery)
@@ -2170,6 +2171,7 @@ def process_delivery(
                 or delivery_row.lease_token != lease_token
             ):
                 return "skipped_lease_lost"
+            connection = _load_connection_locked(db, connection_id)
             if connection is None:
                 _retire_delivery(
                     db,
@@ -2556,7 +2558,15 @@ def process_delivery(
             ciphertext=ciphertext,
         )
         with factory() as db:
-            delivery_row = db.get(DispatchDelivery, delivery_id)
+            delivery_row = (
+                db.execute(
+                    select(DispatchDelivery)
+                    .where(DispatchDelivery.id == delivery_id)
+                    .with_for_update()
+                )
+                .scalars()
+                .first()
+            )
             connection = _load_connection_locked(db, connection_id)
             lease_owned = delivery_row is not None and delivery_row.lease_token == lease_token
             if lease_owned:

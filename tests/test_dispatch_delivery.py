@@ -11,7 +11,7 @@ import pytest
 from dispatch_client import DispatchClient, RetryPolicy, TransportError
 from dispatch_client.testing import FakeTransport, make_response
 from pydantic import SecretStr
-from sqlalchemy import select
+from sqlalchemy import event, select
 
 from src.app.core.integrations.dispatch import client_factory
 from src.app.core.integrations.dispatch.audit_plugin import (
@@ -1501,6 +1501,34 @@ def test_concurrent_disconnect_after_claim_retires_without_mutating_connection(
     assert connection.last_error_code is None
     assert connection.last_error_summary is None
     assert _utc(connection.last_used_at) == marker
+
+
+def test_claim_and_processing_lock_delivery_before_connection(sync_db_factory, monkeypatch) -> None:
+    connection_id = _seed_connection(sync_db_factory)
+    delivery_id = _seed_delivery(sync_db_factory, connection_id, correlation_id="corr-lock-order")
+    transport = FakeTransport([])
+    _patch_client(monkeypatch, transport)
+    engine = sync_db_factory.kw["bind"]
+    selects: list[str] = []
+
+    def _record(_conn, _cursor, statement, _parameters, _context, _executemany) -> None:
+        lowered = statement.lower()
+        if "from dispatch_delivery" in lowered:
+            selects.append("delivery")
+        elif "from integration_connection" in lowered:
+            selects.append("connection")
+
+    event.listen(engine, "before_cursor_execute", _record)
+    try:
+        outcome = integration_service.process_delivery(
+            delivery_id, now=NOW, session_factory=sync_db_factory
+        )
+    finally:
+        event.remove(engine, "before_cursor_execute", _record)
+
+    assert outcome == "done"
+    # Claim transaction and processing transaction both take delivery -> connection.
+    assert selects[:4] == ["delivery", "connection", "delivery", "connection"]
 
 
 def test_unchanged_pointer_timestamp_survives_delivery_and_retention_prunes_it(

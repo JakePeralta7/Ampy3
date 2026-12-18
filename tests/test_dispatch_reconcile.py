@@ -806,6 +806,138 @@ def test_same_reconcile_external_close_keeps_never_listed_track_unmatched(
         assert report.deleted_externally == 1
 
 
+@pytest.mark.parametrize("external", ["closed", "deleted"])
+def test_description_conflict_external_close_keeps_new_track_unattached(external: str) -> None:
+    old = _entry(track_id=1, item_id="old", title="Old Song")
+    new = _entry(track_id=2, item_id="new", title="New Song")
+    old_key = compute_track_key_for(old)
+    new_key = compute_track_key_for(new)
+    old_pointer = _pointer(
+        track_key=old_key,
+        state=PointerState.UNMATCHED,
+        parent_artist_task_id=1,
+    )
+    pointers = [old_pointer]
+    task = _active_answer()
+    old_doc = _expected_document([old])
+    fresh = (
+        _detail_response(task_id=101, status_id=5, category="done", version=3)
+        if external == "closed"
+        else _error(404, "not_found", "task missing")
+    )
+    transport = FakeTransport(
+        [
+            _detail_response(task_id=101, description_json=old_doc, version=2),
+            _error(409, "version_conflict", "stale"),
+            fresh,
+        ]
+    )
+    engine = _make_engine(transport)
+    report = engine.reconcile(tracks=[old, new], tasks=[task], pointers=pointers)
+
+    new_pointer = next(pointer for pointer in pointers if pointer.track_key == new_key)
+    assert old_pointer.state == PointerState.SUPPRESSED
+    assert new_pointer.state == PointerState.UNMATCHED
+    assert new_pointer.parent_artist_task_id is None
+    if external == "closed":
+        assert report.closed_externally == 1
+    else:
+        assert report.deleted_externally == 1
+
+
+@pytest.mark.parametrize("external", ["closed", "deleted"])
+def test_description_timeout_external_close_keeps_new_track_unattached(external: str) -> None:
+    old = _entry(track_id=1, item_id="old", title="Old Song")
+    new = _entry(track_id=2, item_id="new", title="New Song")
+    old_key = compute_track_key_for(old)
+    new_key = compute_track_key_for(new)
+    old_pointer = _pointer(
+        track_key=old_key,
+        state=PointerState.UNMATCHED,
+        parent_artist_task_id=1,
+    )
+    pointers = [old_pointer]
+    task = _active_answer()
+    old_doc = _expected_document([old])
+    fresh = (
+        _detail_response(task_id=101, status_id=5, category="done", version=3)
+        if external == "closed"
+        else _error(404, "not_found", "task missing")
+    )
+    transport = FakeTransport(
+        [
+            _detail_response(task_id=101, description_json=old_doc, version=2),
+            TransportError("timeout after possible commit"),
+            fresh,
+        ]
+    )
+    engine = _make_engine(transport)
+    report = engine.reconcile(tracks=[old, new], tasks=[task], pointers=pointers)
+
+    new_pointer = next(pointer for pointer in pointers if pointer.track_key == new_key)
+    assert old_pointer.state == PointerState.SUPPRESSED
+    assert new_pointer.state == PointerState.UNMATCHED
+    assert new_pointer.parent_artist_task_id is None
+    if external == "closed":
+        assert report.closed_externally == 1
+    else:
+        assert report.deleted_externally == 1
+
+
+@pytest.mark.parametrize("external", ["closed", "deleted"])
+@pytest.mark.parametrize("failure", ["conflict", "timeout"])
+def test_resolve_path_external_close_keeps_new_track_unattached(
+    external: str, failure: str
+) -> None:
+    old = _entry(track_id=1, item_id="old", title="Old Song")
+    new = _entry(track_id=2, item_id="new", title="New Song")
+    old_pointer = _pointer(
+        track_key=compute_track_key_for(old),
+        state=PointerState.MATCHED,
+        parent_artist_task_id=1,
+    )
+    new_pointer = _pointer(
+        track_key=compute_track_key_for(new),
+        state=PointerState.UNMATCHED,
+        parent_artist_task_id=None,
+    )
+    pointers = [old_pointer, new_pointer]
+    task = _active_answer()
+    fresh = (
+        _detail_response(
+            task_id=101,
+            status_id=6 if failure == "timeout" else 5,
+            category="done",
+            version=3,
+        )
+        if external == "closed"
+        else _error(404, "not_found", "task missing")
+    )
+    patch_failure = (
+        _error(409, "version_conflict", "stale")
+        if failure == "conflict"
+        else TransportError("timeout after possible commit")
+    )
+    transport = FakeTransport(
+        [
+            _detail_response(task_id=101, version=2, status_id=1, category="todo"),
+            _statuses_response((1, "todo", "Todo"), (5, "done", "Done")),
+            patch_failure,
+            fresh,
+        ]
+    )
+    engine = _make_engine(transport, resolve_status_id=5)
+    report = engine.reconcile(tracks=[], tasks=[task], pointers=pointers)
+
+    assert old_pointer.state == PointerState.SUPPRESSED
+    assert new_pointer.state in (PointerState.UNMATCHED, PointerState.SOURCE_REMOVED)
+    assert new_pointer.parent_artist_task_id is None
+    if external == "closed":
+        assert report.closed_externally == 1
+    else:
+        assert report.deleted_externally == 1
+
+
 @pytest.mark.parametrize(
     ("fresh_status_id", "fresh_category"),
     [(2, "in_progress"), (5, "done")],
