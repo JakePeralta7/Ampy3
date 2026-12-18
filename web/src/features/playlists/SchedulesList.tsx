@@ -35,6 +35,11 @@ function intervalLabel(interval: string): string {
   return Object.hasOwn(INTERVAL_LABELS, interval) ? INTERVAL_LABELS[interval] : interval;
 }
 
+/** Backend sets `status: "running"` while an in-flight SyncRun exists. */
+function isSyncRunning(sync: ScheduledSync): boolean {
+  return sync.status === "running";
+}
+
 interface ScheduleActionsProps {
   sync: ScheduledSync;
   onSyncNow: (sync: ScheduledSync) => void;
@@ -62,7 +67,12 @@ function ScheduleActions({
       <Button
         variant="ghost"
         size="xs"
-        icon={<RotateCw size={14} />}
+        icon={
+          <RotateCw
+            size={14}
+            className={isSyncRunning(sync) ? "motion-safe:animate-spin" : undefined}
+          />
+        }
         onClick={(e) => {
           e.stopPropagation();
           onSyncNow(sync);

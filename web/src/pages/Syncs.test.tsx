@@ -83,6 +83,52 @@ describe("SyncsPage (TanStack pilot)", () => {
     await waitFor(() => expect(screen.queryByText("boom")).not.toBeInTheDocument());
   });
 
+  it("spins the sync-now icon while a schedule is in flight and clears it after a refetch", async () => {
+    stubConfiguredTargets();
+    let store: ScheduledSync[] = [{ ...sync(1, "Favourites"), status: "running" }];
+    server.use(
+      http.get("/api/v1/schedules/", () => HttpResponse.json(store)),
+      http.put("/api/v1/schedules/:id", async ({ params, request }) => {
+        const body = (await request.json()) as { is_active?: boolean };
+        const current = store.find((s) => s.id === Number(params.id)) ?? sync(1, "Favourites");
+        const updated: ScheduledSync = {
+          ...current,
+          ...body,
+          // The in-flight run finished before the invalidated list refetch.
+          status: null,
+        };
+        store = store.map((s) => (s.id === updated.id ? updated : s));
+        return HttpResponse.json(updated);
+      }),
+    );
+
+    render(<SyncsPage />, { wrapper: Wrapper });
+
+    // Table row + narrow card each render a sync-now button; both spin.
+    await waitFor(() => {
+      const buttons = screen.getAllByRole("button", { name: "Sync now: Favourites" });
+      expect(buttons.length).toBeGreaterThan(0);
+      expect(
+        buttons.every((button) =>
+          button.querySelector("svg")?.classList.contains("motion-safe:animate-spin"),
+        ),
+      ).toBe(true);
+    });
+
+    // Pausing mutates and invalidates the list; the refetched payload has no
+    // in-flight run, so the icons stop spinning.
+    fireEvent.click(screen.getAllByRole("button", { name: "Pause: Favourites" })[0]);
+
+    await waitFor(() => {
+      const buttons = screen.getAllByRole("button", { name: "Sync now: Favourites" });
+      expect(
+        buttons.every(
+          (button) => !button.querySelector("svg")?.classList.contains("motion-safe:animate-spin"),
+        ),
+      ).toBe(true);
+    });
+  });
+
   it("delete flow invalidates the list and the row disappears", async () => {
     stubConfiguredTargets();
     let store = [sync(1, "Favourites"), sync(2, "Chill Mix")];

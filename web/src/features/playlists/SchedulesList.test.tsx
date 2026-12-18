@@ -26,22 +26,24 @@ const mixedSyncs = [sync(1, true), sync(2, false)];
 
 function renderList(overrides: Partial<Parameters<typeof SchedulesList>[0]> = {}) {
   const onBulkToggleActive = vi.fn(async () => {});
-  const utils = render(
-    <SchedulesList
-      syncs={mixedSyncs}
-      loading={false}
-      onEdit={vi.fn()}
-      onDelete={vi.fn()}
-      onToggleActive={vi.fn()}
-      onSyncNow={vi.fn()}
-      onViewDetails={vi.fn()}
-      onBulkSyncNow={vi.fn(async () => {})}
-      onBulkToggleActive={onBulkToggleActive}
-      onBulkDelete={vi.fn(async () => {})}
-      {...overrides}
-    />,
-  );
-  return { ...utils, onBulkToggleActive };
+  const props: Parameters<typeof SchedulesList>[0] = {
+    syncs: mixedSyncs,
+    loading: false,
+    onEdit: vi.fn(),
+    onDelete: vi.fn(),
+    onToggleActive: vi.fn(),
+    onSyncNow: vi.fn(),
+    onViewDetails: vi.fn(),
+    onBulkSyncNow: vi.fn(async () => {}),
+    onBulkToggleActive,
+    onBulkDelete: vi.fn(async () => {}),
+    ...overrides,
+  };
+  const utils = render(<SchedulesList {...props} />);
+  const rerenderList = (next: Partial<Parameters<typeof SchedulesList>[0]>) => {
+    utils.rerender(<SchedulesList {...props} {...next} />);
+  };
+  return { ...utils, onBulkToggleActive, rerenderList };
 }
 
 function selectBoth() {
@@ -89,5 +91,44 @@ describe("SchedulesList bulk toggle intent", () => {
     expect(screen.getByText("Failed to load syncs")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: /retry/i }));
     expect(onRetry).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("SchedulesList running sync-now icon", () => {
+  it("spins the sync-now button icon only for running schedules", () => {
+    const running = { ...sync(1, true), target_playlist_name: "Running Mix", status: "running" };
+    const idle = { ...sync(2, true), target_playlist_name: "Idle Mix" };
+    const other = { ...sync(3, true), target_playlist_name: "Queued Mix", status: "queued" };
+    renderList({ syncs: [running, idle, other] });
+
+    // Desktop row and narrow card render the same action button; both spin.
+    for (const name of ["Sync now: Running Mix", "Sync now: Idle Mix", "Sync now: Queued Mix"]) {
+      const buttons = screen.getAllByRole("button", { name });
+      expect(buttons.length).toBeGreaterThan(0);
+      for (const button of buttons) {
+        const icon = button.querySelector("svg");
+        expect(icon).not.toBeNull();
+        expect(icon?.classList.contains("motion-safe:animate-spin")).toBe(
+          name === "Sync now: Running Mix",
+        );
+      }
+    }
+  });
+
+  it("stops spinning once the list reports a non-running status", () => {
+    const running = { ...sync(1, true), target_playlist_name: "Favourites", status: "running" };
+    const { rerenderList } = renderList({ syncs: [running] });
+    for (const button of screen.getAllByRole("button", { name: "Sync now: Favourites" })) {
+      expect(button.querySelector("svg")?.classList.contains("motion-safe:animate-spin")).toBe(
+        true,
+      );
+    }
+
+    rerenderList({ syncs: [{ ...running, status: null }] });
+    for (const button of screen.getAllByRole("button", { name: "Sync now: Favourites" })) {
+      expect(button.querySelector("svg")?.classList.contains("motion-safe:animate-spin")).toBe(
+        false,
+      );
+    }
   });
 });
