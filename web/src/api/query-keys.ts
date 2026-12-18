@@ -40,4 +40,9 @@ export const QUERY_KEYS = {
   oidcConfig: ["auth", "oidc", "config"] as const,
   setupStatus: ["setup-status"] as const,
   settingsProbe: ["settings-probe"] as const,
+  integrations: ["integrations"] as const,
+  integrationConnections: (integrationId: string) =>
+    ["integrations", integrationId, "connections"] as const,
+  integrationTasks: (integrationId: string, targetId: string, state?: string | null) =>
+    ["integrations", integrationId, "connections", targetId, "tasks", state ?? "all"] as const,
 } as const;

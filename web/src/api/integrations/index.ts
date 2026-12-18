@@ -1,0 +1,74 @@
+/**
+ * API client for generic integrations and their per-target connections.
+ *
+ * Wire shapes come from the generated OpenAPI schema so the settings UI stays
+ * on the public contract. Secrets are write-only: no response type exposes a
+ * secret value, only derivations such as `token_set`.
+ */
+
+import { apiDelete, apiGet, apiPost, apiPut } from "../client";
+import type { components } from "../schema";
+
+export type IntegrationOut = components["schemas"]["IntegrationOut"];
+export type IntegrationConfigField = components["schemas"]["IntegrationConfigFieldOut"];
+export type IntegrationConnection = components["schemas"]["IntegrationConnectionOut"];
+export type IntegrationConnectionUpdate = components["schemas"]["IntegrationConnectionUpdate"];
+export type IntegrationConnectionTestRequest =
+  components["schemas"]["IntegrationConnectionTestRequest"];
+export type IntegrationTestResponse = components["schemas"]["IntegrationTestResponse"];
+export type IntegrationStatusOption = components["schemas"]["IntegrationStatusOption"];
+export type IntegrationManagedTask = components["schemas"]["IntegrationManagedTaskOut"];
+export type IntegrationPushResponse = components["schemas"]["IntegrationPushResponse"];
+export type IntegrationRetryResponse = components["schemas"]["IntegrationRetryResponse"];
+export type IntegrationDeleteResponse = components["schemas"]["DeleteResponse"];
+
+function connectionPath(integrationId: string, targetId: string): string {
+  return `/v1/integrations/${encodeURIComponent(integrationId)}/connections/${encodeURIComponent(targetId)}`;
+}
+
+export const integrationsAPI = {
+  listIntegrations: (signal?: AbortSignal) =>
+    apiGet<IntegrationOut[]>("/v1/integrations", { signal }),
+
+  listConnections: (integrationId: string, signal?: AbortSignal) =>
+    apiGet<IntegrationConnection[]>(
+      `/v1/integrations/${encodeURIComponent(integrationId)}/connections`,
+      { signal },
+    ),
+
+  saveConnection: (integrationId: string, targetId: string, body: IntegrationConnectionUpdate) =>
+    apiPut<IntegrationConnection>(connectionPath(integrationId, targetId), body),
+
+  disconnectConnection: (integrationId: string, targetId: string) =>
+    apiDelete<IntegrationDeleteResponse>(connectionPath(integrationId, targetId)),
+
+  testConnection: (
+    integrationId: string,
+    targetId: string,
+    config: IntegrationConnectionTestRequest["config"],
+  ) =>
+    apiPost<IntegrationTestResponse>(`${connectionPath(integrationId, targetId)}/test`, {
+      config,
+    }),
+
+  pushConnection: (integrationId: string, targetId: string) =>
+    apiPost<IntegrationPushResponse>(`${connectionPath(integrationId, targetId)}/push`),
+
+  retryConnection: (integrationId: string, targetId: string) =>
+    apiPost<IntegrationRetryResponse>(`${connectionPath(integrationId, targetId)}/retry`),
+
+  listManagedTasks: (
+    integrationId: string,
+    targetId: string,
+    state?: string | null,
+    signal?: AbortSignal,
+  ) => {
+    const query = new URLSearchParams();
+    if (state) query.set("state", state);
+    const qs = query.toString();
+    return apiGet<IntegrationManagedTask[]>(
+      `${connectionPath(integrationId, targetId)}/tasks${qs ? `?${qs}` : ""}`,
+      { signal },
+    );
+  },
+};

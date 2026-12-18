@@ -17,6 +17,7 @@ import {
   Monitor,
   Moon,
   Music2,
+  Plug,
   Radio,
   RefreshCw,
   ScrollText,
@@ -58,6 +59,7 @@ const NAV_ITEMS: NavItem[] = [
       { path: "/settings/infrastructure", label: "Infrastructure", icon: Settings },
       { path: "/settings/security", label: "Security", icon: Lock },
       { path: "/settings/server", label: "Server", icon: Server },
+      { path: "/settings/connections", label: "Connections", icon: Plug },
     ],
   },
 ];

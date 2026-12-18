@@ -1,0 +1,151 @@
+import { Alert, Badge, StatusBadge, type StatusBadgeProps } from "@ui";
+import { AlertCircle, CheckCircle2, Info } from "lucide-react";
+import type { IntegrationConnection } from "../../../api/integrations";
+import { formatTimestamp } from "../../../lib/utils";
+
+const STATE_LABELS: Record<string, string> = {
+  ok: "Connected",
+  disabled: "Disabled",
+  disconnected: "Disconnected",
+  circuit_open: "Circuit open",
+  half_open: "Circuit half-open",
+  unconfigured: "Unconfigured",
+};
+
+const STATE_TONES: NonNullable<StatusBadgeProps["toneMap"]> = {
+  ok: "success",
+  disabled: "neutral",
+  disconnected: "danger",
+  circuit_open: "warning",
+  half_open: "warning",
+  unconfigured: "neutral",
+};
+
+export function connectionStateLabel(state: string): string {
+  return Object.hasOwn(STATE_LABELS, state) ? STATE_LABELS[state] : state;
+}
+
+export function connectionNextStep(
+  connection: IntegrationConnection,
+  integrationName: string,
+): string {
+  if (!connection.configured || connection.state === "unconfigured") {
+    return `Enter the ${integrationName} connection details, test the connection, and save.`;
+  }
+  switch (connection.state) {
+    case "disabled":
+      return "The connection is disabled. Enable it and save to resume automatic pushes.";
+    case "disconnected":
+      return "The connection was disconnected and its stored secret was cleared. Re-enter credentials and enable it to reconnect.";
+    case "circuit_open":
+      return `Deliveries are paused by the circuit breaker. Fix the last error or update the token, then use Retry or wait for the cooldown.`;
+    case "half_open":
+      return "The delivery circuit is half-open; the next delivery probes the peer to confirm recovery.";
+    default:
+      if (
+        connection.last_error_code ||
+        connection.last_error_summary ||
+        connection.last_reconcile?.error_code ||
+        connection.last_reconcile?.state === "dead"
+      ) {
+        return "Review the last error, fix the cause, then use Retry to re-queue failed deliveries.";
+      }
+      return `The connection is healthy. Automatic ${integrationName} pushes run after completed syncs when enabled.`;
+  }
+}
+
+interface ConnectionStatusBannerProps {
+  connection: IntegrationConnection;
+  integrationName: string;
+}
+
+export function ConnectionStatusBanner({
+  connection,
+  integrationName,
+}: ConnectionStatusBannerProps) {
+  const state = connection.state || "unknown";
+  const stateLabel = connectionStateLabel(state);
+  const nextStep = connectionNextStep(connection, integrationName);
+  const reconcile = connection.last_reconcile;
+  const errorCode = connection.last_error_code ?? reconcile?.error_code ?? null;
+  const hasError = Boolean(errorCode || connection.last_error_summary);
+  const taskCounts = Object.entries(connection.managed_task_counts ?? {}).sort(([a], [b]) =>
+    a.localeCompare(b),
+  );
+
+  return (
+    <div className="space-y-3" data-testid="connection-status">
+      <div className="flex flex-wrap items-center gap-2 text-sm">
+        <span className="font-medium text-fg">State</span>
+        <StatusBadge status={state} label={stateLabel} toneMap={STATE_TONES} />
+        {errorCode && <Badge variant="danger">{errorCode}</Badge>}
+      </div>
+
+      <dl className="grid gap-2 text-xs text-fg-muted sm:grid-cols-2">
+        <div>
+          <dt className="font-medium text-fg">Last success</dt>
+          <dd>
+            {connection.last_success_at ? formatTimestamp(connection.last_success_at) : "Never"}
+          </dd>
+        </div>
+        <div>
+          <dt className="font-medium text-fg">Last used</dt>
+          <dd>{connection.last_used_at ? formatTimestamp(connection.last_used_at) : "Never"}</dd>
+        </div>
+        <div>
+          <dt className="font-medium text-fg">Managed tasks</dt>
+          <dd>
+            {taskCounts.length > 0
+              ? taskCounts.map(([taskState, count]) => `${taskState}: ${count}`).join(", ")
+              : "None"}
+          </dd>
+        </div>
+        <div>
+          <dt className="font-medium text-fg">Latest delivery</dt>
+          <dd>
+            {reconcile
+              ? [
+                  reconcile.delivery_id != null ? `#${reconcile.delivery_id}` : null,
+                  reconcile.kind,
+                  reconcile.state,
+                  `${reconcile.attempts} attempt${reconcile.attempts === 1 ? "" : "s"}`,
+                  reconcile.error_code,
+                ]
+                  .filter(Boolean)
+                  .join(" · ")
+              : "No deliveries yet"}
+          </dd>
+        </div>
+      </dl>
+
+      {hasError && (
+        <Alert variant="error" role="status" className="flex gap-2">
+          <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+          <div className="space-y-1 text-sm">
+            <p className="font-medium">Last error</p>
+            {connection.last_error_summary ? (
+              <p>{connection.last_error_summary}</p>
+            ) : (
+              <p>{errorCode}</p>
+            )}
+          </div>
+        </Alert>
+      )}
+
+      {state === "ok" && !hasError && reconcile?.state === "done" ? (
+        <Alert variant="success" role="status" className="flex gap-2">
+          <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+          <p className="text-sm">Last delivery completed successfully.</p>
+        </Alert>
+      ) : null}
+
+      <Alert variant="info" role="status" className="flex gap-2">
+        <Info className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+        <p className="text-sm">
+          <span className="font-medium">Next step: </span>
+          {nextStep}
+        </p>
+      </Alert>
+    </div>
+  );
+}

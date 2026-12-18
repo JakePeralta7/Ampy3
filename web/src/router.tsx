@@ -13,6 +13,7 @@ import { SettingsLayout } from "./components/Settings/SettingsLayout";
 import { Ampy3Icon } from "./components/ui/Ampy3Icon";
 import { AuthProvider } from "./contexts/AuthContext";
 import { AuditLogPage } from "./pages/AuditLog";
+import { ConnectionsSettingsPage } from "./pages/ConnectionsSettings";
 import { ExploreDeezerPage } from "./pages/ExploreDeezerPage";
 import { ExploreYTMusicPage } from "./pages/ExploreYTMusicPage";
 import { HomePage } from "./pages/Home";
@@ -168,6 +169,7 @@ export const routes: RouteObject[] = [
       { path: "infrastructure", element: <InfrastructureSettingsPage /> },
       { path: "security", element: <SecuritySettingsPage /> },
       { path: "server", element: <ServerSettingsPage /> },
+      { path: "connections", element: <ConnectionsSettingsPage /> },
     ],
   },
 ];

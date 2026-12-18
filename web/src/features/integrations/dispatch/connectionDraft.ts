@@ -1,0 +1,187 @@
+/**
+ * Pure draft/validation helpers for the metadata-driven connection card.
+ *
+ * Every form control is derived from `IntegrationConfigField` metadata. The
+ * only conventions beyond the metadata are wire conventions shared by the
+ * integration API: a secret field named `x` exposes its `x_set` boolean, and a
+ * `*_status_id` field can be populated with the statuses returned by a draft
+ * connection test. No integration field list is hard-coded here.
+ */
+
+import type {
+  IntegrationConfigField,
+  IntegrationConnection,
+  IntegrationStatusOption,
+  IntegrationTestResponse,
+} from "../../../api/integrations";
+
+export type DraftValue = string | boolean;
+export type ConnectionDraft = Record<string, DraftValue>;
+
+export interface SecretDraftState {
+  value: string;
+  clear: boolean;
+}
+
+export interface BuildConfigResult {
+  config: Record<string, unknown>;
+  errors: Record<string, string>;
+}
+
+export function connectionRecord(connection: IntegrationConnection): Record<string, unknown> {
+  return connection as unknown as Record<string, unknown>;
+}
+
+export function isSecretConfigured(
+  connection: IntegrationConnection,
+  field: IntegrationConfigField,
+): boolean {
+  return Boolean(connectionRecord(connection)[`${field.key}_set`]);
+}
+
+export function isStatusIdField(field: IntegrationConfigField): boolean {
+  return field.key.endsWith("_status_id");
+}
+
+export function buildDraft(
+  connection: IntegrationConnection,
+  fields: IntegrationConfigField[],
+): ConnectionDraft {
+  const record = connectionRecord(connection);
+  const draft: ConnectionDraft = {};
+  for (const field of fields) {
+    if (field.secret) {
+      draft[field.key] = "";
+      continue;
+    }
+    const raw = record[field.key];
+    if (field.type === "boolean") {
+      draft[field.key] = Boolean(raw);
+    } else {
+      draft[field.key] = raw === null || raw === undefined ? "" : String(raw);
+    }
+  }
+  return draft;
+}
+
+export function emptySecretDrafts(
+  fields: IntegrationConfigField[],
+): Record<string, SecretDraftState> {
+  const drafts: Record<string, SecretDraftState> = {};
+  for (const field of fields) {
+    if (field.secret) drafts[field.key] = { value: "", clear: false };
+  }
+  return drafts;
+}
+
+function buildFieldValue(
+  field: IntegrationConfigField,
+  raw: DraftValue | undefined,
+): { value?: unknown; error?: string } {
+  if (field.type === "boolean") {
+    return { value: Boolean(raw) };
+  }
+
+  const text = typeof raw === "string" ? raw : "";
+  const trimmed = text.trim();
+  if (trimmed === "") {
+    if (field.required) return { error: `${field.label} is required` };
+    return { value: null };
+  }
+
+  if (field.type === "integer" || field.type === "number") {
+    const numeric = Number(trimmed);
+    if (!Number.isFinite(numeric) || (field.type === "integer" && !Number.isInteger(numeric))) {
+      return { error: "Enter a whole number" };
+    }
+    if (typeof field.min === "number" && numeric < field.min) {
+      return { error: `Must be at least ${field.min}` };
+    }
+    if (typeof field.max === "number" && numeric > field.max) {
+      return { error: `Must be at most ${field.max}` };
+    }
+    return { value: numeric };
+  }
+
+  if (field.type === "select") {
+    if (field.options && field.options.length > 0 && !field.options.includes(trimmed)) {
+      return { error: "Select one of the available options" };
+    }
+    return { value: trimmed };
+  }
+
+  return { value: trimmed };
+}
+
+/**
+ * Build the PUT/test config document from the current draft.
+ * - non-secret fields are coerced per metadata type and validated against
+ *   required/min/max constraints;
+ * - secret fields are write-only: blank/omitted keeps, non-empty replaces,
+ *   and the explicit clear action sends JSON null.
+ */
+export function buildConnectionConfig(
+  fields: IntegrationConfigField[],
+  draft: ConnectionDraft,
+  secretDrafts: Record<string, SecretDraftState>,
+): BuildConfigResult {
+  const config: Record<string, unknown> = {};
+  const errors: Record<string, string> = {};
+
+  for (const field of fields) {
+    if (field.secret) {
+      const secret = secretDrafts[field.key] ?? { value: "", clear: false };
+      if (secret.clear) {
+        config[field.key] = null;
+      } else if (secret.value.trim() !== "") {
+        config[field.key] = secret.value;
+      }
+      continue;
+    }
+    const result = buildFieldValue(field, draft[field.key]);
+    if (result.error) {
+      errors[field.key] = result.error;
+    } else if (result.value !== undefined) {
+      config[field.key] = result.value;
+    }
+  }
+
+  return { config, errors };
+}
+
+export function isConnectionDirty(
+  fields: IntegrationConfigField[],
+  draft: ConnectionDraft,
+  baseline: ConnectionDraft,
+  secretDrafts: Record<string, SecretDraftState>,
+  connection: IntegrationConnection,
+  enabled: boolean,
+  baselineEnabled: boolean,
+  autoPush: boolean,
+  baselineAutoPush: boolean,
+): boolean {
+  if (enabled !== baselineEnabled || autoPush !== baselineAutoPush) return true;
+  for (const field of fields) {
+    if (field.secret) {
+      const secret = secretDrafts[field.key];
+      if (!secret) continue;
+      if (secret.value.trim() !== "") return true;
+      if (secret.clear && isSecretConfigured(connection, field)) return true;
+    } else if (draft[field.key] !== baseline[field.key]) {
+      return true;
+    }
+  }
+  return false;
+}
+
+export function statusOptionsFromTest(
+  testResult: IntegrationTestResponse | null,
+): IntegrationStatusOption[] {
+  if (!testResult?.ok) return [];
+  const options = [...(testResult.statuses ?? [])];
+  const current = testResult.resolve_status;
+  if (current && !options.some((option) => option.id === current.id)) {
+    options.push(current);
+  }
+  return options;
+}
