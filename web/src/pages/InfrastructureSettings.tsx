@@ -225,10 +225,11 @@ export function InfrastructureSettingsPage() {
     }
 
     if (!settings || celeryLogLevel !== settings.celery_log_level) {
-      updateData.celery_log_level = celeryLogLevel;
+      // Validated against LOG_LEVEL_OPTIONS above; the generated union is narrower.
+      updateData.celery_log_level = celeryLogLevel as SettingsUpdate["celery_log_level"];
     }
     if (!settings || logFormat !== settings.log_format) {
-      updateData.log_format = logFormat;
+      updateData.log_format = logFormat as SettingsUpdate["log_format"];
     }
     if (!settings || numbers.celery_worker_concurrency !== settings.celery_worker_concurrency) {
       updateData.celery_worker_concurrency = numbers.celery_worker_concurrency as number;

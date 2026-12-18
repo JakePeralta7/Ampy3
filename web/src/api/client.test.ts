@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { resetUnauthorized, UNAUTHORIZED_EVENT, type UnauthorizedDetail } from "../lib/authEvents";
-import { apiGet, apiPost, isUnauthorizedError } from "./client";
+import { ApiError, apiGet, apiPost, isUnauthorizedError } from "./client";
 
 const fetchMock = vi.fn();
 
@@ -173,6 +173,84 @@ describe("apiRequest", () => {
       base_url: "Enter a valid URL",
       token: "Required to enable the connection",
     });
+  });
+
+  it("parses the canonical problem envelope and exposes code, title and request id", async () => {
+    fetchMock.mockResolvedValue(
+      jsonResponse(
+        {
+          type: "about:blank",
+          title: "Unprocessable Entity",
+          status: 422,
+          detail: "Request validation failed",
+          instance: "/api/v1/thing",
+          code: "validation_error",
+          request_id: "req-42",
+          errors: [
+            { field: "count", code: "greater_than_equal", detail: "Input should be at least 1" },
+            { field: "name", code: "missing", detail: "Field required" },
+          ],
+        },
+        422,
+        "Unprocessable Entity",
+      ),
+    );
+
+    const error = await apiGet("/thing").catch((e: unknown) => e);
+
+    expect(error).toBeInstanceOf(ApiError);
+    expect((error as ApiError).code).toBe("validation_error");
+    expect((error as ApiError).title).toBe("Unprocessable Entity");
+    expect((error as ApiError).requestId).toBe("req-42");
+    expect((error as Error).message).toBe("Request validation failed");
+    expect((error as ApiError).fieldErrors).toEqual({
+      count: "Input should be at least 1",
+      name: "Field required",
+    });
+  });
+
+  it("formats canonical field errors when no detail string is present", async () => {
+    fetchMock.mockResolvedValue(
+      jsonResponse(
+        {
+          code: "validation_error",
+          errors: [{ field: "base_url", code: "invalid", detail: "Enter a valid URL" }],
+        },
+        422,
+        "Unprocessable Entity",
+      ),
+    );
+
+    const error = await apiGet("/thing").catch((e: unknown) => e);
+
+    expect((error as Error).message).toBe("base_url: Enter a valid URL");
+    expect((error as ApiError).fieldErrors).toEqual({ base_url: "Enter a valid URL" });
+  });
+
+  it("accepts the legacy message shape", async () => {
+    fetchMock.mockResolvedValue(jsonResponse({ message: "legacy boom" }, 400, "Bad Request"));
+
+    await expect(apiGet("/thing")).rejects.toThrow("legacy boom");
+  });
+
+  it("accepts a legacy fields map without dropping it", async () => {
+    fetchMock.mockResolvedValue(
+      jsonResponse(
+        { detail: "invalid", fields: { token: "Required" } },
+        422,
+        "Unprocessable Entity",
+      ),
+    );
+
+    const error = await apiGet("/thing").catch((e: unknown) => e);
+
+    expect((error as ApiError).fieldErrors).toEqual({ token: "Required" });
+  });
+
+  it("keeps a bare detail string as the message", async () => {
+    fetchMock.mockResolvedValue(jsonResponse({ detail: "nope" }, 404, "Not Found"));
+
+    await expect(apiGet("/thing")).rejects.toThrow("nope");
   });
 
   it("echoes the CSRF cookie on mutating requests only", async () => {

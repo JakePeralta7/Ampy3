@@ -11,7 +11,7 @@ from fastapi.staticfiles import StaticFiles
 
 from src.app import __version__
 from src.app.api import register_routers
-from src.app.api.error_handlers import register_exception_handlers
+from src.app.api.error_handlers import problem_response, register_exception_handlers
 from src.app.auth.csrf import (
     CSRF_COOKIE,
     csrf_binding_id,
@@ -325,9 +325,11 @@ async def session_middleware(request: Request, call_next):
             actor_user_id=None,
         )
         return _ensure_csrf_cookie(
-            JSONResponse(
-                status_code=403,
-                content={"detail": "CSRF token missing or invalid"},
+            problem_response(
+                request,
+                status=403,
+                code="csrf_error",
+                detail="CSRF token missing or invalid",
             ),
             request,
         )
@@ -350,7 +352,9 @@ async def session_middleware(request: Request, call_next):
             details={"method": request.method, "path": path, "reason": "not_configured"},
             actor_user_id=None,
         )
-        response = JSONResponse(status_code=401, content={"detail": "not configured"})
+        response = problem_response(
+            request, status=401, code="not_configured", detail="not configured"
+        )
         return _ensure_csrf_cookie(response, request)
 
     if not settings.require_auth:
@@ -384,7 +388,7 @@ async def session_middleware(request: Request, call_next):
             actor_user_id=None,
         )
         return _ensure_csrf_cookie(
-            JSONResponse(status_code=401, content={"detail": "unauthenticated"}), request
+            problem_response(request, status=401, detail="unauthenticated"), request
         )
 
     token = request.cookies.get(SESSION_COOKIE)
@@ -540,7 +544,7 @@ if web_dist_path.exists():
     app.mount("/assets", StaticFiles(directory=web_dist_path / "assets"), name="assets")
 
     @app.get("/{path:path}")
-    async def serve_spa(path: str):
+    async def serve_spa(path: str, request: Request):
         """Serve SPA - return index.html for browser (non-API) routes.
 
         Unknown API-space and probe-shaped paths are machine paths:
@@ -555,7 +559,7 @@ if web_dist_path.exists():
             or path.startswith("api/")
             or first_segment in {"health", "healthz", "ready", "readyz", "livez", "healthcheck"}
         ):
-            return JSONResponse(status_code=404, content={"detail": "Not found"})
+            return problem_response(request, status=404, detail="Not found")
         # Confine file serving to the web dist directory to prevent path traversal
         web_dist_resolved = web_dist_path.resolve()
         requested = (web_dist_resolved / path).resolve()

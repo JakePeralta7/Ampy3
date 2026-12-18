@@ -355,12 +355,12 @@ async def test_default_off_config_probe_false_and_no_outbound_calls(
 
     login = await client.get("/api/auth/oidc/login")
     assert login.status_code == 404
-    assert login.json() == {"detail": "OIDC is not configured"}
+    assert login.json()["detail"] == "OIDC is not configured"
     assert not _set_cookie_headers(login, OIDC_STATE_COOKIE)
 
     callback = await client.get("/api/auth/oidc/callback")
     assert callback.status_code == 404
-    assert callback.json() == {"detail": "OIDC is not configured"}
+    assert callback.json()["detail"] == "OIDC is not configured"
     _assert_state_cookie_cleared(callback)
     assert provider.calls == []
 
@@ -495,7 +495,7 @@ async def test_login_discovery_failure_returns_502_without_secrets(client, provi
     with caplog.at_level(logging.WARNING):
         response = await client.get("/api/auth/oidc/login")
     assert response.status_code == 502
-    assert response.json() == {"detail": "OIDC provider unavailable"}
+    assert response.json()["detail"] == "OIDC provider unavailable"
     assert not _set_cookie_headers(response, OIDC_STATE_COOKIE)
     assert CLIENT_SECRET not in caplog.text
     assert provider.calls == [("GET", f"{ISSUER}/.well-known/openid-configuration")]
@@ -505,7 +505,7 @@ async def test_login_discovery_issuer_mismatch_returns_502(client, provider):
     provider.metadata_overrides = {"issuer": "https://other-issuer.example.test"}
     response = await client.get("/api/auth/oidc/login")
     assert response.status_code == 502
-    assert response.json() == {"detail": "OIDC provider unavailable"}
+    assert response.json()["detail"] == "OIDC provider unavailable"
 
 
 # ── Callback success / session / CSRF / me ──────────────────────────────

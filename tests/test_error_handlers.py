@@ -1,7 +1,8 @@
-"""Domain errors map to HTTP statuses in one place."""
+"""Canonical problem envelope: domain errors, HTTP errors and validation."""
 
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException
 from fastapi.testclient import TestClient
+from pydantic import BaseModel
 
 from src.app.api.error_handlers import register_exception_handlers
 from src.app.core.errors import (
@@ -10,9 +11,14 @@ from src.app.core.errors import (
     UpstreamUnavailableError,
     ValidationFailedError,
 )
+from src.app.core.http_middleware import RequestIdMiddleware
 
 
-def _client() -> TestClient:
+class _Body(BaseModel):
+    count: int
+
+
+def _app() -> FastAPI:
     app = FastAPI()
     register_exception_handlers(app)
 
@@ -36,36 +42,102 @@ def _client() -> TestClient:
     def _upstream() -> None:
         raise UpstreamUnavailableError("plex is down")
 
-    return TestClient(app, raise_server_exceptions=False)
+    @app.get("/http-error")
+    def _http_error() -> None:
+        raise HTTPException(status_code=404, detail="missing thing")
+
+    @app.post("/items")
+    def _items(body: _Body) -> _Body:
+        return body
+
+    return app
 
 
-def test_not_found_maps_to_404():
+def _client() -> TestClient:
+    return TestClient(_app(), raise_server_exceptions=False)
+
+
+def test_not_found_maps_to_canonical_404():
     response = _client().get("/not-found")
 
     assert response.status_code == 404
-    assert response.json() == {"detail": "sync 7 not found"}
+    assert response.headers["content-type"] == "application/problem+json"
+    body = response.json()
+    assert body["type"] == "about:blank"
+    assert body["title"] == "Not Found"
+    assert body["status"] == 404
+    assert body["code"] == "not_found"
+    assert body["detail"] == "sync 7 not found"
+    assert body["instance"] == "/not-found"
+    assert "errors" not in body
 
 
 def test_conflict_maps_to_409():
-    assert _client().get("/conflict").status_code == 409
+    response = _client().get("/conflict")
+
+    assert response.status_code == 409
+    assert response.json()["code"] == "conflict"
 
 
-def test_validation_failure_maps_to_422_with_details():
+def test_validation_failure_maps_to_canonical_422_with_details():
     response = _client().get("/invalid")
 
     assert response.status_code == 422
-    assert response.json() == {"detail": "bad yaml", "errors": ["name: required"]}
+    body = response.json()
+    assert body["code"] == "validation_error"
+    assert body["detail"] == "bad yaml"
+    assert body["errors"] == [{"field": "", "code": "invalid", "detail": "name: required"}]
 
 
-def test_validation_failure_maps_to_422_with_field_map():
+def test_validation_failure_maps_to_canonical_field_map():
     response = _client().get("/invalid-map")
 
     assert response.status_code == 422
-    assert response.json() == {
-        "detail": "bad field",
-        "errors": {"base_url": "Invalid URL"},
-    }
+    assert response.json()["errors"] == [
+        {"field": "base_url", "code": "invalid", "detail": "Invalid URL"}
+    ]
 
 
 def test_upstream_failure_maps_to_502():
-    assert _client().get("/upstream").status_code == 502
+    response = _client().get("/upstream")
+
+    assert response.status_code == 502
+    assert response.json()["code"] == "upstream_unavailable"
+
+
+def test_http_exception_uses_the_same_envelope():
+    response = _client().get("/http-error")
+
+    assert response.status_code == 404
+    assert response.headers["content-type"] == "application/problem+json"
+    body = response.json()
+    assert body["detail"] == "missing thing"
+    assert body["code"] == "not_found"
+    assert body["instance"] == "/http-error"
+
+
+def test_request_validation_error_is_canonical_and_keeps_legacy_alias():
+    response = _client().post("/items", json={})
+
+    assert response.status_code == 422
+    body = response.json()
+    assert body["code"] == "validation_error"
+    assert body["detail"] == "Request validation failed"
+    assert body["errors"] == [
+        {
+            "field": "count",
+            "code": "missing",
+            "detail": "Field required",
+        }
+    ]
+    # Deprecated alias for the raw FastAPI issue list.
+    assert body["validation_errors"][0]["loc"] == ["body", "count"]
+
+
+def test_request_id_is_correlated_into_the_envelope():
+    client = TestClient(RequestIdMiddleware(_app()), raise_server_exceptions=False)
+
+    response = client.get("/not-found", headers={"X-Request-ID": "corr-problem-1"})
+
+    assert response.headers["x-request-id"] == "corr-problem-1"
+    assert response.json()["request_id"] == "corr-problem-1"

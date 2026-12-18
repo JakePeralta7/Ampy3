@@ -3,57 +3,11 @@
  */
 
 import { apiGet, apiPost, apiPut } from "../client";
+import type { components } from "../schema";
 
-export interface AppSettings {
-  // Credentials (Sources & Targets)
-  plex_host: string;
-  plex_token_set: boolean;
-  jellyfin_server_url: string;
-  jellyfin_api_key_set: boolean;
-  jellyfin_user_id: string;
-  ytmusic_auth_set: boolean;
+type Schemas = components["schemas"];
 
-  // Infrastructure (logging/concurrency/DB pool knobs persist now and apply
-  // after the affected API/worker process restarts; max_bulk_operations is live)
-  yt_dlp_timeout: number;
-  ytmusic_explore_timeout_seconds: number;
-  celery_log_level: string;
-  log_format: string;
-  celery_worker_concurrency: number;
-  db_pool_timeout_seconds: number;
-  db_statement_timeout_ms: number;
-  source_playlist_cache_ttl_seconds: number;
-  explore_cache_ttl_seconds: number;
-  session_ttl_hours: number;
-  max_bulk_operations: number;
-
-  // Retention (persisted immediately; Celery worker restart required)
-  history_retention_enabled: boolean;
-  sync_run_retention_days: number;
-  audit_log_retention_days: number;
-  retention_batch_size: number;
-
-  // Network
-  behind_proxy: boolean;
-  trusted_proxies: string[];
-
-  // Security & Server
-  require_auth: boolean;
-  app_url: string;
-  plex_client_id: string;
-  secret_key_set: boolean;
-
-  // Optional OIDC (UI-owned; client secret is write-only, only *_set exposed)
-  oidc_enabled: boolean;
-  oidc_issuer_url: string;
-  oidc_client_id: string;
-  oidc_client_secret_set: boolean;
-  oidc_redirect_uri: string;
-  oidc_allowed_groups: string;
-
-  // Saved keys that only take effect after the affected process restarts
-  restart_required?: string[];
-}
+export type AppSettings = Schemas["SettingsOut"];
 
 /**
  * Settings write payload. Omitted fields keep their stored value; for the
@@ -61,12 +15,7 @@ export interface AppSettings {
  * secret, a non-empty string replaces it, and explicit `null` clears it.
  * Never send the mask placeholder or a previously rendered secret.
  */
-export type SettingsUpdate = Partial<
-  Omit<AppSettings, "oidc_client_secret_set" | "restart_required">
-> & {
-  oidc_client_secret?: string | null;
-  [key: string]: unknown;
-};
+export type SettingsUpdate = Schemas["SettingsUpdate"];
 
 /** One configured field of a sync target, projected from factory metadata. */
 export interface TargetConfigField {
@@ -89,27 +38,13 @@ export interface TargetInfo {
   config_fields: TargetConfigField[];
 }
 
-export interface SetupRequest {
-  secret_key: string;
-  require_auth: boolean;
-  setup_token?: string;
-}
+export type SetupRequest = Schemas["SetupRequest"];
+export type SetupResponse = Schemas["SetupResponse"];
+export type SetupStatus = Schemas["SetupStatusResponse"];
+export type SecretKeyRotateResponse = Schemas["SecretKeyRotateResponse"];
+export type TargetTestResult = Schemas["TargetTestResponse"];
 
-export interface SetupResponse {
-  success: boolean;
-  message: string;
-}
-
-export interface SetupStatus {
-  secret_key_set: boolean;
-}
-
-export interface SecretKeyRotateResponse {
-  success: boolean;
-  message: string;
-  new_secret_key: string | null;
-}
-
+/** Registry metadata for a music source (served dynamically by /v1/sources). */
 export interface SourceInfo {
   id: string;
   name: string;
@@ -117,30 +52,9 @@ export interface SourceInfo {
   auth_set: boolean | null;
 }
 
-export interface TargetTestResult {
-  ok: boolean;
-  error?: string;
-}
-
-export interface PlexResourceConnection {
-  uri: string;
-  local: boolean;
-  relay: boolean;
-  status: number;
-}
-
-export interface PlexResource {
-  name: string;
-  client_identifier: string;
-  connections: PlexResourceConnection[];
-  owned: boolean;
-  product: string;
-  product_version: string;
-}
-
-export interface PlexResourcesResponse {
-  servers: PlexResource[];
-}
+export type PlexResourceConnection = Schemas["PlexResourceConnection"];
+export type PlexResource = Schemas["PlexResource"];
+export type PlexResourcesResponse = Schemas["PlexResourcesResponse"];
 
 export const settingsAPI = {
   getSettings: (signal?: AbortSignal) => apiGet<AppSettings>("/v1/settings/", { signal }),
@@ -162,7 +76,7 @@ export const settingsAPI = {
 
   setup: (input: SetupRequest) => apiPost<SetupResponse>("/v1/settings/setup", input),
 
-  rotateSecretKey: (input: { new_secret_key?: string } = {}) =>
+  rotateSecretKey: (input: Schemas["SecretKeyRotateRequest"] = {}) =>
     apiPost<SecretKeyRotateResponse>("/v1/settings/rotate-secret-key", input),
 
   getConfiguredTargets: (signal?: AbortSignal) =>

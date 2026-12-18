@@ -23,21 +23,84 @@ export interface FetchOptions extends RequestInit {
 interface ValidationIssue {
   loc?: (string | number)[];
   msg?: string;
+  type?: string;
 }
 
-function formatApiError(detail: unknown, status: number, statusText: string): string {
+/**
+ * Error bodies accepted by the client: the canonical problem envelope
+ * (`code`, `request_id`, `errors` field entries) plus the legacy shapes
+ * (`message`, an `errors` map, a bare `detail` string or FastAPI issue list).
+ */
+interface ApiErrorBody {
+  type?: unknown;
+  title?: unknown;
+  status?: unknown;
+  detail?: unknown;
+  instance?: unknown;
+  code?: unknown;
+  request_id?: unknown;
+  errors?: unknown;
+  fields?: unknown;
+  message?: unknown;
+}
+
+function stringValue(value: unknown): string | undefined {
+  return typeof value === "string" && value ? value : undefined;
+}
+
+function formatIssue(issue: ValidationIssue | string): string | null {
+  if (typeof issue === "string") return issue || null;
+  const location = issue.loc
+    ?.filter((part) => part !== "body" && part !== "query" && part !== "path")
+    .join(".");
+  const message = issue.msg?.replace(/^Value error,\s*/, "") ?? "Invalid value";
+  return location ? `${location}: ${message}` : message;
+}
+
+function formatErrorEntries(errors: unknown): string[] {
+  if (Array.isArray(errors)) {
+    return errors
+      .map((entry) => {
+        if (typeof entry === "string") return entry;
+        if (!entry || typeof entry !== "object") return null;
+        const record = entry as {
+          field?: unknown;
+          detail?: unknown;
+          message?: unknown;
+          msg?: unknown;
+          loc?: unknown;
+        };
+        const detail =
+          stringValue(record.detail) ?? stringValue(record.message) ?? stringValue(record.msg);
+        const field =
+          stringValue(record.field) ??
+          (Array.isArray(record.loc) ? record.loc.join(".") : undefined);
+        if (detail && field) return `${field}: ${detail}`;
+        return detail ?? null;
+      })
+      .filter((entry): entry is string => Boolean(entry));
+  }
+  if (errors && typeof errors === "object") {
+    return Object.entries(errors as Record<string, unknown>)
+      .filter(([, value]) => typeof value === "string" && value)
+      .map(([key, value]) => `${key}: ${value as string}`);
+  }
+  return [];
+}
+
+function formatApiError(body: ApiErrorBody, status: number, statusText: string): string {
+  const detail = body.detail;
   if (typeof detail === "string" && detail) return detail;
+  const message = stringValue(body.message);
+  if (message) return message;
   if (Array.isArray(detail)) {
     const issues = detail
-      .map((issue: ValidationIssue | string) => {
-        if (typeof issue === "string") return issue;
-        const location = issue.loc?.filter((part) => part !== "body").join(".");
-        const message = issue.msg?.replace(/^Value error,\s*/, "") ?? "Invalid value";
-        return location ? `${location}: ${message}` : message;
-      })
+      .map((issue) => formatIssue(issue as ValidationIssue | string))
       .filter(Boolean);
     if (issues.length > 0) return issues.join("; ");
   }
+  const fromErrors = formatErrorEntries(body.errors);
+  if (fromErrors.length > 0) return fromErrors.join("; ");
   if (detail && typeof detail === "object") {
     try {
       return JSON.stringify(detail);
@@ -51,13 +114,22 @@ function formatApiError(detail: unknown, status: number, statusText: string): st
 /**
  * Extract field-keyed validation messages from an error payload.
  *
- * FastAPI validation errors arrive as a detail array with a `loc` path; the
- * backend's domain-error envelope may also carry a top-level `errors` map.
- * Pages use these to render inline field errors and an accessible summary;
- * the raw `detail` string remains the fallback.
+ * Accepts the canonical `errors` array (`{field, code, detail}`), the legacy
+ * `errors` / `fields` maps, and FastAPI's `detail` issue array with a `loc`
+ * path. Pages use these to render inline field errors and an accessible
+ * summary; the raw `detail` string remains the fallback.
  */
-export function extractFieldErrors(detail: unknown, errors?: unknown): Record<string, string> {
+export function extractFieldErrors(
+  detail: unknown,
+  errors?: unknown,
+  fields?: unknown,
+): Record<string, string> {
   const fieldErrors: Record<string, string> = {};
+  const merge = (key: string, message: string) => {
+    if (!key || !message) return;
+    fieldErrors[key] = fieldErrors[key] ? `${fieldErrors[key]}; ${message}` : message;
+  };
+
   if (Array.isArray(detail)) {
     for (const raw of detail) {
       if (!raw || typeof raw !== "object") continue;
@@ -65,20 +137,38 @@ export function extractFieldErrors(detail: unknown, errors?: unknown): Record<st
       const parts = (issue.loc ?? []).filter(
         (part) => part !== "body" && part !== "query" && part !== "path",
       );
-      const key = parts.join(".");
-      if (!key) continue;
       const message =
         typeof issue.msg === "string" && issue.msg
           ? issue.msg.replace(/^Value error,\s*/, "")
           : "Invalid value";
-      fieldErrors[key] = fieldErrors[key] ? `${fieldErrors[key]}; ${message}` : message;
+      merge(parts.join("."), message);
     }
   }
-  if (errors && typeof errors === "object" && !Array.isArray(errors)) {
+
+  if (Array.isArray(errors)) {
+    for (const raw of errors) {
+      if (!raw || typeof raw !== "object") continue;
+      const entry = raw as { field?: unknown; detail?: unknown; message?: unknown };
+      const key = stringValue(entry.field);
+      const message = stringValue(entry.detail) ?? stringValue(entry.message);
+      if (key && message) merge(key, message);
+    }
+  } else if (errors && typeof errors === "object") {
     for (const [key, value] of Object.entries(errors as Record<string, unknown>)) {
-      if (typeof value === "string" && value && !fieldErrors[key]) {
-        fieldErrors[key] = value;
-      }
+      const message =
+        stringValue(value) ??
+        (value && typeof value === "object"
+          ? (stringValue((value as { detail?: unknown }).detail) ??
+            stringValue((value as { message?: unknown }).message))
+          : undefined);
+      if (message) merge(key, message);
+    }
+  }
+
+  if (fields && typeof fields === "object" && !Array.isArray(fields)) {
+    for (const [key, value] of Object.entries(fields as Record<string, unknown>)) {
+      const message = stringValue(value);
+      if (message) merge(key, message);
     }
   }
   return fieldErrors;
@@ -106,15 +196,35 @@ function isCsrfRejection(detail: unknown): boolean {
  * Error raised for a non-2xx response, carrying the HTTP status so callers can
  * branch on 404/409/422 instead of matching message strings.
  */
+export interface ApiErrorOptions {
+  code?: string;
+  requestId?: string;
+  title?: string;
+}
+
 export class ApiError extends Error {
   readonly status: number;
   readonly fieldErrors: Record<string, string>;
+  /** Stable machine-readable code from the canonical problem envelope. */
+  readonly code?: string;
+  /** Server correlation id, when the response carried one. */
+  readonly requestId?: string;
+  /** Canonical problem title, when the response carried one. */
+  readonly title?: string;
 
-  constructor(message: string, status: number, fieldErrors: Record<string, string> = {}) {
+  constructor(
+    message: string,
+    status: number,
+    fieldErrors: Record<string, string> = {},
+    options: ApiErrorOptions = {},
+  ) {
     super(message);
     this.name = "ApiError";
     this.status = status;
     this.fieldErrors = fieldErrors;
+    this.code = options.code;
+    this.requestId = options.requestId;
+    this.title = options.title;
   }
 }
 
@@ -204,18 +314,26 @@ export async function apiRequest<T = unknown>(
           if (!suppressUnauthorized) emitUnauthorized();
           throw new ApiError("unauthenticated", 401);
         }
-        const errorData = await response.json().catch(() => ({}));
-        const message = formatApiError(errorData.detail, response.status, response.statusText);
+        const errorData = (await response.json().catch(() => ({}))) as ApiErrorBody;
+        const message = formatApiError(errorData, response.status, response.statusText);
         if (
           response.status === 403 &&
           attempt === 0 &&
           isMutating &&
-          isCsrfRejection(errorData.detail)
+          (isCsrfRejection(errorData.detail) || errorData.code === "csrf_error")
         ) {
           continue;
         }
-        const fieldErrors = extractFieldErrors(errorData.detail, errorData.errors);
-        throw new ApiError(message, response.status, fieldErrors);
+        const fieldErrors = extractFieldErrors(
+          errorData.detail,
+          errorData.errors,
+          errorData.fields,
+        );
+        throw new ApiError(message, response.status, fieldErrors, {
+          code: stringValue(errorData.code),
+          requestId: stringValue(errorData.request_id),
+          title: stringValue(errorData.title),
+        });
       }
 
       return await response.json();

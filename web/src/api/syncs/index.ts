@@ -1,9 +1,40 @@
 /**
- * API client for sync operations
+ * API client for sync operations.
+ *
+ * Wire shapes come from the generated OpenAPI schema; only the untyped track
+ * lists are narrowed to a UI view model.
  */
 
 import { apiPost, apiRequest } from "../client";
+import type { components } from "../schema";
 
+type Schemas = components["schemas"];
+
+export type MatchTrackInput = Omit<Schemas["MatchTrackInput"], "artist_name"> & {
+  /**
+   * The backend defaults this to ""; openapi-typescript emits defaulted
+   * properties as required, so the facade restores the wire ergonomics.
+   */
+  artist_name?: string;
+};
+export type MatchTrackResponse = Schemas["MatchTrackResponse"];
+export type UnmatchedTrack = Schemas["UnmatchedTrackOut"];
+export type SyncRun = Schemas["SyncRunOut"];
+export type SyncDiffItem = Schemas["SyncDiffItem"];
+export type SyncDiffResponse = Schemas["SyncDiffResponse"];
+export type TargetOpenUrlResponse = Schemas["TargetOpenUrlResponse"];
+export type PipelineTaskStatus = Schemas["PipelineTaskStatus"];
+export type PipelineTargetStatus = Schemas["PipelineTargetStatus"];
+export type PipelineStatusResponse = Schemas["PipelineStatusResponse"];
+export type TrackSourceInfo = Schemas["TrackSource"];
+export type TrackTargetInfo = Schemas["TrackTarget"];
+export type TrackDetail = Schemas["TrackDetail"];
+
+/**
+ * Rendered playlist row. The backend serializes these lists as untyped
+ * dicts, so the generated schema cannot describe them yet; this is the UI's
+ * view model for the fields it renders.
+ */
 export interface PlaylistTrack {
   item_id?: string;
   title: string;
@@ -14,140 +45,29 @@ export interface PlaylistTrack {
   match_rate?: string;
 }
 
-export interface TrackSourceInfo {
-  source_id: string | null;
-  item_id: string | null;
-  title: string | null;
-  artist_name: string | null;
-  album_name: string | null;
-  duration_ms: number | null;
-}
-
-export interface TrackTargetInfo {
-  target_id: string;
-  item_id: string;
-  title: string | null;
-  artist_name: string | null;
-  album_name: string | null;
-  duration: number | null;
-  /** Match confidence (0..1); null when the strategy did not report one. */
-  score?: number | null;
-}
-
-export interface TrackDetail {
-  source: TrackSourceInfo | null;
-  targets: TrackTargetInfo[];
-}
-
-export interface SyncTracksResponse {
-  playlist_id: string;
-  source: string;
+/**
+ * Generated response with the untyped track lists narrowed to the view model
+ * the UI renders. Everything else comes from the OpenAPI contract.
+ */
+export type SyncTracksResponse = Omit<
+  Schemas["SyncTracksResponse"],
+  "tracks" | "matched_tracks" | "unmatched_tracks"
+> & {
   tracks: PlaylistTrack[];
   matched_tracks: PlaylistTrack[];
   unmatched_tracks: PlaylistTrack[];
-  track_details: TrackDetail[];
-  total_count: number;
-  matched_count: number;
-  failed_count: number;
-  total_source_tracks: number;
-  match_rate: string;
-  match_percentage: number;
-}
+};
 
-export interface MatchTrackInput {
-  title: string;
-  artist_name?: string;
-  album_name?: string;
-}
-
-export interface MatchTrackResponse {
-  matched: boolean;
-  message: string;
-  track?: {
-    item_id?: string;
-    title?: string;
-    artist_name?: string;
-    album_name?: string;
-  };
-  task_id?: string;
-  /** Match confidence (0..1) when the matcher reported one. */
-  score?: number | null;
-}
-
+/**
+ * Celery status payload: the endpoint has no response model, so it is not in
+ * the generated schema.
+ */
 export interface TaskStatusResponse {
   task_id: string;
   status: string;
   ready: boolean;
   result: unknown;
 }
-
-export interface UnmatchedTrack {
-  sync_id: number;
-  sync_name: string;
-  source_title: string | null;
-  source_artist: string | null;
-  source_album: string | null;
-  source_duration_ms: number | null;
-}
-
-export interface SyncRun {
-  id: number;
-  sync_id: number;
-  target_id: string;
-  status: string;
-  matched_count: number;
-  failed_count: number;
-  error: string | null;
-  created_at: string | null;
-}
-
-export interface SyncDiffItem {
-  source_title: string | null;
-  source_artist: string | null;
-  source_album: string | null;
-  targets: TrackTargetInfo[];
-}
-
-export interface SyncDiffResponse {
-  added: SyncDiffItem[];
-  removed: SyncDiffItem[];
-  unchanged: SyncDiffItem[];
-  from_run_id: number;
-  to_run_id: number;
-}
-
-export interface TargetOpenUrlResponse {
-  url: string | null;
-}
-
-export interface PipelineTaskStatus {
-  task_id: string | null;
-  status: string;
-  label: string;
-  detail: string | null;
-  started_at: string | null;
-  completed_at: string | null;
-}
-
-export interface PipelineTargetStatus {
-  run_id: number;
-  target_id: string;
-  status: string;
-  matched_count: number;
-  failed_count: number;
-  error: string | null;
-  created_at: string | null;
-}
-
-export interface PipelineStatusResponse {
-  sync_id: number;
-  source: string;
-  playlist_title: string | null;
-  track_count: number;
-  orchestrator: PipelineTaskStatus;
-  targets: PipelineTargetStatus[];
-}
-
 export const syncsAPI = {
   getSyncTracks: (syncId: number, signal?: AbortSignal): Promise<SyncTracksResponse> =>
     apiRequest<SyncTracksResponse>(`/v1/syncs/${syncId}/tracks`, {

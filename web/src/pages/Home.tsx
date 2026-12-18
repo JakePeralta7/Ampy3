@@ -32,7 +32,7 @@ export function HomePage() {
       .filter((s) => s.is_active && s.next_sync_at)
       .map((s) => s.next_sync_at)
       .sort()
-      .find((t) => t !== null && new Date(t) > new Date());
+      .find((t): t is string => typeof t === "string" && new Date(t) > new Date());
     const sources = syncs.reduce(
       (acc, s) => {
         const label = getSourceLabel(s.source);

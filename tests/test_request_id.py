@@ -106,8 +106,9 @@ def test_request_id_echoed_on_probe_shaped_404():
     response = _client().get("/healthz", headers={"X-Request-ID": "corr-404"})
     assert response.status_code == 404
     assert response.headers["x-request-id"] == "corr-404"
-    assert response.headers["Content-Type"].startswith("application/json")
-    assert "detail" in response.json()
+    assert response.headers["Content-Type"].startswith("application/problem+json")
+    assert response.json()["detail"] == "Not found"
+    assert response.json()["code"] == "not_found"
 
 
 def test_request_id_echoed_on_body_limit_413(monkeypatch):
