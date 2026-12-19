@@ -5,10 +5,10 @@ Route handlers annotate parameters with these aliases instead of inline
 
 Ampy3 adaptation of the Dispatch exemplar: process-wide infra stays behind
 the existing lazy singletons -- ``get_async_session`` yields sessions from
-the async session factory defined in :mod:`src.app.db`, and
-``get_settings`` returns the module-level ``settings`` singleton. The
-aliases centralize the *spelling*, not the lifetime; no container refactor
-is implied.
+the async session factory defined in :mod:`src.app.db`, while
+``get_settings`` resolves the immutable, versioned ``SettingsSnapshot``
+owned by the serving app (EAB-43). The aliases centralize the *spelling*,
+not the lifetime.
 """
 
 from collections.abc import AsyncIterator
@@ -20,7 +20,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from src.app.auth.dependencies import CurrentUser, CurrentUserDep
 from src.app.db import get_async_session
 from src.app.schemas.schedules import bulk_limit_scope
-from src.app.settings import Settings, settings
+from src.app.settings import SettingsSnapshot
+from src.app.settings_deps import get_settings
 
 __all__ = [
     "CurrentUser",
@@ -32,22 +33,11 @@ __all__ = [
 ]
 
 
-def get_settings() -> Settings:
-    """Return the process-wide settings singleton.
-
-    Kept as a named dependency (rather than importing the singleton in
-    handlers) so tests can substitute via ``dependency_overrides`` and the
-    settings surface has one seam. Identity is preserved: the same object
-    every module already imports.
-    """
-    return settings
-
-
 #: Route parameter aliases: one dependency spelling for every router.
 #: ``CurrentUserDep`` is re-exported from auth.dependencies, where it is
 #: defined next to ``get_current_user``.
 DbSession = Annotated[AsyncSession, Depends(get_async_session)]
-SettingsDep = Annotated[Settings, Depends(get_settings)]
+SettingsDep = Annotated[SettingsSnapshot, Depends(get_settings)]
 
 
 async def apply_bulk_limit(settings: SettingsDep) -> AsyncIterator[None]:

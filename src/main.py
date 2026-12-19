@@ -44,7 +44,7 @@ from src.app.services import get_sync_target
 from src.app.services.audit import log_security_event, set_audit_actor
 from src.app.services.crypto import get_session_signing_key
 from src.app.services.scheduler import SchedulerService
-from src.app.settings import settings
+from src.app.settings import settings, settings_snapshot
 from src.app.startup import enforce_startup_gate as _enforce_startup_gate
 from src.app.startup import (
     get_or_create_setup_token,
@@ -126,7 +126,7 @@ async def lifespan(app: FastAPI):
     # app.state instead of importing module-level singletons. The factories
     # are mutated in place by reconfigure_engines_async() below, so these
     # references stay valid across the startup pool rebuild.
-    app.state.settings = settings
+    app.state.settings = settings_snapshot()
     app.state.session_factory = AsyncSessionLocal
     app.state.readiness_service = default_readiness_service()
 
@@ -146,6 +146,9 @@ async def lifespan(app: FastAPI):
         # Unknown config state: fail closed rather than assume a fresh install.
         logger.warning("Could not load settings overrides: %s", e)
         configured = True
+    # Overrides mutate the process settings in place; re-version the immutable
+    # view request handlers resolve from app.state (EAB-43).
+    app.state.settings = settings_snapshot()
 
     # Apply UI-owned startup-bound settings now that the config table has been
     # read: DB pool/statement timeouts rebuild the engines, and logging

@@ -74,3 +74,43 @@ def test_engine_kwargs_helpers_are_explicit_and_settings_driven() -> None:
         assert kwargs["pool_recycle"] == 3600
         assert kwargs["pool_size"] > 0
         assert kwargs["max_overflow"] >= 0
+
+
+def test_engine_kwargs_pool_overrides_only_change_sizes() -> None:
+    configured = Settings()
+    default = async_engine_kwargs(configured)
+    custom = async_engine_kwargs(configured, pool_size=3, max_overflow=1)
+    assert (custom["pool_size"], custom["max_overflow"]) == (3, 1)
+    untouched = {"pool_size", "max_overflow"}
+    assert {k: v for k, v in custom.items() if k not in untouched} == {
+        k: v for k, v in default.items() if k not in untouched
+    }
+
+
+def test_replace_waits_for_an_in_flight_resolve() -> None:
+    import threading
+
+    started = threading.Event()
+    release = threading.Event()
+
+    def build() -> str:
+        started.set()
+        assert release.wait(5)
+        return "built"
+
+    lazy = _Lazy(build)
+    resolved: list[str] = []
+    resolver = threading.Thread(target=lambda: resolved.append(lazy._resolve()))
+    resolver.start()
+    assert started.wait(5)
+    replacer = threading.Thread(target=lambda: lazy.replace("reconfigured"))
+    replacer.start()
+    replacer.join(0.2)
+    # replace() blocks on the resolve lock instead of racing the builder;
+    # without the lock it would finish and be overwritten by "built".
+    assert replacer.is_alive()
+    release.set()
+    resolver.join(5)
+    replacer.join(5)
+    assert resolved == ["built"]
+    assert lazy._resolve() == "reconfigured"

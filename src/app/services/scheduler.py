@@ -20,7 +20,7 @@ from sqlalchemy.ext.asyncio import create_async_engine
 from sqlalchemy.orm import selectinload
 
 from src.app.constants import INTERVAL_DELTAS
-from src.app.db import AsyncSessionLocal
+from src.app.db import AsyncSessionLocal, async_engine_kwargs
 from src.app.models import ScheduledPlaylistSync, SyncRun
 from src.app.services.base import ServiceBase
 from src.app.services.dispatcher import get_task_dispatcher
@@ -480,19 +480,12 @@ class SchedulerService(ServiceBase):
         # rows on the scheduler loop, and this engine lives in the web
         # process alongside the main API pool (see the connection budget
         # in docs/operations/monitoring.md).
-        db_url = settings.async_database_url
-        statement_timeout_ms = getattr(settings, "db_statement_timeout_ms", 60_000) or 0
         engine = create_async_engine(
-            db_url,
-            pool_pre_ping=True,
-            pool_size=_SCHEDULER_POOL_SIZE,
-            max_overflow=_SCHEDULER_MAX_OVERFLOW,
-            pool_recycle=3600,
-            pool_timeout=settings.db_pool_timeout_seconds,
-            connect_args=(
-                {"server_settings": {"statement_timeout": str(statement_timeout_ms)}}
-                if statement_timeout_ms > 0
-                else {}
+            settings.async_database_url,
+            **async_engine_kwargs(
+                settings,
+                pool_size=_SCHEDULER_POOL_SIZE,
+                max_overflow=_SCHEDULER_MAX_OVERFLOW,
             ),
         )
 
