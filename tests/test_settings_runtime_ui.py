@@ -858,13 +858,16 @@ async def test_invalid_legacy_env_value_is_skipped_with_names_only_warning(
 async def test_max_bulk_operations_applies_live_to_bulk_schemas(session):
     from pydantic import ValidationError as PydanticValidationError
 
-    from src.app.schemas.schedules import BulkDeleteInput
+    from src.app.schemas.schedules import BulkDeleteInput, bulk_limit_scope
 
     service = SettingsService()
     await service.update_settings({"max_bulk_operations": 2}, session=session)
-    assert len(BulkDeleteInput(ids=[1, 2]).ids) == 2
-    with pytest.raises(PydanticValidationError, match="At most 2 schedule IDs"):
-        BulkDeleteInput(ids=[1, 2, 3])
+    # The API dependency (api.deps.apply_bulk_limit) binds this scope from the
+    # live settings service value before bulk request bodies are validated.
+    with bulk_limit_scope(2):
+        assert len(BulkDeleteInput(ids=[1, 2]).ids) == 2
+        with pytest.raises(PydanticValidationError, match="At most 2 schedule IDs"):
+            BulkDeleteInput(ids=[1, 2, 3])
 
 
 async def test_reconfigure_engines_async_rebuilds_with_stored_db_timeouts(monkeypatch):

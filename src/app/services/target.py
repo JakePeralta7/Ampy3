@@ -7,9 +7,9 @@ import logging
 import time
 from typing import Any
 
+from src.app.services.async_bridge import run_coroutine
 from src.app.services.base import ServiceBase
 from src.app.services.config_fingerprint import _config_fingerprint
-from src.app.worker.session import _worker_loop
 
 logger = logging.getLogger(__name__)
 
@@ -246,16 +246,9 @@ class TargetService(ServiceBase):
         # only mask changes from a future reader. Invalidation is purely
         # the in-process cache drop above plus the fingerprint self-check
         # in ``get_target_async``.
-        try:
-            asyncio.get_running_loop()
-        except RuntimeError:
-            # Sync context (e.g., Celery task) — use worker's persistent loop
-            loop = _worker_loop()
-            future = asyncio.run_coroutine_threadsafe(_close_all(), loop)
-            future.result(timeout=30)
-        else:
-            # Async context (e.g., FastAPI) — run directly on current loop
-            task = asyncio.create_task(_close_all())
-            task.add_done_callback(lambda t: t.exception() if not t.cancelled() else None)
+        #
+        # The event-loop bridge is services.async_bridge, not this service:
+        # TargetService only states that the closes must run on *some* loop.
+        run_coroutine(_close_all())
 
         logger.info("Reset %d target instance(s)", len(instances))

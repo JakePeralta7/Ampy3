@@ -715,13 +715,12 @@ def test_dispatch_mints_stable_execution_id_when_omitted(monkeypatch):
 
     captured = {}
 
-    class FakeTask:
-        @staticmethod
-        def delay(**kwargs):
+    class FakeDispatcher:
+        def enqueue_sync(self, **kwargs):
             captured.update(kwargs)
             return SimpleNamespace(id="task-1")
 
-    monkeypatch.setattr(scheduler_module, "sync_playlists_task", FakeTask)
+    monkeypatch.setattr(scheduler_module, "get_task_dispatcher", lambda: FakeDispatcher())
     scheduler_module.dispatch_sync_task(
         playlist_url="https://www.deezer.com/playlist/1",
         source="deezer",
@@ -896,7 +895,7 @@ async def _status_for_runs(monkeypatch, runs):
         "result": {"status": "DISPATCHED", "sync_id": 42, "execution_id": "exec-1"},
     }
     monkeypatch.setattr(sync_task_status, "get_sync_id_for_task_async", AsyncMock(return_value=42))
-    monkeypatch.setattr(sync_task_status, "get_sync_status_task", lambda task_id: dispatched)
+    monkeypatch.setattr(sync_task_status, "_get_sync_status_task", lambda task_id: dispatched)
 
     class _Result:
         def __init__(self, rows):

@@ -318,7 +318,7 @@ async def test_sync_status_ignores_ownership_fields_in_celery_result(monkeypatch
     )
     monkeypatch.setattr(
         sync_task_status_module,
-        "get_sync_status_task",
+        "_get_sync_status_task",
         lambda task_id: {
             "ready": True,
             "result": {"sync_id": 42, "user_id": "user-1"},

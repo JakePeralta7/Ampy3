@@ -51,13 +51,13 @@ from src.app.schemas.syncs import (
 from src.app.services import get_sync_target, list_sync_targets, sync_task_status
 from src.app.services import sync_presenters as presenters
 from src.app.services.audit import log_event
+from src.app.services.dispatcher import get_task_dispatcher
 from src.app.services.sync_tasks import (
     get_fetch_phase_async,
     get_sync_id_for_task_async,
     register_sync_task_async,
 )
 from src.app.services.websocket_manager import broadcast_sync_event
-from src.app.worker.tasks import get_sync_status_task, match_track_task
 
 
 def is_execution_id_conflict(exc: IntegrityError) -> bool:
@@ -589,7 +589,7 @@ class SyncService:
 
         # `.delay()` is blocking broker I/O: keep it off the event loop.
         task = await asyncio.to_thread(
-            match_track_task.delay,
+            get_task_dispatcher().enqueue_match,
             sync_id=sync_id,
             item_id=item_id,
             target_id=target_id,

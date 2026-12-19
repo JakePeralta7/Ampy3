@@ -6,9 +6,9 @@ inject the request session, call the service and shape the response.
 
 import logging
 
-from fastapi import APIRouter, Query
+from fastapi import APIRouter, Depends, Query
 
-from src.app.api.deps import CurrentUserDep, DbSession
+from src.app.api.deps import CurrentUserDep, DbSession, apply_bulk_limit
 from src.app.schemas.common import DeleteResponse
 from src.app.schemas.schedules import (
     BulkDeleteInput,
@@ -26,7 +26,13 @@ from src.app.services.audit import log_event
 
 logger = logging.getLogger(__name__)
 
-router = APIRouter(prefix="/schedules", tags=["schedules"])
+router = APIRouter(
+    prefix="/schedules",
+    tags=["schedules"],
+    # The bulk request validators read the limit this dependency binds from
+    # the settings service; see schemas.schedules.bulk_limit_scope.
+    dependencies=[Depends(apply_bulk_limit)],
+)
 
 
 # ─── CRUD ────────────────────────────────────────────────────────

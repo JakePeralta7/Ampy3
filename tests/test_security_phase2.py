@@ -316,16 +316,17 @@ def trigger_env(monkeypatch):
     class FakeTask:
         id = "task-1"
 
-    def fake_delay(**kwargs):
-        enqueued.append(kwargs)
-        return FakeTask()
+    class FakeDispatcher:
+        def enqueue_sync(self, **kwargs):
+            enqueued.append(kwargs)
+            return FakeTask()
 
     monkeypatch.setattr(
         sync_service_module,
         "list_sync_targets",
         AsyncMock(return_value=[{"id": "plex", "name": "Plex"}]),
     )
-    monkeypatch.setattr(scheduler_module.sync_playlists_task, "delay", fake_delay)
+    monkeypatch.setattr(scheduler_module, "get_task_dispatcher", lambda: FakeDispatcher())
     # Dispatch goes through the scheduler, which takes the per-schedule lock
     # (asynchronously, after validation) on the API path.
     monkeypatch.setattr(
@@ -486,10 +487,11 @@ async def test_trigger_sync_discards_the_record_when_the_broker_refuses(monkeypa
     from src.app.services import scheduler as scheduler_module
     from src.app.services.sync_service import SyncEnqueueError
 
-    def boom(**kwargs):
-        raise RuntimeError("broker down")
+    class BoomDispatcher:
+        def enqueue_sync(self, **kwargs):
+            raise RuntimeError("broker down")
 
-    monkeypatch.setattr(scheduler_module.sync_playlists_task, "delay", boom)
+    monkeypatch.setattr(scheduler_module, "get_task_dispatcher", lambda: BoomDispatcher())
 
     fake = FakeSession()
     monkeypatch.setattr(sync_service_module, "AsyncSessionLocal", lambda: fake)
@@ -513,10 +515,11 @@ async def test_trigger_sync_restores_the_schedule_key_when_the_broker_refuses(
     from src.app.services import scheduler as scheduler_module
     from src.app.services.sync_service import SyncEnqueueError
 
-    def boom(**kwargs):
-        raise RuntimeError("broker down")
+    class BoomDispatcher:
+        def enqueue_sync(self, **kwargs):
+            raise RuntimeError("broker down")
 
-    monkeypatch.setattr(scheduler_module.sync_playlists_task, "delay", boom)
+    monkeypatch.setattr(scheduler_module, "get_task_dispatcher", lambda: BoomDispatcher())
 
     schedule = SimpleNamespace(id=7, execution_id="old-key")
     fake = FakeSession(

@@ -332,7 +332,7 @@ async def test_sync_status_unknown_task_is_not_found(monkeypatch):
     )
     monkeypatch.setattr(
         sync_task_status_module,
-        "get_sync_status_task",
+        "_get_sync_status_task",
         lambda task_id: {"task_id": task_id, "status": "SUCCESS"},
     )
 
@@ -355,7 +355,7 @@ async def test_sync_status_returns_pending_while_the_task_is_unmapped(monkeypatc
     )
     monkeypatch.setattr(
         sync_task_status_module,
-        "get_sync_status_task",
+        "_get_sync_status_task",
         lambda task_id: {"task_id": task_id, "status": "PENDING"},
     )
 
@@ -399,7 +399,7 @@ async def test_sync_status_returns_task_status_for_owner(monkeypatch):
     )
     monkeypatch.setattr(
         sync_task_status_module,
-        "get_sync_status_task",
+        "_get_sync_status_task",
         lambda task_id: {"task_id": task_id, "status": "SUCCESS"},
     )
 
