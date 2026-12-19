@@ -52,6 +52,42 @@ _TargetConfigBase: type[BaseSettings] = create_model(  # type: ignore[call-overl
 )
 
 
+class SettingsSnapshot:
+    """Immutable, versioned view of the process settings (EAB-43).
+
+    Request handlers resolve this from ``app.state`` instead of importing the
+    mutable singleton. Reads are live (the same object ``load_overrides``
+    updates) while writes are rejected; ``version`` is the override revision
+    captured when the snapshot was taken, and ``refresh`` returns a new view
+    after an override load.
+    """
+
+    __slots__ = ("_settings", "_version")
+
+    def __init__(self, source: Settings, version: int | None = None) -> None:
+        object.__setattr__(self, "_settings", source)
+        object.__setattr__(
+            self,
+            "_version",
+            source.settings_version if version is None else version,
+        )
+
+    def __setattr__(self, name: str, value: Any) -> None:
+        raise AttributeError("SettingsSnapshot is immutable")
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._settings, name)
+
+    @property
+    def version(self) -> int:
+        """Override revision this snapshot was taken at."""
+        return self._version
+
+    def refresh(self) -> SettingsSnapshot:
+        """A new snapshot at the current override revision."""
+        return SettingsSnapshot(self._settings)
+
+
 class DbPoolSettings(BaseModel):
     """Database pool knobs shared by every engine-owning process (EAB-7).
 
@@ -213,6 +249,16 @@ class Settings(_TargetConfigBase, DbPoolSettings):  # type: ignore[misc]
     # Populated by load_overrides(); startup validators use it to fail closed
     # when a configured instance has ciphertext under the wrong key.
     failed_decryptions: set[str] = Field(default_factory=set, exclude=True)
+
+    # Monotonic revision of DB-stored overrides applied to this object; the
+    # version carried by SettingsSnapshot (EAB-43). Sunder name because
+    # pydantic reserves non-underscore private attribute names.
+    _settings_revision: int = PrivateAttr(default=0)
+
+    @property
+    def settings_version(self) -> int:
+        """Monotonic revision of DB overrides applied to this object."""
+        return self._settings_revision
 
     # Values for target keys whose factory registered after this class was
     # built (e.g. a test double): exposed via __getattr__/__setattr__ so
@@ -427,6 +473,12 @@ class Settings(_TargetConfigBase, DbPoolSettings):  # type: ignore[misc]
         # have been updated from the database. This ensures Fernet ciphers
         # are re-derived with the current working key.
         reset_crypto_caches()
+        self._settings_revision += 1
 
 
 settings = Settings()
+
+
+def settings_snapshot() -> SettingsSnapshot:
+    """Immutable versioned view of the process settings (EAB-43)."""
+    return SettingsSnapshot(settings)

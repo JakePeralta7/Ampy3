@@ -2,9 +2,14 @@
 
 from __future__ import annotations
 
+from types import SimpleNamespace
+
+import pytest
+
 from src.app.services.settings_service import SettingsService, get_settings_service
-from src.app.settings import Settings
+from src.app.settings import Settings, SettingsSnapshot, settings_snapshot
 from src.app.settings import settings as process_settings
+from src.app.settings_deps import get_settings
 
 
 def test_service_defaults_to_the_process_singleton():
@@ -45,3 +50,28 @@ async def test_get_settings_reads_persisted_rows_into_the_injected_snapshot(sess
     assert snapshot.values["session_ttl_hours"] == 24
     # The read model does not leak into the process singleton.
     assert process_settings.session_ttl_hours != 24
+
+
+def test_app_state_snapshot_is_immutable_and_versioned() -> None:
+    snapshot = settings_snapshot()
+    assert isinstance(snapshot, SettingsSnapshot)
+    assert snapshot.version == process_settings.settings_version
+    assert snapshot.secret_key == process_settings.secret_key
+    with pytest.raises(AttributeError, match="immutable"):
+        snapshot.secret_key = "mutated"  # type: ignore[misc]
+
+
+def test_load_overrides_bumps_the_snapshot_version() -> None:
+    fresh = Settings()
+    before = fresh.settings_version
+    fresh.load_overrides({})
+    assert fresh.settings_version == before + 1
+    assert SettingsSnapshot(fresh).version == before + 1
+
+
+def test_get_settings_dependency_reads_app_state() -> None:
+    snapshot = SettingsSnapshot(process_settings, version=7)
+    request = SimpleNamespace(
+        app=SimpleNamespace(state=SimpleNamespace(settings=snapshot))
+    )
+    assert get_settings(request) is snapshot  # type: ignore[arg-type]

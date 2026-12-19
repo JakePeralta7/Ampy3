@@ -35,6 +35,26 @@ _DEDICATED_WRITE_PATHS = frozenset({"secret_key"})
 _CONSTRAINT_ATTRS = ("ge", "gt", "le", "lt")
 
 
+def _env_names(key: str) -> set[str]:
+    """Every env spelling pydantic-settings may accept for *key*.
+
+    Derived from the field metadata instead of assuming key.upper():
+    validation aliases (for example DATABASE_USERNAME) and AliasChoices
+    are real env names, and a runtime key leaking through one of them
+    must fail the filter ratchet too.
+    """
+    field = Settings.model_fields[key]
+    names = {key, key.upper()}
+    for alias in (field.alias, field.validation_alias):
+        if isinstance(alias, str):
+            names.update((alias, alias.upper()))
+        elif alias is not None:
+            for choice in getattr(alias, "choices", ()):
+                if isinstance(choice, str):
+                    names.update((choice, choice.upper()))
+    return names
+
+
 def _factory_keys() -> set[str]:
     keys: set[str] = set()
     for target in TargetRegistry.list_target_metadata():
@@ -116,8 +136,8 @@ def test_service_snapshot_defaults_match_settings_defaults() -> None:
 def test_runtime_env_is_filtered_from_settings(monkeypatch: pytest.MonkeyPatch) -> None:
     defaults = Settings()
     for key in user_config_keys():
-        monkeypatch.setenv(key.upper(), "sentinel")
-        monkeypatch.setenv(key, "sentinel")
+        for name in _env_names(key):
+            monkeypatch.setenv(name, "sentinel")
     fresh = Settings()
     for key in user_config_keys():
         if key in type(fresh).model_fields:

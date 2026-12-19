@@ -2,6 +2,7 @@
 
 import logging
 import secrets
+import threading
 from collections.abc import AsyncGenerator, AsyncIterator
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
@@ -61,7 +62,12 @@ def _sync_connect_args(settings_obj: Any | None = None) -> dict:
     return {"options": f"-c statement_timeout={timeout_ms}"}
 
 
-def async_engine_kwargs(settings_obj: Any | None = None) -> dict[str, Any]:
+def async_engine_kwargs(
+    settings_obj: Any | None = None,
+    *,
+    pool_size: int | None = None,
+    max_overflow: int | None = None,
+) -> dict[str, Any]:
     """Explicit pool/connect kwargs for the API async engine.
 
     The single owner of the async pool shape (EAB-7 engine-kwargs helper):
@@ -75,8 +81,8 @@ def async_engine_kwargs(settings_obj: Any | None = None) -> dict[str, Any]:
         "echo": False,
         "future": True,
         "pool_pre_ping": True,
-        "pool_size": _ASYNC_POOL_SIZE,
-        "max_overflow": _ASYNC_MAX_OVERFLOW,
+        "pool_size": _ASYNC_POOL_SIZE if pool_size is None else pool_size,
+        "max_overflow": _ASYNC_MAX_OVERFLOW if max_overflow is None else max_overflow,
         "pool_recycle": 3600,
         "pool_timeout": s.db_pool_timeout_seconds,
         "connect_args": _async_connect_args(s),
@@ -120,15 +126,20 @@ class _Lazy:
     reconfiguration swap the inner object without breaking holders.
     """
 
-    __slots__ = ("_builder", "_value")
+    __slots__ = ("_builder", "_lock", "_value")
 
     def __init__(self, builder: Any) -> None:
         self._builder = builder
+        self._lock = threading.Lock()
         self._value = None
 
     def _resolve(self) -> Any:
+        # Double-checked locking: concurrent first callers (request handlers
+        # entering the event loop together) must build exactly one engine.
         if self._value is None:
-            self._value = self._builder()
+            with self._lock:
+                if self._value is None:
+                    self._value = self._builder()
         return self._value
 
     @property
