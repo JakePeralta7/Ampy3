@@ -52,15 +52,15 @@ function formatFieldErrors(errors: readonly ApiFieldError[]): string {
  *
  * The shared parser prefers a canonical `title`, accepts raw text bodies and
  * falls back to the status text. The UI contract is older: only a
- * detail/message/errors body is shown, 401s without one read
- * "unauthenticated", and empty/non-JSON bodies keep the `HTTP status: text`
- * form. Keep that wording while the parsing itself stays shared. A non-string
- * `detail` is not reshaped: only the canonical envelope is understood.
+ * detail/errors body is shown, 401s without one read "unauthenticated", and
+ * empty/non-JSON bodies keep the `HTTP status: text` form. Keep that wording
+ * while the parsing itself stays shared. Legacy aliases (`message`, a
+ * non-string `detail`) are not read here: only the canonical envelope is
+ * understood.
  */
 function ampy3Message(error: ApiError, response: Response, body: unknown): string {
   const record = isRecord(body) ? body : {};
   if (typeof record.detail === "string" && record.detail) return record.detail;
-  if (typeof record.message === "string" && record.message) return record.message;
   if (error.errors.length > 0) return formatFieldErrors(error.errors);
   if (response.status === 401) return "unauthenticated";
   return `HTTP ${response.status}: ${response.statusText}`;

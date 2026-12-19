@@ -249,10 +249,10 @@ describe("apiRequest", () => {
     expect(fieldErrorsOf(error as ApiError)).toEqual({ base_url: "Enter a valid URL" });
   });
 
-  it("accepts the legacy message shape", async () => {
+  it("ignores the legacy message alias", async () => {
     fetchMock.mockResolvedValue(jsonResponse({ message: "legacy boom" }, 400, "Bad Request"));
 
-    await expect(apiGet("/thing")).rejects.toThrow("legacy boom");
+    await expect(apiGet("/thing")).rejects.toThrow("HTTP 400: Bad Request");
   });
 
   it("accepts a legacy fields map without dropping it", async () => {
