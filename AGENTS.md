@@ -176,3 +176,23 @@ Alembic migrations run automatically at API startup via `src/app/db.py:init_db()
 - Celery workers use the **sync** SQLAlchemy engine; the API uses async. Do not mix session factories.
 - `F401` (unused imports) is intentionally ignored in Ruff config.
 - CI runs `ruff format --check` (not just `ruff check`) over `src/ tests/ scripts/ bump_version.py migrate.py docker/` — ensure code is formatted before pushing. There is no pytest exit-5 tolerance: an empty collection fails CI. Backend coverage floor is `--cov-fail-under=76` in the `test` job (measured 77.37% on 2026-12-13 in the locked env); the frontend gate lives in `web/vitest.config.ts` thresholds (measured baseline 2026-12-13: statements 38.45%, branches 31.03%, functions 31.81%, lines 39.68%).
+
+## Toolchain baseline and exceptions
+
+The ecosystem baseline is recorded in the hub's `docs/toolchain-baseline.md`
+(XAPP-09/EAB-8). Dependency updates use Dependabot
+(`.github/dependabot.yml`) with the ecosystem groups `python` (uv), `npm`
+(`/web`), `docker`, `docker-compose`, `github-actions` and `submodules`;
+there is no Renovate config and no local `docs/toolchain.md`.
+
+Exceptions from the ecosystem baseline:
+
+- `uv`: three CI jobs pin the uv CLI to `0.11.32` through `setup-uv`
+  (`version: "0.11.32"`), although the action itself is the canonical
+  `v10.4.2@36300bab3f61b84e19f32b6bd26b7897f3c7e951`.
+- `Python floor`: `requires-python = ">=3.15"` is ahead of the baseline
+  `>=3.14`; the 3.15 runtime matches CI and the image.
+
+Dependabot updates `uv.lock` only; after merging a uv PR, re-export
+`requirements.lock` / `requirements-dev.lock` as documented in `AGENTS.md`, or
+the lockfile CI job fails.
