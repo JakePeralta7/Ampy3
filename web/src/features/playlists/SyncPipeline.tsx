@@ -1,6 +1,7 @@
 import type { PipelineStatusResponse } from "../../api/syncs";
-import { getSourceLabel, TARGET_JELLYFIN, TARGET_PLEX } from "../../lib/constants";
+import { TARGET_JELLYFIN, TARGET_PLEX } from "../../lib/constants";
 import { ICONS } from "../../lib/icons";
+import { getSourceLabel } from "../../lib/presentation";
 import { PipelineNode, type PipelineStatus } from "./PipelineNode";
 
 const SOURCE_ICONS: Record<string, string> = {

@@ -2,7 +2,7 @@
 
 import logging
 import secrets
-from collections.abc import AsyncGenerator, Generator
+from collections.abc import AsyncGenerator, AsyncIterator
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 
@@ -11,7 +11,7 @@ from alembic.script import ScriptDirectory
 from sqlalchemy import create_engine, delete, inspect, select, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
-from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
+from sqlalchemy.orm import DeclarativeBase, sessionmaker
 
 from alembic import command
 from src.app.settings import settings
@@ -210,13 +210,19 @@ async def get_async_session() -> AsyncGenerator[AsyncSession]:
         yield session
 
 
-def get_sync_session() -> Generator[Session]:
-    """Dependency for getting synchronous database sessions (for Celery)."""
-    db = SessionLocal()
-    try:
-        yield db
-    finally:
-        db.close()
+@asynccontextmanager
+async def session_scope(session: AsyncSession | None = None) -> AsyncIterator[AsyncSession]:
+    """Use the caller's session when injected, otherwise open one.
+
+    Routes pass the request session; background and test callers may omit it.
+    An injected session is never closed here - its owner (the FastAPI
+    dependency) is responsible for that - so it stays usable after the call.
+    """
+    if session is not None:
+        yield session
+    else:
+        async with AsyncSessionLocal() as owned:
+            yield owned
 
 
 def _alembic_config() -> Config:

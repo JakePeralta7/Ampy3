@@ -605,7 +605,7 @@ async def test_update_settings_invalid_app_url_fails_before_commit(monkeypatch):
     from src.app.services import settings_service as svc_module
 
     fake = _FakeConfigSession([])
-    monkeypatch.setattr(svc_module, "AsyncSessionLocal", lambda: fake)
+    monkeypatch.setattr("src.app.db.AsyncSessionLocal", lambda: fake)
 
     with pytest.raises(BadRequestError):
         await SettingsService().update_settings({"app_url": "not-a-url"})
@@ -623,7 +623,7 @@ async def test_update_settings_normalizes_app_url_before_commit(monkeypatch):
         SimpleNamespace(key="secret_key", value="k" * 32),
     ]
     fake = _FakeConfigSession([_FakeResult(scalar=None), _FakeResult(rows=rows)])
-    monkeypatch.setattr(svc_module, "AsyncSessionLocal", lambda: fake)
+    monkeypatch.setattr("src.app.db.AsyncSessionLocal", lambda: fake)
     monkeypatch.setattr(svc_module, "_align_local_stub", AsyncMock())
     monkeypatch.setattr(settings, "app_url", "http://localhost:8000")
     # load_overrides applies the fake secret row to the live settings;

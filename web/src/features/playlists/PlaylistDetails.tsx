@@ -8,7 +8,7 @@ import type { ScheduledSync } from "../../api/schedules";
 import type { SyncTracksResponse, TrackDetail } from "../../api/syncs";
 import { syncsAPI } from "../../api/syncs";
 import { ErrorBanner } from "../../components/ui/ErrorBanner";
-import { getSourceLabel } from "../../lib/constants";
+import { getSourceLabel } from "../../lib/presentation";
 import { isSafeHttpUrl } from "../../lib/urls";
 import { formatDuration } from "../../lib/utils";
 import { SyncHistory } from "./SyncHistory";

@@ -25,19 +25,33 @@ export function getErrorMessage(err: unknown, fallback = "An error occurred"): s
   return fallback;
 }
 
+/**
+ * Short span in whole minutes: "45m", "2h 10m", "3d".
+ *
+ * Single source for the relative-time formatters below (the formatBytes-style
+ * helper each host keeps re-deriving): callers decide the rounding of their
+ * input and whether the minute remainder is useful.
+ */
+function formatMinutesShort(
+  totalMinutes: number,
+  { withRemainder = true }: { withRemainder?: boolean } = {},
+): string {
+  if (totalMinutes < 60) return `${totalMinutes}m`;
+  const hours = Math.floor(totalMinutes / 60);
+  if (hours < 24) {
+    const minutes = totalMinutes % 60;
+    return withRemainder && minutes > 0 ? `${hours}h ${minutes}m` : `${hours}h`;
+  }
+  return `${Math.floor(hours / 24)}d`;
+}
+
 export function formatNextSync(nextSyncAt: string | null): string {
   if (!nextSyncAt) return "N/A";
   const now = new Date();
   const next = new Date(nextSyncAt);
   const diffMs = next.getTime() - now.getTime();
   if (diffMs <= 0) return "Due now";
-  const diffMin = Math.round(diffMs / 60000);
-  if (diffMin < 60) return `in ${diffMin}m`;
-  const diffHr = Math.floor(diffMin / 60);
-  const remMin = diffMin % 60;
-  if (diffHr < 24) return `in ${diffHr}h${remMin > 0 ? ` ${remMin}m` : ""}`;
-  const diffDay = Math.floor(diffHr / 24);
-  return `in ${diffDay}d`;
+  return `in ${formatMinutesShort(Math.round(diffMs / 60000))}`;
 }
 
 export function formatDuration(seconds: number | null | undefined): string {
@@ -59,10 +73,5 @@ export function formatRelativeTime(iso: string | null): string {
   const diffMs = now.getTime() - then.getTime();
   const diffSec = Math.floor(diffMs / 1000);
   if (diffSec < 60) return "just now";
-  const diffMin = Math.floor(diffSec / 60);
-  if (diffMin < 60) return `${diffMin}m ago`;
-  const diffHr = Math.floor(diffMin / 60);
-  if (diffHr < 24) return `${diffHr}h ago`;
-  const diffDay = Math.floor(diffHr / 24);
-  return `${diffDay}d ago`;
+  return `${formatMinutesShort(Math.floor(diffSec / 60), { withRemainder: false })} ago`;
 }

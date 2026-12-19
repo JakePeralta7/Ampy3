@@ -35,7 +35,7 @@ Run `python -c "from app.core.nodes.registry import get_registered_types; print(
 |------|--------|---------|
 | `track_source` | [`app.core.nodes.io`][app.core.nodes.io] | Emits the current `TrackMetadata` into the graph as a dict. |
 | `search` | [`app.core.nodes.search`][app.core.nodes.search] | Searches the **target** (Plex/Jellyfin) library for candidates. |
-| `plex_search` | [`app.core.nodes.search`][app.core.nodes.search] | Legacy Plex-specific search with `search_type` config (`title_only`, `artist_tracks`, …). |
+| `plex_search` | [`app.core.nodes.search`][app.core.nodes.search] | **Deprecated** legacy Plex-specific search with `search_type` config (`title_only`, `artist_tracks`, …); kept for existing rules, use `search` for new ones. |
 | `compare` | [`app.core.nodes.matching`][app.core.nodes.matching] | Self-contained match selector: scores candidates against a reference track by weighted field similarity and returns the best candidate above `threshold` (or `None`). |
 | `pick_best` | [`app.core.nodes.matching`][app.core.nodes.matching] | Selects the highest-scoring candidate above a `title_threshold`. |
 | `sort_by_score` | [`app.core.nodes.matching`][app.core.nodes.matching] | Sorts a candidate list by title similarity. |

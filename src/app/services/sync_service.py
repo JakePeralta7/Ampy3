@@ -5,8 +5,6 @@ from __future__ import annotations
 import asyncio
 import logging
 import uuid
-from collections.abc import AsyncIterator
-from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 from typing import Any
 
@@ -31,7 +29,7 @@ from src.app.core.errors import (
     ValidationFailedError,
 )
 from src.app.core.sources.ytmusic import YouTubeMusicSource
-from src.app.db import AsyncSessionLocal
+from src.app.db import session_scope
 from src.app.models import PlaylistTrack, ScheduledPlaylistSync, SyncRun, SyncRunTrack
 from src.app.services import get_sync_target, list_sync_targets, sync_task_status
 from src.app.services import sync_presenters as presenters
@@ -75,21 +73,6 @@ _SOURCE_DISPLAY_NAMES = {
 }
 
 _STALE_FETCH_PHASE_SECONDS = 1800
-
-
-@asynccontextmanager
-async def _session_scope(session: AsyncSession | None) -> AsyncIterator[AsyncSession]:
-    """Use the caller's session when injected, otherwise open one.
-
-    An injected session is not closed here: its owner (the FastAPI dependency)
-    is responsible for that. ``isinstance`` guards against direct route calls in
-    tests, where the argument is a ``Depends(...)`` marker.
-    """
-    if isinstance(session, AsyncSession):
-        yield session
-    else:
-        async with AsyncSessionLocal() as owned:
-            yield owned
 
 
 # Error classes live in services.sync_errors; re-exported for callers that
@@ -157,7 +140,7 @@ class SyncService:
         """
         from src.app.models import PlaylistTrackTarget
 
-        async with _session_scope(session) as session:
+        async with session_scope(session) as session:
             stmt = (
                 select(ScheduledPlaylistSync)
                 .where(ScheduledPlaylistSync.id == sync_id)
@@ -227,7 +210,7 @@ class SyncService:
         *,
         session: AsyncSession | None = None,
     ) -> TargetUrl:
-        async with _session_scope(session) as session:
+        async with session_scope(session) as session:
             stmt = (
                 select(ScheduledPlaylistSync)
                 .where(ScheduledPlaylistSync.id == sync_id)
@@ -269,7 +252,7 @@ class SyncService:
     async def get_unmatched_tracks(
         self, user_id: str, limit: int = 50, *, session: AsyncSession | None = None
     ) -> list[UnmatchedTrack]:
-        async with _session_scope(session) as session:
+        async with session_scope(session) as session:
             stmt = (
                 select(PlaylistTrack, ScheduledPlaylistSync.target_playlist_name)
                 .join(
@@ -350,7 +333,7 @@ class SyncService:
         includes per-run tracks, and loading them cost an extra
         selectinload query plus one objects-per-track hydration per run.
         """
-        async with _session_scope(session) as session:
+        async with session_scope(session) as session:
             await self._get_user_sync(session, sync_id, user_id)
 
             stmt = (
@@ -371,7 +354,7 @@ class SyncService:
         *,
         session: AsyncSession | None = None,
     ) -> PipelineView:
-        async with _session_scope(session) as session:
+        async with session_scope(session) as session:
             sync_record = await self._get_user_sync(session, sync_id, user_id)
 
             fetch_phase = await get_fetch_phase_async(sync_id)
@@ -474,7 +457,7 @@ class SyncService:
         *,
         session: AsyncSession | None = None,
     ) -> SyncDiffView:
-        async with _session_scope(session) as session:
+        async with session_scope(session) as session:
             await self._get_user_sync(session, sync_id, user_id)
 
             stmt = (
@@ -549,7 +532,7 @@ class SyncService:
         *,
         session: AsyncSession | None = None,
     ) -> MatchQueued:
-        async with _session_scope(session) as session:
+        async with session_scope(session) as session:
             stmt = select(ScheduledPlaylistSync).where(ScheduledPlaylistSync.id == sync_id)
             result = await session.execute(stmt)
             sync_record = result.scalar_one_or_none()
@@ -600,7 +583,7 @@ class SyncService:
         if sync_id is None:
             return
         try:
-            async with _session_scope(session) as session:
+            async with session_scope(session) as session:
                 if schedule_id is None:
                     # Ad-hoc sync: delete the record we created
                     record = await session.get(ScheduledPlaylistSync, sync_id)
@@ -697,7 +680,7 @@ class SyncService:
 
         dispatch_token: str | None = None
 
-        async with _session_scope(session) as session:
+        async with session_scope(session) as session:
             existing = await session.execute(existing_stmt)
             existing_sync = existing.scalar_one_or_none()
 

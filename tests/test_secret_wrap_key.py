@@ -235,7 +235,7 @@ async def test_setup_stores_wrapped_master_key(monkeypatch):
     _bind_global_settings(monkeypatch, secret_key="", wrap_key=WRAP)
     # secret-exists check, then one row lookup per stored key.
     fake = _QueueSession([_FakeResult(scalar=None)] * 3)
-    monkeypatch.setattr(svc_module, "AsyncSessionLocal", lambda: fake)
+    monkeypatch.setattr("src.app.db.AsyncSessionLocal", lambda: fake)
     monkeypatch.setattr(svc_module, "_align_local_stub", AsyncMock())
     monkeypatch.setattr("src.app.services.get_valkey_client", lambda: _FakeValkey())
 
@@ -270,7 +270,7 @@ async def test_rotation_rewraps_and_reencrypts_config_and_sessions(monkeypatch):
             _FakeResult(scalar=secret_row),
         ]
     )
-    monkeypatch.setattr(svc_module, "AsyncSessionLocal", lambda: fake)
+    monkeypatch.setattr("src.app.db.AsyncSessionLocal", lambda: fake)
 
     success, message, new_key = await SettingsService().rotate_secret_key(NEW_MASTER)
 
@@ -309,7 +309,7 @@ async def test_rotation_aborts_on_undecryptable_session_token(monkeypatch):
             _FakeResult(scalar=secret_row),
         ]
     )
-    monkeypatch.setattr(svc_module, "AsyncSessionLocal", lambda: fake)
+    monkeypatch.setattr("src.app.db.AsyncSessionLocal", lambda: fake)
     original_plex = plex_row.value
 
     success, message, new_key = await SettingsService().rotate_secret_key(NEW_MASTER)
@@ -340,7 +340,7 @@ async def test_update_settings_rewraps_legacy_on_next_write_without_churn(monkey
             _FakeResult(rows=overrides_rows),
         ]
     )
-    monkeypatch.setattr(svc_module, "AsyncSessionLocal", lambda: fake1)
+    monkeypatch.setattr("src.app.db.AsyncSessionLocal", lambda: fake1)
     await SettingsService().update_settings({"plex_host": "plex.example"})
 
     assert secret_row.value.startswith("wrapped:v1:")
@@ -357,7 +357,7 @@ async def test_update_settings_rewraps_legacy_on_next_write_without_churn(monkey
             _FakeResult(rows=overrides_rows),
         ]
     )
-    monkeypatch.setattr(svc_module, "AsyncSessionLocal", lambda: fake2)
+    monkeypatch.setattr("src.app.db.AsyncSessionLocal", lambda: fake2)
     await SettingsService().update_settings({"plex_host": "plex.example"})
 
     assert secret_row.value == wrapped_once

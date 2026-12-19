@@ -12,7 +12,7 @@ import {
 import { useMemo } from "react";
 import { ErrorBanner } from "../components/ui/ErrorBanner";
 import { useScheduledSyncs } from "../hooks/useScheduledSyncs";
-import { getSourceLabel } from "../lib/constants";
+import { getSourceLabel } from "../lib/presentation";
 import { formatNextSync, formatRelativeTime } from "../lib/utils";
 
 export function HomePage() {

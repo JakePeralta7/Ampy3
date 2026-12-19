@@ -49,7 +49,7 @@ class FakeSession:
 async def test_diff_requires_runs_of_the_same_sync(monkeypatch):
     """Cross-sync run IDs must not be resolvable via the diff endpoint."""
     fake = FakeSession()
-    monkeypatch.setattr(sync_service_module, "AsyncSessionLocal", lambda: fake)
+    monkeypatch.setattr("src.app.db.AsyncSessionLocal", lambda: fake)
 
     with pytest.raises(SyncNotFoundError) as exc_info:
         await syncs_api.get_sync_diff(

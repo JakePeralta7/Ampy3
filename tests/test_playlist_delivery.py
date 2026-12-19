@@ -275,7 +275,7 @@ class _Session:
 
 def _patch_session(monkeypatch, record) -> None:  # noqa: ANN001
     monkeypatch.setattr(
-        "src.app.services.sync_service.AsyncSessionLocal",
+        "src.app.db.AsyncSessionLocal",
         lambda: _Session([record]),
     )
 

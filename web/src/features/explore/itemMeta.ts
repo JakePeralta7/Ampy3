@@ -1,5 +1,5 @@
 import type { ExploreItemOut } from "../../api/explore";
-import { getSourceLabel } from "../../lib/constants";
+import { getSourceLabel } from "../../lib/presentation";
 
 const TYPE_LABELS: Record<ExploreItemOut["item_type"], string> = {
   album: "Album",

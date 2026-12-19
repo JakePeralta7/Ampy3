@@ -102,7 +102,7 @@ def _prepare_service(
     # Patch the service's session factory
     import src.app.services.settings_service as svc_module
 
-    monkeypatch.setattr(svc_module, "AsyncSessionLocal", lambda: session)
+    monkeypatch.setattr("src.app.db.AsyncSessionLocal", lambda: session)
 
     # Patch crypto caches reset - must patch where the service imports it
     monkeypatch.setattr(crypto, "_MULTIFERNET", None)

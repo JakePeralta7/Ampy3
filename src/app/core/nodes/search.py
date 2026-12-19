@@ -95,14 +95,28 @@ def _source_ids(track: TrackMetadata, data: dict):  # noqa: ANN001, ANN202
     return provider_ids, (str(isrc) if isrc else None)
 
 
+_deprecated_plex_search_warned = False
+
+
 @register_node("plex_search")
 class PlexSearchNode(NodeHandlerBase):
+    """Deprecated legacy search node - new rules use :class:`SearchNode`.
+
+    Kept registered so existing rules keep validating and running with
+    their ``search_type`` config; the modern ``search`` node covers the
+    same target search with explicit ``fields``.
+    """
+
     config_model = PlexSearchConfig
     in_handles = frozenset({"in"})
     out_handles = frozenset({"out"})
     produces_candidates = True
 
     async def execute(self, track: TrackMetadata, inputs: NodeInputs) -> NodeOutputs:
+        global _deprecated_plex_search_warned
+        if not _deprecated_plex_search_warned:
+            logger.warning("The 'plex_search' node is deprecated; use 'search' instead.")
+            _deprecated_plex_search_warned = True
         target = get_current_target()
         data = inputs.get("in", {}) if isinstance(inputs.get("in", {}), dict) else {}
         duration_ms = data.get("duration_ms") or track.duration_ms
