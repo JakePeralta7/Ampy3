@@ -11,7 +11,6 @@ from pydantic import BaseModel, Field
 from src.app.api.deps import CurrentUserDep, DbSession, SettingsDep
 from src.app.api.presenters.settings import settings_out
 from src.app.core.errors import BadRequestError
-from src.app.core.startup import resolve_configured, verify_setup_token
 from src.app.schemas.settings import SettingsOut, SettingsUpdate
 from src.app.services import get_settings_service
 from src.app.services.audit import log_event
@@ -19,6 +18,7 @@ from src.app.services.rate_limit import check_rate_limit, request_client_ip
 from src.app.services.target import TargetService
 from src.app.services.websocket_manager import get_websocket_manager
 from src.app.services.ytauth import invalidate_ytmusic_auth_cache
+from src.app.startup import resolve_configured, verify_setup_token
 
 logger = logging.getLogger(__name__)
 

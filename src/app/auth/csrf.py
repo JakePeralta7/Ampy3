@@ -40,9 +40,9 @@ import secrets
 
 from fastapi import Request, Response
 
-from src.app.core.startup import resolve_configured
 from src.app.services.crypto import get_csrf_signing_key
 from src.app.settings import settings
+from src.app.startup import resolve_configured
 
 CSRF_COOKIE = "ampy3_csrf"
 CSRF_HEADER = "x-csrf-token"

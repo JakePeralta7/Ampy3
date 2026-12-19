@@ -7,9 +7,9 @@ from typing import Any
 from celery import Celery
 from celery.signals import worker_init
 
-from src.app.core.startup import load_settings_overrides_sync, validate_worker_startup
 from src.app.log_config import setup_logging
 from src.app.settings import settings
+from src.app.startup import load_settings_overrides_sync, validate_worker_startup
 
 logger = logging.getLogger(__name__)
 

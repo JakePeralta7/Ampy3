@@ -14,8 +14,8 @@ from fastapi import Depends, Request
 
 from src.app.auth.csrf import SESSION_COOKIE
 from src.app.core.errors import UnauthorizedError
-from src.app.core.startup import resolve_configured
 from src.app.settings import settings
+from src.app.startup import resolve_configured
 
 
 @dataclass(frozen=True, slots=True)

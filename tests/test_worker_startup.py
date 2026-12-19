@@ -8,8 +8,8 @@ tri-state contract: ``configured=True`` blocks without a usable key, while
 
 import pytest
 
-from src.app.core.startup import validate_worker_startup
 from src.app.settings import Settings
+from src.app.startup import validate_worker_startup
 
 
 def _settings(**overrides):

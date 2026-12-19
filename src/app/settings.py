@@ -316,7 +316,7 @@ class Settings(_TargetConfigBase):  # type: ignore[misc]
         secret_key setup-owned, and moved logging/concurrency/DB timeout keys)
         lives in the config table and is edited through the Settings UI/setup
         wizard. Legacy env vars are imported once at startup only when the
-        corresponding row is absent (see core/startup.py); the Settings
+        corresponding row is absent (see startup.py); the Settings
         env/dotenv sources must never apply them live again after a row is
         cleared or absent.
         """

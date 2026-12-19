@@ -11,6 +11,7 @@ from fastapi.testclient import TestClient
 from pydantic import ValidationError
 from sqlalchemy import delete, select
 
+from src.app import startup as startup_mod
 from src.app.api import settings as settings_api
 from src.app.api.error_handlers import register_exception_handlers
 from src.app.auth import router as auth_router
@@ -19,7 +20,6 @@ from src.app.constants import (
     LEGACY_ENV_IMPORT_KEYS,
     sensitive_config_keys,
 )
-from src.app.core import startup as startup_mod
 from src.app.core.errors import BadRequestError
 from src.app.models import Config
 from src.app.schemas.settings import SettingsOut, SettingsUpdate

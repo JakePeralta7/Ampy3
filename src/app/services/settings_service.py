@@ -19,7 +19,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.app.constants import STATIC_USER_CONFIG_KEYS, sensitive_config_keys
 from src.app.core.errors import BadRequestError
-from src.app.core.startup import invalidate_setup_token
 from src.app.core.targets.registry import TargetRegistry
 from src.app.core.urls import InvalidServerUrlError, validate_app_url
 from src.app.db import AsyncSessionLocal, ensure_local_stub_session, revoke_local_stub_session
@@ -36,6 +35,7 @@ from src.app.services.crypto import (
 )
 from src.app.services.settings_domain import SettingsSnapshot
 from src.app.settings import settings
+from src.app.startup import invalidate_setup_token
 
 logger = logging.getLogger(__name__)
 
