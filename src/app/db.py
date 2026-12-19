@@ -5,6 +5,7 @@ import secrets
 from collections.abc import AsyncGenerator, AsyncIterator
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
+from typing import Any
 
 from alembic.config import Config
 from alembic.script import ScriptDirectory
@@ -12,6 +13,7 @@ from sqlalchemy import create_engine, delete, inspect, select, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 from sqlalchemy.orm import DeclarativeBase, sessionmaker
+from starlette.requests import Request
 
 from alembic import command
 from src.app.settings import settings
@@ -38,19 +40,20 @@ _SYNC_MAX_OVERFLOW = 10
 MIGRATION_ADVISORY_LOCK_KEY = -0x416D70334C4F434B
 
 
-def _statement_timeout_ms() -> int:
-    return getattr(settings, "db_statement_timeout_ms", 60_000) or 0
+def _statement_timeout_ms(settings_obj: Any | None = None) -> int:
+    s = settings_obj or settings
+    return getattr(s, "db_statement_timeout_ms", 60_000) or 0
 
 
-def _async_connect_args() -> dict:
-    timeout_ms = _statement_timeout_ms()
+def _async_connect_args(settings_obj: Any | None = None) -> dict:
+    timeout_ms = _statement_timeout_ms(settings_obj)
     if timeout_ms <= 0:
         return {}
     return {"server_settings": {"statement_timeout": str(timeout_ms)}}
 
 
-def _sync_connect_args() -> dict:
-    timeout_ms = _statement_timeout_ms()
+def _sync_connect_args(settings_obj: Any | None = None) -> dict:
+    timeout_ms = _statement_timeout_ms(settings_obj)
     if timeout_ms <= 0:
         return {}
     # psycopg v3 forwards libpq connection parameters, including ``options``
@@ -58,32 +61,39 @@ def _sync_connect_args() -> dict:
     return {"options": f"-c statement_timeout={timeout_ms}"}
 
 
-def _build_async_engine():
-    """Construct the async engine from the current settings values."""
+def _build_async_engine(settings_obj: Any | None = None):
+    """Construct the async engine from explicit settings values.
+
+    *settings_obj* defaults to the process settings only for the module
+    bootstrap below; callers that own a settings instance (the app factory on
+    ``app.state``, tests) pass it explicitly instead of reading the global.
+    """
+    s = settings_obj or settings
     return create_async_engine(
-        settings.database_url.replace("postgresql://", "postgresql+asyncpg://", 1),
+        s.async_database_url,
         echo=False,
         future=True,
         pool_pre_ping=True,
         pool_size=_ASYNC_POOL_SIZE,
         max_overflow=_ASYNC_MAX_OVERFLOW,
         pool_recycle=3600,
-        pool_timeout=settings.db_pool_timeout_seconds,
-        connect_args=_async_connect_args(),
+        pool_timeout=s.db_pool_timeout_seconds,
+        connect_args=_async_connect_args(s),
     )
 
 
-def _build_sync_engine():
-    """Construct the sync engine from the current settings values."""
+def _build_sync_engine(settings_obj: Any | None = None):
+    """Construct the sync engine from explicit settings values."""
+    s = settings_obj or settings
     return create_engine(
-        settings.sync_database_url,
+        s.sync_database_url,
         pool_pre_ping=True,
         echo=False,
         pool_size=_SYNC_POOL_SIZE,
         max_overflow=_SYNC_MAX_OVERFLOW,
         pool_recycle=3600,
-        pool_timeout=settings.db_pool_timeout_seconds,
-        connect_args=_sync_connect_args(),
+        pool_timeout=s.db_pool_timeout_seconds,
+        connect_args=_sync_connect_args(s),
     )
 
 
@@ -126,8 +136,9 @@ _ENGINE_SETTINGS: tuple[int, int] = (
 )
 
 
-def _desired_engine_settings() -> tuple[int, int]:
-    return (settings.db_pool_timeout_seconds, settings.db_statement_timeout_ms)
+def _desired_engine_settings(settings_obj: Any | None = None) -> tuple[int, int]:
+    s = settings_obj or settings
+    return (s.db_pool_timeout_seconds, s.db_statement_timeout_ms)
 
 
 def _swap_engines_if_needed() -> tuple[object, object] | None:
@@ -204,9 +215,40 @@ class Base(DeclarativeBase):
     pass
 
 
-async def get_async_session() -> AsyncGenerator[AsyncSession]:
-    """Dependency for getting async database sessions."""
-    async with AsyncSessionLocal() as session:
+def ensure_session_factory(app: Any) -> async_sessionmaker[AsyncSession]:
+    """Return *app*'s async session factory, creating one lazily when absent.
+
+    The FastAPI lifespan owns the production factory on ``app.state``.
+    Transports that never run it (a bare ``TestClient`, embedded apps) still
+    need a pool: the first caller builds one from ``app.state.settings`` when
+    present -- so stored pool knobs apply -- otherwise reuses the module
+    factory, and caches the result on ``app.state`` so every later user shares
+    one pool created in the serving event loop.
+    """
+    factory = getattr(app.state, "session_factory", None)
+    if factory is not None:
+        return factory
+    settings_obj = getattr(app.state, "settings", None)
+    if settings_obj is not None:
+        engine = _build_async_engine(settings_obj)
+        app.state.engine = engine
+        factory = async_sessionmaker(
+            engine, class_=AsyncSession, expire_on_commit=True, future=True
+        )
+    else:
+        factory = AsyncSessionLocal
+    app.state.session_factory = factory
+    return factory
+
+
+async def get_async_session(request: Request) -> AsyncGenerator[AsyncSession]:
+    """Dependency for getting async database sessions.
+
+    Resolves the factory from the serving app (``ensure_session_factory``)
+    instead of importing the module-level one, so request handlers share the
+    lifespan-owned pool and tests can substitute one on ``app.state``.
+    """
+    async with ensure_session_factory(request.app)() as session:
         yield session
 
 

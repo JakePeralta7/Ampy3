@@ -32,21 +32,21 @@ from src.app.services.crypto import (
     wrap_secret_key,
 )
 from src.app.services.settings_domain import SettingsSnapshot
-from src.app.settings import settings
+from src.app.settings import Settings, settings
 from src.app.startup import invalidate_setup_token
 
 logger = logging.getLogger(__name__)
 
 
-def _wrap_key() -> str:
+def _wrap_key(settings_obj: Settings | None = None) -> str:
     """The deployment wrap key from the environment-backed settings field."""
-    return getattr(settings, "ampy3_secret_wrap_key", "") or ""
+    return getattr(settings_obj or settings, "ampy3_secret_wrap_key", "") or ""
 
 
-def _stored_secret_value(secret_key: str) -> str:
+def _stored_secret_value(secret_key: str, settings_obj: Settings | None = None) -> str:
     """Stored form of the master key: wrapped when a wrap key is configured,
     legacy plaintext otherwise (``wrap_secret_key`` handles both)."""
-    return wrap_secret_key(secret_key, _wrap_key())
+    return wrap_secret_key(secret_key, _wrap_key(settings_obj))
 
 
 def _truthy(value: Any) -> bool:
@@ -218,8 +218,14 @@ class SettingsService:
     configuration values. The API layer should only handle HTTP concerns.
     """
 
-    def __init__(self) -> None:
-        pass
+    def __init__(self, settings_obj: Settings | None = None) -> None:
+        """Bind the service to the settings snapshot it reads and mutates.
+
+        The composition root (``get_settings_service``) passes nothing and
+        keeps the process-wide instance; tests and embedded callers pass an
+        isolated ``Settings()`` so nothing leaks into the singleton.
+        """
+        self._settings: Settings = settings_obj if settings_obj is not None else settings
 
     # ── Internal Helpers ──────────────────────────────────────────
 
@@ -244,38 +250,46 @@ class SettingsService:
         self, overrides: dict[str, str], *, restart_required: list[str] | None = None
     ) -> SettingsSnapshot:
         """Build the settings read model from DB overrides + code defaults."""
-        behind_proxy_str = overrides.get("behind_proxy", str(settings.behind_proxy).lower())
+        behind_proxy_str = overrides.get("behind_proxy", str(self._settings.behind_proxy).lower())
         behind_proxy = behind_proxy_str.lower() in ("true", "1", "yes")
 
         trusted_proxies_str = overrides.get("trusted_proxies", "")
         trusted_proxies = self._parse_trusted_proxies(trusted_proxies_str)
 
-        sp_cache_default = str(settings.source_playlist_cache_ttl_seconds)
-        ex_cache_default = str(settings.explore_cache_ttl_seconds)
-        req_auth_default = str(settings.require_auth)
+        sp_cache_default = str(self._settings.source_playlist_cache_ttl_seconds)
+        ex_cache_default = str(self._settings.explore_cache_ttl_seconds)
+        req_auth_default = str(self._settings.require_auth)
         req_auth_val = overrides.get("require_auth", req_auth_default).lower()
 
         payload: dict[str, Any] = {
-            "ytmusic_auth_set": bool(overrides.get("ytmusic_auth", settings.ytmusic_auth)),
-            "yt_dlp_timeout": int(overrides.get("yt_dlp_timeout", str(settings.yt_dlp_timeout))),
+            "ytmusic_auth_set": bool(overrides.get("ytmusic_auth", self._settings.ytmusic_auth)),
+            "yt_dlp_timeout": int(
+                overrides.get("yt_dlp_timeout", str(self._settings.yt_dlp_timeout))
+            ),
             "ytmusic_explore_timeout_seconds": int(
                 overrides.get(
                     "ytmusic_explore_timeout_seconds",
-                    str(settings.ytmusic_explore_timeout_seconds),
+                    str(self._settings.ytmusic_explore_timeout_seconds),
                 )
             ),
             "celery_log_level": str(
-                overrides.get("celery_log_level", settings.celery_log_level)
+                overrides.get("celery_log_level", self._settings.celery_log_level)
             ).lower(),
-            "log_format": str(overrides.get("log_format", settings.log_format)).lower(),
+            "log_format": str(overrides.get("log_format", self._settings.log_format)).lower(),
             "celery_worker_concurrency": int(
-                overrides.get("celery_worker_concurrency", str(settings.celery_worker_concurrency))
+                overrides.get(
+                    "celery_worker_concurrency", str(self._settings.celery_worker_concurrency)
+                )
             ),
             "db_pool_timeout_seconds": int(
-                overrides.get("db_pool_timeout_seconds", str(settings.db_pool_timeout_seconds))
+                overrides.get(
+                    "db_pool_timeout_seconds", str(self._settings.db_pool_timeout_seconds)
+                )
             ),
             "db_statement_timeout_ms": int(
-                overrides.get("db_statement_timeout_ms", str(settings.db_statement_timeout_ms))
+                overrides.get(
+                    "db_statement_timeout_ms", str(self._settings.db_statement_timeout_ms)
+                )
             ),
             "source_playlist_cache_ttl_seconds": int(
                 overrides.get("source_playlist_cache_ttl_seconds", sp_cache_default)
@@ -284,38 +298,44 @@ class SettingsService:
                 overrides.get("explore_cache_ttl_seconds", ex_cache_default)
             ),
             "session_ttl_hours": int(
-                overrides.get("session_ttl_hours", str(settings.session_ttl_hours))
+                overrides.get("session_ttl_hours", str(self._settings.session_ttl_hours))
             ),
             "max_bulk_operations": int(
-                overrides.get("max_bulk_operations", str(settings.max_bulk_operations))
+                overrides.get("max_bulk_operations", str(self._settings.max_bulk_operations))
             ),
             "history_retention_enabled": _truthy(
-                overrides.get("history_retention_enabled", settings.history_retention_enabled)
+                overrides.get("history_retention_enabled", self._settings.history_retention_enabled)
             ),
             "sync_run_retention_days": int(
-                overrides.get("sync_run_retention_days", str(settings.sync_run_retention_days))
+                overrides.get(
+                    "sync_run_retention_days", str(self._settings.sync_run_retention_days)
+                )
             ),
             "audit_log_retention_days": int(
-                overrides.get("audit_log_retention_days", str(settings.audit_log_retention_days))
+                overrides.get(
+                    "audit_log_retention_days", str(self._settings.audit_log_retention_days)
+                )
             ),
             "retention_batch_size": int(
-                overrides.get("retention_batch_size", str(settings.retention_batch_size))
+                overrides.get("retention_batch_size", str(self._settings.retention_batch_size))
             ),
             "behind_proxy": behind_proxy,
             "trusted_proxies": trusted_proxies,
             "require_auth": req_auth_val in ("true", "1", "yes"),
-            "app_url": overrides.get("app_url", settings.app_url),
-            "plex_client_id": overrides.get("plex_client_id", settings.plex_client_id),
-            "secret_key_set": bool(overrides.get("secret_key", settings.secret_key)),
-            "oidc_enabled": _truthy(overrides.get("oidc_enabled", settings.oidc_enabled)),
-            "oidc_issuer_url": overrides.get("oidc_issuer_url", settings.oidc_issuer_url),
-            "oidc_client_id": overrides.get("oidc_client_id", settings.oidc_client_id),
+            "app_url": overrides.get("app_url", self._settings.app_url),
+            "plex_client_id": overrides.get("plex_client_id", self._settings.plex_client_id),
+            "secret_key_set": bool(overrides.get("secret_key", self._settings.secret_key)),
+            "oidc_enabled": _truthy(overrides.get("oidc_enabled", self._settings.oidc_enabled)),
+            "oidc_issuer_url": overrides.get("oidc_issuer_url", self._settings.oidc_issuer_url),
+            "oidc_client_id": overrides.get("oidc_client_id", self._settings.oidc_client_id),
             "oidc_client_secret_set": bool(
-                overrides.get("oidc_client_secret", settings.oidc_client_secret)
+                overrides.get("oidc_client_secret", self._settings.oidc_client_secret)
             ),
-            "oidc_redirect_uri": overrides.get("oidc_redirect_uri", settings.oidc_redirect_uri),
+            "oidc_redirect_uri": overrides.get(
+                "oidc_redirect_uri", self._settings.oidc_redirect_uri
+            ),
             "oidc_allowed_groups": overrides.get(
-                "oidc_allowed_groups", settings.oidc_allowed_groups
+                "oidc_allowed_groups", self._settings.oidc_allowed_groups
             ),
             "restart_required": list(restart_required or []),
         }
@@ -326,7 +346,7 @@ class SettingsService:
         for target in metadata:
             for field in target["config_fields"]:
                 key = field["key"]
-                current = overrides.get(key, getattr(settings, key, "") or "")
+                current = overrides.get(key, getattr(self._settings, key, "") or "")
                 if field["sensitive"]:
                     payload[f"{key}_set"] = bool(current)
                 else:
@@ -371,7 +391,7 @@ class SettingsService:
             # (wrapped:v1) when AMPY3_SECRET_WRAP_KEY is configured, and as
             # legacy plaintext otherwise.
             config_keys = {
-                "secret_key": _stored_secret_value(secret_key),
+                "secret_key": _stored_secret_value(secret_key, self._settings),
                 "require_auth": str(require_auth).lower(),
             }
 
@@ -394,8 +414,8 @@ class SettingsService:
                 return False, "Setup already completed"
 
         # Update in-memory settings object so subsequent requests see the new values
-        settings.secret_key = secret_key
-        settings.require_auth = require_auth
+        self._settings.secret_key = secret_key
+        self._settings.require_auth = require_auth
         reset_crypto_caches()
 
         # Setup completes the configured transition: burn the bootstrap token
@@ -471,13 +491,13 @@ class SettingsService:
 
         # Enabling auth requires a usable secret key to sign sessions with;
         # without one the app would derive a well-known signing key.
-        if _truthy(incoming.get("require_auth")) and len(settings.secret_key or "") < 32:
+        if _truthy(incoming.get("require_auth")) and len(self._settings.secret_key or "") < 32:
             raise BadRequestError(
                 "Cannot enable require_auth without a usable secret key (at least "
                 "32 characters). Complete setup or rotate the secret key first."
             )
 
-        was_require_auth = settings.require_auth
+        was_require_auth = self._settings.require_auth
 
         # Validate the merged update BEFORE any DB write/commit.
         _validate_updates_before_commit(incoming)
@@ -558,9 +578,9 @@ class SettingsService:
             rows = result.scalars().all()
             overrides = {row.key: row.value for row in rows}
 
-        settings.load_overrides(overrides)
+        self._settings.load_overrides(overrides)
 
-        await _sync_local_stub_after_auth_change(was_require_auth, settings.require_auth)
+        await _sync_local_stub_after_auth_change(was_require_auth, self._settings.require_auth)
 
         return self._build_settings_snapshot(overrides, restart_required=restart_keys)
 
@@ -714,7 +734,7 @@ class SettingsService:
             stmt = select(Config).where(Config.key == "secret_key")
             result = await session.execute(stmt)
             secret_row = result.scalar_one_or_none()
-            stored_new_secret = _stored_secret_value(new_secret_key)
+            stored_new_secret = _stored_secret_value(new_secret_key, self._settings)
             if secret_row:
                 secret_row.value = stored_new_secret
                 secret_row.updated_at = datetime.now(UTC)
@@ -730,7 +750,7 @@ class SettingsService:
             await session.commit()
 
         # Only after a successful commit switch the working key.
-        settings.secret_key = new_secret_key
+        self._settings.secret_key = new_secret_key
         reset_crypto_caches()
 
         return (

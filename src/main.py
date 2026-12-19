@@ -1,6 +1,5 @@
 """Main entry point for the Ampy3 API."""
 
-import asyncio
 import logging
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -31,6 +30,7 @@ from src.app.core.http_middleware import (
     SecurityHeadersMiddleware,
 )
 from src.app.db import (
+    AsyncSessionLocal,
     close_db,
     ensure_local_stub_session,
     init_db,
@@ -39,6 +39,7 @@ from src.app.db import (
 )
 from src.app.log_config import setup_logging
 from src.app.metrics import metrics_endpoint
+from src.app.readiness import default_readiness_service, get_readiness_service
 from src.app.services import get_sync_target
 from src.app.services.audit import log_security_event, set_audit_actor
 from src.app.services.crypto import get_session_signing_key
@@ -119,6 +120,15 @@ def _unconfigured_allows(request: Request) -> bool:
 async def lifespan(app: FastAPI):
     global _ACTIVE_LOG_SETTINGS
     logger.info("Starting Ampy3 API...")
+
+    # Composition root: request handlers and probes resolve the process
+    # settings snapshot, the session factory and the readiness service from
+    # app.state instead of importing module-level singletons. The factories
+    # are mutated in place by reconfigure_engines_async() below, so these
+    # references stay valid across the startup pool rebuild.
+    app.state.settings = settings
+    app.state.session_factory = AsyncSessionLocal
+    app.state.readiness_service = default_readiness_service()
 
     # Initialize database. Fail hard: an unreachable schema means every
     # request would 500 — refusing to start surfaces the problem immediately.
@@ -479,44 +489,14 @@ async def health():
 app.add_route("/metrics", metrics_endpoint, methods=["GET"])
 
 
-_READINESS_TIMEOUT_SECONDS = 2.0
-
-
-async def _database_readiness_check() -> str:
-    """Bounded database leg of the readiness probe; never raises.
-
-    Returns one of the closed literals ``ok`` / ``unavailable`` /
-    ``not_configured``. ``asyncio.CancelledError`` is a ``BaseException``
-    on Python 3.14, so ``except Exception`` does not swallow caller
-    cancellation; timeouts surface here as ``TimeoutError`` from
-    ``wait_for`` and become ``unavailable`` rather than hanging until
-    the pool timeout (previously the only bound).
-    """
-    from sqlalchemy import text
-
-    from src.app.db import async_engine
-
-    if async_engine is None:
-        return "not_configured"
-
-    async def _ping() -> None:
-        async with async_engine.connect() as conn:
-            await conn.execute(text("SELECT 1"))
-
-    try:
-        await asyncio.wait_for(_ping(), timeout=_READINESS_TIMEOUT_SECONDS)
-    except TimeoutError:
-        logger.warning("Readiness probe timed out after %ss", _READINESS_TIMEOUT_SECONDS)
-        return "unavailable"
-    except Exception as e:
-        logger.error("Readiness probe failed: %s", e, exc_info=True)
-        return "unavailable"
-    return "ok"
+# The probe service is resolved from app.state (see src/app/readiness.py):
+# tests inject one instead of patching database internals, and the route
+# stays a thin parse/call/serialize layer.
 
 
 @app.get("/health/ready")
 @app.get("/readyz")
-async def health_ready():
+async def health_ready(request: Request):
     """Readiness probe: report OK only when the database is reachable.
 
     ``/readyz`` is the canonical alias siblinged to the liveness path
@@ -524,7 +504,7 @@ async def health_ready():
     Both return the same typed body at 200/503, never raise, and carry
     ``Cache-Control: no-store``.
     """
-    database = await _database_readiness_check()
+    database = await get_readiness_service(request.app).database_status()
     ready = database == "ok"
     return JSONResponse(
         status_code=200 if ready else 503,

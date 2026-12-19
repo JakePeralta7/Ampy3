@@ -65,22 +65,26 @@ class Settings(_TargetConfigBase):  # type: ignore[misc]
         validation_alias="DATABASE_PASSWORD",
     )
 
-    @property
-    def database_url(self) -> str:
-        """Construct the database URL from hardcoded host/port + env credentials.
+    def _database_url(self, drivername: str) -> str:
+        """The one URL construction site, shared by every engine dialect.
 
         Built with ``URL.create`` rather than string interpolation: a password
         containing ``@``, ``:``, ``/`` or ``#`` would otherwise be parsed as
         part of the host or path and silently break the connection.
         """
         return URL.create(
-            drivername="postgresql",
+            drivername=drivername,
             username=self.database_username,
             password=self.database_password,
             host=self.database_host,
             port=self.database_port,
             database=self.database_name,
         ).render_as_string(hide_password=False)
+
+    @property
+    def database_url(self) -> str:
+        """Bare PostgreSQL URL (host/tooling default dialect)."""
+        return self._database_url("postgresql")
 
     @property
     def sync_database_url(self) -> str:
@@ -90,14 +94,17 @@ class Settings(_TargetConfigBase):  # type: ignore[misc]
         is not installed in the container. The image ships psycopg v3, so
         every synchronous connection must select that dialect explicitly.
         """
-        return URL.create(
-            drivername="postgresql+psycopg",
-            username=self.database_username,
-            password=self.database_password,
-            host=self.database_host,
-            port=self.database_port,
-            database=self.database_name,
-        ).render_as_string(hide_password=False)
+        return self._database_url("postgresql+psycopg")
+
+    @property
+    def async_database_url(self) -> str:
+        """SQLAlchemy URL for the asynchronous engine (asyncpg).
+
+        The single source for the async dialect: the API engine, the
+        scheduler datastore engine and tests all derive from this instead
+        of string-replacing the bare URL.
+        """
+        return self._database_url("postgresql+asyncpg")
 
     # Celery / Valkey
     celery_broker_url: str = Field(default="redis://valkey:6379/0")
@@ -139,7 +146,7 @@ class Settings(_TargetConfigBase):  # type: ignore[misc]
 
     # YouTube Music
     ytmusic_auth: str = ""
-    yt_dlp_timeout: int = 300
+    yt_dlp_timeout: int = Field(default=300, ge=1)
     # Separate, short timeout for Explore (interactive) calls so a hung
     # ytmusicapi request cannot block a page load for the 300s sync timeout.
     ytmusic_explore_timeout_seconds: int = Field(default=30, ge=1)
