@@ -111,10 +111,17 @@ class MatchRuleDeleteResponse(BaseModel):
 
 
 class NodeTypeOut(BaseModel):
-    """A node type the backend registry can execute."""
+    """A node type the backend registry can execute, with its capabilities."""
 
     type: str
     name: str
+    in_handles: list[str]
+    out_handles: list[str]
+    emits_match: bool
+    produces_candidates: bool
+    accepts_reference: bool
+    #: JSON schema of the node's config model (None when it takes no config).
+    config_schema: dict[str, Any] | None = None
 
 
 class MatchRuleNodesResponse(BaseModel):

@@ -1,5 +1,788 @@
 {
-  "_generated_by": "tests/test_node_registry_contract.py (backend NodeRegistry)",
+  "_generated_by": "scripts/export_node_capabilities.py (backend NodeRegistry)",
+  "nodes": {
+    "constant": {
+      "accepts_reference": false,
+      "config_model": null,
+      "config_schema": null,
+      "emits_match": false,
+      "in_handles": [],
+      "name": "ConstantNode",
+      "out_handles": [
+        "out"
+      ],
+      "produces_candidates": false
+    },
+    "filter": {
+      "accepts_reference": true,
+      "config_model": "FilterConfig",
+      "config_schema": {
+        "additionalProperties": true,
+        "properties": {
+          "field": {
+            "anyOf": [
+              {
+                "enum": [
+                  "title",
+                  "artist_name",
+                  "album_name"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Field"
+          },
+          "substring_score": {
+            "anyOf": [
+              {
+                "maximum": 1.0,
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Substring Score"
+          },
+          "threshold": {
+            "anyOf": [
+              {
+                "maximum": 1.0,
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Threshold"
+          }
+        },
+        "title": "FilterConfig",
+        "type": "object"
+      },
+      "emits_match": false,
+      "in_handles": [
+        "candidates",
+        "in",
+        "reference"
+      ],
+      "name": "FilterNode",
+      "out_handles": [
+        "out"
+      ],
+      "produces_candidates": false
+    },
+    "logic_op": {
+      "accepts_reference": false,
+      "config_model": "LogicOpConfig",
+      "config_schema": {
+        "additionalProperties": true,
+        "properties": {
+          "operation": {
+            "anyOf": [
+              {
+                "enum": [
+                  "and",
+                  "or",
+                  "not",
+                  "if_else"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Operation"
+          }
+        },
+        "title": "LogicOpConfig",
+        "type": "object"
+      },
+      "emits_match": false,
+      "in_handles": [
+        "a",
+        "b",
+        "condition",
+        "false",
+        "in",
+        "true"
+      ],
+      "name": "LogicOpNode",
+      "out_handles": [
+        "false",
+        "out",
+        "true"
+      ],
+      "produces_candidates": false
+    },
+    "match_album": {
+      "accepts_reference": true,
+      "config_model": "AlbumMatchConfig",
+      "config_schema": {
+        "additionalProperties": true,
+        "properties": {
+          "strategy": {
+            "anyOf": [
+              {
+                "enum": [
+                  "exact",
+                  "contains",
+                  "fuzzy"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Strategy"
+          },
+          "threshold": {
+            "anyOf": [
+              {
+                "maximum": 1.0,
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Threshold"
+          }
+        },
+        "title": "AlbumMatchConfig",
+        "type": "object"
+      },
+      "emits_match": true,
+      "in_handles": [
+        "candidates",
+        "in",
+        "reference"
+      ],
+      "name": "AlbumMatchNode",
+      "out_handles": [
+        "out"
+      ],
+      "produces_candidates": true
+    },
+    "match_composite": {
+      "accepts_reference": true,
+      "config_model": "CompositeMatchConfig",
+      "config_schema": {
+        "$defs": {
+          "CompositeStrategyConfig": {
+            "additionalProperties": true,
+            "properties": {
+              "artist_weight": {
+                "anyOf": [
+                  {
+                    "maximum": 1.0,
+                    "minimum": 0.0,
+                    "type": "number"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "title": "Artist Weight"
+              },
+              "strategy": {
+                "anyOf": [
+                  {
+                    "enum": [
+                      "exact",
+                      "contains",
+                      "fuzzy"
+                    ],
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "title": "Strategy"
+              },
+              "threshold": {
+                "anyOf": [
+                  {
+                    "maximum": 1.0,
+                    "minimum": 0.0,
+                    "type": "number"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "title": "Threshold"
+              },
+              "title_threshold": {
+                "anyOf": [
+                  {
+                    "maximum": 1.0,
+                    "minimum": 0.0,
+                    "type": "number"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "title": "Title Threshold"
+              },
+              "title_weight": {
+                "anyOf": [
+                  {
+                    "maximum": 1.0,
+                    "minimum": 0.0,
+                    "type": "number"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "title": "Title Weight"
+              },
+              "type": {
+                "enum": [
+                  "fuzzy",
+                  "album"
+                ],
+                "title": "Type",
+                "type": "string"
+              }
+            },
+            "required": [
+              "type"
+            ],
+            "title": "CompositeStrategyConfig",
+            "type": "object"
+          }
+        },
+        "additionalProperties": true,
+        "properties": {
+          "mode": {
+            "anyOf": [
+              {
+                "enum": [
+                  "sequential",
+                  "intersection"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Mode"
+          },
+          "require_all": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Require All"
+          },
+          "strategies": {
+            "items": {
+              "$ref": "#/$defs/CompositeStrategyConfig"
+            },
+            "minItems": 1,
+            "title": "Strategies",
+            "type": "array"
+          }
+        },
+        "required": [
+          "strategies"
+        ],
+        "title": "CompositeMatchConfig",
+        "type": "object"
+      },
+      "emits_match": true,
+      "in_handles": [
+        "candidates",
+        "in",
+        "reference"
+      ],
+      "name": "CompositeMatchNode",
+      "out_handles": [
+        "out"
+      ],
+      "produces_candidates": true
+    },
+    "match_fuzzy": {
+      "accepts_reference": true,
+      "config_model": "FuzzyMatchConfig",
+      "config_schema": {
+        "additionalProperties": true,
+        "properties": {
+          "artist_weight": {
+            "anyOf": [
+              {
+                "maximum": 1.0,
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Artist Weight"
+          },
+          "title_threshold": {
+            "anyOf": [
+              {
+                "maximum": 1.0,
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Title Threshold"
+          },
+          "title_weight": {
+            "anyOf": [
+              {
+                "maximum": 1.0,
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Title Weight"
+          }
+        },
+        "title": "FuzzyMatchConfig",
+        "type": "object"
+      },
+      "emits_match": true,
+      "in_handles": [
+        "candidates",
+        "in",
+        "reference"
+      ],
+      "name": "FuzzyMatchNode",
+      "out_handles": [
+        "out"
+      ],
+      "produces_candidates": true
+    },
+    "match_output": {
+      "accepts_reference": false,
+      "config_model": null,
+      "config_schema": null,
+      "emits_match": true,
+      "in_handles": [
+        "in"
+      ],
+      "name": "MatchOutputNode",
+      "out_handles": [],
+      "produces_candidates": false
+    },
+    "plex_search": {
+      "accepts_reference": false,
+      "config_model": "PlexSearchConfig",
+      "config_schema": {
+        "additionalProperties": true,
+        "properties": {
+          "max_results": {
+            "anyOf": [
+              {
+                "maximum": 500,
+                "minimum": 1,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Max Results"
+          },
+          "search_type": {
+            "anyOf": [
+              {
+                "enum": [
+                  "title_artist_album",
+                  "title_artist",
+                  "artist_album",
+                  "title_only",
+                  "artist_only",
+                  "artist_tracks",
+                  "album_only"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Search Type"
+          }
+        },
+        "title": "PlexSearchConfig",
+        "type": "object"
+      },
+      "emits_match": false,
+      "in_handles": [
+        "in"
+      ],
+      "name": "PlexSearchNode",
+      "out_handles": [
+        "out"
+      ],
+      "produces_candidates": true
+    },
+    "search": {
+      "accepts_reference": false,
+      "config_model": "SearchFieldsConfig",
+      "config_schema": {
+        "additionalProperties": true,
+        "properties": {
+          "fields": {
+            "anyOf": [
+              {
+                "items": {
+                  "enum": [
+                    "search_title",
+                    "search_artist",
+                    "search_album"
+                  ],
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Fields"
+          },
+          "max_results": {
+            "anyOf": [
+              {
+                "maximum": 500,
+                "minimum": 1,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Max Results"
+          }
+        },
+        "title": "SearchFieldsConfig",
+        "type": "object"
+      },
+      "emits_match": false,
+      "in_handles": [
+        "in"
+      ],
+      "name": "SearchNode",
+      "out_handles": [
+        "out"
+      ],
+      "produces_candidates": true
+    },
+    "similarity": {
+      "accepts_reference": false,
+      "config_model": "SimilarityConfig",
+      "config_schema": {
+        "additionalProperties": true,
+        "properties": {
+          "algorithm": {
+            "anyOf": [
+              {
+                "enum": [
+                  "exact",
+                  "substring",
+                  "jaccard",
+                  "token_sort"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Algorithm"
+          }
+        },
+        "title": "SimilarityConfig",
+        "type": "object"
+      },
+      "emits_match": false,
+      "in_handles": [
+        "a",
+        "b",
+        "in"
+      ],
+      "name": "SimilarityNode",
+      "out_handles": [
+        "out"
+      ],
+      "produces_candidates": false
+    },
+    "threshold": {
+      "accepts_reference": false,
+      "config_model": "ThresholdConfig",
+      "config_schema": {
+        "additionalProperties": true,
+        "properties": {
+          "threshold": {
+            "anyOf": [
+              {
+                "maximum": 1.0,
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Threshold"
+          }
+        },
+        "title": "ThresholdConfig",
+        "type": "object"
+      },
+      "emits_match": false,
+      "in_handles": [
+        "in"
+      ],
+      "name": "ThresholdNode",
+      "out_handles": [
+        "out"
+      ],
+      "produces_candidates": false
+    },
+    "track_source": {
+      "accepts_reference": false,
+      "config_model": null,
+      "config_schema": null,
+      "emits_match": false,
+      "in_handles": [],
+      "name": "TrackSourceNode",
+      "out_handles": [
+        "out"
+      ],
+      "produces_candidates": false
+    },
+    "transform": {
+      "accepts_reference": false,
+      "config_model": "TransformConfig",
+      "config_schema": {
+        "additionalProperties": true,
+        "properties": {
+          "case_sensitive": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Case Sensitive"
+          },
+          "delimiter": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Delimiter"
+          },
+          "end": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "End"
+          },
+          "field": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Field"
+          },
+          "find": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Find"
+          },
+          "group": {
+            "anyOf": [
+              {
+                "minimum": 0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Group"
+          },
+          "operation": {
+            "anyOf": [
+              {
+                "enum": [
+                  "lowercase",
+                  "uppercase",
+                  "trim",
+                  "replace",
+                  "regex_replace",
+                  "regex_match",
+                  "regex_extract",
+                  "contains",
+                  "split",
+                  "join",
+                  "substring"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Operation"
+          },
+          "pattern": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Pattern"
+          },
+          "replacement": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Replacement"
+          },
+          "start": {
+            "anyOf": [
+              {
+                "minimum": 0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Start"
+          },
+          "substring": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Substring"
+          },
+          "target_field": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Target Field"
+          }
+        },
+        "title": "TransformConfig",
+        "type": "object"
+      },
+      "emits_match": false,
+      "in_handles": [
+        "in"
+      ],
+      "name": "TransformNode",
+      "out_handles": [
+        "out"
+      ],
+      "produces_candidates": false
+    }
+  },
   "types": [
     "constant",
     "filter",

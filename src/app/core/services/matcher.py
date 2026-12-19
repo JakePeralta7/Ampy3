@@ -217,6 +217,12 @@ class NodeGraphExecutor:
         trace: list[dict[str, Any]] | None = [] if collect_trace else None
         match_results: list[dict[str, Any]] = []
         emitted_keys: set[str] = set()
+        # Capability sets come from the node registry (declared on each
+        # handler), never from hard-coded type-name tuples here.
+        emit_node_types = NodeRegistry.types_emitting_match()
+        reference_node_types = (
+            NodeRegistry.types_accepting_reference() & NodeRegistry.types_emitting_match()
+        )
 
         def _emit_match(match_data: Any) -> None:
             if not isinstance(match_data, dict):
@@ -248,8 +254,7 @@ class NodeGraphExecutor:
             # order that emitted a metadata dict supplies the reference, so
             # transform rewrites upstream of this match node are scored —
             # a sibling branch that merely ran earlier is not.
-            match_node_types = ("match_composite", "match_fuzzy", "match_album")
-            if node["type"] in match_node_types and "reference" not in inputs:
+            if node["type"] in reference_node_types and "reference" not in inputs:
                 node_ancestors = ancestors.get(nid, set())
                 for src_nid in reversed(sorted_ids[: plan.sorted_pos[nid]]):
                     if src_nid not in node_ancestors:
@@ -279,12 +284,6 @@ class NodeGraphExecutor:
                     }
                 )
 
-            emit_node_types = (
-                "match_composite",
-                "match_fuzzy",
-                "match_album",
-                "match_output",
-            )
             if node["type"] in emit_node_types:
                 _emit_match(result.get("out"))
 

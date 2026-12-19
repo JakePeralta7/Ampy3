@@ -9,6 +9,9 @@ from src.app.core.nodes.registry import register_node
 
 @register_node("track_source")
 class TrackSourceNode(NodeHandlerBase):
+    in_handles = frozenset()
+    out_handles = frozenset({"out"})
+
     async def execute(self, track: TrackMetadata, inputs: NodeInputs) -> NodeOutputs:
         return {
             "out": {
@@ -25,6 +28,9 @@ class TrackSourceNode(NodeHandlerBase):
 
 @register_node("constant")
 class ConstantNode(NodeHandlerBase):
+    in_handles = frozenset()
+    out_handles = frozenset({"out"})
+
     async def execute(self, track: TrackMetadata, inputs: NodeInputs) -> NodeOutputs:
         return {"out": self._config.get("value", "")}
 

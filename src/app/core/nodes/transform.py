@@ -8,6 +8,7 @@ from typing import Any
 from src.app.core.models import TrackMetadata
 from src.app.core.nodes.base import NodeHandlerBase, NodeInputs, NodeOutputs
 from src.app.core.nodes.registry import register_node
+from src.app.match_rules.schema import TransformConfig
 
 
 def _apply_string_op(value: Any, config: dict[str, Any], operation: str) -> Any:
@@ -59,6 +60,10 @@ def _apply_string_op(value: Any, config: dict[str, Any], operation: str) -> Any:
 
 @register_node("transform")
 class TransformNode(NodeHandlerBase):
+    config_model = TransformConfig
+    in_handles = frozenset({"in"})
+    out_handles = frozenset({"out"})
+
     async def execute(self, track: TrackMetadata, inputs: NodeInputs) -> NodeOutputs:
         field = self._config.get("field", "value")
         target_field = self._config.get("target_field", field)

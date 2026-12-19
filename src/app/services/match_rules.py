@@ -146,8 +146,8 @@ def validate_savable_rule(yaml_content: str) -> RuleDefinition:
     return rule_def
 
 
-def list_node_types() -> list[dict[str, str]]:
-    """Return the node types the backend registry can execute."""
+def list_node_types() -> list[dict[str, Any]]:
+    """Return the node types the backend registry can execute, with capabilities."""
     import src.app.core.nodes  # noqa: F401  (populates the registry)
     from src.app.core.nodes.registry import NodeRegistry
 

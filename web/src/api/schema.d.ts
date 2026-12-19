@@ -2052,11 +2052,25 @@ export interface components {
         };
         /**
          * NodeTypeOut
-         * @description A node type the backend registry can execute.
+         * @description A node type the backend registry can execute, with its capabilities.
          */
         NodeTypeOut: {
+            /** Accepts Reference */
+            accepts_reference: boolean;
+            /** Config Schema */
+            config_schema?: {
+                [key: string]: unknown;
+            } | null;
+            /** Emits Match */
+            emits_match: boolean;
+            /** In Handles */
+            in_handles: string[];
             /** Name */
             name: string;
+            /** Out Handles */
+            out_handles: string[];
+            /** Produces Candidates */
+            produces_candidates: boolean;
             /** Type */
             type: string;
         };

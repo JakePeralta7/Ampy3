@@ -44,6 +44,7 @@ stored in YAML — the auto-layout algorithm generates them at render time.
 
 from __future__ import annotations
 
+from collections.abc import Iterable, Mapping
 from typing import Any, Literal
 
 from pydantic import BaseModel, Field, field_validator, model_validator
@@ -167,6 +168,18 @@ class LogicOpConfig(_ConfigModel):
     operation: Literal["and", "or", "not", "if_else"] | None = None
 
 
+# ─── Registry-derived capability tables ──────────────────────────
+# The node registry (core.nodes) is the source of truth for every table
+# below.  match_rules must not import core (enforced by
+# tests/test_architecture_layers.py), so the registry cannot be read from
+# here: instead ``sync_node_capabilities`` is called by the nodes package
+# once autoload has registered every handler, replacing the tables in
+# place (validator keeps references to these objects).  The literals below
+# are the fallback used when only match_rules is imported (pure validator
+# tests); tests/test_node_registry_contract.py asserts they equal the
+# registry-derived values, so a forgotten entry fails CI instead of
+# silently weakening validation.
+
 #: Node type -> config model enforced by ``validator.py`` at save time.
 NODE_CONFIG_MODELS: dict[str, type[BaseModel]] = {
     "search": SearchFieldsConfig,
@@ -184,9 +197,13 @@ NODE_CONFIG_MODELS: dict[str, type[BaseModel]] = {
 #: Node types whose output can carry a candidate ``item_id``.  A
 #: ``match_output`` with none of these among its ancestors can never emit a
 #: match (``track_source -> match_output`` just echoes the source track).
-CANDIDATE_PRODUCING_TYPES = frozenset(
-    {"search", "plex_search", "match_fuzzy", "match_album", "match_composite"}
-)
+CANDIDATE_PRODUCING_TYPES: set[str] = {
+    "search",
+    "plex_search",
+    "match_fuzzy",
+    "match_album",
+    "match_composite",
+}
 
 #: Valid incoming edge handles per node type (save-time handle validity).
 NODE_IN_HANDLES: dict[str, frozenset[str]] = {
@@ -207,9 +224,38 @@ NODE_IN_HANDLES: dict[str, frozenset[str]] = {
 
 #: Valid outgoing edge handles per node type.
 NODE_OUT_HANDLES: dict[str, frozenset[str]] = {
-    node_type: frozenset({"out", "true", "false"} if node_type == "logic_op" else {"out"})
+    node_type: (
+        frozenset({"out", "true", "false"})
+        if node_type == "logic_op"
+        else frozenset()
+        if node_type == "match_output"
+        else frozenset({"out"})
+    )
     for node_type in NODE_IN_HANDLES
 }
+
+
+def sync_node_capabilities(
+    *,
+    config_models: Mapping[str, type[BaseModel]],
+    in_handles: Mapping[str, frozenset[str]],
+    out_handles: Mapping[str, frozenset[str]],
+    candidate_producing_types: Iterable[str],
+) -> None:
+    """Replace the capability tables with the values declared by the registry.
+
+    Called by ``src.app.core.nodes`` after autoload.  The tables are mutated
+    in place (never rebound) because ``validator.py` holds references to
+    these exact objects.
+    """
+    NODE_CONFIG_MODELS.clear()
+    NODE_CONFIG_MODELS.update(config_models)
+    NODE_IN_HANDLES.clear()
+    NODE_IN_HANDLES.update(in_handles)
+    NODE_OUT_HANDLES.clear()
+    NODE_OUT_HANDLES.update(out_handles)
+    CANDIDATE_PRODUCING_TYPES.clear()
+    CANDIDATE_PRODUCING_TYPES.update(candidate_producing_types)
 
 
 class NodeDef(BaseModel):
