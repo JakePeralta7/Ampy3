@@ -189,9 +189,13 @@ def _get_multifernet() -> MultiFernet:
     global _MULTIFERNET
     _require_secret("token encryption")
     secret = current_settings().secret_key
-    if _MULTIFERNET is None or _MULTIFERNET[0] != secret:
-        _MULTIFERNET = (secret, MultiFernet([_fernet_for(secret)]))
-    return _MULTIFERNET[1]
+    cached = _MULTIFERNET
+    if cached is None or cached[0] != secret:
+        cached = (secret, MultiFernet([_fernet_for(secret)]))
+        _MULTIFERNET = cached
+    # Return the local tuple: another thread may have swapped the global for a
+    # different secret between the assignment and this return.
+    return cached[1]
 
 
 def get_session_signing_key() -> bytes:
@@ -211,9 +215,11 @@ def get_session_signing_key() -> bytes:
             "from an empty secret. Complete setup first."
         )
     global _SESSION_KEY
-    if _SESSION_KEY is None or _SESSION_KEY[0] != secret:
-        _SESSION_KEY = (secret, _derive_key(b"session-signing", secret))
-    return _SESSION_KEY[1]
+    cached = _SESSION_KEY
+    if cached is None or cached[0] != secret:
+        cached = (secret, _derive_key(b"session-signing", secret))
+        _SESSION_KEY = cached
+    return cached[1]
 
 
 def _require_secret(purpose_label: str) -> None:
@@ -252,9 +258,11 @@ def get_oidc_state_signing_key() -> bytes:
     _require_secret("OIDC state signing")
     global _OIDC_STATE_KEY
     secret = current_settings().secret_key
-    if _OIDC_STATE_KEY is None or _OIDC_STATE_KEY[0] != secret:
-        _OIDC_STATE_KEY = (secret, _derive_key(b"oidc-state-signing-v1", secret))
-    return _OIDC_STATE_KEY[1]
+    cached = _OIDC_STATE_KEY
+    if cached is None or cached[0] != secret:
+        cached = (secret, _derive_key(b"oidc-state-signing-v1", secret))
+        _OIDC_STATE_KEY = cached
+    return cached[1]
 
 
 def get_pin_binding_key() -> bytes:

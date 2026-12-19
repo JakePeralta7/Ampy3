@@ -448,23 +448,53 @@ SETTINGS_SINGLETON_IMPORT_EXCEPTIONS: dict[str, str] = {
     "src/app/startup.py": (
         "Startup loader: applies config-table overrides to the process settings object"
     ),
-    "src/app/settings_context.py": (
-        "Provider fallback: the process snapshot is the default outside a bound scope"
-    ),
 }
 
 
 def _imports_settings_singleton(path: Path) -> bool:
-    """Whether *path* imports the `settings` singleton from src.app.settings."""
+    """Whether *path* reaches the mutable settings singleton by any import form.
+
+    Covers ``from src.app.settings import settings``, ``from src.app import
+    settings`` (the module, then ``settings.settings``) and ``import
+    src.app.settings`` (including aliases and submodule imports).
+    """
     tree = ast.parse(path.read_text(encoding="utf-8"))
     for node in ast.walk(tree):
-        if (
-            isinstance(node, ast.ImportFrom)
-            and node.module == "src.app.settings"
-            and any(alias.name == "settings" for alias in node.names)
-        ):
-            return True
+        if isinstance(node, ast.ImportFrom):
+            names = {alias.name for alias in node.names}
+            if node.module == "src.app.settings" and "settings" in names:
+                return True
+            if node.module == "src.app" and "settings" in names:
+                return True
+        elif isinstance(node, ast.Import):
+            for alias in node.names:
+                if alias.name == "src.app.settings" or alias.name.startswith("src.app.settings."):
+                    return True
     return False
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "from src.app.settings import settings\n",
+        "from src.app.settings import settings as process_settings\n",
+        "from src.app import settings\n",
+        "from src.app import settings as settings_module\n",
+        "import src.app.settings\n",
+        "import src.app.settings as settings_module\n",
+    ],
+)
+def test_settings_singleton_detector_covers_import_forms(tmp_path: Path, source: str) -> None:
+    """The ratchet must see every spelling that reaches the mutable singleton."""
+    probe = tmp_path / "probe.py"
+    probe.write_text(source, encoding="utf-8")
+    assert _imports_settings_singleton(probe)
+
+
+def test_settings_singleton_detector_ignores_non_singleton_imports(tmp_path: Path) -> None:
+    probe = tmp_path / "probe.py"
+    probe.write_text("from src.app.settings import Settings, settings_snapshot\n", encoding="utf-8")
+    assert not _imports_settings_singleton(probe)
 
 
 @pytest.mark.parametrize(

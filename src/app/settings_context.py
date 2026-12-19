@@ -20,7 +20,7 @@ from contextlib import contextmanager
 from contextvars import ContextVar, Token
 from typing import Any
 
-from src.app.settings import Settings, SettingsSnapshot, settings, settings_snapshot
+from src.app.settings import Settings, SettingsSnapshot, settings_snapshot
 
 _current: ContextVar[SettingsSnapshot | None] = ContextVar("ampy3_current_settings", default=None)
 
@@ -46,9 +46,13 @@ def settings_source() -> Settings:
 
     Reserved for the settings owner (:class:`SettingsService`) that applies
     updates; everything else reads ``current_settings()``.
+
+    The fallback goes through ``settings_snapshot()`` instead of importing the
+    process object by value, so monkeypatching ``src.app.settings.settings``
+    (tests, embedded apps) is visible immediately.
     """
     snapshot = _current.get()
-    return settings if snapshot is None else snapshot.source
+    return settings_snapshot().source if snapshot is None else snapshot.source
 
 
 def bind_settings(
