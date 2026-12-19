@@ -1,11 +1,18 @@
-"""Integration connection persistence and Dispatch settings operations.
+"""Shared Dispatch delivery kernel and public integration facade.
 
-This module owns the only write path for
+Connection CRUD and secret-free projection live in
+:mod:`src.app.services.integration_connections``; the durable delivery
+lifecycle lives in :mod:`src.app.services.delivery_processor``. This module
+keeps the helpers shared by both (dispatch records, failure classification,
+backoff, outbox sweep, post-sync hook) and re-exports the moved public surface
+through ``__getattr__`` so existing imports keep working.
+
+The connection module owns the only write path for
 ``integration_connection.secrets``: every declared sensitive value is
 encrypted with the application master key before it reaches the database and
 undeclared secret keys are rejected. API responses are projected through the
 secret-free schemas in :mod:`src.app.schemas.integrations`; token plaintext and
-ciphertext never leave this module.
+ciphertext never leave the service layer.
 """
 
 from __future__ import annotations
