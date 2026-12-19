@@ -46,7 +46,7 @@ The phase takes `source_url`, `source`, optional `schedule_id`, and `target_ids`
 
 **Lives in:** [`app.worker.phases.MatchPhase`][app.worker.phases.MatchPhase]
 
-- Loads **all active match rules** in priority order via [`get_active_rules_sync`][app.core.services.matcher.get_active_rules_sync]
+- Loads **all active match rules** in priority order via [`get_active_rules_sync`][app.services.match_rules.get_active_rules_sync]
 - For each rule, runs [`MatchEngine.run(track, rules=...)`][app.core.services.matcher.MatchEngine] which executes the rule's node graph against the target library
 - Persists a [`PlaylistTrackTarget`][app.models.PlaylistTrackTarget] row per matched track with the resulting `MatchResult` data
 - **Falls back** to a direct `target.search_library(...)` call if no rule produces a match (see [`MatchPhase._fallback_search`][app.worker.phases.MatchPhase])

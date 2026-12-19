@@ -71,9 +71,7 @@ def test_load_overrides_bumps_the_snapshot_version() -> None:
 
 def test_get_settings_dependency_reads_app_state() -> None:
     snapshot = SettingsSnapshot(process_settings, version=7)
-    request = SimpleNamespace(
-        app=SimpleNamespace(state=SimpleNamespace(settings=snapshot))
-    )
+    request = SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace(settings=snapshot)))
     assert get_settings(request) is snapshot  # type: ignore[arg-type]
 
 

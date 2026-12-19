@@ -22,7 +22,7 @@ flowchart LR
 ```
 
 1. **Fetch source track** as [`TrackMetadata`][app.core.models.TrackMetadata] and persist in `playlist_tracks`.
-2. **Load active match rules** via [`get_active_rules_sync`][app.core.services.matcher.get_active_rules_sync] — returns **all active rules ordered by priority** (not "the active rule").
+2. **Load active match rules** via [`get_active_rules_sync`][app.services.match_rules.get_active_rules_sync] — returns **all active rules ordered by priority** (not "the active rule").
 3. **Execute the rules** via [`MatchEngine.run(track, rules=...)`][app.core.services.matcher.MatchEngine] — runs each rule's canvas and collects matches.
 4. **Accept the best match** that passes the threshold and persists a [`PlaylistTrackTarget`][app.models.PlaylistTrackTarget] row.
 5. **Fallback** — if no rule produces a match, [`MatchPhase._fallback_search`][app.worker.phases.MatchPhase] calls `target.search_library(...)` directly with title/artist/album.
@@ -108,7 +108,7 @@ Notes on the YAML schema:
 
 **All rules with `is_active = true` participate**, in `priority` order. There is no "only one active rule" concept.
 
-- [`MatchPhase._match_with_rules`][app.worker.phases.MatchPhase] calls [`get_active_rules_sync()`][app.core.services.matcher.get_active_rules_sync] (sync version for Celery), which returns `SELECT * FROM match_rules WHERE is_active ORDER BY priority`.
+- [`MatchPhase._match_with_rules`][app.worker.phases.MatchPhase] calls [`get_active_rules_sync()`][app.services.match_rules.get_active_rules_sync] (sync version for Celery), which returns `SELECT * FROM match_rules WHERE is_active ORDER BY priority`.
 - [`MatchEngine.run`][app.core.services.matcher.MatchEngine] iterates them in order; the first rule that produces a match wins.
 - Toggle a rule on/off or reorder via `PUT /api/v1/match-rules/reorder` (see [Reference → API](../reference/api.md)).
 
@@ -145,7 +145,8 @@ After every change, run an affected sync and re-check the **Audit log**.
 
 ## Where to look next
 
-- [`app.core.services.matcher`][app.core.services.matcher] — `NodeGraphExecutor`, `MatchEngine`, `get_active_rules_sync`
+- [`app.core.services.matcher`][app.core.services.matcher] — `NodeGraphExecutor`, `MatchEngine`
+- [`app.services.match_rules`][app.services.match_rules] — active-rule loading (`get_active_rules`, `get_active_rules_sync`)
 - [`app.core.matching`][app.core.matching] — pure scoring helpers (`_best_match`, `_match_titles`, `_artist_similarity`, `_normalize_album`)
 - [`app.match_rules`][app.match_rules] — schema, parser, validator, loader, layout
 - [`app.core.nodes`][app.core.nodes] — all built-in node handlers

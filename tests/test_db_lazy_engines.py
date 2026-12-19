@@ -65,9 +65,7 @@ def test_engine_kwargs_helpers_are_explicit_and_settings_driven() -> None:
     async_kwargs = async_engine_kwargs(configured)
     sync_kwargs = sync_engine_kwargs(configured)
     assert async_kwargs["pool_timeout"] == sync_kwargs["pool_timeout"] == 9
-    assert async_kwargs["connect_args"] == {
-        "server_settings": {"statement_timeout": "1234"}
-    }
+    assert async_kwargs["connect_args"] == {"server_settings": {"statement_timeout": "1234"}}
     assert sync_kwargs["connect_args"] == {"options": "-c statement_timeout=1234"}
     for kwargs in (async_kwargs, sync_kwargs):
         assert kwargs["pool_pre_ping"] is True
