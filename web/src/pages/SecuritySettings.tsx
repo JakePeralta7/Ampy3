@@ -13,10 +13,10 @@ import {
 import { AlertCircle, CheckCircle2, Key, Loader, Lock, RotateCcw } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { type SettingsUpdate, settingsAPI } from "../api/settings";
+import { SettingsAlerts } from "../components/Settings/SettingsAlerts";
+import { SettingsFormActions } from "../components/Settings/SettingsFormActions";
+import { settingsErrorSummaryItems } from "../components/Settings/settingsErrors";
 import { RestartNotice } from "../features/settings/RestartNotice";
-import { SettingsAlerts } from "../features/settings/SettingsAlerts";
-import { SettingsFormActions } from "../features/settings/SettingsFormActions";
-import { settingsErrorSummaryItems } from "../features/settings/settingsErrors";
 import { useSettingsForm } from "../hooks/useSettingsForm";
 import { getErrorMessage } from "../lib/utils";
 

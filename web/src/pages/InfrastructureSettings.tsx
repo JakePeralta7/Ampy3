@@ -12,10 +12,10 @@ import {
 import { AlertCircle, Loader } from "lucide-react";
 import { useState } from "react";
 import type { SettingsUpdate } from "../api/settings";
+import { SettingsAlerts } from "../components/Settings/SettingsAlerts";
+import { SettingsFormActions } from "../components/Settings/SettingsFormActions";
+import { settingsErrorSummaryItems } from "../components/Settings/settingsErrors";
 import { RestartNotice } from "../features/settings/RestartNotice";
-import { SettingsAlerts } from "../features/settings/SettingsAlerts";
-import { SettingsFormActions } from "../features/settings/SettingsFormActions";
-import { settingsErrorSummaryItems } from "../features/settings/settingsErrors";
 import { useSettingsForm } from "../hooks/useSettingsForm";
 import { parsePositiveInt } from "../lib/numbers";
 
