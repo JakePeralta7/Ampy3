@@ -193,7 +193,7 @@ async def test_plex_combined_search_propagates_upstream():
     http = _FailingHttp(_http_error(502, {"Retry-After": "0"}))
     manager = PlexSearchManager(_FakePlexClient(http))
     with pytest.raises(UpstreamUnavailableError):
-        await manager._search_by_title_artist_album(title="Song", artist="Artist")
+        await manager.search_title_artist_album(title="Song", artist="Artist")
 
 
 # ── Jellyfin infra-error propagation + pagination ─────────────────

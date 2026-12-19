@@ -607,7 +607,7 @@ async def test_plex_pre_selection_uses_duration():
     # Containment title (not exact, so the duration bypass for exact
     # title+artist does not apply): the 400s variant conflicts with the
     # 200s source duration and is penalised despite coming first.
-    results = await manager._search_by_title_artist_album(
+    results = await manager.search_title_artist_album(
         title="Song Live", artist="Artist", duration_ms=200_000
     )
     assert [r["item_id"] for r in results] == ["/library/metadata/11"]

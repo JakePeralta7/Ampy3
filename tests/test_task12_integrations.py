@@ -664,7 +664,7 @@ async def test_plex_guid_exact_candidate_wins_when_fuzzy_returns_none():
 
     manager = PlexSearchManager(_FakePlexClient(_FakePlexHttp(_PLEX_LEAVES_NO_FUZZY_XML)))
 
-    results = await manager._search_by_title_artist_album(
+    results = await manager.search_title_artist_album(
         title="Enter Sandman",
         artist="Metallica",
         provider_ids={"MusicBrainzTrack": _PLEX_MBID},
@@ -678,28 +678,23 @@ async def test_plex_without_source_ids_keeps_fuzzy_preselection():
 
     manager = PlexSearchManager(_FakePlexClient(_FakePlexHttp(_PLEX_LEAVES_XML)))
 
-    results = await manager._search_by_title_artist_album(title="Enter Sandman", artist="Metallica")
+    results = await manager.search_title_artist_album(title="Enter Sandman", artist="Metallica")
 
     assert [r["item_id"] for r in results] == ["/library/metadata/10"]
 
 
-async def test_call_search_library_threads_ids_with_signature_guard():
+async def test_call_search_library_threads_ids():
     from src.app.core.nodes.search import _call_search_library
 
     seen: dict = {}
 
-    class _NewTarget:
+    class _Target:
         async def search_library(self, title="", duration_ms=None, provider_ids=None, isrc=None):
             seen.update(title=title, duration_ms=duration_ms, provider_ids=provider_ids, isrc=isrc)
             return []
 
-    class _OldTarget:
-        async def search_library(self, title="", duration_ms=None):
-            seen.update(title=title, duration_ms=duration_ms)
-            return []
-
     await _call_search_library(
-        _NewTarget(), 123, {"MusicBrainzTrack": "x"}, "DEZ032400001", title="Song"
+        _Target(), 123, {"MusicBrainzTrack": "x"}, "DEZ032400001", title="Song"
     )
     assert seen == {
         "title": "Song",
@@ -707,13 +702,6 @@ async def test_call_search_library_threads_ids_with_signature_guard():
         "provider_ids": {"MusicBrainzTrack": "x"},
         "isrc": "DEZ032400001",
     }
-
-    seen.clear()
-    # Older signature: ids are omitted by the guard, no TypeError.
-    await _call_search_library(
-        _OldTarget(), 123, {"MusicBrainzTrack": "x"}, "DEZ032400001", title="Song"
-    )
-    assert seen == {"title": "Song", "duration_ms": 123}
 
 
 @pytest.mark.parametrize("manager_cls", ["plex", "jellyfin"])

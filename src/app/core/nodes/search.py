@@ -19,25 +19,19 @@ async def _call_search_library(  # noqa: ANN001, ANN202
     isrc=None,
     **kwargs,
 ):
-    """``search_library`` with source duration/ids when the target accepts them.
+    """``search_library`` with the source duration and recording ids.
 
-    Same signature-guard precedent as ``duration_ms``: targets whose
-    ``search_library`` grew ``provider_ids``/``isrc`` parameters receive
-    them (pre-selecting targets like Plex need them for the exact-ID fast
-    path); older implementations keep working unchanged.
+    Every target implements the full ``LibrarySearcher.search_library``
+    contract now, so the arguments are passed directly instead of being
+    probed with ``inspect.signature`` (which turned interface mismatches
+    into silent drops).
     """
-    import inspect
-
-    params = inspect.signature(target.search_library).parameters
-    has_var_kw = any(p.kind is inspect.Parameter.VAR_KEYWORD for p in params.values())
-    for name, value in (
-        ("duration_ms", duration_ms),
-        ("provider_ids", provider_ids),
-        ("isrc", isrc),
-    ):
-        if name in params or has_var_kw:
-            kwargs[name] = value
-    return await target.search_library(**kwargs)
+    return await target.search_library(
+        duration_ms=duration_ms,
+        provider_ids=provider_ids,
+        isrc=isrc,
+        **kwargs,
+    )
 
 
 def _target_label(target) -> str:  # noqa: ANN001

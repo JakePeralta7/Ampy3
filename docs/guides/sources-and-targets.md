@@ -2,7 +2,7 @@
 
 Ampy3 is **pluggable at both ends** — any source that can produce a list of tracks can be wired in, and any media server that exposes a "playlist" concept can be a target. Both registries live in `src/app/core/` and share [`TypeRegistry`][app.core.registry.TypeRegistry] — an id-keyed dictionary with per-subclass storage, so the four plugin domains (sources, targets, Explore providers, match-rule nodes) cannot leak into each other.
 
-Each domain is three layers: a **base** ABC declaring the contract, a **registry** mapping id to adapter class, and **modules** — one module or package per adapter that registers itself at import time.
+Each domain is three layers: a **base** contract (an ABC, or for targets a composition of capability protocols), a **registry** mapping id to adapter class, and **modules** — one module or package per adapter that registers itself at import time.
 
 ## Source registry
 
@@ -89,8 +89,8 @@ class PlexTargetFactory(TargetFactory):
 
 ### Adding a new target
 
-1. Subclass [`BaseTarget`][app.core.targets.base.BaseTarget].
-2. Implement `search_library(...)`, `get_playlist_details(...)`, `create_playlist(...)`, etc. See the `plex/` package for the full set of methods to override.
+1. Subclass [`BaseTarget`][app.core.targets.base.BaseTarget], which composes the four capability protocols: `PlaylistWriter`, `LibrarySearcher`, `PlaylistLookup` and `Lifecycle`.
+2. Implement `search_library(...)`, `get_playlist_details(...)`, `create_playlist(...)`, etc., or inherit the capability managers as mixins. See the `plex/` package for a composed target.
 3. Subclass `TargetFactory` and declare `REQUIRED_KEYS`, `SENSITIVE_KEYS`, and `target_class`.
 4. Decorate the factory with `@target_factory(TARGET_ID, "Your Media Server")` — that registers the target class and its factory together. A target with no factory can use `@register_target(TARGET_ID)` instead; both wrap `TargetRegistry.register(...)`.
 5. Put the module (or package) under `app/core/targets/`; it is auto-imported on startup.
