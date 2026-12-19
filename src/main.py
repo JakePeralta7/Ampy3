@@ -28,6 +28,7 @@ from src.app.core.http_middleware import (
     RequestBodyLimitMiddleware,
     RequestIdMiddleware,
     SecurityHeadersMiddleware,
+    SettingsContextMiddleware,
 )
 from src.app.db import (
     AsyncSessionLocal,
@@ -45,6 +46,7 @@ from src.app.services.audit import log_security_event, set_audit_actor
 from src.app.services.crypto import get_session_signing_key
 from src.app.services.scheduler import SchedulerService
 from src.app.settings import settings, settings_snapshot
+from src.app.settings_context import current_settings
 from src.app.startup import enforce_startup_gate as _enforce_startup_gate
 from src.app.startup import (
     get_or_create_setup_token,
@@ -95,7 +97,7 @@ def _is_configured(request: Request) -> bool:
     recorded any state (tests calling the app/middleware directly).
     """
     state = getattr(getattr(request, "app", None), "state", None)
-    return resolve_configured(state, settings)
+    return resolve_configured(state, current_settings())
 
 
 def _unconfigured_allows(request: Request) -> bool:
@@ -369,7 +371,7 @@ async def session_middleware(request: Request, call_next):
         )
         return _ensure_csrf_cookie(response, request)
 
-    if not settings.require_auth:
+    if not current_settings().require_auth:
         # Mirror the stub user returned by ``get_current_user`` so audit
         # entries raised in no-auth mode are attributed to the same identity
         # the API acts as.
@@ -466,6 +468,7 @@ app.add_middleware(DynamicCORSMiddleware)
 app.add_middleware(RequestBodyLimitMiddleware)
 app.add_middleware(SecurityHeadersMiddleware)
 app.add_middleware(MetricsMiddleware)
+app.add_middleware(SettingsContextMiddleware)
 app.add_middleware(RequestIdMiddleware)
 
 # ── Routers ─────────────────────────────────────────────────────────────

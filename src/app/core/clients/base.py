@@ -16,7 +16,7 @@ from abc import ABC
 from collections.abc import Awaitable, Callable
 from typing import Any
 
-from src.app.settings import settings
+from src.app.settings_context import current_settings
 
 logger = logging.getLogger(__name__)
 
@@ -48,11 +48,11 @@ class MusicSourceClient(ABC):
 
     @property
     def playlist_cache_ttl(self) -> int:
-        return settings.source_playlist_cache_ttl_seconds
+        return current_settings().source_playlist_cache_ttl_seconds
 
     @property
     def explore_cache_ttl(self) -> int:
-        return settings.explore_cache_ttl_seconds
+        return current_settings().explore_cache_ttl_seconds
 
     def _cache_key(self, method: str, *key_parts: str) -> str:
         return ":".join((self.source_id, method, *key_parts))

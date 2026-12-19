@@ -40,7 +40,7 @@ def _settings(**kwargs) -> Settings:
 
 def _bind_crypto(monkeypatch, s: Settings) -> None:
     """Point the crypto module at a fresh Settings instance (test isolation)."""
-    monkeypatch.setattr(crypto_mod, "settings", s)
+    monkeypatch.setattr("src.app.settings.settings", s)
     monkeypatch.setattr(crypto_mod, "_MULTIFERNET", None)
     monkeypatch.setattr(crypto_mod, "_SESSION_KEY", None)
 

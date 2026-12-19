@@ -41,7 +41,7 @@ import secrets
 from fastapi import Request, Response
 
 from src.app.services.crypto import get_csrf_signing_key
-from src.app.settings import settings
+from src.app.settings_context import current_settings
 from src.app.startup import resolve_configured
 
 CSRF_COOKIE = "ampy3_csrf"
@@ -66,7 +66,7 @@ CSRF_EXEMPT_PATHS = frozenset(
 def _session_max_age() -> int:
     """CSRF cookie lifetime: never longer than the session it is bound to."""
     try:
-        ttl_hours = int(getattr(settings, "session_ttl_hours", 168) or 168)
+        ttl_hours = int(getattr(current_settings(), "session_ttl_hours", 168) or 168)
     except TypeError, ValueError:
         ttl_hours = 168
     return max(ttl_hours, 1) * 3600
@@ -79,12 +79,13 @@ def csrf_binding_id(request: Request) -> str:
     identity; auth-on binds to the (syntactic) session id from the session
     cookie; anything pre-session binds to ``anonymous``.
     """
-    if not settings.require_auth:
+    current = current_settings()
+    if not current.require_auth:
         try:
             app_state = getattr(getattr(request, "app", None), "state", None)
         except Exception:  # noqa: BLE001 - hand-built requests may lack scope["app"]
             app_state = None
-        return LOCAL_BINDING if resolve_configured(app_state, settings) else ANONYMOUS_BINDING
+        return LOCAL_BINDING if resolve_configured(app_state, current) else ANONYMOUS_BINDING
     cookie = ""
     try:
         cookie = request.cookies.get(SESSION_COOKIE) or ""
@@ -193,7 +194,7 @@ def set_session_cookie(
     response.set_cookie(
         SESSION_COOKIE,
         raw_session_token,
-        max_age=settings.session_ttl_hours * 3600,
+        max_age=current_settings().session_ttl_hours * 3600,
         httponly=True,
         secure=secure,
         samesite="lax",

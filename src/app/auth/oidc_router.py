@@ -40,7 +40,7 @@ from src.app.auth.tokens import create_session
 from src.app.core.problems import problem_response
 from src.app.services.audit import log_event
 from src.app.services.crypto import get_oidc_state_signing_key, get_session_signing_key
-from src.app.settings import settings
+from src.app.settings_context import current_settings
 
 logger = logging.getLogger(__name__)
 
@@ -109,12 +109,13 @@ def _display_name(claims: dict[str, Any], subject: str) -> str:
 @router.get("/config")
 async def oidc_config() -> dict[str, bool]:
     """Public probe so the login page knows whether to show the SSO action."""
-    return {"enabled": bool(settings.oidc_configured)}
+    return {"enabled": bool(current_settings().oidc_configured)}
 
 
 @router.get("/login")
 async def oidc_login(request: Request) -> Response:
     """Begin the OIDC authorization-code flow with PKCE S256."""
+    settings = current_settings()
     if not settings.require_auth:
         return RedirectResponse("/")
     if not settings.oidc_configured:
@@ -164,6 +165,7 @@ async def oidc_login(request: Request) -> Response:
 @router.get("/callback")
 async def oidc_callback(request: Request) -> Response:
     """Handle the provider callback, bind the single owner, create a session."""
+    settings = current_settings()
     if not settings.require_auth:
         resp = RedirectResponse("/")
         _clear_state_cookie(resp)

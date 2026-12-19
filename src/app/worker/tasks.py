@@ -196,9 +196,9 @@ def _refresh_config_if_changed() -> None:
         target_service.reset()
         return
 
-    from src.app.settings import settings as worker_settings
+    from src.app.settings_context import current_settings
 
-    if "secret_key" in (getattr(worker_settings, "failed_decryptions", set()) or set()):
+    if "secret_key" in (getattr(current_settings(), "failed_decryptions", set()) or set()):
         raise RuntimeError(
             "Stored secret_key could not be unwrapped after config reload "
             "(wrapped:v1): AMPY3_SECRET_WRAP_KEY is missing or wrong in this "
@@ -1159,10 +1159,10 @@ def prune_history_task(self):
     ``services/retention.py`` for the safety rails.
     """
     from src.app.services.retention import run_retention_sweep
-    from src.app.settings import settings
+    from src.app.settings_context import current_settings
 
     _refresh_config_if_changed()
-    if not settings.history_retention_enabled:
+    if not current_settings().history_retention_enabled:
         logger.info("History retention disabled — prune_history_task is a no-op")
         return {"status": "DISABLED"}
     counts = run_retention_sweep()

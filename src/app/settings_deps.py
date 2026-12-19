@@ -2,7 +2,8 @@
 
 from fastapi import Request
 
-from src.app.settings import SettingsSnapshot, settings_snapshot
+from src.app.settings import SettingsSnapshot
+from src.app.settings_context import app_settings
 
 
 def get_settings(request: Request) -> SettingsSnapshot:
@@ -14,7 +15,4 @@ def get_settings(request: Request) -> SettingsSnapshot:
     arrive before the lifespan ran have no ``app.state.settings`` yet: fall
     back to the process view instead of raising 500.
     """
-    snapshot = getattr(request.app.state, "settings", None)
-    if snapshot is None:
-        return settings_snapshot()
-    return snapshot
+    return app_settings(request.app)

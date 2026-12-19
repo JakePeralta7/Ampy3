@@ -437,3 +437,56 @@ def test_services_import_without_celery() -> None:
         text=True,
     )
     assert result.returncode == 0, result.stderr
+
+
+#: Modules allowed to import the mutable process settings singleton. The list
+#: may only shrink: every entry names why the process object is required there.
+SETTINGS_SINGLETON_IMPORT_EXCEPTIONS: dict[str, str] = {
+    "src/main.py": (
+        "API composition root: builds the app and owns app.state.settings in the lifespan"
+    ),
+    "src/app/startup.py": (
+        "Startup loader: applies config-table overrides to the process settings object"
+    ),
+    "src/app/settings_context.py": (
+        "Provider fallback: the process snapshot is the default outside a bound scope"
+    ),
+}
+
+
+def _imports_settings_singleton(path: Path) -> bool:
+    """Whether *path* imports the `settings` singleton from src.app.settings."""
+    tree = ast.parse(path.read_text(encoding="utf-8"))
+    for node in ast.walk(tree):
+        if (
+            isinstance(node, ast.ImportFrom)
+            and node.module == "src.app.settings"
+            and any(alias.name == "settings" for alias in node.names)
+        ):
+            return True
+    return False
+
+
+@pytest.mark.parametrize(
+    "path", _python_files(ROOT / "src"), ids=lambda p: p.relative_to(ROOT).as_posix()
+)
+def test_settings_singleton_imports_are_ratcheted(path: Path) -> None:
+    """Only documented bootstrap roots may import the mutable process settings.
+
+    Everything else resolves settings through ``settings_context`` (request,
+    Celery task or explicit scope), which keeps one injectable view per
+    context. Function-local imports count too.
+    """
+    relative = path.relative_to(ROOT).as_posix()
+    imports_singleton = _imports_settings_singleton(path)
+    if relative in SETTINGS_SINGLETON_IMPORT_EXCEPTIONS:
+        assert imports_singleton, (
+            f"{relative} no longer imports the settings singleton - remove it from "
+            "SETTINGS_SINGLETON_IMPORT_EXCEPTIONS"
+        )
+        return
+    assert not imports_singleton, (
+        f"{relative} imports the mutable settings singleton. Use "
+        "src.app.settings_context.current_settings() (or settings_source() for the "
+        "settings owner) instead."
+    )

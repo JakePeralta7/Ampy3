@@ -14,6 +14,9 @@ from collections.abc import Mapping
 from datetime import UTC, datetime
 from typing import Any
 
+# Bootstrap owner: the startup loader reads the config table and applies the
+# overrides to this process Settings object. Request and worker code resolves
+# settings through src.app.settings_context instead of importing it.
 from src.app.settings import settings as default_settings
 
 logger = logging.getLogger(__name__)

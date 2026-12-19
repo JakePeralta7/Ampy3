@@ -1348,12 +1348,12 @@ def _plex_callback_request() -> Request:
 async def test_plex_callback_redirects_without_tokens_and_explains_unauthorized(
     monkeypatch,
 ) -> None:
-    monkeypatch.setattr(auth_router.settings, "require_auth", True)
-    monkeypatch.setattr(auth_router.settings, "behind_proxy", False)
-    monkeypatch.setattr(auth_router.settings, "trusted_proxies", [])
-    monkeypatch.setattr(auth_router.settings, "secret_key", "a" * 32)
-    monkeypatch.setattr(auth_router.settings, "app_env", "development")
-    monkeypatch.setattr(auth_router.settings, "app_url", "http://testserver")
+    monkeypatch.setattr(settings, "require_auth", True)
+    monkeypatch.setattr(settings, "behind_proxy", False)
+    monkeypatch.setattr(settings, "trusted_proxies", [])
+    monkeypatch.setattr(settings, "secret_key", "a" * 32)
+    monkeypatch.setattr(settings, "app_env", "development")
+    monkeypatch.setattr(settings, "app_url", "http://testserver")
     crypto_module.reset_crypto_caches()
     fake_valkey = _FakeValkey()
     monkeypatch.setattr(

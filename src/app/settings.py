@@ -77,7 +77,7 @@ class SettingsSnapshot:
         object.__setattr__(
             self,
             "_version",
-            source.settings_version if version is None else version,
+            getattr(source, "settings_version", 0) if version is None else version,
         )
 
     def __setattr__(self, name: str, value: Any) -> None:
@@ -90,6 +90,15 @@ class SettingsSnapshot:
     def version(self) -> int:
         """Override revision this snapshot was taken at."""
         return self._version
+
+    @property
+    def source(self) -> Settings:
+        """The mutable object behind this view.
+
+        Reserved for the settings owner (``SettingsService``) that applies
+        updates; every other consumer reads through the immutable view.
+        """
+        return self._settings
 
     def refresh(self) -> SettingsSnapshot:
         """A new snapshot at the current override revision."""

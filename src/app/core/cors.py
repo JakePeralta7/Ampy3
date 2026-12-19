@@ -10,7 +10,7 @@ honouring runtime changes to `require_auth` and `app_url`.
 from starlette.middleware.cors import CORSMiddleware as StarletteCORSMiddleware
 from starlette.types import ASGIApp, Receive, Scope, Send
 
-from src.app.settings import settings
+from src.app.settings_context import current_settings
 
 
 def cors_policy(
@@ -22,7 +22,7 @@ def cors_policy(
     - require_auth=false → (["*"], False)
     - invalid config     → ([], False)  # fail closed: no origin allowed
     """
-    s = settings_obj or settings
+    s = settings_obj or current_settings()
     if s.require_auth:
         if not s.app_url:
             # Invalid config: require_auth=true but no APP_URL.
@@ -38,7 +38,7 @@ def validate_cors_settings(settings_obj=None) -> None:
 
     Raises RuntimeError if `require_auth=true` but `app_url` is not set.
     """
-    s = settings_obj or settings
+    s = settings_obj or current_settings()
     if s.require_auth and not s.app_url:
         raise RuntimeError("APP_URL must be set when REQUIRE_AUTH=true")
 

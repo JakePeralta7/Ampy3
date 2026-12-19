@@ -397,7 +397,7 @@ class DeliveryProcessor:
             ReconcileTrigger,
             WriteBudget,
         )
-        from src.app.settings import settings as app_settings
+        from src.app.settings_context import current_settings
 
         config = DispatchConnectionConfig.model_validate(dict(connection.config or {}))
         tasks, pointers, task_map, pointer_map = _svc()._load_dispatch_records(
@@ -446,7 +446,7 @@ class DeliveryProcessor:
                     config=config,
                     connection_id=claim.connection_id,
                     target_id=claim.target_id,
-                    app_url=app_settings.app_url,
+                    app_url=current_settings().app_url,
                     target_display=_target_display_name(claim.target_id),
                     project_connection_count=_project_connection_count(db, config.project_id),
                     clock=lambda: claim.reference,

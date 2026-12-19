@@ -155,7 +155,6 @@ async def test_init_db_boots_from_deleted_revision_stamp(monkeypatch):
     async_engine = create_async_engine(async_url)
     monkeypatch.setattr(dbmod, "_alembic_config", lambda: _alembic_config_for(sync_url))
     monkeypatch.setattr(dbmod, "async_engine", async_engine)
-    monkeypatch.setattr(dbmod, "settings", fake_settings)
     monkeypatch.setattr("src.app.settings.settings", fake_settings)
     monkeypatch.setattr("src.app.match_rules.loader.seed_default_rules", _seed_rules)
 

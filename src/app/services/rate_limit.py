@@ -25,7 +25,7 @@ from fastapi import Request
 from src.app.core.errors import RateLimitedError, ServiceUnavailableError
 from src.app.core.trusted_proxies import resolve_client_ip
 from src.app.services.valkey import RATE_LIMIT_SCRIPT, ValkeyService
-from src.app.settings import settings
+from src.app.settings_context import current_settings
 
 logger = logging.getLogger(__name__)
 
@@ -38,11 +38,12 @@ def request_client_ip(request: Request) -> str:
         forwarded_for = headers.get("x-forwarded-for")
     except AttributeError:
         forwarded_for = None
+    current = current_settings()
     resolved = resolve_client_ip(
         peer_ip,
         forwarded_for,
-        behind_proxy=settings.behind_proxy,
-        trusted_proxies=settings.trusted_proxies,
+        behind_proxy=current.behind_proxy,
+        trusted_proxies=current.trusted_proxies,
     )
     return resolved or "unknown"
 

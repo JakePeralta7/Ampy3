@@ -7,7 +7,7 @@ import valkey as valkey_sync
 import valkey.asyncio as valkey_async
 
 from src.app.services.base import ServiceBase
-from src.app.settings import settings
+from src.app.settings_context import current_settings
 
 logger = logging.getLogger(__name__)
 
@@ -48,7 +48,7 @@ class ValkeyService(ServiceBase):
 
     @classmethod
     def create(cls) -> valkey_async.Valkey:
-        url = settings.celery_broker_url.replace("redis://", "valkey://")
+        url = current_settings().celery_broker_url.replace("redis://", "valkey://")
         instance = valkey_async.from_url(url, decode_responses=True)
         logger.debug("Valkey async client initialized")
         return instance
@@ -56,7 +56,7 @@ class ValkeyService(ServiceBase):
     @classmethod
     def get_sync_instance(cls) -> valkey_sync.Valkey:
         if cls._sync_instance is None:
-            url = settings.celery_broker_url.replace("redis://", "valkey://")
+            url = current_settings().celery_broker_url.replace("redis://", "valkey://")
             cls._sync_instance = valkey_sync.from_url(url, decode_responses=True)
             logger.debug("Valkey sync client initialized")
         return cls._sync_instance

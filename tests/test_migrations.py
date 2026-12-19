@@ -288,7 +288,6 @@ def _patch_init_db_for_pg(monkeypatch, sync_url: str, async_engine) -> None:
     fake_settings = SimpleNamespace(require_auth=True, sync_database_url=sync_url)
     monkeypatch.setattr(dbmod, "_alembic_config", lambda: _alembic_config_for(sync_url))
     monkeypatch.setattr(dbmod, "async_engine", async_engine)
-    monkeypatch.setattr(dbmod, "settings", fake_settings)
     monkeypatch.setattr("src.app.settings.settings", fake_settings)
     monkeypatch.setattr("src.app.match_rules.loader.seed_default_rules", _seed_rules)
 

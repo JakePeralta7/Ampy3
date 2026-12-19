@@ -46,7 +46,7 @@ from sqlalchemy import create_engine, text
 from sqlalchemy.exc import SQLAlchemyError
 
 from src.app import __version__
-from src.app.settings import settings
+from src.app.settings_context import current_settings
 
 _MANIFEST_FORMAT_VERSION = 1
 _METHOD = "pg_dump -Fc (custom format)"
@@ -239,12 +239,13 @@ def create_backup(
     created = created.astimezone(UTC)
 
     binary = resolve_pg_dump(pg_dump_bin)
-    db_name = database_name if database_name is not None else settings.database_name
-    db_host = host if host is not None else settings.database_host
-    db_port = port if port is not None else settings.database_port
-    db_username = username if username is not None else settings.database_username
-    db_password = password if password is not None else settings.database_password
-    facts_url = sync_database_url if sync_database_url is not None else settings.sync_database_url
+    current = current_settings()
+    db_name = database_name if database_name is not None else current.database_name
+    db_host = host if host is not None else current.database_host
+    db_port = port if port is not None else current.database_port
+    db_username = username if username is not None else current.database_username
+    db_password = password if password is not None else current.database_password
+    facts_url = sync_database_url if sync_database_url is not None else current.sync_database_url
     alembic_version, master_key_wrapped = _read_database_facts(facts_url, password=db_password)
 
     try:
