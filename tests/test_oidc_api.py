@@ -1,6 +1,6 @@
 """Backend integration tests for optional OIDC sign-in routes and owner binding.
 
-All provider HTTP calls go through the ``oidc._make_http_client`` test seam
+All provider HTTP calls go through the ``oidc._make_transport`` test seam
 with an in-memory ``httpx.MockTransport``; state cookies are signed with the
 real crypto helper and the session/owner/audit rows live in a temporary
 SQLite database. No real network or external services are contacted.
@@ -211,11 +211,7 @@ def oidc_settings(monkeypatch):
 def provider(keys, monkeypatch):
     fake = FakeProvider(keys)
     transport = httpx.MockTransport(fake.handler)
-    monkeypatch.setattr(
-        oidc,
-        "_make_http_client",
-        lambda: httpx.AsyncClient(transport=transport, timeout=10.0),
-    )
+    monkeypatch.setattr(oidc, "_make_transport", lambda: transport)
     return fake
 
 
@@ -346,10 +342,10 @@ async def test_default_off_config_probe_false_and_no_outbound_calls(
     monkeypatch.setattr(settings, "oidc_redirect_uri", "")
     monkeypatch.setattr(settings, "oidc_allowed_groups", "")
 
-    def _forbidden_client() -> Any:
+    def _forbidden_transport() -> Any:
         pytest.fail("OIDC endpoint attempted an outbound HTTP call while disabled")
 
-    monkeypatch.setattr(oidc, "_make_http_client", _forbidden_client)
+    monkeypatch.setattr(oidc, "_make_transport", _forbidden_transport)
 
     config = await client.get("/api/auth/oidc/config")
     assert config.status_code == 200

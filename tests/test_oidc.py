@@ -3,8 +3,8 @@
 Covers UI-owned settings/config semantics, the state-cookie HMAC key
 helper, PKCE, state cookie round-trip/tamper/expiry, discovery validation,
 id_token validation (generated RSA keys + fake JWKS), token/userinfo
-exchange through the fake HTTP client seam, groups gate, and the synthetic
-owner identity helper. No real network calls are made.
+exchange through the in-memory transport seam, groups gate, and the
+synthetic owner identity helper. No real network calls are made.
 """
 
 from __future__ import annotations
@@ -13,7 +13,6 @@ import base64
 import hashlib
 import hmac
 import json
-import sys
 from typing import Any
 from urllib.parse import parse_qs, urlsplit
 
@@ -57,13 +56,9 @@ def _b64url(data: bytes) -> str:
     return base64.urlsafe_b64encode(data).rstrip(b"=").decode("ascii")
 
 
-def _install_http(monkeypatch: pytest.MonkeyPatch, handler: Any) -> None:
+def _install_transport(monkeypatch: pytest.MonkeyPatch, handler: Any) -> None:
     transport = httpx.MockTransport(handler)
-    monkeypatch.setattr(
-        oidc,
-        "_make_http_client",
-        lambda: httpx.AsyncClient(transport=transport, timeout=10.0),
-    )
+    monkeypatch.setattr(oidc, "_make_transport", lambda: transport)
 
 
 def _discovery_metadata(**overrides: Any) -> dict[str, Any]:
@@ -439,7 +434,7 @@ class TestDiscovery:
             seen.append(str(request.url))
             return httpx.Response(200, json=_discovery_metadata())
 
-        _install_http(monkeypatch, handler)
+        _install_transport(monkeypatch, handler)
         doc = await oidc.fetch_discovery(ISSUER + "/")
         assert seen == [f"{ISSUER}/.well-known/openid-configuration"]
         assert doc.issuer == ISSUER
@@ -450,7 +445,7 @@ class TestDiscovery:
 
     async def test_userinfo_absent_or_empty_is_none(self, monkeypatch: pytest.MonkeyPatch) -> None:
         for override in (_MISSING, "", None):
-            _install_http(
+            _install_transport(
                 monkeypatch,
                 lambda request, override=override: httpx.Response(
                     200, json=_discovery_metadata(userinfo_endpoint=override)
@@ -466,7 +461,7 @@ class TestDiscovery:
             "",
             None,
         ):
-            _install_http(
+            _install_transport(
                 monkeypatch,
                 lambda request, bad_issuer=bad_issuer: httpx.Response(
                     200, json=_discovery_metadata(issuer=bad_issuer)
@@ -483,7 +478,7 @@ class TestDiscovery:
         self, monkeypatch: pytest.MonkeyPatch, endpoint: str
     ) -> None:
         for bad in (_MISSING, "", None, 123):
-            _install_http(
+            _install_transport(
                 monkeypatch,
                 lambda request, endpoint=endpoint, bad=bad: httpx.Response(
                     200, json=_discovery_metadata(**{endpoint: bad})
@@ -509,7 +504,7 @@ class TestDiscovery:
         self, monkeypatch: pytest.MonkeyPatch, supported: Any, ok: bool
     ) -> None:
         payload = _discovery_metadata(id_token_signing_alg_values_supported=supported)
-        _install_http(monkeypatch, lambda request: httpx.Response(200, json=payload))
+        _install_transport(monkeypatch, lambda request: httpx.Response(200, json=payload))
         if ok:
             doc = await oidc.fetch_discovery(ISSUER)
             assert doc.issuer == ISSUER
@@ -521,7 +516,7 @@ class TestDiscovery:
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         payload = _discovery_metadata(id_token_signing_alg_values_supported=_MISSING)
-        _install_http(monkeypatch, lambda request: httpx.Response(200, json=payload))
+        _install_transport(monkeypatch, lambda request: httpx.Response(200, json=payload))
         doc = await oidc.fetch_discovery(ISSUER)
         assert doc.issuer == ISSUER
 
@@ -534,43 +529,9 @@ class TestDiscovery:
             httpx.Response(200, json=["not", "an", "object"]),
         ]
         for response in responses:
-            _install_http(monkeypatch, lambda request, response=response: response)
+            _install_transport(monkeypatch, lambda request, response=response: response)
             with pytest.raises(oidc.OidcDiscoveryError):
                 await oidc.fetch_discovery(ISSUER)
-
-    async def test_missing_httpx_fails_coded_not_import_error(
-        self, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        monkeypatch.setitem(sys.modules, "httpx", None)
-        with pytest.raises(oidc.OidcDiscoveryError):
-            await oidc.fetch_discovery(ISSUER)
-        with pytest.raises(oidc.OidcTokenError):
-            await oidc.fetch_jwks(
-                oidc.OidcDiscoveryDoc(
-                    issuer=ISSUER,
-                    authorization_endpoint=f"{ISSUER}/authorize",
-                    token_endpoint=f"{ISSUER}/token",
-                    jwks_uri=f"{ISSUER}/jwks.json",
-                    userinfo_endpoint=None,
-                    metadata=_discovery_metadata(),
-                )
-            )
-        with pytest.raises(oidc.OidcTokenError):
-            await oidc.exchange_code(
-                oidc.OidcDiscoveryDoc(
-                    issuer=ISSUER,
-                    authorization_endpoint=f"{ISSUER}/authorize",
-                    token_endpoint=f"{ISSUER}/token",
-                    jwks_uri=f"{ISSUER}/jwks.json",
-                    userinfo_endpoint=None,
-                    metadata=_discovery_metadata(),
-                ),
-                code="c",
-                code_verifier="v",
-                redirect_uri=REDIRECT_URI,
-                client_id=CLIENT_ID,
-                client_secret="",
-            )
 
 
 # --- id_token validation -----------------------------------------------------
@@ -662,11 +623,16 @@ class TestValidateIdToken:
     async def test_leeway_boundaries_and_custom_leeway(
         self, doc: oidc.OidcDiscoveryDoc, keys: FakeOidcKeys
     ) -> None:
-        # exp exactly 60s in the past is still accepted at default leeway.
-        token = keys.sign(keys.claims(exp=int(NOW) - 60))
-        assert (await _validate(token, doc, keys))["sub"] == "sub-unit-0001"
+        # Deliberate parity change with the Authlib migration: exp exactly at
+        # now - leeway is expired (joserfc uses <=); the former local
+        # validator accepted it. One epsilon short of the boundary passes.
+        expired = keys.sign(keys.claims(exp=int(NOW) - 60))
         with pytest.raises(oidc.InvalidIdTokenError):
-            await _validate(token, doc, keys, leeway=0)
+            await _validate(expired, doc, keys)
+        not_yet = keys.sign(keys.claims(exp=int(NOW) - 59))
+        assert (await _validate(not_yet, doc, keys))["sub"] == "sub-unit-0001"
+        with pytest.raises(oidc.InvalidIdTokenError):
+            await _validate(expired, doc, keys, leeway=0)
         # nbf up to +60s future and iat up to +60s future accepted.
         nbf_token = keys.sign(keys.claims(nbf=int(NOW) + 60))
         assert (await _validate(nbf_token, doc, keys))["sub"] == "sub-unit-0001"
@@ -730,7 +696,7 @@ class TestValidateIdToken:
             seen.append(str(request.url))
             return httpx.Response(200, json=keys.jwks)
 
-        _install_http(monkeypatch, handler)
+        _install_transport(monkeypatch, handler)
         token = keys.sign(keys.claims())
         claims = await oidc.validate_id_token(
             token, doc, nonce="nonce-unit", client_id=CLIENT_ID, now=NOW
@@ -759,7 +725,7 @@ class TestExchangeAndUserinfo:
                 200, json={"access_token": "at", "id_token": "idt", "token_type": "Bearer"}
             )
 
-        _install_http(monkeypatch, handler)
+        _install_transport(monkeypatch, handler)
         result = await oidc.exchange_code(
             doc,
             code="code-1",
@@ -794,7 +760,7 @@ class TestExchangeAndUserinfo:
             )
             return httpx.Response(200, json={"id_token": "idt"})
 
-        _install_http(monkeypatch, handler)
+        _install_transport(monkeypatch, handler)
         await oidc.exchange_code(
             doc,
             code="code-1",
@@ -815,7 +781,7 @@ class TestExchangeAndUserinfo:
             httpx.Response(200, content=b"not json"),
         ]
         for response in responses:
-            _install_http(monkeypatch, lambda request, response=response: response)
+            _install_transport(monkeypatch, lambda request, response=response: response)
             with pytest.raises(oidc.OidcTokenError):
                 await oidc.exchange_code(
                     doc,
@@ -829,7 +795,7 @@ class TestExchangeAndUserinfo:
     async def test_fetch_jwks_success_and_failures(
         self, doc: oidc.OidcDiscoveryDoc, keys: FakeOidcKeys, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        _install_http(monkeypatch, lambda request: httpx.Response(200, json=keys.jwks))
+        _install_transport(monkeypatch, lambda request: httpx.Response(200, json=keys.jwks))
         assert await oidc.fetch_jwks(doc) == keys.jwks
 
         for response in (
@@ -839,7 +805,7 @@ class TestExchangeAndUserinfo:
             httpx.Response(200, json={"no_keys": []}),
             httpx.Response(200, json=[]),
         ):
-            _install_http(monkeypatch, lambda request, response=response: response)
+            _install_transport(monkeypatch, lambda request, response=response: response)
             with pytest.raises(oidc.OidcTokenError):
                 await oidc.fetch_jwks(doc)
 
@@ -852,7 +818,7 @@ class TestExchangeAndUserinfo:
             seen_auth.append(request.headers.get("authorization"))
             return httpx.Response(200, json={"sub": "sub-unit-0001", "email": "a@example.test"})
 
-        _install_http(monkeypatch, handler)
+        _install_transport(monkeypatch, handler)
         claims = await oidc.fetch_userinfo(doc, "access-1")
         assert claims["email"] == "a@example.test"
         assert seen_auth == ["Bearer access-1"]
@@ -868,7 +834,7 @@ class TestExchangeAndUserinfo:
         with pytest.raises(oidc.OidcTokenError):
             await oidc.fetch_userinfo(no_userinfo, "access-1")
 
-        _install_http(monkeypatch, lambda request: httpx.Response(401, json={"error": "bad"}))
+        _install_transport(monkeypatch, lambda request: httpx.Response(401, json={"error": "bad"}))
         with pytest.raises(oidc.OidcTokenError):
             await oidc.fetch_userinfo(doc, "access-1")
 
@@ -886,7 +852,7 @@ class TestExchangeAndUserinfo:
                 },
             )
 
-        _install_http(monkeypatch, handler)
+        _install_transport(monkeypatch, handler)
         claims = {
             "sub": "sub-unit-0001",
             "name": "IdToken Name",
@@ -918,7 +884,7 @@ class TestExchangeAndUserinfo:
     async def test_merge_userinfo_sub_mismatch_and_fetch_failure_fail_closed(
         self, doc: oidc.OidcDiscoveryDoc, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        _install_http(
+        _install_transport(
             monkeypatch,
             lambda request: httpx.Response(
                 200, json={"sub": "sub-other-9999", "email": "x@example.test"}
@@ -927,7 +893,7 @@ class TestExchangeAndUserinfo:
         with pytest.raises(oidc.OidcTokenError):
             await oidc.merge_userinfo(doc, {"sub": "sub-unit-0001"}, "access-1")
 
-        _install_http(monkeypatch, lambda request: httpx.Response(500, text="boom"))
+        _install_transport(monkeypatch, lambda request: httpx.Response(500, text="boom"))
         with pytest.raises(oidc.OidcTokenError):
             await oidc.merge_userinfo(doc, {"sub": "sub-unit-0001"}, "access-1")
 
