@@ -110,10 +110,16 @@ describe("settingsAPI (MSW)", () => {
       http.put("/api/v1/settings/", () =>
         HttpResponse.json(
           {
-            detail: [
+            type: "about:blank",
+            title: "Unprocessable Entity",
+            status: 422,
+            detail: "Request validation failed",
+            code: "validation_error",
+            errors: [
               {
-                loc: ["body", "oidc_issuer_url"],
-                msg: "Value error, OIDC Issuer URL must be an absolute http(s) URL",
+                field: "oidc_issuer_url",
+                code: "value_error",
+                detail: "OIDC Issuer URL must be an absolute http(s) URL",
               },
             ],
           },

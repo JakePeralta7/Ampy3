@@ -2,10 +2,10 @@
 
 Every error response the API owns is rendered as the canonical problem
 envelope (``application/problem+json``): ``type``, ``title``, ``status``,
-``detail``, ``instance``, ``code``, optional ``request_id`` and optional
-``errors`` field entries. The legacy ``detail`` string stays as an additive
-alias; validation errors additionally keep the raw FastAPI issue list under
-``validation_errors`` while the canonical ``errors`` array is authoritative.
+``detail`` (always a string), ``instance``, ``code``, optional ``request_id``
+and optional ``errors`` field entries. Validation errors keep the canonical
+summary in ``detail`` and the field entries in ``errors``; the raw FastAPI issue
+list is never echoed.
 """
 
 from __future__ import annotations
@@ -14,7 +14,6 @@ import logging
 from typing import Any, cast
 
 from fastapi import FastAPI, Request
-from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException as StarletteHTTPException
@@ -131,23 +130,19 @@ def register_exception_handlers(app: FastAPI) -> None:
     async def _handle_validation_error(
         request: Request, exc: RequestValidationError
     ) -> JSONResponse:
-        """Canonical 422 with field errors, without echoing secrets in input."""
-        from src.app.constants import sensitive_config_keys
+        """Canonical 422 with field errors, without echoing secrets in input.
 
-        sensitive_names = set(sensitive_config_keys()) | {"secret_key", "new_secret_key"}
-        sanitized: list[dict[str, Any]] = []
+        Only ``loc``, ``type`` and ``msg`` are projected into the envelope, so the
+        rejected input value (which may be a secret) is never echoed.
+        """
         field_errors: list[dict[str, str]] = []
         for raw_error in exc.errors():
-            error = dict(raw_error)
-            loc = error.get("loc") or ()
-            if any(str(part) in sensitive_names for part in loc):
-                error.pop("input", None)
-            sanitized.append(error)
+            loc = raw_error.get("loc") or ()
             field_errors.append(
                 {
                     "field": _clean_field(loc),
-                    "code": str(error.get("type") or "invalid"),
-                    "detail": str(error.get("msg") or "Invalid value"),
+                    "code": str(raw_error.get("type") or "invalid"),
+                    "detail": str(raw_error.get("msg") or "Invalid value"),
                 }
             )
         return problem_response(
@@ -156,8 +151,6 @@ def register_exception_handlers(app: FastAPI) -> None:
             code="validation_error",
             detail="Request validation failed",
             errors=field_errors,
-            # Deprecated alias for the pre-envelope FastAPI issue list.
-            extra={"validation_errors": jsonable_encoder(sanitized)},
         )
 
     @app.exception_handler(StarletteHTTPException)

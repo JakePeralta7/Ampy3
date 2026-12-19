@@ -12,7 +12,6 @@ interface ContractEnvelope {
   code: string;
   request_id?: string;
   errors?: { field: string; code: string; detail: string }[];
-  fields?: Record<string, string>;
 }
 
 const envelopes: Record<string, ContractEnvelope> = envelopesTable;
@@ -141,7 +140,7 @@ describe("apiRequest", () => {
     expect((error as Error).message).toBe("nope");
   });
 
-  it("formats FastAPI validation issues into a readable message", async () => {
+  it("does not reshape a legacy FastAPI detail issue array", async () => {
     fetchMock.mockResolvedValue(
       jsonResponse(
         { detail: [{ loc: ["body", "count"], msg: "Input should be at least 1" }] },
@@ -150,36 +149,20 @@ describe("apiRequest", () => {
       ),
     );
 
-    await expect(apiGet("/thing")).rejects.toThrow("count: Input should be at least 1");
+    const error = (await apiGet("/thing").catch((e: unknown) => e)) as ApiError;
+
+    expect(error.errors).toEqual([]);
+    expect(fieldErrorsOf(error)).toEqual({});
+    expect(error.message).toBe("HTTP 422: Unprocessable Entity");
   });
 
-  it("exposes field-keyed validation issues on ApiError without secret input", async () => {
-    fetchMock.mockResolvedValue(
-      jsonResponse(
-        {
-          detail: [
-            {
-              loc: ["body", "oidc_issuer_url"],
-              msg: "Value error, OIDC Issuer URL must be an absolute http(s) URL",
-            },
-            { loc: ["body", "oidc_client_id"], msg: "String should have at most 512 characters" },
-          ],
-        },
-        422,
-        "Unprocessable Entity",
-      ),
-    );
+  it("does not stringify an object detail body", async () => {
+    fetchMock.mockResolvedValue(jsonResponse({ detail: { message: "boom" } }, 400, "Bad Request"));
 
-    const error = await apiGet("/thing").catch((e: unknown) => e);
+    const error = (await apiGet("/thing").catch((e: unknown) => e)) as ApiError;
 
-    expect((error as { status: number }).status).toBe(422);
-    expect((error as Error).message).toBe(
-      "oidc_issuer_url: OIDC Issuer URL must be an absolute http(s) URL; oidc_client_id: String should have at most 512 characters",
-    );
-    expect(fieldErrorsOf(error as ApiError)).toEqual({
-      oidc_issuer_url: "OIDC Issuer URL must be an absolute http(s) URL",
-      oidc_client_id: "String should have at most 512 characters",
-    });
+    expect(error.status).toBe(400);
+    expect(error.message).toBe("HTTP 400: Bad Request");
   });
 
   it("exposes field errors from the integration service's string-keyed 422 envelope", async () => {
@@ -266,10 +249,10 @@ describe("apiRequest", () => {
     expect(fieldErrorsOf(error as ApiError)).toEqual({ base_url: "Enter a valid URL" });
   });
 
-  it("accepts the legacy message shape", async () => {
+  it("ignores the legacy message alias", async () => {
     fetchMock.mockResolvedValue(jsonResponse({ message: "legacy boom" }, 400, "Bad Request"));
 
-    await expect(apiGet("/thing")).rejects.toThrow("legacy boom");
+    await expect(apiGet("/thing")).rejects.toThrow("HTTP 400: Bad Request");
   });
 
   it("accepts a legacy fields map without dropping it", async () => {
@@ -501,34 +484,6 @@ describe("apiRequest", () => {
       window.removeEventListener(UNAUTHORIZED_EVENT, listener);
     }
   });
-  it("normalizes legacy FastAPI detail issue arrays through the shared parser", async () => {
-    fetchMock.mockResolvedValue(
-      jsonResponse(
-        {
-          detail: [
-            { loc: ["body", "name"], msg: "Field required", type: "missing" },
-            { loc: ["query", "limit"], msg: "Value error, must be positive", type: "value_error" },
-            "plain issue",
-          ],
-        },
-        422,
-        "Unprocessable Entity",
-      ),
-    );
-
-    const error = (await apiGet("/thing").catch((e: unknown) => e)) as ApiError;
-
-    expect(error.message).toBe("name: Field required; limit: must be positive; plain issue");
-    expect(error.errors).toEqual([
-      { field: "name", code: "missing", detail: "Field required" },
-      { field: "limit", code: "value_error", detail: "must be positive" },
-    ]);
-    expect(fieldErrorsOf(error)).toEqual({
-      name: "Field required",
-      limit: "must be positive",
-    });
-  });
-
   it.each(Object.entries(envelopes))(
     "routes the %s contract envelope through the shared parser and app policy",
     async (status, body) => {
@@ -548,8 +503,8 @@ describe("apiRequest", () => {
         expect(error.code).toBe(body.code);
         expect(error.requestId).toBe(body.request_id);
         expect(error.body).toEqual(body);
-        for (const [field, detail] of Object.entries(body.fields ?? {})) {
-          expect(fieldErrorsOf(error)[field]).toContain(detail);
+        for (const entry of body.errors ?? []) {
+          expect(error.errors).toContainEqual(expect.objectContaining(entry));
         }
         expect(events).toEqual(Number(status) === 401 ? [{ from: "/" }] : []);
       } finally {
