@@ -5,11 +5,18 @@
  * `fetchJson` (@jakeperalta7/ui-components/lib/http); this module keeps the
  * Ampy3 policy on top of it: the `/api` base URL, JSON headers, the CSRF
  * double-submit header and one-shot retry, 401 signalling, and the app's
- * FastAPI/legacy error message formatting. All API calls go through this
+ * FastAPI/legacy normalization and message policy. All API calls go through this
  * client or services built on it.
  */
 
-import { ApiError, type ApiFieldError, fetchJson, TimeoutError } from "@ui/lib/http";
+import {
+  ApiError,
+  type ApiFieldError,
+  fetchJson,
+  NON_FIELD_ERROR_FIELD,
+  parseApiErrorBody,
+  TimeoutError,
+} from "@ui/lib/http";
 
 import { emitUnauthorized } from "../lib/authEvents";
 
@@ -29,158 +36,150 @@ export interface FetchOptions extends RequestInit {
   suppressUnauthorized?: boolean;
 }
 
-interface ValidationIssue {
-  loc?: (string | number)[];
-  msg?: string;
-  type?: string;
+interface FastApiIssue {
+  loc?: unknown;
+  msg?: unknown;
+  type?: unknown;
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+/** Field path for a FastAPI issue: `loc` without its request-source prefix. */
+function issueField(loc: unknown): string {
+  if (!Array.isArray(loc)) return "";
+  return loc.filter((part) => part !== "body" && part !== "query" && part !== "path").join(".");
+}
+
+function issueMessage(issue: FastApiIssue): string {
+  const message = typeof issue.msg === "string" && issue.msg ? issue.msg : "Invalid value";
+  return message.replace(/^Value error,\s*/, "");
 }
 
 /**
- * Error bodies accepted by the client: the canonical problem envelope
- * (`code`, `request_id`, `errors` field entries) plus the legacy shapes
- * (`message`, an `errors` map, a bare `detail` string or FastAPI issue list).
+ * Reshape FastAPI's legacy validation body (`detail` as `[{loc, msg, type}]`)
+ * into the canonical envelope the shared parser understands.
+ *
+ * `parseApiErrorBody` reads canonical `errors` entries and a string `detail`;
+ * this adapter translates only that one legacy field. Issues become canonical
+ * field errors (in the app's historical order: `detail` issues, then canonical
+ * `errors`, then `fields`) plus a readable detail string. Every other body
+ * shape passes through untouched.
  */
-interface ApiErrorBody {
-  type?: unknown;
-  title?: unknown;
-  status?: unknown;
-  detail?: unknown;
-  instance?: unknown;
-  code?: unknown;
-  request_id?: unknown;
-  errors?: unknown;
-  fields?: unknown;
-  message?: unknown;
-}
+function normalizeFastApiDetail(body: unknown): unknown {
+  if (!isRecord(body) || !Array.isArray(body.detail)) return body;
 
-function stringValue(value: unknown): string | undefined {
-  return typeof value === "string" && value ? value : undefined;
-}
-
-function normalizeErrorBody(body: unknown): ApiErrorBody {
-  return body !== null && typeof body === "object" ? (body as ApiErrorBody) : {};
-}
-
-function formatIssue(issue: ValidationIssue | string): string | null {
-  if (typeof issue === "string") return issue || null;
-  const location = issue.loc
-    ?.filter((part) => part !== "body" && part !== "query" && part !== "path")
-    .join(".");
-  const message = issue.msg?.replace(/^Value error,\s*/, "") ?? "Invalid value";
-  return location ? `${location}: ${message}` : message;
-}
-
-function formatErrorEntries(errors: unknown): string[] {
-  if (Array.isArray(errors)) {
-    return errors
-      .map((entry) => {
-        if (typeof entry === "string") return entry;
-        if (!entry || typeof entry !== "object") return null;
-        const record = entry as {
-          field?: unknown;
-          detail?: unknown;
-          message?: unknown;
-          msg?: unknown;
-          loc?: unknown;
-        };
-        const detail =
-          stringValue(record.detail) ?? stringValue(record.message) ?? stringValue(record.msg);
-        const field =
-          stringValue(record.field) ??
-          (Array.isArray(record.loc) ? record.loc.join(".") : undefined);
-        if (detail && field) return `${field}: ${detail}`;
-        return detail ?? null;
-      })
-      .filter((entry): entry is string => Boolean(entry));
+  const messages: string[] = [];
+  const issueErrors: ApiFieldError[] = [];
+  for (const raw of body.detail) {
+    if (typeof raw === "string") {
+      if (raw) messages.push(raw);
+      continue;
+    }
+    if (!isRecord(raw)) continue;
+    const issue = raw as FastApiIssue;
+    const field = issueField(issue.loc);
+    const message = issueMessage(issue);
+    messages.push(field ? `${field}: ${message}` : message);
+    if (field) {
+      issueErrors.push({
+        field,
+        code: typeof issue.type === "string" && issue.type ? issue.type : "invalid",
+        detail: message,
+      });
+    }
   }
-  if (errors && typeof errors === "object") {
-    return Object.entries(errors as Record<string, unknown>)
-      .filter(([, value]) => typeof value === "string" && value)
-      .map(([key, value]) => `${key}: ${value as string}`);
+
+  // Reuse the shared parser for any canonical errors/fields the body also
+  // carries instead of re-implementing that normalization here.
+  const shared = parseApiErrorBody(
+    { errors: body.errors, fields: body.fields },
+    { status: typeof body.status === "number" ? body.status : 0 },
+  );
+  const errors = [...issueErrors, ...shared.errors];
+  const next: Record<string, unknown> = { ...body, errors };
+  const detail = messages.join("; ");
+  if (detail) {
+    next.detail = detail;
+  } else if (errors.length > 0) {
+    next.detail = errors.map((entry) => `${entry.field}: ${entry.detail}`).join("; ");
+  } else {
+    delete next.detail;
   }
-  return [];
+  return next;
 }
 
-function formatApiError(body: ApiErrorBody, status: number, statusText: string): string {
-  const detail = body.detail;
-  if (typeof detail === "string" && detail) return detail;
-  const message = stringValue(body.message);
-  if (message) return message;
-  if (Array.isArray(detail)) {
-    const issues = detail
-      .map((issue) => formatIssue(issue as ValidationIssue | string))
-      .filter(Boolean);
-    if (issues.length > 0) return issues.join("; ");
-  }
-  const fromErrors = formatErrorEntries(body.errors);
-  if (fromErrors.length > 0) return fromErrors.join("; ");
-  if (detail && typeof detail === "object") {
+function formatFieldErrors(errors: readonly ApiFieldError[]): string {
+  return errors
+    .map((entry) =>
+      entry.field === NON_FIELD_ERROR_FIELD ? entry.detail : `${entry.field}: ${entry.detail}`,
+    )
+    .join("; ");
+}
+
+/**
+ * Ampy3's historical message wording on top of the shared parser.
+ *
+ * The shared parser prefers a canonical `title`, accepts raw text bodies and
+ * falls back to the status text. The UI contract is older: only a
+ * detail/message/errors body is shown, 401s without one read
+ * "unauthenticated", and empty/non-JSON bodies keep the `HTTP status: text`
+ * form. Keep that wording while the parsing itself stays shared.
+ */
+function ampy3Message(error: ApiError, response: Response, body: unknown): string {
+  const record = isRecord(body) ? body : {};
+  if (typeof record.detail === "string" && record.detail) return record.detail;
+  if (typeof record.message === "string" && record.message) return record.message;
+  if (error.errors.length > 0) return formatFieldErrors(error.errors);
+  if (record.detail && typeof record.detail === "object") {
     try {
-      return JSON.stringify(detail);
+      return JSON.stringify(record.detail);
     } catch {
       // Fall through to the HTTP status.
     }
   }
-  return `HTTP ${status}: ${statusText}`;
+  if (response.status === 401) return "unauthenticated";
+  return `HTTP ${response.status}: ${response.statusText}`;
 }
 
 /**
- * Normalize a body's field errors into the shared `ApiFieldError` shape, in
- * the same precedence and order the app has always merged them: FastAPI
- * `detail` issues, then the canonical `errors` array/map, then a legacy
- * `fields` map. `ApiError.fields` groups these per field; `fieldErrorsOf`
- * keeps the legacy `Record<string, string>` view pages render.
+ * Ampy3 policy on top of the shared parser: 401s signal the global
+ * unauthorized event (unless suppressed), and the message keeps the app's
+ * historical wording (see ampy3Message).
  */
-function collectFieldErrors(detail: unknown, errors: unknown, fields: unknown): ApiFieldError[] {
-  const collected: ApiFieldError[] = [];
-  const add = (field: string, code: string, message: string) => {
-    if (!field || !message) return;
-    collected.push({ field, code, detail: message });
-  };
+function ampy3ErrorPolicy(error: ApiError, response: Response, body: unknown): ApiError {
+  const message = ampy3Message(error, response, body);
+  if (message === error.message) return error;
 
-  if (Array.isArray(detail)) {
-    for (const raw of detail) {
-      if (!raw || typeof raw !== "object") continue;
-      const issue = raw as ValidationIssue;
-      const parts = (issue.loc ?? []).filter(
-        (part) => part !== "body" && part !== "query" && part !== "path",
-      );
-      const message =
-        typeof issue.msg === "string" && issue.msg
-          ? issue.msg.replace(/^Value error,\s*/, "")
-          : "Invalid value";
-      add(parts.join("."), issue.type ?? "invalid", message);
-    }
+  return new ApiError({
+    status: error.status,
+    code: error.code,
+    message,
+    title: error.title,
+    detail: error.detail,
+    errors: error.errors,
+    requestId: error.requestId,
+    body: error.body,
+    url: error.url,
+  });
+}
+
+function parseErrorResponse(
+  response: Response,
+  body: unknown,
+  suppressUnauthorized: boolean,
+): ApiError {
+  if (response.status === 401 && !suppressUnauthorized) {
+    emitUnauthorized();
   }
-
-  if (Array.isArray(errors)) {
-    for (const raw of errors) {
-      if (!raw || typeof raw !== "object") continue;
-      const entry = raw as { field?: unknown; detail?: unknown; message?: unknown; code?: unknown };
-      const key = stringValue(entry.field);
-      const message = stringValue(entry.detail) ?? stringValue(entry.message);
-      if (key && message) add(key, stringValue(entry.code) ?? "invalid", message);
-    }
-  } else if (errors && typeof errors === "object") {
-    for (const [key, value] of Object.entries(errors as Record<string, unknown>)) {
-      const message =
-        stringValue(value) ??
-        (value && typeof value === "object"
-          ? (stringValue((value as { detail?: unknown }).detail) ??
-            stringValue((value as { message?: unknown }).message))
-          : undefined);
-      if (message) add(key, "invalid", message);
-    }
-  }
-
-  if (fields && typeof fields === "object" && !Array.isArray(fields)) {
-    for (const [key, value] of Object.entries(fields as Record<string, unknown>)) {
-      const message = stringValue(value);
-      if (message) add(key, "invalid", message);
-    }
-  }
-
-  return collected;
+  const normalized = normalizeFastApiDetail(body);
+  const error = parseApiErrorBody(normalized, {
+    status: response.status,
+    statusText: response.statusText,
+    url: response.url || undefined,
+  });
+  return ampy3ErrorPolicy(error, response, normalized);
 }
 
 /**
@@ -196,30 +195,6 @@ export function fieldErrorsOf(error: ApiError): Record<string, string> {
     fieldErrors[field] = details.join("; ");
   }
   return fieldErrors;
-}
-
-function buildApiError(
-  response: Response,
-  body: ApiErrorBody,
-  suppressUnauthorized: boolean,
-  fallbackMessage?: string,
-): ApiError {
-  if (response.status === 401 && !suppressUnauthorized) {
-    emitUnauthorized();
-  }
-  const formatted = formatApiError(body, response.status, response.statusText);
-  const isHttpFallback = formatted === `HTTP ${response.status}: ${response.statusText}`;
-  return new ApiError({
-    status: response.status,
-    code: stringValue(body.code),
-    message: isHttpFallback && fallbackMessage ? fallbackMessage : formatted,
-    title: stringValue(body.title),
-    detail: typeof body.detail === "string" ? body.detail : undefined,
-    errors: collectFieldErrors(body.detail, body.errors, body.fields),
-    requestId: stringValue(body.request_id),
-    body,
-    url: response.url || undefined,
-  });
 }
 
 const CSRF_COOKIE = "ampy3_csrf";
@@ -297,19 +272,13 @@ export async function apiRequest<T = unknown>(
   try {
     const data = await fetchJson<T>(url, init, {
       timeoutMs: timeout,
-      parseError: (response, body) =>
-        buildApiError(
-          response,
-          normalizeErrorBody(body),
-          suppressUnauthorized,
-          response.status === 401 ? "unauthenticated" : undefined,
-        ),
+      parseError: (response, body) => parseErrorResponse(response, body, suppressUnauthorized),
       // One-shot CSRF retry: the rejected response carries a freshly minted
       // token cookie, so re-reading it recovers from secret rotation /
       // partial cookie clearing. A second 403 is surfaced as the error.
       retry: ({ error, init: retryInit }) => {
         if (!isMutating) return false;
-        const body = normalizeErrorBody(error.body);
+        const body = isRecord(error.body) ? error.body : {};
         if (!isCsrfRejection(body.detail) && error.code !== "csrf_error") return false;
         return {
           ...retryInit,

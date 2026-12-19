@@ -1,6 +1,21 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { resetUnauthorized, UNAUTHORIZED_EVENT, type UnauthorizedDetail } from "../lib/authEvents";
+import envelopesTable from "../test/error-envelopes.contract.json";
 import { ApiError, apiGet, apiPost, fieldErrorsOf, isUnauthorizedError } from "./client";
+
+interface ContractEnvelope {
+  type: string;
+  title: string;
+  status: number;
+  detail: string;
+  instance?: string;
+  code: string;
+  request_id?: string;
+  errors?: { field: string; code: string; detail: string }[];
+  fields?: Record<string, string>;
+}
+
+const envelopes: Record<string, ContractEnvelope> = envelopesTable;
 
 const fetchMock = vi.fn();
 
@@ -485,5 +500,79 @@ describe("apiRequest", () => {
     } finally {
       window.removeEventListener(UNAUTHORIZED_EVENT, listener);
     }
+  });
+  it("normalizes legacy FastAPI detail issue arrays through the shared parser", async () => {
+    fetchMock.mockResolvedValue(
+      jsonResponse(
+        {
+          detail: [
+            { loc: ["body", "name"], msg: "Field required", type: "missing" },
+            { loc: ["query", "limit"], msg: "Value error, must be positive", type: "value_error" },
+            "plain issue",
+          ],
+        },
+        422,
+        "Unprocessable Entity",
+      ),
+    );
+
+    const error = (await apiGet("/thing").catch((e: unknown) => e)) as ApiError;
+
+    expect(error.message).toBe("name: Field required; limit: must be positive; plain issue");
+    expect(error.errors).toEqual([
+      { field: "name", code: "missing", detail: "Field required" },
+      { field: "limit", code: "value_error", detail: "must be positive" },
+    ]);
+    expect(fieldErrorsOf(error)).toEqual({
+      name: "Field required",
+      limit: "must be positive",
+    });
+  });
+
+  it.each(Object.entries(envelopes))(
+    "routes the %s contract envelope through the shared parser and app policy",
+    async (status, body) => {
+      const events: UnauthorizedDetail[] = [];
+      const listener = (event: Event) =>
+        events.push((event as CustomEvent<UnauthorizedDetail>).detail);
+      window.addEventListener(UNAUTHORIZED_EVENT, listener);
+      fetchMock.mockResolvedValue(jsonResponse(body, Number(status), body.title));
+
+      try {
+        const error = (await apiGet("/contract").catch((e: unknown) => e)) as ApiError;
+
+        expect(error).toBeInstanceOf(ApiError);
+        expect(error.status).toBe(Number(status));
+        expect(error.message).toBe(body.detail);
+        expect(error.title).toBe(body.title);
+        expect(error.code).toBe(body.code);
+        expect(error.requestId).toBe(body.request_id);
+        expect(error.body).toEqual(body);
+        for (const [field, detail] of Object.entries(body.fields ?? {})) {
+          expect(fieldErrorsOf(error)[field]).toContain(detail);
+        }
+        expect(events).toEqual(Number(status) === 401 ? [{ from: "/" }] : []);
+      } finally {
+        window.removeEventListener(UNAUTHORIZED_EVENT, listener);
+      }
+    },
+  );
+  it("keeps the HTTP status fallback for empty error bodies", async () => {
+    fetchMock.mockResolvedValue(jsonResponse(undefined, 409, "Conflict"));
+
+    await expect(apiGet("/thing")).rejects.toThrow("HTTP 409: Conflict");
+  });
+
+  it("keeps the HTTP status fallback for non-JSON error bodies", async () => {
+    fetchMock.mockResolvedValue({
+      ok: false,
+      status: 502,
+      statusText: "Bad Gateway",
+      url: "",
+      headers: new Headers(),
+      text: async () => "upstream unavailable",
+    } as Response);
+
+    await expect(apiGet("/thing")).rejects.toThrow("HTTP 502: Bad Gateway");
   });
 });
