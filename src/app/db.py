@@ -61,71 +61,124 @@ def _sync_connect_args(settings_obj: Any | None = None) -> dict:
     return {"options": f"-c statement_timeout={timeout_ms}"}
 
 
-def _build_async_engine(settings_obj: Any | None = None):
-    """Construct the async engine from explicit settings values.
+def async_engine_kwargs(settings_obj: Any | None = None) -> dict[str, Any]:
+    """Explicit pool/connect kwargs for the API async engine.
 
-    *settings_obj* defaults to the process settings only for the module
-    bootstrap below; callers that own a settings instance (the app factory on
-    ``app.state``, tests) pass it explicitly instead of reading the global.
+    The single owner of the async pool shape (EAB-7 engine-kwargs helper):
+    every async engine that should join the API pool budget derives its
+    kwargs here instead of re-listing SQLAlchemy defaults. *settings_obj*
+    defaults to the process settings; tests and the app factory pass their
+    own snapshot explicitly.
     """
     s = settings_obj or settings
-    return create_async_engine(
-        s.async_database_url,
-        echo=False,
-        future=True,
-        pool_pre_ping=True,
-        pool_size=_ASYNC_POOL_SIZE,
-        max_overflow=_ASYNC_MAX_OVERFLOW,
-        pool_recycle=3600,
-        pool_timeout=s.db_pool_timeout_seconds,
-        connect_args=_async_connect_args(s),
-    )
+    return {
+        "echo": False,
+        "future": True,
+        "pool_pre_ping": True,
+        "pool_size": _ASYNC_POOL_SIZE,
+        "max_overflow": _ASYNC_MAX_OVERFLOW,
+        "pool_recycle": 3600,
+        "pool_timeout": s.db_pool_timeout_seconds,
+        "connect_args": _async_connect_args(s),
+    }
+
+
+def sync_engine_kwargs(settings_obj: Any | None = None) -> dict[str, Any]:
+    """Explicit pool/connect kwargs for the worker sync engine."""
+    s = settings_obj or settings
+    return {
+        "echo": False,
+        "pool_pre_ping": True,
+        "pool_size": _SYNC_POOL_SIZE,
+        "max_overflow": _SYNC_MAX_OVERFLOW,
+        "pool_recycle": 3600,
+        "pool_timeout": s.db_pool_timeout_seconds,
+        "connect_args": _sync_connect_args(s),
+    }
+
+
+def _build_async_engine(settings_obj: Any | None = None):
+    """Construct the async engine from explicit settings values."""
+    s = settings_obj or settings
+    return create_async_engine(s.async_database_url, **async_engine_kwargs(s))
 
 
 def _build_sync_engine(settings_obj: Any | None = None):
     """Construct the sync engine from explicit settings values."""
     s = settings_obj or settings
-    return create_engine(
-        s.sync_database_url,
-        pool_pre_ping=True,
-        echo=False,
-        pool_size=_SYNC_POOL_SIZE,
-        max_overflow=_SYNC_MAX_OVERFLOW,
-        pool_recycle=3600,
-        pool_timeout=s.db_pool_timeout_seconds,
-        connect_args=_sync_connect_args(s),
+    return create_engine(s.sync_database_url, **sync_engine_kwargs(s))
+
+
+class _Lazy:
+    """Resolve a builder on first use instead of at import time.
+
+    EAB-7 requires explicit engine setup with no import-time engine
+    construction. Every consumer keeps importing ``async_engine``,
+    ``sync_engine``, ``AsyncSessionLocal`` or ``SessionLocal`` by value, so
+    this proxy preserves those names while the real object is built on the
+    first attribute access or call. ``replace`` lets the startup
+    reconfiguration swap the inner object without breaking holders.
+    """
+
+    __slots__ = ("_builder", "_value")
+
+    def __init__(self, builder: Any) -> None:
+        self._builder = builder
+        self._value = None
+
+    def _resolve(self) -> Any:
+        if self._value is None:
+            self._value = self._builder()
+        return self._value
+
+    @property
+    def resolved(self) -> bool:
+        """Whether the real object already exists (no builder run)."""
+        return self._value is not None
+
+    def replace(self, value: Any) -> None:
+        """Swap the inner object, e.g. when startup rebuilds the engines."""
+        self._value = value
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._resolve(), name)
+
+    def __call__(self, *args: Any, **kwargs: Any) -> Any:
+        return self._resolve()(*args, **kwargs)
+
+
+def _async_session_factory() -> async_sessionmaker[AsyncSession]:
+    # ``expire_on_commit`` deliberately stays True (Task 13 audit): callers are
+    # written around it — ids are captured before commit and rows are refetched
+    # after — and a global flip to False would change deleted/detached-instance
+    # semantics on paths that currently rely on expiry-or-refresh. See the
+    # Task 13 report for the post-commit access audit.
+    return async_sessionmaker(
+        async_engine._resolve(),
+        class_=AsyncSession,
+        expire_on_commit=True,
+        future=True,
     )
 
 
-# Create async engine for PostgreSQL (used by FastAPI). It is initially built
-# with the bootstrap defaults (the env is not a live source for UI-owned pool
-# settings); after startup loads config-table overrides, reconfigure_engines_*
-# rebuilds both engines with the stored pool/statement timeouts.
-async_engine = _build_async_engine()
+def _sync_session_factory():
+    return sessionmaker(
+        bind=sync_engine._resolve(),
+        autocommit=False,
+        autoflush=False,
+        expire_on_commit=True,
+    )
 
-# Async session factory for FastAPI endpoints.
-# ``expire_on_commit`` deliberately stays True (Task 13 audit): callers are
-# written around it — ids are captured before commit and rows are refetched
-# after — and a global flip to False would change deleted/detached-instance
-# semantics on paths that currently rely on expiry-or-refresh. See the
-# Task 13 report for the post-commit access audit.
-AsyncSessionLocal = async_sessionmaker(
-    async_engine,
-    class_=AsyncSession,
-    expire_on_commit=True,
-    future=True,
-)
 
-# Create synchronous engine for Celery tasks
-sync_engine = _build_sync_engine()
-
-# Synchronous session factory for Celery tasks
-SessionLocal = sessionmaker(
-    bind=sync_engine,
-    autocommit=False,
-    autoflush=False,
-    expire_on_commit=True,
-)
+# Lazy process engines (used by FastAPI and Celery). They are built with the
+# bootstrap defaults on first use (the env is not a live source for UI-owned
+# pool settings); after startup loads config-table overrides,
+# reconfigure_engines_* rebuilds both engines with the stored pool/statement
+# timeouts.
+async_engine = _Lazy(_build_async_engine)
+sync_engine = _Lazy(_build_sync_engine)
+AsyncSessionLocal = _Lazy(_async_session_factory)
+SessionLocal = _Lazy(_sync_session_factory)
 
 # The (pool_timeout, statement_timeout_ms) pair the current engines were built
 # with, so startup only rebuilds when stored settings differ from the bootstrap
@@ -141,15 +194,16 @@ def _desired_engine_settings(settings_obj: Any | None = None) -> tuple[int, int]
     return (s.db_pool_timeout_seconds, s.db_statement_timeout_ms)
 
 
-def _swap_engines_if_needed() -> tuple[object, object] | None:
+def _swap_engines_if_needed() -> tuple[object | None, object | None] | None:
     """Rebuild engines when stored pool/statement settings differ.
 
-    Session factories are mutated in place via ``configure(bind=...)`` because
-    many modules import ``AsyncSessionLocal``/``SessionLocal`` by value.
-    Returns the old ``(async_engine, sync_engine)`` pair for disposal, or None
-    when nothing changed.
+    The lazy proxies are swapped in place (and the session factories rebuilt)
+    because many modules import ``async_engine``/``AsyncSessionLocal`` by
+    value. Returns the old ``(async_engine, sync_engine)`` pair for disposal
+    (each entry None when that engine was never resolved), or None when
+    nothing changed.
     """
-    global async_engine, sync_engine, _ENGINE_SETTINGS
+    global _ENGINE_SETTINGS
 
     desired = _desired_engine_settings()
     if desired == _ENGINE_SETTINGS:
@@ -157,11 +211,12 @@ def _swap_engines_if_needed() -> tuple[object, object] | None:
 
     new_async = _build_async_engine()
     new_sync = _build_sync_engine()
-    old_async, old_sync = async_engine, sync_engine
-    AsyncSessionLocal.configure(bind=new_async)
-    SessionLocal.configure(bind=new_sync)
-    async_engine = new_async
-    sync_engine = new_sync
+    old_async = async_engine._value
+    old_sync = sync_engine._value
+    async_engine.replace(new_async)
+    sync_engine.replace(new_sync)
+    AsyncSessionLocal.replace(_async_session_factory())
+    SessionLocal.replace(_sync_session_factory())
     _ENGINE_SETTINGS = desired
     return old_async, old_sync
 
@@ -173,11 +228,13 @@ async def reconfigure_engines_async() -> bool:
         return False
     old_async, old_sync = swapped
     try:
-        await old_async.dispose()  # type: ignore[attr-defined]
+        if old_async is not None:
+            await old_async.dispose()  # type: ignore[attr-defined]
     except Exception as exc:  # pragma: no cover - best effort
         logger.warning("Failed to dispose previous async engine: %s", exc)
     try:
-        old_sync.dispose()  # type: ignore[attr-defined]
+        if old_sync is not None:
+            old_sync.dispose()  # type: ignore[attr-defined]
     except Exception as exc:  # pragma: no cover - best effort
         logger.warning("Failed to dispose previous sync engine: %s", exc)
     logger.info(
@@ -195,11 +252,13 @@ def reconfigure_engines_sync() -> bool:
         return False
     old_async, old_sync = swapped
     try:
-        old_async.sync_engine.dispose()  # type: ignore[attr-defined]
+        if old_async is not None:
+            old_async.sync_engine.dispose()  # type: ignore[attr-defined]
     except Exception as exc:  # pragma: no cover - best effort
         logger.warning("Failed to dispose previous async engine: %s", exc)
     try:
-        old_sync.dispose()  # type: ignore[attr-defined]
+        if old_sync is not None:
+            old_sync.dispose()  # type: ignore[attr-defined]
     except Exception as exc:  # pragma: no cover - best effort
         logger.warning("Failed to dispose previous sync engine: %s", exc)
     logger.info(
@@ -517,6 +576,8 @@ async def revoke_local_stub_session() -> None:
 
 
 async def close_db() -> None:
-    """Close database connections."""
-    await async_engine.dispose()
-    sync_engine.dispose()
+    """Close database connections (only engines that were actually built)."""
+    if async_engine.resolved:
+        await async_engine.dispose()
+    if sync_engine.resolved:
+        sync_engine.dispose()

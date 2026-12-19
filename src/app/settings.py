@@ -3,6 +3,7 @@ from typing import Annotated, Any, Literal, Self
 
 from pydantic import (
     AliasChoices,
+    BaseModel,
     Field,
     PrivateAttr,
     ValidationInfo,
@@ -51,7 +52,24 @@ _TargetConfigBase: type[BaseSettings] = create_model(  # type: ignore[call-overl
 )
 
 
-class Settings(_TargetConfigBase):  # type: ignore[misc]
+class DbPoolSettings(BaseModel):
+    """Database pool knobs shared by every engine-owning process (EAB-7).
+
+    This is the app-local DbPoolSettings mixin: the field set, defaults and
+    bounds stay Dossier-style local to Ampy3, but the pool contract lives in
+    one class so settings modules across apps follow the same shape.
+    """
+
+    # UI-owned, startup-bound: engines are rebuilt with the stored values
+    # during API/worker startup (see docs/operations/monitoring.md for the
+    # connection math). A bounded pool_timeout fails requests fast instead of
+    # queueing unboundedly when Postgres is saturated; statement_timeout
+    # (ms, 0 = disabled) bounds a single runaway query per connection.
+    db_pool_timeout_seconds: int = Field(default=30, ge=1)
+    db_statement_timeout_ms: int = Field(default=60_000, ge=0)
+
+
+class Settings(_TargetConfigBase, DbPoolSettings):  # type: ignore[misc]
     # Database — host/port hardcoded; user/pass from env vars
     database_host: str = "postgres"
     database_port: int = 5432
@@ -121,15 +139,6 @@ class Settings(_TargetConfigBase):  # type: ignore[misc]
     # Maximum schedule IDs accepted per bulk action (live-read by the API
     # request schemas through this settings object).
     max_bulk_operations: int = Field(default=100, ge=1, le=1000)
-
-    # Database pool budget (UI-owned, startup-bound: engines are rebuilt with
-    # the stored values during API/worker startup; see docs/operations/
-    # monitoring.md for the connection math). A bounded pool_timeout fails
-    # requests fast instead of queueing unboundedly when Postgres is saturated;
-    # statement_timeout (ms, 0 = disabled) bounds a single runaway query per
-    # connection.
-    db_pool_timeout_seconds: int = Field(default=30, ge=1)
-    db_statement_timeout_ms: int = Field(default=60_000, ge=0)
 
     # Retention sweep (worker maintenance task, enabled by default).
     # UI-owned runtime settings stored in the config table (legacy env vars
