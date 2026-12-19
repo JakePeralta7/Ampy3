@@ -1,9 +1,9 @@
 import { Card, ErrorSummary, Field, Input, PageLayout } from "@ui";
 import { Database, Loader } from "lucide-react";
+import { SettingsAlerts } from "../components/Settings/SettingsAlerts";
+import { SettingsFormActions } from "../components/Settings/SettingsFormActions";
+import { settingsErrorSummaryItems } from "../components/Settings/settingsErrors";
 import { RestartNotice } from "../features/settings/RestartNotice";
-import { SettingsAlerts } from "../features/settings/SettingsAlerts";
-import { SettingsFormActions } from "../features/settings/SettingsFormActions";
-import { settingsErrorSummaryItems } from "../features/settings/settingsErrors";
 import { useSettingsForm } from "../hooks/useSettingsForm";
 
 type ServerField = "app_url" | "plex_client_id";
