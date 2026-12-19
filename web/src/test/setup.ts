@@ -26,7 +26,7 @@ if (typeof HTMLCanvasElement !== "undefined") {
   });
 }
 
-beforeAll(() => server.listen({ onUnhandledFrame: "error" }));
+beforeAll(() => server.listen({ onUnhandledRequest: "error" }));
 
 afterEach(() => {
   cleanup();
