@@ -9,12 +9,9 @@ import hmac
 import logging
 import secrets
 import uuid
-import xml.etree.ElementTree as ET
 from datetime import UTC, datetime
 from typing import Any
-from urllib.parse import urljoin, urlsplit
 
-import httpx
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import JSONResponse, RedirectResponse
 from pydantic import BaseModel, Field
@@ -28,6 +25,7 @@ from src.app.auth.csrf import (
     set_session_cookie,
 )
 from src.app.auth.dependencies import CurrentUserDep
+from src.app.auth.plex import PLEX_AUTH_URL, PlexAuthClient
 from src.app.auth.tokens import create_session, destroy_session
 from src.app.core.trusted_proxies import forwarded_proto, resolve_client_ip
 from src.app.core.urls import InvalidServerUrlError, validate_server_url
@@ -48,8 +46,9 @@ logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/auth", tags=["auth"])
 
-PLEX_TV_API = "https://plex.tv/api/v2"
-PLEX_AUTH_URL = "https://app.plex.tv/auth"
+_plex = PlexAuthClient()
+# Bound at module scope so tests can patch the probe the router uses.
+_fetch_machine_identifier = _plex.fetch_machine_identifier
 
 # Server-side PIN binding: an HMAC (domain-separated PIN-binding key, see
 # services/crypto.py) of (client_id, pin_id, pin_code) is kept in Valkey
@@ -357,52 +356,6 @@ async def _verify_resource_identity(
     return True, None
 
 
-async def _fetch_machine_identifier(
-    server_url: str, access_token: str
-) -> tuple[str | None, str | None]:
-    """Return the Plex ``machineIdentifier`` advertised at *server_url*, and error reason if any.
-
-    Calls GET / on the Plex server and parses the XML root element.
-    Requires the access_token to authenticate the request.
-
-    Returns: (machine_id, error_reason) where machine_id is None if unreachable/failed.
-    """
-    url = server_url.rstrip("/")
-    try:
-        parsed = urlsplit(url)
-        if parsed.scheme not in ("http", "https") or not parsed.hostname:
-            return None, "invalid server URL"
-        origin = (parsed.scheme, parsed.hostname.lower(), parsed.port)
-
-        # Follow redirects manually: httpx would attach X-Plex-Token to every
-        # hop, including redirects to a different origin.
-        async with httpx.AsyncClient(timeout=15.0, follow_redirects=False) as client:
-            for _ in range(6):
-                resp = await client.get(url, headers={"X-Plex-Token": access_token})
-                location = resp.headers.get("location")
-                if resp.status_code in (301, 302, 303, 307, 308) and location:
-                    next_url = urljoin(url, location)
-                    next_parsed = urlsplit(next_url)
-                    next_origin = (
-                        next_parsed.scheme,
-                        (next_parsed.hostname or "").lower(),
-                        next_parsed.port,
-                    )
-                    if next_parsed.scheme not in ("http", "https") or next_origin != origin:
-                        return None, "cross-origin redirect blocked"
-                    url = next_url
-                    continue
-
-                resp.raise_for_status()
-                root = ET.fromstring(resp.text)
-                machine_id = root.get("machineIdentifier", "")
-                return (machine_id or None, None)
-        return None, "too many redirects"
-    except Exception as exc:
-        exc_name = type(exc).__name__
-        return (None, f"{exc_name}: {str(exc)}")
-
-
 # ── Schemas ───────────────────────────────────────────────────────────
 
 
@@ -479,18 +432,7 @@ async def plex_login(request: Request):
 
     client_id = await _get_client_id()
 
-    async with httpx.AsyncClient(timeout=10.0) as client:
-        resp = await client.post(
-            f"{PLEX_TV_API}/pins",
-            params={"strong": "true"},
-            headers={
-                "Accept": "application/json",
-                "X-Plex-Client-Identifier": client_id,
-                "X-Plex-Product": "Ampy3",
-            },
-        )
-        resp.raise_for_status()
-        pin = resp.json()
+    pin = await _plex.create_pin(client_id)
 
     pin_id = pin["id"]
     pin_code = pin["code"]
@@ -632,28 +574,17 @@ async def plex_callback(
 
     # ── 4. Exchange the PIN for the user's access token ───────────────
     try:
-        async with httpx.AsyncClient(timeout=10.0) as client:
-            resp = await client.get(
-                f"{PLEX_TV_API}/pins/{pin_id}",
-                params={"code": pin_code},
-                headers={
-                    "Accept": "application/json",
-                    "X-Plex-Client-Identifier": client_id,
-                    "X-Plex-Product": "Ampy3",
-                },
+        pin = await _plex.exchange_pin(client_id, pin_id, pin_code)
+        # The pin must have been issued to *this* app instance. A pin
+        # belonging to a different client identifier is never exchanged.
+        if pin.get("clientIdentifier") != client_id:
+            logger.warning(
+                "PIN client mismatch (ours=%s, pin=%s)",
+                client_id,
+                pin.get("clientIdentifier"),
             )
-            resp.raise_for_status()
-            pin = resp.json()
-            # The pin must have been issued to *this* app instance. A pin
-            # belonging to a different client identifier is never exchanged.
-            if pin.get("clientIdentifier") != client_id:
-                logger.warning(
-                    "PIN client mismatch (ours=%s, pin=%s)",
-                    client_id,
-                    pin.get("clientIdentifier"),
-                )
-                return _fail("pin_mismatch")
-            auth_token = pin.get("authToken")
+            return _fail("pin_mismatch")
+        auth_token = pin.get("authToken")
     except Exception:
         logger.exception("Failed to exchange Plex PIN")
         return _fail("token_exchange_failed")
@@ -663,16 +594,7 @@ async def plex_callback(
 
     # ── 5. Fetch user profile ─────────────────────────────────────────
     try:
-        async with httpx.AsyncClient(timeout=10.0) as client:
-            resp = await client.get(
-                f"{PLEX_TV_API}/user",
-                headers={
-                    "Accept": "application/json",
-                    "X-Plex-Token": auth_token,
-                },
-            )
-            resp.raise_for_status()
-            user_data = resp.json()
+        user_data = await _plex.get_user(auth_token)
     except Exception:
         logger.exception("Failed to fetch Plex user profile")
         return _fail("profile_fetch_failed")
@@ -761,17 +683,7 @@ async def plex_resources(
 
     client_id = await _get_client_id()
 
-    async with httpx.AsyncClient(timeout=15.0) as client:
-        resp = await client.get(
-            f"{PLEX_TV_API}/resources",
-            headers={
-                "Accept": "application/json",
-                "X-Plex-Token": plex_token,
-                "X-Plex-Client-Identifier": client_id,
-            },
-        )
-        resp.raise_for_status()
-        raw = resp.json()
+    raw = await _plex.get_resources(plex_token, client_id)
 
     servers = []
     for r in raw or []:
@@ -837,17 +749,7 @@ async def plex_setup(
 
     client_id = await _get_client_id()
 
-    async with httpx.AsyncClient(timeout=15.0) as client:
-        resp = await client.get(
-            f"{PLEX_TV_API}/resources",
-            headers={
-                "Accept": "application/json",
-                "X-Plex-Token": plex_token,
-                "X-Plex-Client-Identifier": client_id,
-            },
-        )
-        resp.raise_for_status()
-        raw = resp.json()
+    raw = await _plex.get_resources(plex_token, client_id)
 
     # Find the selected server by client_identifier
     access_token = None

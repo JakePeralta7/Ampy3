@@ -28,6 +28,7 @@ from starlette.requests import Request
 
 from src import main
 from src.app.auth import oidc
+from src.app.auth import plex as plex_auth_module
 from src.app.auth import router as auth_router
 from src.app.auth import tokens as tokens_module
 from src.app.auth.csrf import CSRF_COOKIE, CSRF_HEADER
@@ -755,7 +756,7 @@ async def test_oidc_owned_instance_rejects_plex_callback(oidc_settings, oidc_db,
         auth_router.ValkeyService, "get_instance", classmethod(lambda cls: fake_valkey)
     )
     monkeypatch.setattr(auth_router, "_get_client_id", AsyncMock(return_value="client-id"))
-    monkeypatch.setattr(auth_router.httpx, "AsyncClient", _FakePlexClient)
+    monkeypatch.setattr(plex_auth_module.httpx, "AsyncClient", _FakePlexClient)
     await auth_router._store_pin_binding(fake_valkey, "client-id", 123, "ABCD")
 
     response = await auth_router.plex_callback(_plex_callback_request())

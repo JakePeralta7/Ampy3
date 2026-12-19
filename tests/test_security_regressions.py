@@ -81,6 +81,7 @@ async def test_identity_probe_rejects_unreachable_server(monkeypatch):
 
 
 async def test_fetch_machine_identifier_parses_identity_response(monkeypatch):
+    from src.app.auth import plex as plex_auth_module
     from src.app.auth import router as auth_router
 
     class FakeResp:
@@ -112,7 +113,7 @@ async def test_fetch_machine_identifier_parses_identity_response(monkeypatch):
             assert headers == {"X-Plex-Token": "token123"}
             return FakeResp()
 
-    monkeypatch.setattr(auth_router.httpx, "AsyncClient", FakeClient)
+    monkeypatch.setattr(plex_auth_module.httpx, "AsyncClient", FakeClient)
     machine_id, error = await auth_router._fetch_machine_identifier(
         "http://server.myproxy.example:32400", "token123"
     )

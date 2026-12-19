@@ -62,9 +62,7 @@ async def test_ytmusic_playlist_miss_stores_then_hits(cache, yt_client, monkeypa
         return {"title": "Playlist", "tracks": [{"title": "Song", "videoId": "v1"}]}
 
     monkeypatch.setattr(yt_client, "_run", fake_run)
-    monkeypatch.setattr(
-        yt_client, "_auth_provider", _mock_get_ytmusic_auth_none
-    )
+    monkeypatch.setattr(yt_client, "_auth_provider", _mock_get_ytmusic_auth_none)
 
     first = await yt_client.get_playlist("PL123")
     second = await yt_client.get_playlist("PL123")
@@ -94,9 +92,7 @@ async def test_ytmusic_home_key_annotated_with_session(cache, yt_client, monkeyp
         return {"Personal": [{"title": "Pick", "playlistId": "PL1"}]}
 
     monkeypatch.setattr(yt_client, "_run", fake_run)
-    monkeypatch.setattr(
-        yt_client, "_auth_provider", _mock_get_ytmusic_auth_none
-    )
+    monkeypatch.setattr(yt_client, "_auth_provider", _mock_get_ytmusic_auth_none)
 
     await yt_client.get_home()
 
@@ -113,15 +109,14 @@ async def test_ytmusic_reauth_isolates_home_cache(cache, yt_client, monkeypatch)
         return {"Personal": []}
 
     monkeypatch.setattr(yt_client, "_run", fake_run)
-    monkeypatch.setattr(
-        yt_client, "_auth_provider", _mock_get_ytmusic_auth_none
-    )
+    monkeypatch.setattr(yt_client, "_auth_provider", _mock_get_ytmusic_auth_none)
 
     await yt_client.get_home()
     assert calls == ["get_home"]
 
     monkeypatch.setattr(
-        yt_client, "_auth_provider",
+        yt_client,
+        "_auth_provider",
         _mock_get_ytmusic_auth_new,
     )
     await yt_client.get_home()
@@ -139,9 +134,7 @@ async def test_ytmusic_force_bypasses_cache(cache, yt_client, monkeypatch):
         return {"top_songs": []}
 
     monkeypatch.setattr(yt_client, "_run", fake_run)
-    monkeypatch.setattr(
-        yt_client, "_auth_provider", _mock_get_ytmusic_auth_none
-    )
+    monkeypatch.setattr(yt_client, "_auth_provider", _mock_get_ytmusic_auth_none)
 
     await yt_client.get_home()
     await yt_client.get_home()
@@ -155,9 +148,7 @@ async def test_ytmusic_failed_fetch_is_not_cached(cache, yt_client, monkeypatch)
         raise RuntimeError("upstream down")
 
     monkeypatch.setattr(yt_client, "_run", fake_run)
-    monkeypatch.setattr(
-        yt_client, "_auth_provider", _mock_get_ytmusic_auth_none
-    )
+    monkeypatch.setattr(yt_client, "_auth_provider", _mock_get_ytmusic_auth_none)
 
     with pytest.raises(RuntimeError):
         await yt_client.get_playlist("PL123")
@@ -174,9 +165,7 @@ async def test_ytmusic_malformed_cache_falls_back_to_fetch(cache, yt_client, mon
         return {"title": "Fresh", "tracks": []}
 
     monkeypatch.setattr(yt_client, "_run", fake_run)
-    monkeypatch.setattr(
-        yt_client, "_auth_provider", _mock_get_ytmusic_auth_none
-    )
+    monkeypatch.setattr(yt_client, "_auth_provider", _mock_get_ytmusic_auth_none)
 
     result = await yt_client.get_playlist("PL123")
 
@@ -193,9 +182,7 @@ async def test_ytmusic_cache_read_error_falls_back(cache, yt_client, monkeypatch
         return {"title": "Fresh", "tracks": []}
 
     monkeypatch.setattr(yt_client, "_run", fake_run)
-    monkeypatch.setattr(
-        yt_client, "_auth_provider", _mock_get_ytmusic_auth_none
-    )
+    monkeypatch.setattr(yt_client, "_auth_provider", _mock_get_ytmusic_auth_none)
 
     result = await yt_client.get_playlist("PL123")
 

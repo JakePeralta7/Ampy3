@@ -12,6 +12,7 @@ from starlette.responses import Response
 
 from src import main
 from src.app.api import syncs as syncs_api
+from src.app.auth import plex as plex_auth_module
 from src.app.auth import router as auth_router
 from src.app.auth.dependencies import CurrentUser
 from src.app.core.cors import cors_policy, validate_cors_settings
@@ -226,7 +227,7 @@ async def test_machine_identifier_blocks_cross_origin_redirect(monkeypatch):
             assert headers == {"X-Plex-Token": "token123"}
             return RedirectResponse()
 
-    monkeypatch.setattr(auth_router.httpx, "AsyncClient", FakeClient)
+    monkeypatch.setattr(plex_auth_module.httpx, "AsyncClient", FakeClient)
 
     machine_id, error = await auth_router._fetch_machine_identifier(
         "http://plex.local:32400", "token123"
