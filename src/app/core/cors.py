@@ -7,9 +7,12 @@ instance built from the current `settings` values. This avoids the
 honouring runtime changes to `require_auth` and `app_url`.
 """
 
-from starlette.middleware.cors import CORSMiddleware as StarletteCORSMiddleware
-from starlette.types import ASGIApp, Receive, Scope, Send
+import json
 
+from starlette.middleware.cors import CORSMiddleware as StarletteCORSMiddleware
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
+
+from src.app.core.problems import PROBLEM_CONTENT_TYPE, problem_payload
 from src.app.settings_context import current_settings
 
 
@@ -43,6 +46,50 @@ def validate_cors_settings(settings_obj=None) -> None:
         raise RuntimeError("APP_URL must be set when REQUIRE_AUTH=true")
 
 
+def _canonical_rejection(scope: Scope, send: Send) -> Send:
+    """Rewrite CORSMiddleware's plain-text preflight rejection as a problem.
+
+    Starlette answers a rejected preflight with a bare 400
+    ``PlainTextResponse`` ("Disallowed CORS origin/method/headers"). The
+    response is held back and re-emitted as the canonical RFC 9457 envelope
+    with the same status and the original detail text; every other response
+    passes through untouched.
+    """
+    rejected = False
+
+    async def wrapped(message: Message) -> None:
+        nonlocal rejected
+        if message["type"] == "http.response.start" and message["status"] == 400:
+            headers = {key.lower(): value for key, value in message.get("headers") or []}
+            if headers.get(b"content-type", b"").startswith(b"text/plain"):
+                rejected = True
+                return
+        if rejected and message["type"] == "http.response.body":
+            rejected = False
+            detail = bytes(message.get("body") or b"").decode("latin-1") or "Invalid CORS request"
+            payload = problem_payload(
+                status=400,
+                detail=detail,
+                instance=str(scope.get("path") or "") or None,
+            )
+            body = json.dumps(payload).encode()
+            await send(
+                {
+                    "type": "http.response.start",
+                    "status": 400,
+                    "headers": [
+                        (b"content-type", PROBLEM_CONTENT_TYPE.encode()),
+                        (b"content-length", str(len(body)).encode()),
+                    ],
+                }
+            )
+            await send({"type": "http.response.body", "body": body})
+            return
+        await send(message)
+
+    return wrapped
+
+
 class DynamicCORSMiddleware:
     """ASGI middleware that applies CORS from current settings per request.
 
@@ -66,4 +113,4 @@ class DynamicCORSMiddleware:
             allow_methods=["*"],
             allow_headers=["*"],
         )
-        await cors_middleware(scope, receive, send)
+        await cors_middleware(scope, receive, _canonical_rejection(scope, send))
