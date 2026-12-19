@@ -1,4 +1,7 @@
 import { apiDelete, apiGet, apiPost, apiPut } from "../client";
+import type { components } from "../schema";
+
+type Schemas = components["schemas"];
 
 export interface MatchRuleNode {
   id: string;
@@ -35,26 +38,11 @@ export interface MatchRule {
   updated_at: string;
 }
 
-export interface NodeTypeDescriptor {
-  type: string;
-  name: string;
-  /** Accepted incoming edge handles declared by the backend handler. */
-  in_handles?: string[];
-  /** Produced outgoing edge handles declared by the backend handler. */
-  out_handles?: string[];
-  /** True when the node's output is collected as a match. */
-  emits_match?: boolean;
-  /** True when the node can produce candidates carrying a target item id. */
-  produces_candidates?: boolean;
-  /** True when the node exposes a reference input handle. */
-  accepts_reference?: boolean;
-  /** JSON schema of the node's backend config model, when it has one. */
-  config_schema?: Record<string, unknown> | null;
-}
+/** A node type the backend registry can execute, with its capabilities. */
+export type NodeTypeDescriptor = Schemas["NodeTypeOut"];
 
-export interface NodeTypesResponse {
-  nodes: NodeTypeDescriptor[];
-}
+/** Node types available for building rules. */
+export type NodeTypesResponse = Schemas["MatchRuleNodesResponse"];
 
 export interface RuleTemplateResponse {
   yaml_content: string;

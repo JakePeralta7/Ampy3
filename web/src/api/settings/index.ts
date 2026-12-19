@@ -18,25 +18,10 @@ export type AppSettings = Schemas["SettingsOut"];
 export type SettingsUpdate = Schemas["SettingsUpdate"];
 
 /** One configured field of a sync target, projected from factory metadata. */
-export interface TargetConfigField {
-  key: string;
-  label: string;
-  type: string;
-  placeholder?: string;
-  hint?: string;
-  sensitive: boolean;
-  required: boolean;
-}
+export type TargetConfigField = Schemas["TargetConfigField"];
 
 /** Generic sync-target metadata served by ``GET /v1/targets/``. */
-export interface TargetInfo {
-  id: string;
-  name: string;
-  display_name?: string;
-  required_keys: string[];
-  sensitive_keys: string[];
-  config_fields: TargetConfigField[];
-}
+export type TargetInfo = Schemas["TargetInfo"];
 
 export type SetupRequest = Schemas["SetupRequest"];
 export type SetupResponse = Schemas["SetupResponse"];
@@ -45,12 +30,7 @@ export type SecretKeyRotateResponse = Schemas["SecretKeyRotateResponse"];
 export type TargetTestResult = Schemas["TargetTestResponse"];
 
 /** Registry metadata for a music source (served dynamically by /v1/sources). */
-export interface SourceInfo {
-  id: string;
-  name: string;
-  auth_required: boolean;
-  auth_set: boolean | null;
-}
+export type SourceInfo = Schemas["SourceInfo"];
 
 export type PlexResourceConnection = Schemas["PlexResourceConnection"];
 export type PlexResource = Schemas["PlexResource"];

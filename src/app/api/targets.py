@@ -5,7 +5,7 @@ import logging
 from fastapi import APIRouter, HTTPException
 
 from src.app.api.deps import CurrentUserDep
-from src.app.schemas.targets import TargetTestRequest, TargetTestResponse
+from src.app.schemas.targets import TargetInfo, TargetTestRequest, TargetTestResponse
 from src.app.services import get_configured_targets, list_sync_targets, test_target_connection
 from src.app.services.rate_limit import check_rate_limit
 
@@ -18,7 +18,7 @@ logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/targets", tags=["targets"])
 
 
-@router.get("/")
+@router.get("/", response_model=list[TargetInfo])
 async def get_targets(
     _user: CurrentUserDep,
 ):

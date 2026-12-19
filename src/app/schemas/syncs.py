@@ -40,6 +40,19 @@ class SyncTriggerResponse(BaseModel):
     sync_id: int | None = None  # Set when returning existing sync
 
 
+class TaskStatusResponse(BaseModel):
+    """Celery status payload for a sync task.
+
+    The task id is the caller's; the result is the Celery payload, which is
+    opaque here (None until the task is ready).
+    """
+
+    task_id: str
+    status: str
+    ready: bool
+    result: Any = None
+
+
 class SyncTracksResponse(BaseModel):
     """Full track listing for a sync record."""
 

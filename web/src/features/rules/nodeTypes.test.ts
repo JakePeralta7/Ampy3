@@ -9,6 +9,7 @@ import {
   isMatchNodeType,
   MATCH_NODE_TYPES,
   NODE_TYPE_DEFS,
+  type NodeEndpointDescriptor,
   nodeDefFromEndpoint,
   resolveNodeDef,
   updateStrategyAt,
@@ -29,6 +30,21 @@ interface SnapshotNode {
 }
 
 const snapshotNodes = snapshot.nodes as Record<string, SnapshotNode>;
+
+/** Full endpoint payload with the capability fields defaulted. */
+function endpoint(
+  overrides: Partial<NodeEndpointDescriptor> & Pick<NodeEndpointDescriptor, "type" | "name">,
+): NodeEndpointDescriptor {
+  return {
+    in_handles: [],
+    out_handles: [],
+    emits_match: false,
+    produces_candidates: false,
+    accepts_reference: false,
+    config_schema: null,
+    ...overrides,
+  };
+}
 
 /** Collect every value of *key* nested anywhere in a JSON schema fragment. */
 function schemaValues(schema: unknown, key: "enum" | "minimum" | "maximum"): unknown[] {
@@ -173,27 +189,32 @@ describe("node type registry", () => {
 
   it("builds palette defs from the endpoint payload (type + class name only)", () => {
     const defs = buildNodeDefs([
-      { type: "search", name: "SearchNode" },
-      { type: "brand_new_node", name: "BrandNewNode" },
+      endpoint({ type: "search", name: "SearchNode" }),
+      endpoint({
+        type: "brand_new_node",
+        name: "BrandNewNode",
+        in_handles: ["in"],
+        out_handles: ["out"],
+      }),
     ]);
 
     // Known types keep their curated config fields.
     expect(defs.search).toBe(NODE_TYPE_DEFS.search);
     // Endpoint-only types get a generic def labelled from the class name.
     expect(defs.brand_new_node?.label).toBe("Brand New");
-    expect(defs.brand_new_node?.inputs.length).toBeGreaterThan(0);
+    expect(defs.brand_new_node?.inputs.map((port) => port.id)).toEqual(["in"]);
     // Types the endpoint did not return are not offered.
     expect(defs.transform).toBeUndefined();
   });
 
   it("uses the endpoint handles for uncurated node types", () => {
     const defs = buildNodeDefs([
-      {
+      endpoint({
         type: "brand_new_node",
         name: "BrandNewNode",
         in_handles: ["a", "b"],
         out_handles: ["out", "true"],
-      },
+      }),
     ]);
 
     expect(defs.brand_new_node?.inputs.map((port) => port.id)).toEqual(["a", "b"]);
@@ -201,7 +222,9 @@ describe("node type registry", () => {
   });
 
   it("derives a generic endpoint def from the class name when uncurated", () => {
-    const def = nodeDefFromEndpoint({ type: "match_composite", name: "CompositeMatchNode" });
+    const def = nodeDefFromEndpoint(
+      endpoint({ type: "match_composite", name: "CompositeMatchNode" }),
+    );
     // Curated wins over the endpoint name.
     expect(def).toBe(NODE_TYPE_DEFS.match_composite);
   });
