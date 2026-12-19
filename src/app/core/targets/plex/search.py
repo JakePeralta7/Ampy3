@@ -19,7 +19,7 @@ from src.app.core.matching import (
 from src.app.core.targets.plex.client import PlexClient, parse_track_guids
 from src.app.core.targets.plex_errors import categorize_plex_error
 from src.app.core.targets.retry import call_with_retry, is_not_found, to_upstream_error
-from src.app.core.targets.search import SearchStrategy, TitleArtistAlbumSearch
+from src.app.core.targets.search import SearchDispatchMixin, SearchStrategy, TitleArtistAlbumSearch
 from src.app.core.urls import source_id_from_url
 
 logger = logging.getLogger(__name__)
@@ -94,7 +94,7 @@ def _best_candidate(
     )
 
 
-class PlexSearchManager:
+class PlexSearchManager(SearchDispatchMixin):
     """Handles all library search operations for Plex."""
 
     search_strategy: SearchStrategy = TitleArtistAlbumSearch()
@@ -236,7 +236,7 @@ class PlexSearchManager:
         tracks = root.findall(".//Track")
         return self._parse_tracks(tracks) if tracks else []
 
-    async def _search_by_title_artist_album(
+    async def search_title_artist_album(
         self,
         title: str,
         artist: str,
@@ -350,10 +350,10 @@ class PlexSearchManager:
             raise to_upstream_error("Plex search", e) from e
         except (httpx.HTTPError, ET.ParseError) as e:
             self._client._log_plex_error("search_library", e)
-            logger.error("Failed _search_by_title_artist_album: %s", e)
+            logger.error("Failed search_title_artist_album: %s", e)
             raise to_upstream_error("Plex search", e) from e
 
-    async def _search_by_genre(self, genre: str) -> list[dict[str, Any]]:
+    async def search_by_genre(self, genre: str) -> list[dict[str, Any]]:
         """Search for artists by genre."""
         try:
             root = await self._get_xml(
@@ -385,60 +385,8 @@ class PlexSearchManager:
             raise to_upstream_error("Plex genre search", e) from e
         except (httpx.HTTPError, ET.ParseError) as e:
             self._client._log_plex_error("search_by_genre", e)
-            logger.error("Failed _search_by_genre: %s", e)
+            logger.error("Failed search_by_genre: %s", e)
             raise to_upstream_error("Plex genre search", e) from e
-
-    async def search_library(
-        self,
-        title: str = "",
-        artist: str = "",
-        genre: str = "",
-        album: str = "",
-        duration_ms: int | None = None,
-        provider_ids: dict[str, str] | None = None,
-        isrc: str | None = None,
-    ) -> list[dict[str, Any]]:
-        """Search the Plex music library using the configured search strategy."""
-        return await self._search_via_strategy(
-            title=title,
-            artist=artist,
-            genre=genre,
-            album=album,
-            duration_ms=duration_ms,
-            provider_ids=provider_ids,
-            isrc=isrc,
-        )
-
-    async def _search_via_strategy(
-        self,
-        title: str = "",
-        artist: str = "",
-        genre: str = "",
-        album: str = "",
-        duration_ms: int | None = None,
-        provider_ids: dict[str, str] | None = None,
-        isrc: str | None = None,
-    ) -> list[dict[str, Any]]:
-        """Dispatch to the configured search strategy.
-
-        The strategy calls back into this manager (``_do_search``,
-        ``_search_by_title_artist_album``, ``search_artist_tracks``,
-        ``search_title_only``, ``_search_by_genre``), which is why the manager
-        is passed as the strategy's ``target``.
-        """
-        from src.app.core.targets.search import SearchCriteria
-
-        criteria = SearchCriteria(
-            title=title,
-            artist=artist,
-            genre=genre,
-            album=album,
-            duration_ms=duration_ms,
-            provider_ids=provider_ids,
-            isrc=isrc,
-        )
-        candidates = await self.search_strategy.search(self, criteria)
-        return [candidate.to_dict() for candidate in candidates]
 
     def _parse_tracks(self, track_elements: list[ET.Element]) -> list[dict[str, Any]]:
         """Parses Track XML elements into dicts."""

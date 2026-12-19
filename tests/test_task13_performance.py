@@ -297,7 +297,7 @@ async def test_plex_artist_expansion_cached_per_run():
         second = await manager.search_artist_tracks("Artist")
         # Internal whole-catalogue pass of a title+artist+album search
         # reuses the same cached expansion.
-        picked = await manager._search_by_title_artist_album(
+        picked = await manager.search_title_artist_album(
             "Song", "Artist", album="Album", duration_ms=200_000
         )
     finally:

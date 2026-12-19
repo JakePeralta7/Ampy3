@@ -9,7 +9,7 @@ import httpx
 from src.app.core.matching import normalize
 from src.app.core.targets.jellyfin.client import JellyfinClient
 from src.app.core.targets.retry import is_not_found, to_upstream_error
-from src.app.core.targets.search import SearchStrategy, UnifiedSearchStrategy
+from src.app.core.targets.search import SearchDispatchMixin, SearchStrategy, UnifiedSearchStrategy
 
 logger = logging.getLogger(__name__)
 
@@ -26,7 +26,7 @@ def _normalize_search_query(query: str) -> str:
     return normalize(query, strip_quotes=True, collapse_whitespace=True)
 
 
-class JellyfinSearchManager:
+class JellyfinSearchManager(SearchDispatchMixin):
     """Handles all library search operations for Jellyfin."""
 
     search_strategy: SearchStrategy = UnifiedSearchStrategy()
@@ -37,7 +37,9 @@ class JellyfinSearchManager:
     async def _do_search(self, criteria) -> list[dict[str, Any]]:
         """Execute the actual Jellyfin search against the API.
 
-        This is called by UnifiedSearchStrategy to avoid infinite recursion.
+        This is the terminal call behind search_title_artist_album,
+        search_by_genre, search_artist_tracks and search_title_only: going
+        through it (instead of the strategy) avoids infinite recursion.
         """
         search_term = criteria.title or criteria.artist or criteria.album or criteria.genre
         search_term = _normalize_search_query(search_term) if search_term else ""
@@ -81,61 +83,7 @@ class JellyfinSearchManager:
 
         return [i for i in items if _matches(i)]
 
-    async def search_library(
-        self,
-        title: str = "",
-        artist: str = "",
-        genre: str = "",
-        album: str = "",
-        duration_ms: int | None = None,
-        provider_ids: dict[str, str] | None = None,
-        isrc: str | None = None,
-    ) -> list[dict[str, Any]]:
-        """Search the Jellyfin music library using the configured search strategy."""
-        return await self._search_via_strategy(
-            title=title,
-            artist=artist,
-            genre=genre,
-            album=album,
-            duration_ms=duration_ms,
-            provider_ids=provider_ids,
-            isrc=isrc,
-        )
-
-    async def _search_via_strategy(
-        self,
-        title: str = "",
-        artist: str = "",
-        genre: str = "",
-        album: str = "",
-        duration_ms: int | None = None,
-        provider_ids: dict[str, str] | None = None,
-        isrc: str | None = None,
-    ) -> list[dict[str, Any]]:
-        """Dispatch to the configured search strategy.
-
-        The strategy calls back into this manager (``_do_search``), which is
-        why the manager is passed as the strategy's ``target``. Jellyfin
-        returns full candidate lists (candidates carry ProviderIds to the
-        match strategy's exact-ID fast path), so the source ids ride along
-        in the criteria for uniformity but are not needed for selection.
-        """
-        from src.app.core.targets.search import SearchCriteria
-
-        criteria = SearchCriteria(
-            title=title,
-            artist=artist,
-            genre=genre,
-            album=album,
-            duration_ms=duration_ms,
-            provider_ids=provider_ids,
-            isrc=isrc,
-        )
-        candidates = await self.search_strategy.search(self, criteria)
-        return [candidate.to_dict() for candidate in candidates]
-
-    # Abstract methods required by BaseTarget (delegated to _do_search)
-    async def _search_by_title_artist_album(
+    async def search_title_artist_album(
         self,
         title: str,
         artist: str,
@@ -159,7 +107,7 @@ class JellyfinSearchManager:
         )
         return await self._do_search(criteria)
 
-    async def _search_by_genre(self, genre: str) -> list[dict[str, Any]]:
+    async def search_by_genre(self, genre: str) -> list[dict[str, Any]]:
         """Jellyfin uses unified search - delegate to _do_search."""
         from src.app.core.targets.search import SearchCriteria
 

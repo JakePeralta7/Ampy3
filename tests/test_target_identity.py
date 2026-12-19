@@ -28,7 +28,7 @@ def _make_jellyfin(monkeypatch, pages_by_start_index):
             start = int(params["StartIndex"]) if params else 0
             return FakeResp(pages_by_start_index[start])
 
-    target._client = FakeClient()
+    target._jellyfin_client._client = FakeClient()
     return target, calls
 
 
@@ -133,7 +133,7 @@ async def test_plex_exact_source_id_lookup_does_not_substring_match(monkeypatch)
             calls.append(url)
             return FakeResp()
 
-    t._client = FakeClient()
+    t._plex_client._client = FakeClient()
 
     # 'abc' is a substring of the stored id 'PLabc_deep' — must NOT match.
     assert await t.get_playlist_by_source_id("abc") is None

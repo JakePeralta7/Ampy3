@@ -55,7 +55,7 @@ async def test_artist_expansion_returns_a_candidate_for_the_rule_to_score():
     http = _FakeHttp()
     manager = PlexSearchManager(_FakePlexClient(http))
 
-    results = await manager._search_by_title_artist_album(
+    results = await manager.search_title_artist_album(
         title="Enter Sandman (Live with the SFSO)",
         artist="Metallica",
     )
@@ -68,7 +68,7 @@ async def test_search_defers_acceptance_to_the_match_rule():
     http = _FakeHttp()
     manager = PlexSearchManager(_FakePlexClient(http))
 
-    results = await manager._search_by_title_artist_album(
+    results = await manager.search_title_artist_album(
         title="Completely Unrelated",
         artist="Metallica",
     )
@@ -81,7 +81,7 @@ async def test_search_keeps_the_exact_match_when_one_exists():
     http = _FakeHttp()
     manager = PlexSearchManager(_FakePlexClient(http))
 
-    results = await manager._search_by_title_artist_album(
+    results = await manager.search_title_artist_album(
         title="Nothing Else Matters",
         artist="Metallica",
     )

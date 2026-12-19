@@ -4,11 +4,10 @@ from __future__ import annotations
 
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any, Protocol, runtime_checkable
 
 if TYPE_CHECKING:
     from src.app.core.matching.candidate import TrackCandidate
-    from src.app.core.targets.base import BaseTarget
 
 
 @dataclass(frozen=True, slots=True)
@@ -30,6 +29,46 @@ class SearchCriteria:
     # their candidates carry the identifiers to the match strategy.
     provider_ids: dict[str, str] | None = None
     isrc: str | None = None
+
+
+@runtime_checkable
+class SearchBackend(Protocol):
+    """Narrow library-search surface a strategy may call back into.
+
+    Implemented by the Plex/Jellyfin search managers and by the target
+    classes that compose them. Keeping the protocol narrow means a strategy
+    cannot reach into unrelated target state: these four methods are the
+    whole contract the dispatch path relies on.
+    """
+
+    @abstractmethod
+    async def search_artist_tracks(self, artist: str, genre: str = "") -> list[dict[str, Any]]:
+        """Search the library for all tracks by *artist*."""
+        ...
+
+    @abstractmethod
+    async def search_title_only(self, title: str) -> list[dict[str, Any]]:
+        """Search the library by title only."""
+        ...
+
+    @abstractmethod
+    async def search_title_artist_album(
+        self,
+        title: str,
+        artist: str,
+        album: str = "",
+        genre: str = "",
+        duration_ms: int | None = None,
+        provider_ids: dict[str, str] | None = None,
+        isrc: str | None = None,
+    ) -> list[dict[str, Any]]:
+        """Search by title/artist plus optional album, genre and source ids."""
+        ...
+
+    @abstractmethod
+    async def search_by_genre(self, genre: str) -> list[dict[str, Any]]:
+        """Search for artists/items by genre only."""
+        ...
 
 
 def _to_candidate(result: dict) -> TrackCandidate:  # noqa: ANN001
@@ -63,11 +102,11 @@ class SearchStrategy(ABC):
     """
 
     @abstractmethod
-    async def search(self, target: BaseTarget, criteria: SearchCriteria) -> list[TrackCandidate]:
+    async def search(self, target: SearchBackend, criteria: SearchCriteria) -> list[TrackCandidate]:
         """Execute the search strategy against the target.
 
         Args:
-            target: The sync target to search against.
+            target: The search backend to search against.
             criteria: Normalized search criteria.
 
         Returns:
@@ -76,44 +115,67 @@ class SearchStrategy(ABC):
         ...
 
 
+async def dispatch_search(
+    backend: SearchBackend,
+    strategy: SearchStrategy,
+    criteria: SearchCriteria,
+) -> list[dict[str, Any]]:
+    """Run *strategy* against *backend* and return plain result dicts.
+
+    The single dispatch implementation shared by every target search
+    manager; it replaces the three per-class ``_search_via_strategy`` copies
+    (one of which was unreachable).
+    """
+    candidates = await strategy.search(backend, criteria)
+    return [candidate.to_dict() for candidate in candidates]
+
+
+class SearchDispatchMixin:
+    """``search_library`` implemented once over :func:`dispatch_search`."""
+
+    search_strategy: SearchStrategy
+
+    async def search_library(
+        self,
+        title: str = "",
+        artist: str = "",
+        genre: str = "",
+        album: str = "",
+        duration_ms: int | None = None,
+        provider_ids: dict[str, str] | None = None,
+        isrc: str | None = None,
+    ) -> list[dict[str, Any]]:
+        """Search the library through the configured search strategy."""
+        criteria = SearchCriteria(
+            title=title,
+            artist=artist,
+            genre=genre,
+            album=album,
+            duration_ms=duration_ms,
+            provider_ids=provider_ids,
+            isrc=isrc,
+        )
+        return await dispatch_search(self, self.search_strategy, criteria)  # type: ignore[arg-type]
+
+
 class UnifiedSearchStrategy(SearchStrategy):
     """Single-request search strategy (Jellyfin-style).
 
-    Delegates to target._do_search with all criteria at once.
-    Suitable for targets with unified search endpoints.
+    Delegates to the backend's title/artist/album search with all criteria at
+    once. Suitable for targets with unified search endpoints.
     """
 
-    async def search(self, target: BaseTarget, criteria: SearchCriteria) -> list[TrackCandidate]:
-        results = await target._do_search(criteria)
+    async def search(self, target: SearchBackend, criteria: SearchCriteria) -> list[TrackCandidate]:
+        results = await target.search_title_artist_album(
+            title=criteria.title,
+            artist=criteria.artist,
+            album=criteria.album,
+            genre=criteria.genre,
+            duration_ms=criteria.duration_ms,
+            provider_ids=criteria.provider_ids,
+            isrc=criteria.isrc,
+        )
         return [_to_candidate(r) for r in results]
-
-
-async def _search_title_artist_album(target, criteria: SearchCriteria) -> list[dict]:  # noqa: ANN001
-    """Call ``_search_by_title_artist_album`` with duration/ids when supported.
-
-    Targets that grew a ``duration_ms`` (or ``provider_ids``/``isrc``)
-    parameter receive it; third-party targets implementing the older
-    signature keep working unchanged (signature guard, the established
-    pattern for ``duration_ms``).
-    """
-    import inspect
-
-    kwargs: dict = {
-        "title": criteria.title,
-        "artist": criteria.artist,
-        "album": criteria.album,
-        "genre": criteria.genre,
-    }
-    params = inspect.signature(target._search_by_title_artist_album).parameters
-    has_var_kw = any(p.kind is inspect.Parameter.VAR_KEYWORD for p in params.values())
-    for name, value in (
-        ("duration_ms", criteria.duration_ms),
-        ("provider_ids", criteria.provider_ids),
-        ("isrc", criteria.isrc),
-    ):
-        if name in params or has_var_kw:
-            kwargs[name] = value
-    return await target._search_by_title_artist_album(**kwargs)
 
 
 class TitleArtistAlbumSearch(SearchStrategy):
@@ -123,9 +185,17 @@ class TitleArtistAlbumSearch(SearchStrategy):
     for better coverage. This mirrors PlexTarget's original search_library logic.
     """
 
-    async def search(self, target: BaseTarget, criteria: SearchCriteria) -> list[TrackCandidate]:
+    async def search(self, target: SearchBackend, criteria: SearchCriteria) -> list[TrackCandidate]:
         if criteria.title and criteria.artist:
-            results = await _search_title_artist_album(target, criteria)
+            results = await target.search_title_artist_album(
+                title=criteria.title,
+                artist=criteria.artist,
+                album=criteria.album,
+                genre=criteria.genre,
+                duration_ms=criteria.duration_ms,
+                provider_ids=criteria.provider_ids,
+                isrc=criteria.isrc,
+            )
             if results:
                 return [_to_candidate(r) for r in results]
 
@@ -140,7 +210,7 @@ class TitleArtistAlbumSearch(SearchStrategy):
                 return [_to_candidate(r) for r in results]
 
         if criteria.genre and not criteria.title and not criteria.artist:
-            results = await target._search_by_genre(criteria.genre)
+            results = await target.search_by_genre(criteria.genre)
             if results:
                 return [_to_candidate(r) for r in results]
 
@@ -154,7 +224,7 @@ class ArtistTracksSearch(SearchStrategy):
     Used as a fallback when primary search fails to find the artist.
     """
 
-    async def search(self, target: BaseTarget, criteria: SearchCriteria) -> list[TrackCandidate]:
+    async def search(self, target: SearchBackend, criteria: SearchCriteria) -> list[TrackCandidate]:
         if not criteria.artist:
             return []
 
@@ -165,7 +235,7 @@ class ArtistTracksSearch(SearchStrategy):
 class TitleOnlySearch(SearchStrategy):
     """Title-only fallback search strategy."""
 
-    async def search(self, target: BaseTarget, criteria: SearchCriteria) -> list[TrackCandidate]:
+    async def search(self, target: SearchBackend, criteria: SearchCriteria) -> list[TrackCandidate]:
         if not criteria.title:
             return []
 
