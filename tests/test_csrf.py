@@ -107,6 +107,32 @@ def test_foreign_session_token_is_rejected(signing_env, monkeypatch):
     assert verify_csrf_token(foreign, "session-a")
 
 
+def test_expiry_is_embedded_and_signed(signing_env):
+    token = mint_csrf_token(LOCAL_BINDING, now=1_000, max_age_seconds=60)
+    assert token.split(".")[1] == "1060"
+    assert verify_csrf_token(token, LOCAL_BINDING, now=1_030)
+    # Valid through the expiry second, rejected one second later.
+    assert verify_csrf_token(token, LOCAL_BINDING, now=1_060)
+    assert not verify_csrf_token(token, LOCAL_BINDING, now=1_061)
+    nonce, expiry, signature = token.split(".")
+    extended = f"{nonce}.{int(expiry) + 1}.{signature}"
+    assert not verify_csrf_token(extended, LOCAL_BINDING, now=1_030)
+
+
+def test_non_ascii_and_oversized_tokens_are_rejected_without_raising(signing_env):
+    token = mint_csrf_token(LOCAL_BINDING)
+    assert not verify_csrf_token(token, "session-other")
+    assert not verify_csrf_token("nonce.1.tökén", LOCAL_BINDING)
+    assert not verify_csrf_token("x" * 300, LOCAL_BINDING)
+    request = _Request(
+        "POST",
+        "/api/v1/syncs/",
+        cookies={CSRF_COOKIE: "tökén"},
+        headers={CSRF_HEADER: "tökén"},
+    )
+    assert not csrf_token_matches(request)
+
+
 def test_rotation_of_secret_invalidates_old_token(signing_env, monkeypatch):
     token = new_csrf_token(LOCAL_BINDING)
     assert verify_csrf_token(token, LOCAL_BINDING)
