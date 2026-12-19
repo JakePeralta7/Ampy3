@@ -536,6 +536,24 @@ def test_postrun_parent_keeps_lock_when_children_spawned(monkeypatch):
     worker_tasks._release_dispatch_lock_on_postrun(sender=sender, kwargs=kwargs, state="SUCCESS")
 
 
+def test_postrun_retry_clears_outcome_without_releasing(monkeypatch):
+    released = []
+    monkeypatch.setattr(
+        scheduler_service, "release_dispatch_lock", lambda sid, tok: released.append((sid, tok))
+    )
+    sender = SimpleNamespace()
+    monkeypatch.setitem(
+        worker_tasks._dispatch_outcomes, "", worker_tasks.SyncDispatchOutcome(spawned_targets=True)
+    )
+    kwargs = {"schedule_id": 7, "dispatch_token": "token-1", "target_ids": ["Plex"]}
+
+    worker_tasks._release_dispatch_lock_on_postrun(sender=sender, kwargs=kwargs, state="RETRY")
+
+    # The retry keeps the lock but must not leave this attempt's outcome behind.
+    assert released == []
+    assert "" not in worker_tasks._dispatch_outcomes
+
+
 def test_postrun_parent_db_backstop_keeps_lock_under_dispatched_child(monkeypatch):
     """spawned_targets=False on a retry exit still must not release the lock.
 

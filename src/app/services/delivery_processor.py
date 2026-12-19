@@ -303,6 +303,8 @@ class DeliveryProcessor:
 
     def execute(self, claim: DeliveryClaim, *, traceparent: str | None = None) -> DeliveryResult:
         """Re-validate the lease, reconcile and finalize (second transaction)."""
+        token_plain: str | None = None
+        ciphertext: str | None = None
         try:
             with self._session() as db:
                 # Claim committed and released its locks; re-validate everything
@@ -370,7 +372,9 @@ class DeliveryProcessor:
                 db.commit()
                 return result
         except Exception as exc:
-            return self.finalize_unexpected(claim, exc)
+            return self.finalize_unexpected(
+                claim, exc, token_plain=token_plain, ciphertext=ciphertext
+            )
 
     def _reconcile(
         self,
@@ -761,7 +765,14 @@ class DeliveryProcessor:
             actor_user_id=claim.actor_user_id,
         )
 
-    def finalize_unexpected(self, claim: DeliveryClaim, exc: Exception) -> DeliveryResult:
+    def finalize_unexpected(
+        self,
+        claim: DeliveryClaim,
+        exc: Exception,
+        *,
+        token_plain: str | None = None,
+        ciphertext: str | None = None,
+    ) -> DeliveryResult:
         """Best-effort retry/circuit bookkeeping after an unexpected error."""
         delivery_id = claim.delivery_id
         connection_id = claim.connection_id
@@ -773,7 +784,11 @@ class DeliveryProcessor:
         logger.warning("Dispatch delivery %s failed unexpectedly", delivery_id, exc_info=True)
         outcome = "error"
         failure_error_code = "internal_error"
-        failure_summary = _svc()._bounded_summary(f"{type(exc).__name__}: {exc}")
+        failure_summary = _svc()._bounded_summary(
+            f"{type(exc).__name__}: {exc}",
+            token_plain=token_plain,
+            ciphertext=ciphertext,
+        )
         retry_delay: float | None = None
         with self._session() as db:
             delivery_row = (

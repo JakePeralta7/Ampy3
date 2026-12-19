@@ -2,13 +2,14 @@
 
 from __future__ import annotations
 
+import json
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
 from sqlalchemy import select
 
 from src.app.models import DispatchDelivery, IntegrationConnection
-from src.app.services import crypto
+from src.app.services import crypto, integration_service
 from src.app.services.delivery_processor import DeliveryProcessor
 
 NOW = datetime(2026, 12, 18, 12, 0, tzinfo=UTC)
@@ -113,14 +114,57 @@ def _report(**overrides) -> SimpleNamespace:
     return SimpleNamespace(**values)
 
 
-def test_claim_reports_missing_delivery_and_uses_injected_clock(sync_db_factory) -> None:
+def test_process_uses_injected_clock(sync_db_factory, monkeypatch) -> None:
     clock = FakeClock()
     processor = DeliveryProcessor(clock=clock, session_factory=sync_db_factory)
+    seen: list[datetime] = []
+    original_claim = processor.claim
 
-    claim = processor.claim(999, clock())
+    def recording_claim(delivery_id, reference):
+        seen.append(reference)
+        return original_claim(delivery_id, reference)
 
-    assert claim.early_outcome == "missing"
+    monkeypatch.setattr(processor, "claim", recording_claim)
+
+    assert processor.process(999) == "missing"
+    # The processor (not the test) must read the injected clock exactly once
+    # and hand that reference to the claim phase.
     assert clock.calls == 1
+    assert seen == [NOW]
+
+
+def test_unexpected_error_summary_redacts_token_and_ciphertext(
+    sync_db_factory, monkeypatch
+) -> None:
+    connection_id = _seed_connection(sync_db_factory)
+    delivery_id = _seed_delivery(sync_db_factory, connection_id)
+    with sync_db_factory() as db:
+        ciphertext = db.get(IntegrationConnection, connection_id).secrets["token"]
+    enqueue = FakeEnqueue()
+    processor = DeliveryProcessor(
+        clock=FakeClock(), session_factory=sync_db_factory, enqueue=enqueue
+    )
+    audits: list[dict] = []
+
+    def fake_log(event_type: str, summary: str, **kwargs) -> None:
+        audits.append({"event_type": event_type, "summary": summary, **kwargs})
+
+    monkeypatch.setattr(integration_service, "log_event_sync", fake_log)
+
+    def boom(*args, **kwargs):
+        raise RuntimeError(f"transport exploded with {TOKEN} and {ciphertext}")
+
+    monkeypatch.setattr(processor, "_reconcile", boom)
+
+    assert processor.process(delivery_id) == "retry"
+    row = _delivery(sync_db_factory, delivery_id)
+    assert row.last_error_code == "internal_error"
+    assert TOKEN not in (row.last_error_summary or "")
+    assert ciphertext not in (row.last_error_summary or "")
+    assert "[redacted]" in (row.last_error_summary or "")
+    serialized = json.dumps(audits, default=str)
+    assert TOKEN not in serialized
+    assert ciphertext not in serialized
 
 
 def test_process_defers_when_circuit_is_open(sync_db_factory) -> None:

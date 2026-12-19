@@ -805,10 +805,6 @@ def _take_dispatch_outcome(sender: Any) -> SyncDispatchOutcome | None:
     return _dispatch_outcomes.pop(_dispatch_task_key(sender), None)
 
 
-def _last_dispatch_outcome() -> SyncDispatchOutcome | None:
-    return next(reversed(_dispatch_outcomes.values()), None) if _dispatch_outcomes else None
-
-
 @celery_app.task(
     bind=True,
     max_retries=3,
@@ -892,6 +888,9 @@ def _release_dispatch_lock_on_postrun(sender=None, kwargs=None, state=None, **_)
     if schedule_id is None or not token:
         return
     if state == "RETRY":
+        # A retry re-runs under the same request id; drop this attempt's
+        # outcome so a stale spawned flag can never leak into the next run.
+        _take_dispatch_outcome(sender)
         return
     if "target_id" in task_kwargs:
         _child_finished_dispatch_lock(int(schedule_id), str(token))
