@@ -2239,14 +2239,6 @@ export interface components {
              * @default about:blank
              */
             type: string;
-            /**
-             * Validation Errors
-             * @deprecated
-             * @default null
-             */
-            validation_errors: {
-                [key: string]: unknown;
-            }[] | null;
         };
         /**
          * ProblemFieldError

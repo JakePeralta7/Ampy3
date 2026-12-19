@@ -105,10 +105,16 @@ describe("settings forms (real hook + MSW)", () => {
       http.put("/api/v1/settings/", () =>
         HttpResponse.json(
           {
-            detail: [
+            type: "about:blank",
+            title: "Unprocessable Entity",
+            status: 422,
+            detail: "Request validation failed",
+            code: "validation_error",
+            errors: [
               {
-                loc: ["body", "app_url"],
-                msg: "Value error, App URL must be an absolute http(s) URL",
+                field: "app_url",
+                code: "value_error",
+                detail: "App URL must be an absolute http(s) URL",
               },
             ],
           },
@@ -144,10 +150,16 @@ describe("settings forms (real hook + MSW)", () => {
       http.put("/api/v1/settings/", () =>
         HttpResponse.json(
           {
-            detail: [
+            type: "about:blank",
+            title: "Unprocessable Entity",
+            status: 422,
+            detail: "Request validation failed",
+            code: "validation_error",
+            errors: [
               {
-                loc: ["body", "oidc_client_secret"],
-                msg: "String should have at most 4096 characters",
+                field: "oidc_client_secret",
+                code: "string_too_long",
+                detail: "String should have at most 4096 characters",
               },
             ],
           },

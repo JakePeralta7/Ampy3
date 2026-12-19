@@ -2100,23 +2100,6 @@
             "default": "about:blank",
             "title": "Type",
             "type": "string"
-          },
-          "validation_errors": {
-            "anyOf": [
-              {
-                "items": {
-                  "additionalProperties": true,
-                  "type": "object"
-                },
-                "type": "array"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "deprecated": true,
-            "title": "Validation Errors"
           }
         },
         "required": [

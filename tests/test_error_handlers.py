@@ -1,5 +1,9 @@
 """Canonical problem envelope: domain errors, HTTP errors and validation."""
 
+import json
+from pathlib import Path
+
+import pytest
 from fastapi import FastAPI, HTTPException
 from fastapi.testclient import TestClient
 from pydantic import BaseModel
@@ -12,6 +16,17 @@ from src.app.core.errors import (
     ValidationFailedError,
 )
 from src.app.core.http_middleware import RequestIdMiddleware
+from src.app.schemas.problems import ProblemDetails
+
+CONTRACT_ENVELOPES: dict[str, dict[str, object]] = json.loads(
+    (
+        Path(__file__).resolve().parents[1]
+        / "web"
+        / "src"
+        / "test"
+        / "error-envelopes.contract.json"
+    ).read_text(encoding="utf-8")
+)
 
 
 class _Body(BaseModel):
@@ -116,7 +131,7 @@ def test_http_exception_uses_the_same_envelope():
     assert body["instance"] == "/http-error"
 
 
-def test_request_validation_error_is_canonical_and_keeps_legacy_alias():
+def test_request_validation_error_is_canonical_only():
     response = _client().post("/items", json={})
 
     assert response.status_code == 422
@@ -130,8 +145,20 @@ def test_request_validation_error_is_canonical_and_keeps_legacy_alias():
             "detail": "Field required",
         }
     ]
-    # Deprecated alias for the raw FastAPI issue list.
-    assert body["validation_errors"][0]["loc"] == ["body", "count"]
+    # The raw FastAPI issue list is no longer part of the wire contract.
+    assert "validation_errors" not in body
+
+
+@pytest.mark.parametrize("status", sorted(CONTRACT_ENVELOPES))
+def test_contract_envelope_table_matches_problem_details(status: str):
+    body = CONTRACT_ENVELOPES[status]
+
+    problem = ProblemDetails.model_validate(body)
+
+    assert problem.status == int(status)
+    assert isinstance(problem.detail, str)
+    # Canonical members only: no legacy alias such as `fields`.
+    assert set(body) <= set(ProblemDetails.model_fields)
 
 
 def test_request_id_is_correlated_into_the_envelope():
