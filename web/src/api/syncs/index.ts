@@ -58,16 +58,8 @@ export type SyncTracksResponse = Omit<
   unmatched_tracks: PlaylistTrack[];
 };
 
-/**
- * Celery status payload: the endpoint has no response model, so it is not in
- * the generated schema.
- */
-export interface TaskStatusResponse {
-  task_id: string;
-  status: string;
-  ready: boolean;
-  result: unknown;
-}
+/** Celery status payload for a sync task. */
+export type TaskStatusResponse = Schemas["TaskStatusResponse"];
 export const syncsAPI = {
   getSyncTracks: (syncId: number, signal?: AbortSignal): Promise<SyncTracksResponse> =>
     apiRequest<SyncTracksResponse>(`/v1/syncs/${syncId}/tracks`, {

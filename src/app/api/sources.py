@@ -9,7 +9,7 @@ from fastapi import APIRouter, Depends
 from src.app.api.deps import CurrentUserDep
 from src.app.constants import SOURCE_DEEZER, SOURCE_YOUTUBE_MUSIC
 from src.app.core.sources.registry import SourceRegistry
-from src.app.schemas.sources import SourceTestRequest, SourceTestResponse
+from src.app.schemas.sources import SourceInfo, SourceTestRequest, SourceTestResponse
 from src.app.services.rate_limit import check_rate_limit
 from src.app.services.ytauth import get_ytmusic_auth, validate_ytmusic_auth
 
@@ -25,24 +25,24 @@ router = APIRouter(prefix="/sources", tags=["sources"])
 _ANONYMOUS_SOURCES = {SOURCE_DEEZER}
 
 
-@router.get("/")
+@router.get("/", response_model=list[SourceInfo])
 async def get_sources(
     _user: CurrentUserDep,
 ):
     """List all available sources with their authentication requirements."""
-    sources = []
+    sources: list[SourceInfo] = []
     for source in SourceRegistry.list_sources():
         source_id = str(source["id"])
         auth_set = None
         if source_id == SOURCE_YOUTUBE_MUSIC:
             auth_set = bool(await get_ytmusic_auth())
         sources.append(
-            {
-                "id": source_id,
-                "name": source["name"],
-                "auth_required": source_id not in _ANONYMOUS_SOURCES,
-                "auth_set": auth_set,
-            }
+            SourceInfo(
+                id=source_id,
+                name=source["name"],
+                auth_required=source_id not in _ANONYMOUS_SOURCES,
+                auth_set=auth_set,
+            )
         )
     return sources
 

@@ -1,5 +1,7 @@
 /** Node type registry - defines all available nodes and their config forms. */
 
+import type { NodeTypeDescriptor } from "../../api/rules";
+
 export type PortType = "any" | "string" | "number" | "boolean" | "dict" | "list" | "track";
 
 export interface PortDef {
@@ -657,22 +659,14 @@ export function getNodeDef(type: string): NodeTypeDef {
 /**
  * Backend node metadata from ``GET /v1/match-rules/nodes``.
  *
- * The registry payload now carries the handler's capability contract
- * (handles, match/candidate/reference flags and config JSON schema) in
- * addition to ``{type, name}``; curated defs keyed by type still supply the
- * editable fields for known types, and endpoint-only types get a generic def
- * whose ports come from the backend handles.
+ * The registry payload carries the handler's capability contract (handles,
+ * match/candidate/reference flags and config JSON schema) in addition to
+ * ``{type, name}``; curated defs keyed by type still supply the editable
+ * fields for known types, and endpoint-only types get a generic def whose
+ * ports come from the backend handles. The shape is the generated OpenAPI
+ * schema, re-exported under this feature's name.
  */
-export interface NodeEndpointDescriptor {
-  type: string;
-  name: string;
-  in_handles?: string[];
-  out_handles?: string[];
-  emits_match?: boolean;
-  produces_candidates?: boolean;
-  accepts_reference?: boolean;
-  config_schema?: Record<string, unknown> | null;
-}
+export type NodeEndpointDescriptor = NodeTypeDescriptor;
 
 function handleLabel(handle: string): string {
   if (handle === "in") return "Input";

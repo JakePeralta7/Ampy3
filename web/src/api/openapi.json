@@ -2996,6 +2996,41 @@
         "title": "SetupStatusResponse",
         "type": "object"
       },
+      "SourceInfo": {
+        "description": "Registry metadata for a music source (served by ``GET /v1/sources/``).",
+        "properties": {
+          "auth_required": {
+            "title": "Auth Required",
+            "type": "boolean"
+          },
+          "auth_set": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Auth Set"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "auth_required"
+        ],
+        "title": "SourceInfo",
+        "type": "object"
+      },
       "SourceTestRequest": {
         "properties": {
           "auth": {
@@ -3416,6 +3451,116 @@
         "title": "SyncTriggerResponse",
         "type": "object"
       },
+      "TargetConfigField": {
+        "description": "One configurable field of a sync target, projected from factory metadata.",
+        "properties": {
+          "hint": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Hint"
+          },
+          "key": {
+            "title": "Key",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "placeholder": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Placeholder"
+          },
+          "required": {
+            "title": "Required",
+            "type": "boolean"
+          },
+          "sensitive": {
+            "title": "Sensitive",
+            "type": "boolean"
+          },
+          "type": {
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "key",
+          "label",
+          "type",
+          "sensitive",
+          "required"
+        ],
+        "title": "TargetConfigField",
+        "type": "object"
+      },
+      "TargetInfo": {
+        "description": "Generic sync-target metadata served by ``GET /v1/targets/``.\n\nKey names and presentation metadata only - never config values.",
+        "properties": {
+          "config_fields": {
+            "items": {
+              "$ref": "#/components/schemas/TargetConfigField"
+            },
+            "title": "Config Fields",
+            "type": "array"
+          },
+          "display_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Display Name"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "required_keys": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Required Keys",
+            "type": "array"
+          },
+          "sensitive_keys": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Sensitive Keys",
+            "type": "array"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "required_keys",
+          "sensitive_keys",
+          "config_fields"
+        ],
+        "title": "TargetInfo",
+        "type": "object"
+      },
       "TargetOpenUrlResponse": {
         "description": "URL to open a synced playlist in the target's web app.",
         "properties": {
@@ -3483,6 +3628,33 @@
           "ok"
         ],
         "title": "TargetTestResponse",
+        "type": "object"
+      },
+      "TaskStatusResponse": {
+        "description": "Celery status payload for a sync task.\n\nThe task id is the caller's; the result is the Celery payload, which is\nopaque here (None until the task is ready).",
+        "properties": {
+          "ready": {
+            "title": "Ready",
+            "type": "boolean"
+          },
+          "result": {
+            "title": "Result"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "task_id": {
+            "title": "Task Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "task_id",
+          "status",
+          "ready"
+        ],
+        "title": "TaskStatusResponse",
         "type": "object"
       },
       "TestRequest": {
@@ -6126,7 +6298,13 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/SourceInfo"
+                  },
+                  "title": "Response Get Sources Api V1 Sources  Get",
+                  "type": "array"
+                }
               }
             },
             "description": "Successful Response"
@@ -6241,7 +6419,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/TaskStatusResponse"
+                }
               }
             },
             "description": "Successful Response"
@@ -6753,7 +6933,13 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/TargetInfo"
+                  },
+                  "title": "Response Get Targets Api V1 Targets  Get",
+                  "type": "array"
+                }
               }
             },
             "description": "Successful Response"

@@ -29,13 +29,15 @@ from src.app.services.sync_domain import (
     PipelineView,
     SyncDiffView,
     TargetUrl,
+    TrackDetailView,
     TracksListing,
+    TrackTargetView,
     TriggerOutcome,
     UnmatchedTrack,
 )
 
 
-def track_target_out(target) -> TrackTarget:  # noqa: ANN001
+def track_target_out(target: TrackTargetView) -> TrackTarget:
     return TrackTarget(
         target_id=target.target_id,
         item_id=target.item_id,
@@ -47,7 +49,7 @@ def track_target_out(target) -> TrackTarget:  # noqa: ANN001
     )
 
 
-def track_detail_out(detail) -> TrackDetail:  # noqa: ANN001
+def track_detail_out(detail: TrackDetailView) -> TrackDetail:
     source = detail.source
     return TrackDetail(
         source=(

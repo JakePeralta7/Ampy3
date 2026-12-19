@@ -37,15 +37,15 @@ async def test_get_sources_lists_sources(monkeypatch) -> None:
 
     sources = await get_sources(_user=CurrentUser(plex_user_id="user"))
 
-    by_id = {s["id"]: s for s in sources}
-    assert by_id["deezer"] == {
+    by_id = {s.id: s for s in sources}
+    assert by_id["deezer"].model_dump() == {
         "id": "deezer",
         "name": "Deezer",
         "auth_required": False,
         "auth_set": None,
     }
-    assert by_id["youtube_music"]["auth_required"] is True
-    assert by_id["youtube_music"]["auth_set"] is False
+    assert by_id["youtube_music"].auth_required is True
+    assert by_id["youtube_music"].auth_set is False
 
 
 async def test_get_sources_reports_ytmusic_auth_set(monkeypatch) -> None:
@@ -61,7 +61,7 @@ async def test_get_sources_reports_ytmusic_auth_set(monkeypatch) -> None:
 
     sources = await get_sources(_user=CurrentUser(plex_user_id="user"))
 
-    assert sources[0]["auth_set"] is True
+    assert sources[0].auth_set is True
 
 
 async def test_test_source_anonymous_passes() -> None:

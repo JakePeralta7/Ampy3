@@ -2523,6 +2523,20 @@ export interface components {
             /** Secret Key Set */
             secret_key_set: boolean;
         };
+        /**
+         * SourceInfo
+         * @description Registry metadata for a music source (served by ``GET /v1/sources/``).
+         */
+        SourceInfo: {
+            /** Auth Required */
+            auth_required: boolean;
+            /** Auth Set */
+            auth_set?: boolean | null;
+            /** Id */
+            id: string;
+            /** Name */
+            name: string;
+        };
         /** SourceTestRequest */
         SourceTestRequest: {
             /** Auth */
@@ -2691,6 +2705,46 @@ export interface components {
             task_id?: string | null;
         };
         /**
+         * TargetConfigField
+         * @description One configurable field of a sync target, projected from factory metadata.
+         */
+        TargetConfigField: {
+            /** Hint */
+            hint?: string | null;
+            /** Key */
+            key: string;
+            /** Label */
+            label: string;
+            /** Placeholder */
+            placeholder?: string | null;
+            /** Required */
+            required: boolean;
+            /** Sensitive */
+            sensitive: boolean;
+            /** Type */
+            type: string;
+        };
+        /**
+         * TargetInfo
+         * @description Generic sync-target metadata served by ``GET /v1/targets/``.
+         *
+         *     Key names and presentation metadata only - never config values.
+         */
+        TargetInfo: {
+            /** Config Fields */
+            config_fields: components["schemas"]["TargetConfigField"][];
+            /** Display Name */
+            display_name?: string | null;
+            /** Id */
+            id: string;
+            /** Name */
+            name: string;
+            /** Required Keys */
+            required_keys: string[];
+            /** Sensitive Keys */
+            sensitive_keys: string[];
+        };
+        /**
          * TargetOpenUrlResponse
          * @description URL to open a synced playlist in the target's web app.
          */
@@ -2713,6 +2767,23 @@ export interface components {
             error?: string | null;
             /** Ok */
             ok: boolean;
+        };
+        /**
+         * TaskStatusResponse
+         * @description Celery status payload for a sync task.
+         *
+         *     The task id is the caller's; the result is the Celery payload, which is
+         *     opaque here (None until the task is ready).
+         */
+        TaskStatusResponse: {
+            /** Ready */
+            ready: boolean;
+            /** Result */
+            result?: unknown;
+            /** Status */
+            status: string;
+            /** Task Id */
+            task_id: string;
         };
         /**
          * TestRequest
@@ -4376,7 +4447,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["SourceInfo"][];
                 };
             };
         };
@@ -4464,7 +4535,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["TaskStatusResponse"];
                 };
             };
             /** @description Validation Error */
@@ -4759,7 +4830,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["TargetInfo"][];
                 };
             };
         };
