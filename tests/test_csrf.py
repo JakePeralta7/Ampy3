@@ -162,6 +162,30 @@ def test_unconfigured_legacy_fallback(monkeypatch):
     assert verify_csrf_token("tok123", "anonymous")
 
 
+def test_unconfigured_legacy_fallback_is_unsigned_and_ends_at_setup(monkeypatch):
+    """The package has no unsigned mode; the host wrapper keeps the legacy window."""
+    monkeypatch.setattr(settings, "secret_key", "")
+    legacy = mint_csrf_token(LOCAL_BINDING)
+    # Unsigned random value: no `nonce.expiry.mac` shape to verify.
+    assert "." not in legacy
+    assert verify_csrf_token(legacy, LOCAL_BINDING)
+    mismatched = _Request(
+        "POST",
+        "/api/v1/syncs/",
+        cookies={CSRF_COOKIE: legacy},
+        headers={CSRF_HEADER: legacy + "x"},
+    )
+    assert not csrf_token_matches(mismatched)
+
+    # Once setup stores a key, the legacy value fails verification and the
+    # middleware re-issues a signed token on the next response.
+    monkeypatch.setattr(settings, "secret_key", "k" * 32)
+    assert not verify_csrf_token(legacy, LOCAL_BINDING)
+    fresh = mint_csrf_token(LOCAL_BINDING)
+    assert fresh != legacy
+    assert verify_csrf_token(fresh, LOCAL_BINDING)
+
+
 def test_csrf_cookie_max_age_follows_session_ttl(signing_env, monkeypatch):
     from fastapi.responses import Response
 

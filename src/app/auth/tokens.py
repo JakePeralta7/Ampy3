@@ -12,6 +12,7 @@ import secrets
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
+from quoin_auth import constant_time_equals
 from sqlalchemy import delete, select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -47,13 +48,10 @@ def verify_session_id(cookie_value: str, secret: bytes) -> str | None:
     except AttributeError, TypeError, ValueError:
         return None
 
-    # compare_digest on str raises TypeError for non-ASCII input; compare the
-    # encoded bytes so a forged non-ASCII cookie is a rejection, not a 500.
-    try:
-        expected_sig = _sign(session_id, secret)
-        if not hmac.compare_digest(sig.encode(), expected_sig.encode()):
-            return None
-    except TypeError, UnicodeEncodeError, ValueError:
+    # constant_time_equals encodes both sides (surrogate-safe), so a forged
+    # non-ASCII cookie is a rejection, not a 500.
+    expected_sig = _sign(session_id, secret)
+    if not constant_time_equals(sig, expected_sig):
         return None
 
     return session_id

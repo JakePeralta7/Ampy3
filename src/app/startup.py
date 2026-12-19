@@ -8,11 +8,12 @@ environment/DB merge and SECRET_KEY gate.
 from __future__ import annotations
 
 import logging
-import secrets
 import threading
 from collections.abc import Mapping
 from datetime import UTC, datetime
 from typing import Any
+
+from quoin_auth import SetupTokenPolicy
 
 # Bootstrap owner: the startup loader reads the config table and applies the
 # overrides to this process Settings object. Request and worker code resolves
@@ -73,9 +74,46 @@ def resolve_configured(state: Any = None, settings_obj: Any | None = None) -> bo
 SETUP_TOKEN_MAX_FAILURES = 10
 
 _SETUP_TOKEN_LOCK = threading.RLock()
+_SETUP_TOKEN_POLICY = SetupTokenPolicy(SETUP_TOKEN_MAX_FAILURES)
+
+# Raw token (returned/logged once at mint time) and the policy's hashed
+# state stay separate: the policy never sees or stores the raw value.
 _GENERATED_SETUP_TOKEN: str | None = None
+_SETUP_TOKEN_HASH: str | None = None
 _SETUP_TOKEN_INVALIDATED = False
 _FAILED_SETUP_ATTEMPTS = 0
+
+
+class _SetupTokenState:
+    """``SetupTokenState`` view over the module globals above.
+
+    The policy mutates the hashed token, the global attempt budget and the
+    completion stamp through this adapter, so the process-wide state (and
+    the RLock that guards it) keeps its pre-package shape.
+    """
+
+    completed_at: datetime | None = None
+
+    @property
+    def token_hash(self) -> str | None:
+        return _SETUP_TOKEN_HASH
+
+    @token_hash.setter
+    def token_hash(self, value: str | None) -> None:
+        global _SETUP_TOKEN_HASH
+        _SETUP_TOKEN_HASH = value
+
+    @property
+    def attempts(self) -> int:
+        return _FAILED_SETUP_ATTEMPTS
+
+    @attempts.setter
+    def attempts(self, value: int) -> None:
+        global _FAILED_SETUP_ATTEMPTS
+        _FAILED_SETUP_ATTEMPTS = value
+
+
+_SETUP_TOKEN_STATE = _SetupTokenState()
 
 
 def get_or_create_setup_token() -> str | None:
@@ -86,13 +124,12 @@ def get_or_create_setup_token() -> str | None:
     (by a completed setup or by exhausting the failed-attempt budget).
     Minting a new generated token resets the failed-attempt counter.
     """
-    global _GENERATED_SETUP_TOKEN, _FAILED_SETUP_ATTEMPTS
+    global _GENERATED_SETUP_TOKEN
     with _SETUP_TOKEN_LOCK:
         if _SETUP_TOKEN_INVALIDATED:
             return None
         if _GENERATED_SETUP_TOKEN is None:
-            _GENERATED_SETUP_TOKEN = secrets.token_urlsafe(32)
-            _FAILED_SETUP_ATTEMPTS = 0
+            _GENERATED_SETUP_TOKEN = _SETUP_TOKEN_POLICY.mint(_SETUP_TOKEN_STATE)
             logger.warning(
                 "Ampy3 setup token for this boot: %s "
                 "(valid until setup completes, the attempt budget is exhausted, "
@@ -111,30 +148,28 @@ def verify_setup_token(candidate: Any) -> bool:
     process until restart. Attempts against an already-invalidated token
     simply fail without counting.
     """
-    global _FAILED_SETUP_ATTEMPTS
     with _SETUP_TOKEN_LOCK:
         if _SETUP_TOKEN_INVALIDATED:
             return False
         expected = get_or_create_setup_token()
         if not expected:
             return False
-        matched = False
-        if candidate:
+        presented: Any = candidate
+        if isinstance(candidate, bytes):
             try:
-                candidate_bytes = candidate if isinstance(candidate, bytes) else candidate.encode()
-                matched = secrets.compare_digest(candidate_bytes, expected.encode())
-            except AttributeError, TypeError, UnicodeEncodeError, ValueError:
-                matched = False
-        if matched:
-            _FAILED_SETUP_ATTEMPTS = 0
+                presented = candidate.decode()
+            except UnicodeDecodeError:
+                presented = None
+        if _SETUP_TOKEN_POLICY.verify(_SETUP_TOKEN_STATE, presented):
+            _SETUP_TOKEN_STATE.attempts = 0
             return True
-        _FAILED_SETUP_ATTEMPTS += 1
+        _SETUP_TOKEN_POLICY.record_failure(_SETUP_TOKEN_STATE)
         logger.warning(
             "setup token attempt failed (%s/%s)",
             _FAILED_SETUP_ATTEMPTS,
             SETUP_TOKEN_MAX_FAILURES,
         )
-        if _FAILED_SETUP_ATTEMPTS >= SETUP_TOKEN_MAX_FAILURES:
+        if _SETUP_TOKEN_HASH is None:
             invalidate_setup_token()
             logger.warning(
                 "setup token invalidated after %s failed attempts; restart Ampy3 to mint a new one",
@@ -145,18 +180,28 @@ def verify_setup_token(candidate: Any) -> bool:
 
 def invalidate_setup_token() -> None:
     """Burn the setup token once the instance is configured."""
-    global _GENERATED_SETUP_TOKEN, _SETUP_TOKEN_INVALIDATED, _FAILED_SETUP_ATTEMPTS
+    global \
+        _GENERATED_SETUP_TOKEN, \
+        _SETUP_TOKEN_HASH, \
+        _SETUP_TOKEN_INVALIDATED, \
+        _FAILED_SETUP_ATTEMPTS
     with _SETUP_TOKEN_LOCK:
         _GENERATED_SETUP_TOKEN = None
+        _SETUP_TOKEN_HASH = None
         _SETUP_TOKEN_INVALIDATED = True
         _FAILED_SETUP_ATTEMPTS = 0
 
 
 def reset_setup_token_state() -> None:
     """Restore a fresh token state, as a process restart would (tests only)."""
-    global _GENERATED_SETUP_TOKEN, _SETUP_TOKEN_INVALIDATED, _FAILED_SETUP_ATTEMPTS
+    global \
+        _GENERATED_SETUP_TOKEN, \
+        _SETUP_TOKEN_HASH, \
+        _SETUP_TOKEN_INVALIDATED, \
+        _FAILED_SETUP_ATTEMPTS
     with _SETUP_TOKEN_LOCK:
         _GENERATED_SETUP_TOKEN = None
+        _SETUP_TOKEN_HASH = None
         _SETUP_TOKEN_INVALIDATED = False
         _FAILED_SETUP_ATTEMPTS = 0
 
