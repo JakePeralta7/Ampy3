@@ -5,9 +5,11 @@ import logging
 from fastapi import APIRouter, Depends
 
 from src.app.api.deps import CurrentUserDep, DbSession
+from src.app.api.presenters.syncs import trigger_out
 from src.app.schemas.syncs import SyncTriggerRequest, SyncTriggerResponse
 from src.app.services import get_sync_service
 from src.app.services.rate_limit import check_rate_limit
+from src.app.services.sync_domain import TriggerSyncCommand
 
 logger = logging.getLogger(__name__)
 
@@ -41,4 +43,12 @@ async def trigger_sync(
         fail_closed=False,
     )
     service = get_sync_service()
-    return await service.trigger_sync(body, _user.plex_user_id, session=db)
+    command = TriggerSyncCommand(
+        playlist_url=body.playlist_url,
+        source=body.source,
+        target_id=body.target_id,
+        target_playlist_name=body.target_playlist_name,
+        schedule_id=body.schedule_id,
+        execution_id=body.execution_id,
+    )
+    return trigger_out(await service.trigger_sync(command, _user.plex_user_id, session=db))

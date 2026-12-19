@@ -1,0 +1,47 @@
+"""API presentation for integration settings responses."""
+
+from __future__ import annotations
+
+from dataclasses import asdict
+
+from src.app.models import DispatchArtistTask
+from src.app.schemas.integrations import (
+    IntegrationConnectionOut,
+    IntegrationManagedTaskOut,
+    IntegrationOut,
+    IntegrationPushResponse,
+    IntegrationRetryResponse,
+    IntegrationTestResponse,
+)
+from src.app.services.integration_domain import (
+    ConnectionView,
+    IntegrationMetadata,
+    PushAccepted,
+    RetryReset,
+    TestResultView,
+)
+
+
+def integration_out(meta: IntegrationMetadata) -> IntegrationOut:
+    return IntegrationOut(**asdict(meta))
+
+
+def connection_out(view: ConnectionView) -> IntegrationConnectionOut:
+    # Nested last_reconcile coerces from its dict form in the schema.
+    return IntegrationConnectionOut(**asdict(view))
+
+
+def test_result_out(view: TestResultView) -> IntegrationTestResponse:
+    return IntegrationTestResponse(**asdict(view))
+
+
+def push_out(accepted: PushAccepted) -> IntegrationPushResponse:
+    return IntegrationPushResponse(**asdict(accepted))
+
+
+def retry_out(reset: RetryReset) -> IntegrationRetryResponse:
+    return IntegrationRetryResponse(**asdict(reset))
+
+
+def managed_task_out(row: DispatchArtistTask) -> IntegrationManagedTaskOut:
+    return IntegrationManagedTaskOut.model_validate(row)

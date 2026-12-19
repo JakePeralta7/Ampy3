@@ -9,6 +9,7 @@ import logging
 from fastapi import APIRouter, Depends, Query
 
 from src.app.api.deps import CurrentUserDep, DbSession, apply_bulk_limit
+from src.app.api.presenters.schedules import schedule_to_out
 from src.app.schemas.common import DeleteResponse
 from src.app.schemas.schedules import (
     BulkDeleteInput,
@@ -65,7 +66,7 @@ async def create_scheduled_sync(
         ),
     )
 
-    return schedule_service.schedule_to_out(sync)
+    return schedule_to_out(sync)
 
 
 @router.get("/", response_model=list[ScheduledSyncOut])
@@ -78,7 +79,7 @@ async def list_scheduled_syncs(
     syncs = await schedule_service.list_schedules(
         db, user_id=user.plex_user_id, active_only=active_only
     )
-    return [schedule_service.schedule_to_out(sync) for sync in syncs]
+    return [schedule_to_out(sync) for sync in syncs]
 
 
 @router.get("/{sync_id}", response_model=ScheduledSyncOut)
@@ -89,7 +90,7 @@ async def get_scheduled_sync(
 ):
     """Get a specific scheduled sync by ID."""
     sync = await schedule_service.fetch_schedule(db, sync_id, user_id=user.plex_user_id)
-    return schedule_service.schedule_to_out(sync)
+    return schedule_to_out(sync)
 
 
 @router.put("/{sync_id}", response_model=ScheduledSyncOut)
@@ -118,7 +119,7 @@ async def update_scheduled_sync(
         summary=(f"Schedule '{sync.target_playlist_name}' updated — changed: {', '.join(changed)}"),
     )
 
-    return schedule_service.schedule_to_out(sync)
+    return schedule_to_out(sync)
 
 
 @router.delete("/{sync_id}", response_model=DeleteResponse)

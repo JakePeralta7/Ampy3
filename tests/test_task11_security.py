@@ -632,7 +632,7 @@ async def test_update_settings_normalizes_app_url_before_commit(monkeypatch):
         {"app_url": "https://example.com:8443/some/path/"}
     )
 
-    assert result.app_url == "https://example.com:8443"
+    assert result.values["app_url"] == "https://example.com:8443"
     assert fake.committed is True
 
 

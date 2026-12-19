@@ -1,8 +1,9 @@
-"""Pure presenters for sync responses.
+"""Pure presenters for sync service results.
 
 These functions do no I/O: they turn ORM rows already loaded by
-:class:`~src.app.services.sync_service.SyncService` into API shapes. They live
-apart so the service stays about data access and dispatch.
+:class:`~src.app.services.sync_service.SyncService` into transport-neutral
+domain objects (:mod:`src.app.services.sync_domain`). The API layer maps
+those to HTTP schemas; this module imports no ``src.app.schemas``.
 """
 
 from __future__ import annotations
@@ -18,8 +19,13 @@ from src.app.constants import (
     SOURCE_YOUTUBE_MUSIC_DISPLAY,
 )
 from src.app.models import PlaylistTrack, ScheduledPlaylistSync, SyncRun
-from src.app.schemas.playlists import TrackDetail, TrackSource, TrackTarget
-from src.app.schemas.syncs import SyncDiffItem, SyncTracksResponse
+from src.app.services.sync_domain import (
+    DiffEntry,
+    TrackDetailView,
+    TracksListing,
+    TrackSourceView,
+    TrackTargetView,
+)
 
 
 class _TargetLike(Protocol):
@@ -58,9 +64,9 @@ def get_source_display_name(source: str) -> str:
     return SOURCE_DISPLAY_NAMES.get(source, source)
 
 
-def track_targets(track: _TrackLike) -> list[TrackTarget]:
+def track_targets(track: _TrackLike) -> list[TrackTargetView]:
     return [
-        TrackTarget(
+        TrackTargetView(
             target_id=t.target_id,
             item_id=t.item_id or "",
             title=t.title,
@@ -73,8 +79,8 @@ def track_targets(track: _TrackLike) -> list[TrackTarget]:
     ]
 
 
-def sync_diff_item(track: _TrackLike) -> SyncDiffItem:
-    return SyncDiffItem(
+def sync_diff_item(track: _TrackLike) -> DiffEntry:
+    return DiffEntry(
         source_title=track.source_title,
         source_artist=track.source_artist,
         source_album=track.source_album,
@@ -82,14 +88,14 @@ def sync_diff_item(track: _TrackLike) -> SyncDiffItem:
     )
 
 
-def build_track_response(
+def build_tracks_listing(
     sync_record: ScheduledPlaylistSync,
     playlist_id: str,
     *,
     totals: tuple[int, int] | None = None,
     rows: Sequence[PlaylistTrack] | None = None,
-) -> SyncTracksResponse:
-    """Build the tracks response from the loaded rows.
+) -> TracksListing:
+    """Build the tracks listing from the loaded rows.
 
     ``totals=(total, matched)`` overrides the counts when only one page
     of tracks was loaded (paginated read): the per-track lists then hold
@@ -99,7 +105,7 @@ def build_track_response(
     Callers must pass rows this way instead of assigning a page subset
     onto ``sync_record.tracks``: that collection is
     ``cascade="all, delete-orphan"``, so assigning a subset would mark
-    every non-page track for deletion on the next flush — a GET must
+    every non-page track for deletion on the next flush -- a GET must
     never mutate the persistent collection.
     """
     all_rows = list(rows) if rows is not None else list(sync_record.tracks)
@@ -112,7 +118,7 @@ def build_track_response(
         _total_override, matched_count = totals
         failed_count = max(0, _total_override - matched_count)
 
-    track_details: list[TrackDetail] = []
+    track_details: list[TrackDetailView] = []
     formatted_all: list[dict[str, Any]] = []
     for r in all_rows:
         targets = track_targets(r)
@@ -131,7 +137,7 @@ def build_track_response(
                         else (r.source_duration_ms // 1000 if r.source_duration_ms else 0)
                     ),
                     "status": "matched",
-                    "match_rate": "\u2713 Matched",
+                    "match_rate": "✓ Matched",
                 }
             )
         else:
@@ -142,12 +148,12 @@ def build_track_response(
                     "album_name": r.source_album or "Unknown",
                     "duration": (r.source_duration_ms // 1000) if r.source_duration_ms else 0,
                     "status": "unmatched",
-                    "match_rate": "\u2717 Unmatched",
+                    "match_rate": "✗ Unmatched",
                 }
             )
         track_details.append(
-            TrackDetail(
-                source=TrackSource(
+            TrackDetailView(
+                source=TrackSourceView(
                     source_id=SOURCE_DISPLAY_NAMES.get(sync_record.source, sync_record.source),
                     item_id=r.item_id,
                     title=r.source_title,
@@ -166,7 +172,7 @@ def build_track_response(
     match_rate = f"{matched_count}/{total_tracks}" if total_tracks > 0 else "0/0"
     match_percentage = int(matched_count / total_tracks * 100) if total_tracks > 0 else 0
 
-    return SyncTracksResponse(
+    return TracksListing(
         playlist_id=playlist_id,
         source=sync_record.source,
         tracks=formatted_all,

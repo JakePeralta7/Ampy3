@@ -42,18 +42,17 @@ from src.app.models import (
     ScheduledPlaylistSync,
     SyncRun,
 )
-from src.app.schemas.integrations import (
-    IntegrationConnectionOut,
-    IntegrationConnectionUpdate,
-    IntegrationLastReconcile,
-    IntegrationManagedTaskOut,
-    IntegrationOut,
-    IntegrationPushResponse,
-    IntegrationRetryResponse,
-    IntegrationTestResponse,
-)
 from src.app.services.audit import log_event, log_event_sync
 from src.app.services.crypto import DecryptionError, decrypt_token, encrypt_token
+from src.app.services.integration_domain import (
+    ConnectionUpdateCommand,
+    ConnectionView,
+    IntegrationMetadata,
+    LastReconcileView,
+    PushAccepted,
+    RetryReset,
+    TestResultView,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -182,12 +181,12 @@ async def _require_connection(
 # ── Projection (secret-free) ─────────────────────────────────────
 
 
-def list_integrations() -> list[IntegrationOut]:
+def list_integrations() -> list[IntegrationMetadata]:
     """Registered integrations with display name, capabilities and field metadata."""
-    payload: list[IntegrationOut] = []
+    payload: list[IntegrationMetadata] = []
     for integration in IntegrationRegistry.classes():
         payload.append(
-            IntegrationOut(
+            IntegrationMetadata(
                 id=integration.integration_id,
                 display_name=integration.display_name,
                 capabilities=sorted(capability.value for capability in integration.capabilities),
@@ -231,9 +230,7 @@ def _bounded_warning_list(value: Any) -> list[str]:
     return result
 
 
-async def _last_reconcile(
-    session: AsyncSession, connection_id: int
-) -> IntegrationLastReconcile | None:
+async def _last_reconcile(session: AsyncSession, connection_id: int) -> LastReconcileView | None:
     stmt = (
         select(DispatchDelivery)
         .where(DispatchDelivery.connection_id == connection_id)
@@ -244,7 +241,7 @@ async def _last_reconcile(
     if delivery is None:
         return None
     payload = delivery.payload if isinstance(delivery.payload, dict) else {}
-    return IntegrationLastReconcile(
+    return LastReconcileView(
         delivery_id=delivery.id,
         kind=delivery.kind,
         state=delivery.state,
@@ -265,10 +262,10 @@ async def connection_to_out(
     integration_id: str,
     target_id: str,
     target_name: str,
-) -> IntegrationConnectionOut:
+) -> ConnectionView:
     """Project one connection (or its absence) without any secret material."""
     if connection is None:
-        return IntegrationConnectionOut(
+        return ConnectionView(
             integration_id=integration_id,
             target_id=target_id,
             target_name=target_name,
@@ -289,7 +286,7 @@ async def connection_to_out(
         if str(key) not in sensitive
     }
     config = stored_config
-    return IntegrationConnectionOut(
+    return ConnectionView(
         integration_id=connection.integration_id,
         target_id=connection.target_id,
         target_name=target_name,
@@ -323,9 +320,7 @@ async def connection_to_out(
     )
 
 
-async def list_connections(
-    session: AsyncSession, integration_id: str
-) -> list[IntegrationConnectionOut]:
+async def list_connections(session: AsyncSession, integration_id: str) -> list[ConnectionView]:
     """One secret-free row per sync target, configured or not."""
     _integration(integration_id)
     rows = (
@@ -483,10 +478,10 @@ async def save_connection(
     *,
     integration_id: str,
     target_id: str,
-    body: IntegrationConnectionUpdate,
+    body: ConnectionUpdateCommand,
     if_match: str | None,
     actor_user_id: str,
-) -> IntegrationConnectionOut:
+) -> ConnectionView:
     """Create or update one connection with all-or-nothing config validation.
 
     Optimistic concurrency: an existing row requires ``expected_revision`` (or
@@ -737,7 +732,7 @@ async def test_connection(
     integration_id: str,
     target_id: str,
     draft: dict[str, Any],
-) -> IntegrationTestResponse:
+) -> TestResultView:
     """Probe Dispatch with draft values merged over stored ones; persist nothing."""
     integration = _integration(integration_id)
     _require_target(target_id)
@@ -764,7 +759,7 @@ async def test_connection(
         except ValidationFailedError as exc:
             # Not a malformed draft: report the unreadable stored credential as
             # a normal failed test so the UI can prompt for a re-entered token.
-            return IntegrationTestResponse(
+            return TestResultView(
                 ok=False, error_code="token_unreadable", error_message=exc.message
             )
         if stored is not None:
@@ -776,7 +771,15 @@ async def test_connection(
         raise _validation_error(exc) from exc
 
     result = await integration.test_connection(validated)
-    response = IntegrationTestResponse.model_validate(result)
+    response = TestResultView(
+        ok=bool(result.get("ok")),
+        project_id=result.get("project_id"),
+        project_name=result.get("project_name"),
+        resolve_status=result.get("resolve_status"),
+        statuses=list(result.get("statuses") or []),
+        error_code=result.get("error_code"),
+        error_message=result.get("error_message"),
+    )
     await log_event(
         "integration.dispatch.tested",
         f"Dispatch connection test for '{target_id}' completed",
@@ -798,7 +801,7 @@ async def test_connection(
 
 async def push_connection(
     session: AsyncSession, *, integration_id: str, target_id: str
-) -> IntegrationPushResponse:
+) -> PushAccepted:
     """Accept one manual reconcile delivery, deduped per connection-minute.
 
     The durable row is the stub: Task 9 adds the enqueue/processing that turns
@@ -820,9 +823,7 @@ async def push_connection(
         )
     ).scalar_one_or_none()
     if existing is not None:
-        return IntegrationPushResponse(
-            delivery_id=existing.id, correlation_id=existing.correlation_id
-        )
+        return PushAccepted(delivery_id=existing.id, correlation_id=existing.correlation_id)
 
     delivery = DispatchDelivery(
         connection_id=connection.id,
@@ -848,17 +849,15 @@ async def push_connection(
                 select(DispatchDelivery).where(DispatchDelivery.dedupe_key == dedupe_key)
             )
         ).scalar_one()
-        return IntegrationPushResponse(
-            delivery_id=existing.id, correlation_id=existing.correlation_id
-        )
+        return PushAccepted(delivery_id=existing.id, correlation_id=existing.correlation_id)
     await session.refresh(delivery)
     await _enqueue_delivery_async(delivery.id)
-    return IntegrationPushResponse(delivery_id=delivery.id, correlation_id=delivery.correlation_id)
+    return PushAccepted(delivery_id=delivery.id, correlation_id=delivery.correlation_id)
 
 
 async def retry_connection(
     session: AsyncSession, *, integration_id: str, target_id: str
-) -> IntegrationRetryResponse:
+) -> RetryReset:
     """Reset dead deliveries to pending after an operator fix.
 
     Only deliveries that failed on their own are reset. Rows retired because
@@ -931,7 +930,7 @@ async def retry_connection(
     await session.commit()
     for delivery_id in reset_ids:
         await _enqueue_delivery_async(delivery_id)
-    return IntegrationRetryResponse(reset=len(reset_ids))
+    return RetryReset(reset=len(reset_ids))
 
 
 async def list_managed_tasks(
@@ -940,7 +939,7 @@ async def list_managed_tasks(
     integration_id: str,
     target_id: str,
     state: str | None = None,
-) -> list[IntegrationManagedTaskOut]:
+) -> list[DispatchArtistTask]:
     """Operator-visible managed artist tasks for one connection."""
     _integration(integration_id)
     connection = await _require_connection(session, integration_id, target_id)
@@ -951,8 +950,7 @@ async def list_managed_tasks(
     )
     if state:
         stmt = stmt.where(DispatchArtistTask.state == state)
-    rows = (await session.execute(stmt)).scalars().all()
-    return [IntegrationManagedTaskOut.model_validate(row) for row in rows]
+    return list((await session.execute(stmt)).scalars().all())
 
 
 # ── Durable delivery outbox: hook, worker processing, retries, sweep ──────

@@ -9,6 +9,7 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
 from src.app.api.deps import CurrentUserDep, DbSession, SettingsDep
+from src.app.api.presenters.settings import settings_out
 from src.app.core.errors import BadRequestError
 from src.app.core.startup import resolve_configured, verify_setup_token
 from src.app.schemas.settings import SettingsOut, SettingsUpdate
@@ -220,7 +221,7 @@ async def get_settings(
 ):
     """Return current settings (env defaults merged with DB overrides)."""
     service = get_settings_service()
-    return await service.get_settings(session=db)
+    return settings_out(await service.get_settings(session=db))
 
 
 def _touches_target_config(incoming: Mapping[str, Any]) -> bool:
@@ -254,7 +255,7 @@ async def put_settings(
     if not incoming:
         raise BadRequestError("No settings provided")
 
-    settings_out = await service.update_settings(incoming, session=db)
+    snapshot = await service.update_settings(incoming, session=db)
 
     await log_event(
         event_type="settings.updated",
@@ -269,4 +270,4 @@ async def put_settings(
     if "ytmusic_auth" in incoming:
         invalidate_ytmusic_auth_cache()
 
-    return settings_out
+    return settings_out(snapshot)

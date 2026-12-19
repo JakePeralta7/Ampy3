@@ -230,6 +230,39 @@ def test_other_api_packages_have_no_direct_db_access(path: Path) -> None:
     )
 
 
+def _all_imports(path: Path) -> set[str]:
+    """Every import in the module, module scope or function-local."""
+    tree = ast.parse(path.read_text(encoding="utf-8"))
+    names: set[str] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            names.update(alias.name for alias in node.names)
+        elif isinstance(node, ast.ImportFrom) and node.module:
+            names.add(node.module)
+    return names
+
+
+SCHEMAS_LAYER = "src.app.schemas"
+
+
+@pytest.mark.parametrize("path", _python_files(SRC / "services"), ids=_id)
+def test_services_do_not_import_http_schemas(path: Path) -> None:
+    """Services return domain objects; HTTP schemas belong to the API layer.
+
+    Even a function-local schema import couples the service layer to the HTTP
+    surface, so this scans every import, not just module scope.
+    """
+    offenders = sorted(
+        name
+        for name in _all_imports(path)
+        if name == SCHEMAS_LAYER or name.startswith(SCHEMAS_LAYER + ".")
+    )
+    assert not offenders, (
+        f"{path.relative_to(ROOT)} imports HTTP schemas: {offenders}. "
+        "Return a domain object and map it in src.app.api.presenters instead."
+    )
+
+
 WORKER_LAYER = "src.app.worker"
 
 

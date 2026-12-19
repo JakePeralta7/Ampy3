@@ -563,6 +563,7 @@ async def test_pipeline_resolves_latest_per_target_in_sql(monkeypatch):
 
 
 async def test_list_schedules_running_flag_via_exists():
+    from src.app.api.presenters import schedules as schedule_presenter
     from src.app.services import schedule_service
 
     engine = create_async_engine("sqlite+aiosqlite:///:memory:")
@@ -595,7 +596,7 @@ async def test_list_schedules_running_flag_via_exists():
 
             assert len(listed) == 1
             assert listed[0]._running_exists is True
-            out = schedule_service.schedule_to_out(listed[0])
+            out = schedule_presenter.schedule_to_out(listed[0])
             assert out.status == "running"
 
             # Without the EXISTS flag, schedule_to_out falls back to the
@@ -611,7 +612,7 @@ async def test_list_schedules_running_flag_via_exists():
                 next_sync_at=datetime(2026, 1, 1, tzinfo=UTC),
             )
             transient.runs = [SyncRun(sync_id=1, target_id="Plex", status="completed")]
-            assert schedule_service.schedule_to_out(transient).status is None
+            assert schedule_presenter.schedule_to_out(transient).status is None
     finally:
         await engine.dispose()
 

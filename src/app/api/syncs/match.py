@@ -5,6 +5,7 @@ import logging
 from fastapi import APIRouter, Query
 
 from src.app.api.deps import CurrentUserDep, DbSession
+from src.app.api.presenters.syncs import match_track_out
 from src.app.constants import DEFAULT_TARGET
 from src.app.schemas.syncs import MatchTrackInput, MatchTrackResponse
 from src.app.services import get_sync_service
@@ -25,11 +26,11 @@ async def match_track(
 ):
     """Dispatch a match task for a track via sync ID, running in a Celery worker."""
     service = get_sync_service()
-    return await service.match_track(
+    queued = await service.match_track(
         sync_id=sync_id,
         user_id=user.plex_user_id,
         target_id=target_id,
         item_id=item_id,
-        title=body.title,
         session=db,
     )
+    return match_track_out(queued, body.title)
