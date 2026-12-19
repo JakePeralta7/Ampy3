@@ -1,20 +1,36 @@
 """Scheduled sync request/response schemas."""
 
+from collections.abc import Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
+
 from pydantic import BaseModel, Field, field_validator
 
 from src.app.constants import DEFAULT_TARGET
-from src.app.settings import settings
 
 # Absolute ceiling for the bulk ID list shape (Settings.max_bulk_operations has
-# le=1000). The live UI-owned limit is enforced by the validator below against
-# the current settings singleton, so changing the setting applies without a
-# restart while the generated OpenAPI ceiling stays stable.
+# le=1000). The live UI-owned limit is pushed in by the API dependency
+# (``api.deps.apply_bulk_limit``) from the settings service, so changing the
+# setting still applies without a restart while this module never reads the
+# mutable settings singleton itself.
 _BULK_IDS_HARD_MAX = 1000
+
+_bulk_limit: ContextVar[int | None] = ContextVar("ampy3_bulk_limit", default=None)
+
+
+@contextmanager
+def bulk_limit_scope(limit: int) -> Iterator[None]:
+    """Bind *limit* for bulk-schema validation in the current context."""
+    token = _bulk_limit.set(limit)
+    try:
+        yield
+    finally:
+        _bulk_limit.reset(token)
 
 
 def _check_bulk_limit(value: list[int]) -> list[int]:
-    limit = settings.max_bulk_operations
-    if len(value) > limit:
+    limit = _bulk_limit.get()
+    if limit is not None and len(value) > limit:
         raise ValueError(f"At most {limit} schedule IDs can be selected per bulk action")
     return value
 

@@ -345,7 +345,9 @@ def test_dispatch_prune_history_enqueues_when_enabled(monkeypatch: pytest.Monkey
         calls.append(kwargs)
         return SimpleNamespace(id="tid-1")
 
-    monkeypatch.setattr(scheduler_mod, "prune_history_task", SimpleNamespace(delay=_delay))
+    monkeypatch.setattr(
+        scheduler_mod, "get_task_dispatcher", lambda: SimpleNamespace(enqueue_prune=_delay)
+    )
     monkeypatch.setattr(settings, "history_retention_enabled", True)
 
     assert _dispatch_prune_history() == "tid-1"
@@ -359,7 +361,9 @@ def test_dispatch_prune_history_skips_when_disabled(monkeypatch: pytest.MonkeyPa
         calls.append(kwargs)
         return SimpleNamespace(id="tid-never")
 
-    monkeypatch.setattr(scheduler_mod, "prune_history_task", SimpleNamespace(delay=_delay))
+    monkeypatch.setattr(
+        scheduler_mod, "get_task_dispatcher", lambda: SimpleNamespace(enqueue_prune=_delay)
+    )
     monkeypatch.setattr(settings, "history_retention_enabled", False)
 
     assert _dispatch_prune_history() is None
@@ -372,7 +376,9 @@ def test_dispatch_prune_history_swallows_broker_failure(
     def _delay(**kwargs):
         raise RuntimeError("broker down")
 
-    monkeypatch.setattr(scheduler_mod, "prune_history_task", SimpleNamespace(delay=_delay))
+    monkeypatch.setattr(
+        scheduler_mod, "get_task_dispatcher", lambda: SimpleNamespace(enqueue_prune=_delay)
+    )
     monkeypatch.setattr(settings, "history_retention_enabled", True)
 
     assert _dispatch_prune_history() is None

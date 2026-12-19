@@ -247,11 +247,13 @@ async def test_integration_endpoints_report_unconfigured_without_outbound(
         if_match=None,
         actor_user_id=USER.plex_user_id,
     )
+    from src.app.api.presenters.integrations import connection_out
+
     assert saved.configured is True
     assert saved.enabled is False
     assert saved.state == "disabled"
     # Standalone responses never expose the token.
-    assert "test-only-token" not in saved.model_dump_json()
+    assert "test-only-token" not in connection_out(saved).model_dump_json()
 
     for call in (
         lambda: integrations_api.push_connection("dispatch", TARGET, db=session, _user=USER),

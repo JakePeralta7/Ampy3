@@ -17,16 +17,27 @@ from src.app.db import AsyncSessionLocal
 from src.app.models import ScheduledPlaylistSync, SyncRun
 from src.app.services.sync_errors import SyncNotFoundError
 from src.app.services.sync_tasks import get_sync_id_for_task_async
-from src.app.worker.tasks import get_sync_status_task
 
 logger = logging.getLogger(__name__)
 
 _TERMINAL_RUN_STATUSES = frozenset({"completed", "failed"})
 
 
+def _get_sync_status_task(task_id: str) -> dict[str, Any]:
+    """Read a task's Celery status through a lazy worker import.
+
+    Module-scope worker imports are forbidden in ``services/`` (the service
+    layer must import without Celery); the one seam also gives tests a
+    single patch point.
+    """
+    from src.app.worker.tasks import get_sync_status_task
+
+    return get_sync_status_task(task_id)
+
+
 async def _celery_task_is_pending(task_id: str) -> bool:
     try:
-        status = await asyncio.to_thread(get_sync_status_task, task_id)
+        status = await asyncio.to_thread(_get_sync_status_task, task_id)
     except Exception as e:
         logger.warning("Failed to read Celery status for task %s: %s", task_id, e)
         return False
@@ -94,7 +105,7 @@ async def get_task_status(
     if sync_record is None:
         raise SyncNotFoundError("Task not found")
 
-    status = await asyncio.to_thread(get_sync_status_task, task_id)
+    status = await asyncio.to_thread(_get_sync_status_task, task_id)
     result = status.get("result")
     if not (isinstance(result, dict) and result.get("status") == "DISPATCHED"):
         return status

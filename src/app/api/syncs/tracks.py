@@ -5,6 +5,11 @@ import logging
 from fastapi import APIRouter, Query
 
 from src.app.api.deps import CurrentUserDep, DbSession
+from src.app.api.presenters.syncs import (
+    target_open_url_out,
+    tracks_listing_out,
+    unmatched_track_out,
+)
 from src.app.constants import DEFAULT_TARGET
 from src.app.schemas.syncs import SyncTracksResponse, TargetOpenUrlResponse, UnmatchedTrackOut
 from src.app.services import get_sync_service
@@ -35,8 +40,10 @@ async def get_sync_tracks(
     the whole playlist.
     """
     service = get_sync_service()
-    return await service.get_sync_tracks(
-        sync_id, user.plex_user_id, limit=limit, offset=offset, session=db
+    return tracks_listing_out(
+        await service.get_sync_tracks(
+            sync_id, user.plex_user_id, limit=limit, offset=offset, session=db
+        )
     )
 
 
@@ -49,7 +56,9 @@ async def get_sync_open_url(
 ):
     """Return the target web-app URL to open the synced playlist."""
     service = get_sync_service()
-    return await service.get_sync_open_url(sync_id, user.plex_user_id, target_id, session=db)
+    return target_open_url_out(
+        await service.get_sync_open_url(sync_id, user.plex_user_id, target_id, session=db)
+    )
 
 
 @router.get("/unmatched-tracks", response_model=list[UnmatchedTrackOut])
@@ -60,4 +69,7 @@ async def get_unmatched_tracks(
 ):
     """Get unmatched tracks from recent syncs for use in match rule testing."""
     service = get_sync_service()
-    return await service.get_unmatched_tracks(_user.plex_user_id, limit=limit, session=db)
+    return [
+        unmatched_track_out(track)
+        for track in await service.get_unmatched_tracks(_user.plex_user_id, limit=limit, session=db)
+    ]

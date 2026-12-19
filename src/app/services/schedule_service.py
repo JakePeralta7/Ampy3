@@ -26,7 +26,6 @@ from src.app.models import (
     ScheduleTarget,
     SyncRun,
 )
-from src.app.schemas.schedules import ScheduledSyncOut
 from src.app.services import list_sync_targets
 from src.app.services.uow import active_service_session, has_active_service_uow, service_uow
 
@@ -188,37 +187,6 @@ async def replace_schedule_targets(db: AsyncSession, sync_id: int, target_ids: l
     for target_id in desired:
         if target_id not in existing:
             db.add(ScheduleTarget(sync_id=sync_id, target_id=target_id))
-
-
-# ─── Serialization ──────────────────────────────────────────────
-
-
-def schedule_to_out(model: ScheduledPlaylistSync) -> ScheduledSyncOut:
-    """Convert a schedule row to its API representation.
-
-    The running flag comes from the ``_running_exists`` transient set by
-    :func:`list_schedules` (SQL EXISTS) when present; otherwise it is
-    derived from the already-loaded ``runs`` collection.
-    """
-    running_flag = getattr(model, "_running_exists", None)
-    if running_flag is None:
-        running_run = next((r for r in model.runs if r.status == "running"), None)
-        running_flag = running_run is not None
-    return ScheduledSyncOut(
-        id=model.id,
-        source=model.source,
-        target_ids=model.target_ids,
-        source_url=model.source_url,
-        target_playlist_name=model.target_playlist_name,
-        schedule_interval=model.schedule_interval,
-        is_active=model.is_active,
-        last_synced_at=model.last_synced_at.isoformat() if model.last_synced_at else None,
-        next_sync_at=model.next_sync_at.isoformat() if model.next_sync_at else None,
-        created_at=model.created_at.isoformat() if model.created_at else None,
-        updated_at=model.updated_at.isoformat() if model.updated_at else None,
-        error_message=model.error_message,
-        status="running" if running_flag else None,
-    )
 
 
 # ─── Actions ────────────────────────────────────────────────────
@@ -636,7 +604,6 @@ __all__ = [
     "list_schedules",
     "reload_scheduler",
     "replace_schedule_targets",
-    "schedule_to_out",
     "trigger_schedule_now",
     "update_schedule",
     "user_owns_schedule",

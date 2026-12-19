@@ -1132,11 +1132,13 @@ async def test_token_never_in_get_responses_validation_errors_or_openapi(
     connections = await integrations_api.list_connections(
         "dispatch", db=session, _user=CurrentUser(plex_user_id=USER, username="operator")
     )
+    from src.app.api.presenters.integrations import connection_out
+
     dumped_get = json.dumps(
         {
             "integrations": [item.model_dump(mode="json") for item in integrations],
             "connections": [item.model_dump(mode="json") for item in connections],
-            "saved": saved.model_dump(mode="json"),
+            "saved": connection_out(saved).model_dump(mode="json"),
         }
     )
     assert TOKEN not in dumped_get

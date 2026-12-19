@@ -246,15 +246,12 @@ def test_child_finish_swallows_valkey_errors(monkeypatch):
 async def test_trigger_sync_now_passes_owner_token_to_dispatch(monkeypatch):
     calls = []
 
-    class FakeTask:
-        id = "task-1"
-
-        @staticmethod
-        def delay(**kwargs):
+    class FakeDispatcher:
+        def enqueue_sync(self, **kwargs):
             calls.append(kwargs)
-            return FakeTask()
+            return SimpleNamespace(id="task-1")
 
-    monkeypatch.setattr(scheduler_service, "sync_playlists_task", FakeTask)
+    monkeypatch.setattr(scheduler_service, "get_task_dispatcher", lambda: FakeDispatcher())
     monkeypatch.setattr(scheduler_service, "register_sync_task_async", AsyncMock())
     valkey = FakeValkey()
     _patch_valkey(monkeypatch, valkey)
@@ -282,13 +279,12 @@ async def test_trigger_sync_now_passes_owner_token_to_dispatch(monkeypatch):
 def test_dispatch_sync_task_forwards_the_full_kwarg_set(monkeypatch):
     captured = {}
 
-    class FakeTask:
-        @staticmethod
-        def delay(**kwargs):
+    class FakeDispatcher:
+        def enqueue_sync(self, **kwargs):
             captured.update(kwargs)
             return object()
 
-    monkeypatch.setattr(scheduler_service, "sync_playlists_task", FakeTask)
+    monkeypatch.setattr(scheduler_service, "get_task_dispatcher", lambda: FakeDispatcher())
 
     scheduler_service.dispatch_sync_task(
         playlist_url="https://www.deezer.com/playlist/1",

@@ -33,31 +33,29 @@ from src.app.core.errors import (
 from src.app.core.sources.ytmusic import YouTubeMusicSource
 from src.app.db import AsyncSessionLocal
 from src.app.models import PlaylistTrack, ScheduledPlaylistSync, SyncRun, SyncRunTrack
-from src.app.schemas.playlists import TrackDetail, TrackSource, TrackTarget
-from src.app.schemas.syncs import (
-    MatchTrackResponse,
-    PipelineStatusResponse,
-    PipelineTargetStatus,
-    PipelineTaskStatus,
-    SyncDiffItem,
-    SyncDiffResponse,
-    SyncRunOut,
-    SyncTracksResponse,
-    SyncTriggerRequest,
-    SyncTriggerResponse,
-    TargetOpenUrlResponse,
-    UnmatchedTrackOut,
-)
 from src.app.services import get_sync_target, list_sync_targets, sync_task_status
 from src.app.services import sync_presenters as presenters
 from src.app.services.audit import log_event
+from src.app.services.dispatcher import get_task_dispatcher
+from src.app.services.sync_domain import (
+    DiffEntry,
+    MatchQueued,
+    PipelineTargetView,
+    PipelineTaskView,
+    PipelineView,
+    SyncDiffView,
+    TargetUrl,
+    TracksListing,
+    TriggerOutcome,
+    TriggerSyncCommand,
+    UnmatchedTrack,
+)
 from src.app.services.sync_tasks import (
     get_fetch_phase_async,
     get_sync_id_for_task_async,
     register_sync_task_async,
 )
 from src.app.services.websocket_manager import broadcast_sync_event
-from src.app.worker.tasks import get_sync_status_task, match_track_task
 
 
 def is_execution_id_conflict(exc: IntegrityError) -> bool:
@@ -126,17 +124,9 @@ class SyncService:
     # ── Presenters (see services.sync_presenters) ─────────────────
 
     get_source_display_name = staticmethod(presenters.get_source_display_name)
-    build_track_response = staticmethod(presenters.build_track_response)
+    build_tracks_listing = staticmethod(presenters.build_tracks_listing)
     select_execution = staticmethod(presenters.select_execution)
     is_stale_fetch_phase = staticmethod(presenters.is_stale_fetch_phase)
-
-    @staticmethod
-    def _track_targets(track) -> list[TrackTarget]:  # noqa: ANN001
-        return presenters.track_targets(track)
-
-    @staticmethod
-    def _sync_diff_item(track) -> SyncDiffItem:  # noqa: ANN001
-        return presenters.sync_diff_item(track)
 
     # ── Status (see services.sync_task_status) ────────────────────
 
@@ -155,10 +145,10 @@ class SyncService:
         limit: int | None = None,
         offset: int = 0,
         session: AsyncSession | None = None,
-    ) -> SyncTracksResponse:
+    ) -> TracksListing:
         """Track listing for a sync, optionally paginated by position.
 
-        Backward-compatible shape: the response model is unchanged. With
+        Backward-compatible shape: the API response model is unchanged. With
         no ``limit`` every track is returned (the historical behaviour
         the UI consumes). With a ``limit``, only that page of tracks (by
         ``position``, SQL LIMIT/OFFSET) is loaded, while
@@ -185,7 +175,7 @@ class SyncService:
 
             playlist_id = sync_record.target_playlist_id or str(sync_id)
             if limit is None:
-                return self.build_track_response(sync_record, playlist_id=playlist_id)
+                return self.build_tracks_listing(sync_record, playlist_id=playlist_id)
 
             total_count = (
                 await session.execute(
@@ -222,7 +212,7 @@ class SyncService:
             # Pass the page explicitly: never assign it onto
             # ``sync_record.tracks`` (delete-orphan collection — a subset
             # assignment would delete the non-page tracks on flush).
-            return self.build_track_response(
+            return self.build_tracks_listing(
                 sync_record,
                 playlist_id=playlist_id,
                 totals=(int(total_count), int(matched_count)),
@@ -236,7 +226,7 @@ class SyncService:
         target_id: str,
         *,
         session: AsyncSession | None = None,
-    ) -> TargetOpenUrlResponse:
+    ) -> TargetUrl:
         async with _session_scope(session) as session:
             stmt = (
                 select(ScheduledPlaylistSync)
@@ -274,11 +264,11 @@ class SyncService:
                     f"Could not build a playlist URL for target {target_id}: {e}"
                 ) from e
 
-            return TargetOpenUrlResponse(url=url)
+            return TargetUrl(url=url)
 
     async def get_unmatched_tracks(
         self, user_id: str, limit: int = 50, *, session: AsyncSession | None = None
-    ) -> list[UnmatchedTrackOut]:
+    ) -> list[UnmatchedTrack]:
         async with _session_scope(session) as session:
             stmt = (
                 select(PlaylistTrack, ScheduledPlaylistSync.target_playlist_name)
@@ -300,7 +290,7 @@ class SyncService:
             rows = result.all()
 
             return [
-                UnmatchedTrackOut(
+                UnmatchedTrack(
                     sync_id=track.sync_id,
                     sync_name=sync_name,
                     source_title=track.source_title,
@@ -352,10 +342,10 @@ class SyncService:
         limit: int = 200,
         offset: int = 0,
         session: AsyncSession | None = None,
-    ) -> list[SyncRunOut]:
+    ) -> list[SyncRun]:
         """Recent runs for a sync, newest first, SQL-paginated.
 
-        The response shape is unchanged (a bare list). ``SyncRun.tracks``
+        The API response shape is unchanged (a bare list of run rows). ``SyncRun.tracks``
         is deliberately not eager-loaded: the history payload never
         includes per-run tracks, and loading them cost an extra
         selectinload query plus one objects-per-track hydration per run.
@@ -371,21 +361,7 @@ class SyncService:
                 .limit(limit)
             )
             result = await session.execute(stmt)
-            runs = result.scalars().all()
-
-            return [
-                SyncRunOut(
-                    id=run.id,
-                    sync_id=run.sync_id,
-                    target_id=run.target_id,
-                    status=run.status,
-                    matched_count=run.matched_count,
-                    failed_count=run.failed_count,
-                    error=run.error_message,
-                    created_at=run.created_at.isoformat() if run.created_at else None,
-                )
-                for run in runs
-            ]
+            return list(result.scalars().all())
 
     async def get_sync_pipeline(
         self,
@@ -394,7 +370,7 @@ class SyncService:
         run_id: int | None = None,
         *,
         session: AsyncSession | None = None,
-    ) -> PipelineStatusResponse:
+    ) -> PipelineView:
         async with _session_scope(session) as session:
             sync_record = await self._get_user_sync(session, sync_id, user_id)
 
@@ -448,26 +424,20 @@ class SyncService:
                 .where(PlaylistTrack.sync_id == sync_id)
             )
             track_count = (await session.execute(count_stmt)).scalar_one()
-            source_label = self.get_source_display_name(sync_record.source)
 
             is_live_execution = run_id is None or (
                 selected_execution_id is not None and selected_execution_id == phase_exec_id
             )
             phase_stale = self.is_stale_fetch_phase(fetch_phase)
             if fetch_phase and is_live_execution and not phase_stale:
-                orchestrator_status = fetch_phase.get("status", "pending")
-                orchestrator = PipelineTaskStatus(
-                    status=orchestrator_status,
-                    label=f"Fetch {source_label}",
-                    detail=f"{track_count} track{'s' if track_count != 1 else ''}",
+                orchestrator = PipelineTaskView(
+                    status=fetch_phase.get("status", "pending"),
                     started_at=fetch_phase.get("started_at"),
                     completed_at=fetch_phase.get("completed_at"),
                 )
             else:
-                orchestrator = PipelineTaskStatus(
+                orchestrator = PipelineTaskView(
                     status="completed" if target_runs else "pending",
-                    label=f"Fetch {source_label}",
-                    detail=f"{track_count} track{'s' if track_count != 1 else ''}",
                     completed_at=(
                         target_runs[0].created_at.isoformat()
                         if target_runs and target_runs[0].created_at
@@ -475,14 +445,14 @@ class SyncService:
                     ),
                 )
 
-            return PipelineStatusResponse(
+            return PipelineView(
                 sync_id=sync_id,
                 source=sync_record.source,
                 playlist_title=sync_record.target_playlist_name,
                 track_count=track_count,
                 orchestrator=orchestrator,
                 targets=[
-                    PipelineTargetStatus(
+                    PipelineTargetView(
                         run_id=r.id,
                         target_id=r.target_id,
                         status=r.status,
@@ -503,7 +473,7 @@ class SyncService:
         to_run: int,
         *,
         session: AsyncSession | None = None,
-    ) -> SyncDiffResponse:
+    ) -> SyncDiffView:
         async with _session_scope(session) as session:
             await self._get_user_sync(session, sync_id, user_id)
 
@@ -535,12 +505,12 @@ class SyncService:
             old_keys = {track_key(t): t for t in old_run.tracks}
             new_keys = {track_key(t): t for t in new_run.tracks}
 
-            added: list[SyncDiffItem] = []
-            removed: list[SyncDiffItem] = []
-            unchanged: list[SyncDiffItem] = []
+            added: list[DiffEntry] = []
+            removed: list[DiffEntry] = []
+            unchanged: list[DiffEntry] = []
 
             for key, track in new_keys.items():
-                item = self._sync_diff_item(track)
+                item = presenters.sync_diff_item(track)
                 if key not in old_keys:
                     added.append(item)
                     continue
@@ -555,12 +525,12 @@ class SyncService:
                     unchanged.append(item)
 
             removed.extend(
-                self._sync_diff_item(track)
+                presenters.sync_diff_item(track)
                 for key, track in old_keys.items()
                 if key not in new_keys
             )
 
-            return SyncDiffResponse(
+            return SyncDiffView(
                 added=added,
                 removed=removed,
                 unchanged=unchanged,
@@ -576,10 +546,9 @@ class SyncService:
         user_id: str,
         target_id: str,
         item_id: str | None,
-        title: str,
         *,
         session: AsyncSession | None = None,
-    ) -> MatchTrackResponse:
+    ) -> MatchQueued:
         async with _session_scope(session) as session:
             stmt = select(ScheduledPlaylistSync).where(ScheduledPlaylistSync.id == sync_id)
             result = await session.execute(stmt)
@@ -589,7 +558,7 @@ class SyncService:
 
         # `.delay()` is blocking broker I/O: keep it off the event loop.
         task = await asyncio.to_thread(
-            match_track_task.delay,
+            get_task_dispatcher().enqueue_match,
             sync_id=sync_id,
             item_id=item_id,
             target_id=target_id,
@@ -603,11 +572,7 @@ class SyncService:
             {"sync_id": sync_id, "item_id": item_id, "target_id": target_id},
         )
 
-        return MatchTrackResponse(
-            matched=False,
-            message=f"Match queued for '{title}'",
-            task_id=task.id,
-        )
+        return MatchQueued(task_id=task.id)
 
     # ── Trigger ───────────────────────────────────────────────────
 
@@ -651,8 +616,12 @@ class SyncService:
             logger.warning("Failed to clean up sync %s after enqueue failure: %s", sync_id, e)
 
     async def trigger_sync(
-        self, body: SyncTriggerRequest, user_id: str, *, session: AsyncSession | None = None
-    ) -> SyncTriggerResponse:
+        self,
+        command: TriggerSyncCommand,
+        user_id: str,
+        *,
+        session: AsyncSession | None = None,
+    ) -> TriggerOutcome:
         """Initiate a background sync job for a playlist.
 
         Supports idempotency via execution_id parameter:
@@ -666,12 +635,14 @@ class SyncService:
         """
         # Validate source
         valid_sources = {SOURCE_YOUTUBE_MUSIC, SOURCE_DEEZER}
-        if body.source not in valid_sources:
+        if command.source not in valid_sources:
             raise SyncValidationError(
-                f"Invalid source: {body.source}. Valid sources: {', '.join(valid_sources)}"
+                f"Invalid source: {command.source}. Valid sources: {', '.join(valid_sources)}"
             )
 
-        if body.source == DEFAULT_SOURCE and not YouTubeMusicSource.is_valid_url(body.playlist_url):
+        if command.source == DEFAULT_SOURCE and not YouTubeMusicSource.is_valid_url(
+            command.playlist_url
+        ):
             raise SyncValidationError(
                 "Invalid YouTube Music URL format. Must be a valid "
                 "https://music.youtube.com/playlist?list=... URL."
@@ -679,14 +650,14 @@ class SyncService:
 
         # Validate target_id
         available_targets = {t["id"] for t in await list_sync_targets()}
-        if body.target_id not in available_targets:
+        if command.target_id not in available_targets:
             raise SyncValidationError(
-                f"Unknown target: {body.target_id}. "
+                f"Unknown target: {command.target_id}. "
                 f"Available targets: {', '.join(sorted(available_targets))}"
             )
 
         # ─ Idempotency Check & Sync Creation ────────────────────────────────
-        execution_id = body.execution_id or uuid.uuid4().hex
+        execution_id = command.execution_id or uuid.uuid4().hex
 
         sync_id: int | None = None
         previous_execution_id: str | None = None
@@ -696,9 +667,9 @@ class SyncService:
         # against the ad-hoc row it created. Without that scoping the same key
         # would resolve to whichever row happened to carry it, and a second
         # schedule would silently never run.
-        if body.schedule_id is not None:
+        if command.schedule_id is not None:
             existing_stmt = select(ScheduledPlaylistSync).where(
-                ScheduledPlaylistSync.id == body.schedule_id,
+                ScheduledPlaylistSync.id == command.schedule_id,
                 ScheduledPlaylistSync.user_id == user_id,
                 ScheduledPlaylistSync.execution_id == execution_id,
             )
@@ -742,27 +713,26 @@ class SyncService:
                     resource_type="playlist",
                     resource_id=str(existing_sync.id),
                     summary=(
-                        f"Sync request for {body.source} playlist (idempotent, sync already exists)"
+                        f"Sync request for {command.source} playlist "
+                        "(idempotent, sync already exists)"
                     ),
                     details={
                         "execution_id": execution_id,
                         "sync_id": existing_sync.id,
-                        "playlist_url": body.playlist_url,
+                        "playlist_url": command.playlist_url,
                     },
                 )
-                return SyncTriggerResponse(
+                return TriggerOutcome(
                     message="Sync already exists (idempotent response)",
-                    task_id=None,
-                    status_url=None,
                     sync_id=existing_sync.id,
                 )
 
             # No existing sync with this execution_id
-            if body.schedule_id is not None:
+            if command.schedule_id is not None:
                 # Scheduled sync: verify the schedule exists and belongs to user
                 schedule = await session.execute(
                     select(ScheduledPlaylistSync).where(
-                        ScheduledPlaylistSync.id == body.schedule_id,
+                        ScheduledPlaylistSync.id == command.schedule_id,
                         ScheduledPlaylistSync.user_id == user_id,
                     )
                 )
@@ -770,10 +740,12 @@ class SyncService:
                 if not schedule_record:
                     raise SyncNotFoundError("Schedule not found")
                 # Single-target trigger: exactly one upfront-counted slot.
-                dispatch_token = await acquire_dispatch_lock_async(body.schedule_id, child_count=1)
+                dispatch_token = await acquire_dispatch_lock_async(
+                    command.schedule_id, child_count=1
+                )
                 if dispatch_token is None:
                     raise SyncConflictError(
-                        f"A sync for schedule {body.schedule_id} is already in progress"
+                        f"A sync for schedule {command.schedule_id} is already in progress"
                     )
                 # Persist the idempotency key on the schedule so a retried
                 # request with the same execution_id resolves to this sync
@@ -793,7 +765,7 @@ class SyncService:
                     schedule_record.execution_id = execution_id
                     await session.commit()
                 except Exception:
-                    await release_dispatch_lock_async(body.schedule_id, dispatch_token)
+                    await release_dispatch_lock_async(command.schedule_id, dispatch_token)
                     raise
             else:
                 # Ad-hoc sync: create new sync record NOW (before enqueueing task)
@@ -801,9 +773,9 @@ class SyncService:
                 # checked in the API handler, not in the worker
                 new_sync = ScheduledPlaylistSync(
                     user_id=user_id,
-                    source=body.source,
-                    source_url=body.playlist_url,
-                    target_playlist_name=body.target_playlist_name or body.playlist_url,
+                    source=command.source,
+                    source_url=command.playlist_url,
+                    target_playlist_name=command.target_playlist_name or command.playlist_url,
                     schedule_interval=AD_HOC_INTERVAL,
                     is_active=False,
                     next_sync_at=datetime.now(UTC),
@@ -838,19 +810,17 @@ class SyncService:
                         resource_type="playlist",
                         resource_id=str(existing_sync.id),
                         summary=(
-                            f"Sync request for {body.source} playlist "
+                            f"Sync request for {command.source} playlist "
                             f"(idempotent, sync already exists)"
                         ),
                         details={
                             "execution_id": execution_id,
                             "sync_id": existing_sync.id,
-                            "playlist_url": body.playlist_url,
+                            "playlist_url": command.playlist_url,
                         },
                     )
-                    return SyncTriggerResponse(
+                    return TriggerOutcome(
                         message="Sync already exists (idempotent response)",
-                        task_id=None,
-                        status_url=None,
                         sync_id=existing_sync.id,
                     )
                 # Read the generated id *before* committing: expire_on_commit
@@ -877,25 +847,25 @@ class SyncService:
         try:
             task = await asyncio.to_thread(
                 dispatch_sync_task,
-                playlist_url=body.playlist_url,
-                source=body.source,
-                target_ids=[body.target_id],
-                schedule_id=body.schedule_id,
-                target_playlist_name=body.target_playlist_name,
+                playlist_url=command.playlist_url,
+                source=command.source,
+                target_ids=[command.target_id],
+                schedule_id=command.schedule_id,
+                target_playlist_name=command.target_playlist_name,
                 execution_id=execution_id,
                 user_id=user_id,
                 sync_id=sync_id,
                 dispatch_token=dispatch_token,
             )
         except Exception as exc:
-            if body.schedule_id is not None:
-                await release_dispatch_lock_async(body.schedule_id, dispatch_token)
+            if command.schedule_id is not None:
+                await release_dispatch_lock_async(command.schedule_id, dispatch_token)
             # The broker refused the task: undo the record created above so no
             # phantom sync is left behind.
             logger.error("Failed to enqueue sync task for sync %s: %s", sync_id, exc)
             await self._discard_unenqueued_sync(
                 sync_id=sync_id,
-                schedule_id=body.schedule_id,
+                schedule_id=command.schedule_id,
                 previous_execution_id=previous_execution_id,
                 session=session,
             )
@@ -910,13 +880,13 @@ class SyncService:
         await broadcast_sync_event(
             user_id,
             "sync_started",
-            {"sync_id": sync_id, "task_id": task.id, "source": body.source},
+            {"sync_id": sync_id, "task_id": task.id, "source": command.source},
         )
 
         logger.info(
             "Triggered sync task %s for %s playlist (execution_id=%s, sync_id=%s)",
             task.id,
-            body.source,
+            command.source,
             execution_id,
             sync_id,
         )
@@ -924,19 +894,19 @@ class SyncService:
         await log_event(
             event_type="sync.manually_triggered",
             resource_type="playlist",
-            resource_id=str(body.schedule_id) if body.schedule_id is not None else None,
-            summary=f"Sync triggered for {body.source} playlist - {body.playlist_url}",
+            resource_id=str(command.schedule_id) if command.schedule_id is not None else None,
+            summary=f"Sync triggered for {command.source} playlist - {command.playlist_url}",
             details={
-                "playlist_url": body.playlist_url,
-                "source": body.source,
-                "target_id": body.target_id,
-                "schedule_id": body.schedule_id,
+                "playlist_url": command.playlist_url,
+                "source": command.source,
+                "target_id": command.target_id,
+                "schedule_id": command.schedule_id,
                 "execution_id": execution_id,
                 "sync_id": sync_id,
             },
         )
 
-        return SyncTriggerResponse(
+        return TriggerOutcome(
             message="Sync job started successfully.",
             task_id=task.id,
             status_url=f"/api/v1/syncs/status/{task.id}",

@@ -23,10 +23,10 @@ from src.app.constants import INTERVAL_DELTAS
 from src.app.db import AsyncSessionLocal
 from src.app.models import ScheduledPlaylistSync, SyncRun
 from src.app.services.base import ServiceBase
+from src.app.services.dispatcher import get_task_dispatcher
 from src.app.services.sync_tasks import register_sync_task, register_sync_task_async
 from src.app.services.valkey import ValkeyService
 from src.app.settings import settings
-from src.app.worker.tasks import prune_history_task, sync_playlists_task
 
 logger = logging.getLogger(__name__)
 
@@ -341,7 +341,7 @@ def dispatch_sync_task(
     """
     if execution_id is None:
         execution_id = uuid.uuid4().hex
-    return sync_playlists_task.delay(
+    return get_task_dispatcher().enqueue_sync(
         playlist_url=playlist_url,
         source=source,
         target_ids=target_ids,
@@ -437,7 +437,7 @@ def _dispatch_prune_history() -> str | None:
         logger.info("History retention disabled — skipping scheduled prune dispatch")
         return None
     try:
-        result = prune_history_task.delay()
+        result = get_task_dispatcher().enqueue_prune()
     except Exception:
         logger.error("Failed to enqueue prune_history_task", exc_info=True)
         return None

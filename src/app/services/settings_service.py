@@ -24,7 +24,6 @@ from src.app.core.targets.registry import TargetRegistry
 from src.app.core.urls import InvalidServerUrlError, validate_app_url
 from src.app.db import AsyncSessionLocal, ensure_local_stub_session, revoke_local_stub_session
 from src.app.models import Config, IntegrationConnection, UserSession
-from src.app.schemas.settings import SettingsOut, build_settings_out_model
 from src.app.services.crypto import (
     DecryptionError,
     decrypt_token,
@@ -35,6 +34,7 @@ from src.app.services.crypto import (
     unwrap_secret_key,
     wrap_secret_key,
 )
+from src.app.services.settings_domain import SettingsSnapshot
 from src.app.settings import settings
 
 logger = logging.getLogger(__name__)
@@ -260,10 +260,10 @@ class SettingsService:
 
         return parse_trusted_proxies(value)
 
-    def _build_settings_out(
+    def _build_settings_snapshot(
         self, overrides: dict[str, str], *, restart_required: list[str] | None = None
-    ) -> SettingsOut:
-        """Build SettingsOut response from DB overrides + code defaults."""
+    ) -> SettingsSnapshot:
+        """Build the settings read model from DB overrides + code defaults."""
         behind_proxy_str = overrides.get("behind_proxy", str(settings.behind_proxy).lower())
         behind_proxy = behind_proxy_str.lower() in ("true", "1", "yes")
 
@@ -351,7 +351,7 @@ class SettingsService:
                     payload[f"{key}_set"] = bool(current)
                 else:
                     payload[key] = current
-        return build_settings_out_model(metadata)(**payload)
+        return SettingsSnapshot(values=payload, target_metadata=metadata)
 
     # ── Public API ────────────────────────────────────────────────
 
@@ -433,18 +433,18 @@ class SettingsService:
 
         return True, "Setup completed. Please log in."
 
-    async def get_settings(self, *, session: AsyncSession | None = None) -> SettingsOut:
+    async def get_settings(self, *, session: AsyncSession | None = None) -> SettingsSnapshot:
         """Return current settings (env defaults merged with DB overrides)."""
         async with _session_scope(session) as session:
             stmt = select(Config).where(Config.key.in_(user_config_keys()))
             result = await session.execute(stmt)
             rows = result.scalars().all()
             overrides = {row.key: row.value for row in rows}
-        return self._build_settings_out(overrides)
+        return self._build_settings_snapshot(overrides)
 
     async def update_settings(
         self, updates: dict[str, Any], *, session: AsyncSession | None = None
-    ) -> SettingsOut:
+    ) -> SettingsSnapshot:
         """Update settings and persist to database.
 
         Returns the new settings state (with additive ``restart_required``
@@ -582,7 +582,7 @@ class SettingsService:
 
         await _sync_local_stub_after_auth_change(was_require_auth, settings.require_auth)
 
-        return self._build_settings_out(overrides, restart_required=restart_keys)
+        return self._build_settings_snapshot(overrides, restart_required=restart_keys)
 
     async def rotate_secret_key(
         self, new_secret_key: str | None = None, *, session: AsyncSession | None = None

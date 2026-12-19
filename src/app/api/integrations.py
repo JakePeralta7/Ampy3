@@ -9,6 +9,14 @@ CSRF-protected by the application-wide session middleware.
 from fastapi import APIRouter, Header, Query
 
 from src.app.api.deps import CurrentUserDep, DbSession
+from src.app.api.presenters.integrations import (
+    connection_out,
+    integration_out,
+    managed_task_out,
+    push_out,
+    retry_out,
+    test_result_out,
+)
 from src.app.schemas.common import DeleteResponse
 from src.app.schemas.integrations import (
     IntegrationConnectionOut,
@@ -21,6 +29,7 @@ from src.app.schemas.integrations import (
     IntegrationTestResponse,
 )
 from src.app.services import integration_service
+from src.app.services.integration_domain import ConnectionUpdateCommand
 
 router = APIRouter(prefix="/integrations", tags=["integrations"])
 
@@ -28,7 +37,7 @@ router = APIRouter(prefix="/integrations", tags=["integrations"])
 @router.get("", response_model=list[IntegrationOut])
 async def list_integrations(_user: CurrentUserDep):
     """Registered integrations with capabilities and secret-free field metadata."""
-    return integration_service.list_integrations()
+    return [integration_out(meta) for meta in integration_service.list_integrations()]
 
 
 @router.get("/{integration_id}/connections", response_model=list[IntegrationConnectionOut])
@@ -38,7 +47,10 @@ async def list_connections(
     _user: CurrentUserDep,
 ):
     """One secret-free connection row per sync target."""
-    return await integration_service.list_connections(db, integration_id)
+    return [
+        connection_out(view)
+        for view in await integration_service.list_connections(db, integration_id)
+    ]
 
 
 @router.put("/{integration_id}/connections/{target_id}", response_model=IntegrationConnectionOut)
@@ -51,13 +63,22 @@ async def save_connection(
     if_match: str | None = Header(default=None, alias="If-Match"),
 ):
     """Create or update the connection; secrets are write-only."""
-    return await integration_service.save_connection(
-        db,
-        integration_id=integration_id,
-        target_id=target_id,
-        body=body,
-        if_match=if_match,
-        actor_user_id=user.plex_user_id,
+    command = ConnectionUpdateCommand(
+        enabled=body.enabled,
+        auto_push=body.auto_push,
+        expected_revision=body.expected_revision,
+        confirm_abandon=body.confirm_abandon,
+        config=body.config,
+    )
+    return connection_out(
+        await integration_service.save_connection(
+            db,
+            integration_id=integration_id,
+            target_id=target_id,
+            body=command,
+            if_match=if_match,
+            actor_user_id=user.plex_user_id,
+        )
     )
 
 
@@ -90,11 +111,13 @@ async def test_connection(
     _user: CurrentUserDep,
 ):
     """Probe Dispatch with draft values; persist nothing."""
-    return await integration_service.test_connection(
-        db,
-        integration_id=integration_id,
-        target_id=target_id,
-        draft=body.config,
+    return test_result_out(
+        await integration_service.test_connection(
+            db,
+            integration_id=integration_id,
+            target_id=target_id,
+            draft=body.config,
+        )
     )
 
 
@@ -110,8 +133,10 @@ async def push_connection(
     _user: CurrentUserDep,
 ):
     """Accept one manual reconcile delivery (deduped per connection-minute)."""
-    return await integration_service.push_connection(
-        db, integration_id=integration_id, target_id=target_id
+    return push_out(
+        await integration_service.push_connection(
+            db, integration_id=integration_id, target_id=target_id
+        )
     )
 
 
@@ -127,9 +152,12 @@ async def list_managed_tasks(
     state: str | None = Query(default=None, max_length=32),
 ):
     """Operator-visible managed artist tasks, optionally filtered by state."""
-    return await integration_service.list_managed_tasks(
-        db, integration_id=integration_id, target_id=target_id, state=state
-    )
+    return [
+        managed_task_out(row)
+        for row in await integration_service.list_managed_tasks(
+            db, integration_id=integration_id, target_id=target_id, state=state
+        )
+    ]
 
 
 @router.post(
@@ -143,6 +171,8 @@ async def retry_connection(
     _user: CurrentUserDep,
 ):
     """Reset dead deliveries to pending after an operator fix."""
-    return await integration_service.retry_connection(
-        db, integration_id=integration_id, target_id=target_id
+    return retry_out(
+        await integration_service.retry_connection(
+            db, integration_id=integration_id, target_id=target_id
+        )
     )

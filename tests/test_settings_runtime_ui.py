@@ -101,11 +101,11 @@ async def test_oidc_secret_write_only_encrypted_keep_and_clear(session):
         },
         session=session,
     )
-    assert out.oidc_enabled is True
-    assert out.oidc_client_secret_set is True
-    assert "oidc_client_secret" not in out.model_dump()
-    assert "oidc_client_secret_set" in out.model_dump()
-    assert CLIENT_SECRET not in out.model_dump_json()
+    assert out.values["oidc_enabled"] is True
+    assert out.values["oidc_client_secret_set"] is True
+    assert "oidc_client_secret" not in out.values
+    assert "oidc_client_secret_set" in out.values
+    assert CLIENT_SECRET not in repr(out.values)
     assert settings.oidc_configured is True
 
     row = await _config_row(session, "oidc_client_secret")
@@ -115,35 +115,35 @@ async def test_oidc_secret_write_only_encrypted_keep_and_clear(session):
     assert crypto.decrypt_token(row.value) == CLIENT_SECRET
 
     got = await service.get_settings(session=session)
-    assert got.oidc_client_secret_set is True
-    assert "oidc_client_secret" not in got.model_dump()
-    assert CLIENT_SECRET not in got.model_dump_json()
+    assert got.values["oidc_client_secret_set"] is True
+    assert "oidc_client_secret" not in got.values
+    assert CLIENT_SECRET not in repr(got.values)
     assert "oidc_client_secret" not in SettingsOut.model_fields
 
     # Blank string and omission keep the stored secret unchanged.
     original_ciphertext = row.value
     kept_blank = await service.update_settings({"oidc_client_secret": ""}, session=session)
-    assert kept_blank.oidc_client_secret_set is True
+    assert kept_blank.values["oidc_client_secret_set"] is True
     row_blank = await _config_row(session, "oidc_client_secret")
     assert row_blank.value == original_ciphertext
 
     kept_omitted = await service.update_settings(
         {"oidc_allowed_groups": "owners,admins"}, session=session
     )
-    assert kept_omitted.oidc_client_secret_set is True
+    assert kept_omitted.values["oidc_client_secret_set"] is True
     assert (await _config_row(session, "oidc_client_secret")).value == original_ciphertext
 
     # Explicit null clears the secret (and never echoes it).
     cleared = await service.update_settings({"oidc_client_secret": None}, session=session)
-    assert cleared.oidc_client_secret_set is False
+    assert cleared.values["oidc_client_secret_set"] is False
     assert settings.oidc_client_secret == ""
-    assert CLIENT_SECRET not in cleared.model_dump_json()
+    assert CLIENT_SECRET not in repr(cleared.values)
     row_cleared = await _config_row(session, "oidc_client_secret")
     assert row_cleared is not None
     assert row_cleared.value == ""
     got_cleared = await service.get_settings(session=session)
-    assert got_cleared.oidc_client_secret_set is False
-    assert CLIENT_SECRET not in got_cleared.model_dump_json()
+    assert got_cleared.values["oidc_client_secret_set"] is False
+    assert CLIENT_SECRET not in repr(got_cleared.values)
 
 
 async def test_oidc_secret_rotation_reencrypts_stored_secret(session):
@@ -274,14 +274,14 @@ async def test_runtime_settings_editable_persisted_with_restart_metadata(session
         },
         session=session,
     )
-    assert out.history_retention_enabled is False
-    assert out.sync_run_retention_days == 45
-    assert out.audit_log_retention_days == 60
-    assert out.retention_batch_size == 250
-    assert out.ytmusic_explore_timeout_seconds == 12
-    assert out.plex_client_id == "custom-plex-client"
+    assert out.values["history_retention_enabled"] is False
+    assert out.values["sync_run_retention_days"] == 45
+    assert out.values["audit_log_retention_days"] == 60
+    assert out.values["retention_batch_size"] == 250
+    assert out.values["ytmusic_explore_timeout_seconds"] == 12
+    assert out.values["plex_client_id"] == "custom-plex-client"
     # Only submitted restart-bound keys are reported (not every key in the set).
-    assert out.restart_required == sorted(
+    assert out.values["restart_required"] == sorted(
         {
             "history_retention_enabled",
             "sync_run_retention_days",
@@ -289,7 +289,7 @@ async def test_runtime_settings_editable_persisted_with_restart_metadata(session
             "retention_batch_size",
         }
     )
-    assert set(out.restart_required) <= RESTART_REQUIRED_KEYS
+    assert set(out.values["restart_required"]) <= RESTART_REQUIRED_KEYS
     assert {
         "history_retention_enabled",
         "sync_run_retention_days",
@@ -301,12 +301,12 @@ async def test_runtime_settings_editable_persisted_with_restart_metadata(session
         {"ytmusic_explore_timeout_seconds": 9, "plex_client_id": "plex-live-2"},
         session=session,
     )
-    assert live_only.restart_required == []
-    assert live_only.ytmusic_explore_timeout_seconds == 9
-    assert live_only.plex_client_id == "plex-live-2"
+    assert live_only.values["restart_required"] == []
+    assert live_only.values["ytmusic_explore_timeout_seconds"] == 9
+    assert live_only.values["plex_client_id"] == "plex-live-2"
 
     got = await service.get_settings(session=session)
-    assert got.restart_required == []
+    assert got.values["restart_required"] == []
 
     # Simulate a fresh process loading the persisted values from the DB.
     fresh = Settings()
@@ -656,13 +656,13 @@ async def test_moved_startup_bound_keys_ui_owned_persist_and_restart_metadata(se
         },
         session=session,
     )
-    assert out.celery_log_level == "warning"
-    assert out.log_format == "console"
-    assert out.celery_worker_concurrency == 3
-    assert out.db_pool_timeout_seconds == 12
-    assert out.db_statement_timeout_ms == 0
-    assert out.max_bulk_operations == 250
-    assert out.restart_required == sorted(
+    assert out.values["celery_log_level"] == "warning"
+    assert out.values["log_format"] == "console"
+    assert out.values["celery_worker_concurrency"] == 3
+    assert out.values["db_pool_timeout_seconds"] == 12
+    assert out.values["db_statement_timeout_ms"] == 0
+    assert out.values["max_bulk_operations"] == 250
+    assert out.values["restart_required"] == sorted(
         {
             "celery_log_level",
             "log_format",
@@ -855,16 +855,35 @@ async def test_invalid_legacy_env_value_is_skipped_with_names_only_warning(
     assert "not-a-number" not in caplog.text
 
 
-async def test_max_bulk_operations_applies_live_to_bulk_schemas(session):
-    from pydantic import ValidationError as PydanticValidationError
+async def test_max_bulk_operations_applies_live_to_bulk_schedules_route(session):
+    import httpx
+    from fastapi import FastAPI
 
-    from src.app.schemas.schedules import BulkDeleteInput
+    from src.app.api import schedules as schedules_api
+    from src.app.auth.dependencies import CurrentUser, get_current_user
+    from src.app.db import get_async_session
 
     service = SettingsService()
     await service.update_settings({"max_bulk_operations": 2}, session=session)
-    assert len(BulkDeleteInput(ids=[1, 2]).ids) == 2
-    with pytest.raises(PydanticValidationError, match="At most 2 schedule IDs"):
-        BulkDeleteInput(ids=[1, 2, 3])
+
+    # Exercise the real /schedules bulk router: the router-level
+    # apply_bulk_limit dependency must bind the live limit before the body is
+    # validated. Without that dependency the 3-id body would reach the handler.
+    app = FastAPI()
+    app.include_router(schedules_api.router, prefix="/api/v1")
+
+    async def _session_override():
+        yield session
+
+    app.dependency_overrides[get_async_session] = _session_override
+    app.dependency_overrides[get_current_user] = lambda: CurrentUser(plex_user_id="local")
+
+    transport = httpx.ASGITransport(app=app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
+        response = await client.post("/api/v1/schedules/bulk/delete", json={"ids": [1, 2, 3]})
+
+    assert response.status_code == 422
+    assert "At most 2 schedule IDs" in response.text
 
 
 async def test_reconfigure_engines_async_rebuilds_with_stored_db_timeouts(monkeypatch):

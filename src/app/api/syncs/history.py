@@ -5,6 +5,7 @@ import logging
 from fastapi import APIRouter, HTTPException, Query
 
 from src.app.api.deps import CurrentUserDep, DbSession
+from src.app.api.presenters.syncs import pipeline_status_out, sync_diff_out, sync_run_out
 from src.app.schemas.syncs import PipelineStatusResponse, SyncDiffResponse, SyncRunOut
 from src.app.services import get_sync_service
 from src.app.services.sync_service import SyncNotFoundError
@@ -24,9 +25,12 @@ async def get_sync_history(
 ):
     """Get sync run history for a scheduled sync (newest first, paginated)."""
     service = get_sync_service()
-    return await service.get_sync_history(
-        sync_id, user.plex_user_id, limit=limit, offset=offset, session=db
-    )
+    return [
+        sync_run_out(run)
+        for run in await service.get_sync_history(
+            sync_id, user.plex_user_id, limit=limit, offset=offset, session=db
+        )
+    ]
 
 
 @router.get("/{sync_id}/pipeline", response_model=PipelineStatusResponse)
@@ -40,7 +44,9 @@ async def get_sync_pipeline(
 ):
     """Return the pipeline for a sync execution."""
     service = get_sync_service()
-    return await service.get_sync_pipeline(sync_id, user.plex_user_id, run_id=run_id, session=db)
+    return pipeline_status_out(
+        await service.get_sync_pipeline(sync_id, user.plex_user_id, run_id=run_id, session=db)
+    )
 
 
 @router.get("/{sync_id}/diff", response_model=SyncDiffResponse)
@@ -53,4 +59,6 @@ async def get_sync_diff(
 ):
     """Compute the diff between two sync runs."""
     service = get_sync_service()
-    return await service.get_sync_diff(sync_id, user.plex_user_id, from_run, to_run, session=db)
+    return sync_diff_out(
+        await service.get_sync_diff(sync_id, user.plex_user_id, from_run, to_run, session=db)
+    )

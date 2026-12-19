@@ -117,6 +117,8 @@ async def test_list_integrations_is_metadata_only() -> None:
 
 
 async def test_put_creates_connection_with_encrypted_write_only_token(session, audit_events):
+    from src.app.api.presenters.integrations import connection_out
+
     out = await _save(session, enabled=True)
 
     assert out.configured is True
@@ -125,7 +127,7 @@ async def test_put_creates_connection_with_encrypted_write_only_token(session, a
     assert out.revision == 1
     assert out.project_id == 11
     assert out.created_by == USER.plex_user_id
-    assert TOKEN not in out.model_dump_json()
+    assert TOKEN not in connection_out(out).model_dump_json()
 
     row = await _row(session)
     assert "token" not in row.config

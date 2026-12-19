@@ -646,7 +646,7 @@ async def test_update_settings_transition_to_auth_revokes_stub(monkeypatch):
     service = SettingsService()
     result = await service.update_settings({"require_auth": True})
 
-    assert result.require_auth is True
+    assert result.values["require_auth"] is True
     align.assert_awaited_once_with(True)
 
 

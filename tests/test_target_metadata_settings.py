@@ -83,16 +83,19 @@ def test_sensitive_keys_include_factory_sensitive_keys():
 
 
 def test_build_settings_out_projects_target_fields_without_secrets():
+    from src.app.api.presenters.settings import settings_out
     from src.app.services.settings_service import SettingsService
 
-    out = SettingsService()._build_settings_out(
-        {
-            "plex_host": "http://plex.example:32400",
-            "plex_token": "ciphertext-at-rest",
-            "jellyfin_server_url": "http://jellyfin.example:8096",
-            "jellyfin_api_key": "ciphertext-at-rest",
-            "jellyfin_user_id": "user-1",
-        }
+    out = settings_out(
+        SettingsService()._build_settings_snapshot(
+            {
+                "plex_host": "http://plex.example:32400",
+                "plex_token": "ciphertext-at-rest",
+                "jellyfin_server_url": "http://jellyfin.example:8096",
+                "jellyfin_api_key": "ciphertext-at-rest",
+                "jellyfin_user_id": "user-1",
+            }
+        )
     )
     dumped = out.model_dump()
 
@@ -166,8 +169,12 @@ def test_fake_factory_gains_settings_surface_without_edits():
         _validate_updates_before_commit({"fake_host": "http://fake.example", "fake_token": "tok"})
 
         # Settings-out projection gains the fake fields, secret-free.
-        out = SettingsService()._build_settings_out(
-            {"fake_host": "http://fake.example", "fake_token": "ciphertext-at-rest"}
+        from src.app.api.presenters.settings import settings_out
+
+        out = settings_out(
+            SettingsService()._build_settings_snapshot(
+                {"fake_host": "http://fake.example", "fake_token": "ciphertext-at-rest"}
+            )
         )
         assert out.fake_host == "http://fake.example"
         assert out.fake_token_set is True

@@ -228,3 +228,89 @@ def test_other_api_packages_have_no_direct_db_access(path: Path) -> None:
         f"{relative} accesses the DB directly: {offenders}. Move the query into a "
         "service; the allowlist may only shrink."
     )
+
+
+def _all_imports(path: Path) -> set[str]:
+    """Every import in the module, module scope or function-local."""
+    tree = ast.parse(path.read_text(encoding="utf-8"))
+    names: set[str] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            names.update(alias.name for alias in node.names)
+        elif isinstance(node, ast.ImportFrom) and node.module:
+            names.add(node.module)
+    return names
+
+
+SCHEMAS_LAYER = "src.app.schemas"
+
+
+@pytest.mark.parametrize("path", _python_files(SRC / "services"), ids=_id)
+def test_services_do_not_import_http_schemas(path: Path) -> None:
+    """Services return domain objects; HTTP schemas belong to the API layer.
+
+    Even a function-local schema import couples the service layer to the HTTP
+    surface, so this scans every import, not just module scope.
+    """
+    offenders = sorted(
+        name
+        for name in _all_imports(path)
+        if name == SCHEMAS_LAYER or name.startswith(SCHEMAS_LAYER + ".")
+    )
+    assert not offenders, (
+        f"{path.relative_to(ROOT)} imports HTTP schemas: {offenders}. "
+        "Return a domain object and map it in src.app.api.presenters instead."
+    )
+
+
+WORKER_LAYER = "src.app.worker"
+
+
+@pytest.mark.parametrize("path", _python_files(SRC / "services"), ids=_id)
+def test_services_do_not_import_worker_at_module_scope(path: Path) -> None:
+    """Services reach the worker only through injected ports or lazy imports.
+
+    A module-scope ``src.app.worker`` import would make every service import
+    pull in Celery and the task graph (BE-02 boundary).
+    """
+    offenders = sorted(
+        name
+        for name in _module_scope_imports(path)
+        if name == WORKER_LAYER or name.startswith(WORKER_LAYER + ".")
+    )
+    assert not offenders, (
+        f"{path.relative_to(ROOT)} imports the worker layer at module scope: {offenders}. "
+        "Use src.app.services.dispatcher or a function-local import."
+    )
+
+
+def test_services_import_without_celery() -> None:
+    """Every services module must import with Celery unavailable.
+
+    Runs in a subprocess so an already-imported Celery in this test process
+    cannot mask a module-scope dependency in the service layer.
+    """
+    import os
+    import subprocess
+    import sys
+
+    code = (
+        "import importlib, pkgutil, sys\n"
+        "sys.modules['celery'] = None\n"
+        "import src.app.services as services\n"
+        "for info in pkgutil.walk_packages(services.__path__, 'src.app.services.'):\n"
+        "    importlib.import_module(info.name)\n"
+        "print('ok')\n"
+    )
+    env = os.environ.copy()
+    env["PYTHONPATH"] = os.pathsep.join([str(ROOT), str(ROOT / "src")])
+    env.setdefault("DATABASE_USERNAME", "test")
+    env.setdefault("DATABASE_PASSWORD", "test")
+    result = subprocess.run(
+        [sys.executable, "-c", code],
+        cwd=ROOT,
+        env=env,
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode == 0, result.stderr
