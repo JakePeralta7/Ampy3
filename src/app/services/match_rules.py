@@ -19,7 +19,7 @@ from src.app.core.errors import (
 )
 from src.app.core.models import TrackMetadata
 from src.app.core.services.matcher import MatchEngine, compile_rule_yaml
-from src.app.db import AsyncSessionLocal
+from src.app.db import AsyncSessionLocal, SessionLocal
 from src.app.match_rules import ValidationError, validate_rule_yaml
 from src.app.match_rules.schema import RuleDefinition
 from src.app.models import MatchRule
@@ -100,6 +100,28 @@ def build_starter_rule_yaml(name: str = "New Rule") -> str:
 
     graph = {**STARTER_RULE_GRAPH, "name": name}
     return yaml.safe_dump(graph, sort_keys=False, allow_unicode=True)
+
+
+async def get_active_rules(rule_ids: list[int] | None = None) -> list[MatchRule]:
+    """Load active rules sorted by priority (async, for API/scheduler paths)."""
+    async with AsyncSessionLocal() as session:
+        stmt = select(MatchRule).where(MatchRule.is_active)
+        if rule_ids:
+            stmt = stmt.where(MatchRule.id.in_(rule_ids))
+        stmt = stmt.order_by(MatchRule.priority)
+        result = await session.execute(stmt)
+        return list(result.scalars().all())
+
+
+def get_active_rules_sync() -> list[MatchRule]:
+    """Load active rules sorted by priority (sync version for Celery workers)."""
+    session = SessionLocal()
+    try:
+        stmt = select(MatchRule).where(MatchRule.is_active).order_by(MatchRule.priority)
+        result = session.execute(stmt)
+        return list(result.scalars().all())
+    finally:
+        session.close()
 
 
 def validate_savable_rule(yaml_content: str) -> RuleDefinition:
@@ -396,7 +418,8 @@ class MatchRuleService:
                 f"Available targets: {', '.join(sorted(available))}"
             )
         target = await get_sync_target(resolved_target_id)
-        engine = MatchEngine(target)
+        # The service owns DB access; the engine gets it through a loader.
+        engine = MatchEngine(target, rule_loader=get_active_rules)
 
         traces = await engine.trace(track, rule_ids=rule_ids)
 

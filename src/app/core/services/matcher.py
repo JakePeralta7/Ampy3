@@ -9,11 +9,11 @@ from __future__ import annotations
 import hashlib
 import logging
 from collections import OrderedDict, deque
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Protocol
 
 import httpx
-from sqlalchemy import select
 from sqlalchemy.exc import SQLAlchemyError
 
 # Import nodes package to trigger handler registration.
@@ -23,9 +23,7 @@ from src.app.core.models import TrackMetadata
 from src.app.core.nodes.base import NodeConfig, NodeInputs, NodeOutputs
 from src.app.core.nodes.registry import NodeRegistry, current_target
 from src.app.core.search_cache import TargetSearchCache, current_search_cache
-from src.app.db import AsyncSessionLocal, SessionLocal
 from src.app.match_rules.validator import ValidationError as RuleValidationError
-from src.app.models import MatchRule
 
 if TYPE_CHECKING:
     from src.app.core.targets.base import BaseTarget
@@ -342,9 +340,22 @@ def compile_rule_yaml(rule_id: int | None, yaml_content: str) -> tuple[Any, dict
     return result
 
 
-def _rule_canvas(rule: MatchRule) -> dict[str, Any]:
+def _rule_canvas(rule: MatchRuleLike) -> dict[str, Any]:
     """Convert a MatchRule's yaml_content to a canvas dict for the executor."""
     return compile_rule_yaml(getattr(rule, "id", None), rule.yaml_content)[1]
+
+
+class MatchRuleLike(Protocol):
+    """The rule fields the engine needs (satisfied by the ORM ``MatchRule``)."""
+
+    id: int | None
+    name: str
+    priority: int
+    yaml_content: str
+
+
+#: Resolves rules for the engine: a caller (service/worker) owns DB access.
+RuleLoader = Callable[[list[int] | None], Awaitable[list[MatchRuleLike]]]
 
 
 class MatchEngine:
@@ -358,8 +369,11 @@ class MatchEngine:
     nothing falls through to the next.
     """
 
-    def __init__(self, target: BaseTarget):
+    def __init__(self, target: BaseTarget, rule_loader: RuleLoader | None = None):
         self._executor = NodeGraphExecutor(target)
+        # Rules come from the caller: core never reaches into the DB. A
+        # service/worker passes its own loader (or explicit ``rules=``).
+        self._rule_loader = rule_loader
         # One search cache per engine instance = one per sync run in the
         # worker (MatchPhase builds a single engine for the whole phase)
         # and one per manual match / rule test elsewhere. Search nodes
@@ -385,7 +399,7 @@ class MatchEngine:
         self,
         track: TrackMetadata,
         rule_ids: list[int] | None = None,
-        rules: list[MatchRule] | None = None,
+        rules: list[MatchRuleLike] | None = None,
     ) -> list[dict[str, Any]]:
         if rules is None:
             rules = await self._load_rules(rule_ids)
@@ -437,7 +451,7 @@ class MatchEngine:
         self,
         track: TrackMetadata,
         rule_ids: list[int] | None = None,
-        rules: list[MatchRule] | None = None,
+        rules: list[MatchRuleLike] | None = None,
     ) -> list[dict[str, Any]]:
         """Execute rules and return full execution trace for debugging."""
         if rules is None:
@@ -469,31 +483,10 @@ class MatchEngine:
                 )
         return traces
 
-    async def _load_rules(self, rule_ids: list[int] | None) -> list[MatchRule]:
-        async with AsyncSessionLocal() as session:
-            stmt = select(MatchRule).where(MatchRule.is_active)
-            if rule_ids:
-                stmt = stmt.where(MatchRule.id.in_(rule_ids))
-            stmt = stmt.order_by(MatchRule.priority)
-            result = await session.execute(stmt)
-            rules = list(result.scalars().all())
-        return rules
-
-
-async def get_active_rules() -> list[MatchRule]:
-    """Load active rules sorted by priority."""
-    async with AsyncSessionLocal() as session:
-        stmt = select(MatchRule).where(MatchRule.is_active).order_by(MatchRule.priority)
-        result = await session.execute(stmt)
-        return list(result.scalars().all())
-
-
-def get_active_rules_sync() -> list[MatchRule]:
-    """Load active rules sorted by priority (sync version for Celery workers)."""
-    session = SessionLocal()
-    try:
-        stmt = select(MatchRule).where(MatchRule.is_active).order_by(MatchRule.priority)
-        result = session.execute(stmt)
-        return list(result.scalars().all())
-    finally:
-        session.close()
+    async def _load_rules(self, rule_ids: list[int] | None) -> list[MatchRuleLike]:
+        if self._rule_loader is None:
+            raise RuntimeError(
+                "MatchEngine has no rule loader: pass rule_loader= (or explicit rules=) "
+                "from the service/worker layer that owns database access."
+            )
+        return await self._rule_loader(rule_ids)

@@ -17,7 +17,7 @@ from sqlalchemy import select, text
 from sqlalchemy.orm import selectinload
 
 from src.app.constants import AD_HOC_INTERVAL, INTERVAL_DELTAS
-from src.app.core.services.matcher import MatchEngine, get_active_rules_sync
+from src.app.core.services.matcher import MatchEngine
 from src.app.core.sources.registry import SourceRegistry
 from src.app.models import (
     MatchRule,
@@ -27,6 +27,7 @@ from src.app.models import (
     SyncRunTrack,
     SyncRunTrackTarget,
 )
+from src.app.services.match_rules import get_active_rules_sync
 from src.app.worker.context import MatchResult, SyncContext
 from src.app.worker.errors import FinalizeError, SyncScheduleMissingError
 from src.app.worker.match_persist import (
