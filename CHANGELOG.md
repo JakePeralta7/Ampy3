@@ -60,6 +60,15 @@ changes are recorded in git history and GitHub releases.
 
 ### Changed
 
+- Auth primitives now come from the exact-pinned `quoin-auth==0.1.0` package:
+  the signed CSRF codec, cookie attribute blocks, constant-time comparison
+  and the setup-token policy/state machine. Ampy3 keeps its CSRF binding
+  (syntactic session id / `local` / `anonymous`), master-secret-derived
+  signing key, TTL and cookie policy, signed session-id model, session
+  storage, and per-process setup-token state. The canonical MAC format
+  invalidates outstanding signed CSRF tokens once at adoption; the middleware
+  re-issues one on the next response, so clients recover automatically. The
+  unconfigured-instance legacy double-submit fallback is unchanged.
 - Dispatch integration now declares the published `dispatch-client==1.0.0`
   package from PyPI as a runtime dependency; the hashed export lockfiles and
   `uv.lock` were refreshed (`fastapi`, `pymdown-extensions`, and `ruff` adopt

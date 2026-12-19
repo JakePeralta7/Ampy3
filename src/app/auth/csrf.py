@@ -13,6 +13,9 @@ secret (which changes the derived CSRF key) invalidates every outstanding
 token. Login and logout mint a fresh token for the post-transition binding
 explicitly.
 
+Minting and validation are delegated to ``quoin_auth.CsrfCodec``; Ampy3 keeps
+its own binding scheme, master-secret-derived key, TTL and cookie policy.
+
 The session id used as binding input is read syntactically from the
 session cookie (the part before the signature). That is safe here: the
 HMAC check proves the presenter holds a token minted under the master
@@ -36,13 +39,15 @@ origins, and its format is opaque to the frontend.
 
 from __future__ import annotations
 
-import hashlib
-import hmac
 import secrets
-import time
-from typing import Any
 
 from fastapi import Request, Response
+from quoin_auth import (
+    DEFAULT_MAX_TOKEN_LEN,
+    CsrfCodec,
+    constant_time_equals,
+    cookie_args,
+)
 
 from src.app.services.crypto import get_csrf_signing_key
 from src.app.settings_context import current_settings
@@ -56,9 +61,6 @@ ANONYMOUS_BINDING = "anonymous"
 LOCAL_BINDING = "local"
 
 SAFE_METHODS = frozenset({"GET", "HEAD", "OPTIONS", "TRACE"})
-
-_TOKEN_VERSION = "csrf-v1"
-_MAX_TOKEN_LEN = 256
 
 # Reachable before a session (and therefore before a token) exists.
 CSRF_EXEMPT_PATHS = frozenset(
@@ -102,9 +104,18 @@ def csrf_binding_id(request: Request) -> str:
     return session_id or ANONYMOUS_BINDING
 
 
-def _sign(binding_id: str, nonce: str, expiry: int, key: bytes) -> str:
-    material = f"{_TOKEN_VERSION}:{binding_id}:{nonce}:{expiry}".encode()
-    return hmac.new(key, material, hashlib.sha256).hexdigest()
+def _csrf_codec() -> CsrfCodec | None:
+    """The signed-token codec, or ``None`` while no signing key exists.
+
+    Unconfigured instances have no master secret yet; callers keep the
+    legacy plain double-submit behavior in that window (see module
+    docstring). Constructing per call (no cache) preserves the old rotation
+    behavior: a changed master secret is visible to the very next check.
+    """
+    try:
+        return CsrfCodec(get_csrf_signing_key())
+    except RuntimeError:
+        return None
 
 
 def mint_csrf_token(
@@ -114,20 +125,16 @@ def mint_csrf_token(
     now: int | None = None,
     max_age_seconds: int | None = None,
 ) -> str:
-    """Mint a signed ``nonce.expiry.signature`` token for *binding_id*.
+    """Mint a signed ``nonce.expiry.mac`` token for *binding_id*.
 
     Falls back to an unsigned random token only when no signing key is
     available (unconfigured instance; see module docstring).
     """
-    nonce = nonce or secrets.token_urlsafe(32)
-    try:
-        key = get_csrf_signing_key()
-    except RuntimeError:
-        return nonce
-    issued_at = int(time.time()) if now is None else now
+    codec = _csrf_codec()
+    if codec is None:
+        return nonce or secrets.token_urlsafe(32)
     ttl = _session_max_age() if max_age_seconds is None else max_age_seconds
-    expiry = issued_at + ttl
-    return f"{nonce}.{expiry}.{_sign(binding_id, nonce, expiry, key)}"
+    return codec.mint(binding_id, ttl_seconds=ttl, now=now, nonce=nonce)
 
 
 def new_csrf_token(binding_id: str = ANONYMOUS_BINDING) -> str:
@@ -138,36 +145,19 @@ def new_csrf_token(binding_id: str = ANONYMOUS_BINDING) -> str:
 def verify_csrf_token(token: str | None, binding_id: str, *, now: int | None = None) -> bool:
     """Whether *token* is a valid, unexpired signed token for *binding_id*.
 
-    Compared as encoded bytes so forged non-ASCII values are a mismatch,
-    not a 500. When no signing key is available (unconfigured window) any
-    non-empty token passes -- the legacy double-submit equality in
-    :func:`csrf_token_matches` is then the only check, and the
+    The package codec validates strict ASCII/format/length, the canonical
+    expiry and the constant-time MAC before the inclusive expiry, and never
+    raises for hostile input. When no signing key is available (unconfigured
+    window) any non-empty token passes -- the legacy double-submit equality
+    in :func:`csrf_token_matches` is then the only check, and the
     unconfigured-state gate still denies every non-setup route.
     """
-    if not token or not isinstance(token, str) or len(token) > _MAX_TOKEN_LEN:
+    if not token or not isinstance(token, str) or len(token) > DEFAULT_MAX_TOKEN_LEN:
         return False
-    try:
-        key = get_csrf_signing_key()
-    except RuntimeError:
+    codec = _csrf_codec()
+    if codec is None:
         return True
-    parts = token.split(".")
-    if len(parts) != 3:
-        return False
-    nonce, raw_expiry, sig = parts
-    if not nonce or not sig:
-        return False
-    try:
-        expiry = int(raw_expiry)
-    except ValueError:
-        return False
-    current = int(time.time()) if now is None else now
-    if expiry < current:
-        return False
-    try:
-        expected = _sign(binding_id, nonce, expiry, key)
-        return hmac.compare_digest(sig.encode(), expected.encode())
-    except TypeError, UnicodeEncodeError, ValueError:
-        return False
+    return codec.validate(binding_id, token, now=now)
 
 
 def requires_csrf(request: Request) -> bool:
@@ -186,23 +176,9 @@ def csrf_token_matches(request: Request) -> bool:
     header = request.headers.get(CSRF_HEADER)
     if not cookie or not header:
         return False
-    try:
-        if not secrets.compare_digest(cookie.encode(), header.encode()):
-            return False
-    except TypeError, UnicodeEncodeError, ValueError:
+    if not constant_time_equals(cookie, header):
         return False
     return verify_csrf_token(cookie, csrf_binding_id(request))
-
-
-def _cookie_args(*, max_age: int, httponly: bool, secure: bool) -> dict[str, Any]:
-    """One attribute set for the CSRF and session cookies (HttpOnly differs)."""
-    return {
-        "path": "/",
-        "max_age": max_age,
-        "httponly": httponly,
-        "secure": secure,
-        "samesite": "lax",
-    }
 
 
 def set_csrf_cookie(
@@ -212,7 +188,7 @@ def set_csrf_cookie(
     response.set_cookie(
         CSRF_COOKIE,
         mint_csrf_token(binding_id if binding_id is not None else csrf_binding_id(request)),
-        **_cookie_args(max_age=_session_max_age(), httponly=False, secure=secure),
+        **cookie_args(max_age=_session_max_age(), httponly=False, secure=secure),
     )
 
 
@@ -227,7 +203,7 @@ def set_session_cookie(
     response.set_cookie(
         SESSION_COOKIE,
         raw_session_token,
-        **_cookie_args(
+        **cookie_args(
             max_age=current_settings().session_ttl_hours * 3600,
             httponly=True,
             secure=secure,
