@@ -8,7 +8,7 @@ Ampy3 is a fairly conventional FastAPI + Celery stack, but a few opinionated cho
 src/                       # Python backend (FastAPI + Celery)
   main.py                  # App entrypoint, lifespan, SPA serving
   app/
-    api/                   # Route handlers, registered via register_routers
+    api/                   # Route handlers + response presenters, registered via register_routers
     services/              # Service layer with lazy singletons
     core/                  # Domain code: clients, sources, targets, matching, nodes, explore
     auth/                  # Plex SSO, optional OIDC sign-in, session middleware

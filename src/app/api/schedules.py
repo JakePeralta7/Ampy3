@@ -1,7 +1,8 @@
 """Scheduled syncs endpoints — CRUD and ad-hoc actions.
 
 All queries and validation live in ``services.schedule_service``; these routes
-inject the request session, call the service and shape the response.
+inject the request session, call the service and hand domain objects to the
+presenters for response shaping.
 """
 
 import logging

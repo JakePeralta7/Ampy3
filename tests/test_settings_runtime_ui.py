@@ -855,19 +855,35 @@ async def test_invalid_legacy_env_value_is_skipped_with_names_only_warning(
     assert "not-a-number" not in caplog.text
 
 
-async def test_max_bulk_operations_applies_live_to_bulk_schemas(session):
-    from pydantic import ValidationError as PydanticValidationError
+async def test_max_bulk_operations_applies_live_to_bulk_schedules_route(session):
+    import httpx
+    from fastapi import FastAPI
 
-    from src.app.schemas.schedules import BulkDeleteInput, bulk_limit_scope
+    from src.app.api import schedules as schedules_api
+    from src.app.auth.dependencies import CurrentUser, get_current_user
+    from src.app.db import get_async_session
 
     service = SettingsService()
     await service.update_settings({"max_bulk_operations": 2}, session=session)
-    # The API dependency (api.deps.apply_bulk_limit) binds this scope from the
-    # live settings service value before bulk request bodies are validated.
-    with bulk_limit_scope(2):
-        assert len(BulkDeleteInput(ids=[1, 2]).ids) == 2
-        with pytest.raises(PydanticValidationError, match="At most 2 schedule IDs"):
-            BulkDeleteInput(ids=[1, 2, 3])
+
+    # Exercise the real /schedules bulk router: the router-level
+    # apply_bulk_limit dependency must bind the live limit before the body is
+    # validated. Without that dependency the 3-id body would reach the handler.
+    app = FastAPI()
+    app.include_router(schedules_api.router, prefix="/api/v1")
+
+    async def _session_override():
+        yield session
+
+    app.dependency_overrides[get_async_session] = _session_override
+    app.dependency_overrides[get_current_user] = lambda: CurrentUser(plex_user_id="local")
+
+    transport = httpx.ASGITransport(app=app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
+        response = await client.post("/api/v1/schedules/bulk/delete", json={"ids": [1, 2, 3]})
+
+    assert response.status_code == 422
+    assert "At most 2 schedule IDs" in response.text
 
 
 async def test_reconfigure_engines_async_rebuilds_with_stored_db_timeouts(monkeypatch):
