@@ -3,11 +3,10 @@ import { act, renderHook, waitFor } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { MemoryRouter } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-
-import { ApiError } from "../api/client";
 import { createQueryClient } from "../api/query-client";
 import { QUERY_KEYS } from "../api/query-keys";
 import { settingsAPI } from "../api/settings";
+import { makeApiError } from "../test/apiError";
 import { useSetupWizard } from "./useSetupWizard";
 
 vi.mock("../api/settings", () => ({
@@ -154,7 +153,7 @@ describe("useSetupWizard", () => {
   });
 
   it("maps a 401 onto the setup-token field and the summary", async () => {
-    setup.mockRejectedValueOnce(new ApiError("unauthenticated", 401));
+    setup.mockRejectedValueOnce(makeApiError("unauthenticated", 401));
     const result = await submitSystem({ token: "wrong-token" });
     await waitFor(() =>
       expect(result.current.systemForm.getFieldState("setup_token").error?.message).toMatch(
@@ -168,7 +167,7 @@ describe("useSetupWizard", () => {
   });
 
   it("maps a 409 onto a form-level summary error", async () => {
-    setup.mockRejectedValueOnce(new ApiError("conflict", 409));
+    setup.mockRejectedValueOnce(makeApiError("conflict", 409));
     const result = await submitSystem();
     await waitFor(() =>
       expect(

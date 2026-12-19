@@ -1,13 +1,14 @@
+import { installVitePreloadErrorHandler } from "@ui/lib/preloadError";
 import ReactDOM from "react-dom/client";
 
 import App from "./App";
-import { installVitePreloadErrorHandler } from "./preloadError";
 import "./globals.css";
 
 // Reload once on a stale-chunk preload error after a deploy (guarded
-// against reload loops; see preloadError.ts). Registered before
-// createRoot, outside any StrictMode double-invoke.
-installVitePreloadErrorHandler();
+// against reload loops by the shared handler; the app-specific storage
+// key keeps Ampy3's guard separate from the other hosts). Registered
+// before createRoot, outside any StrictMode double-invoke.
+installVitePreloadErrorHandler({ storageKey: "ampy3:vite-preload-error-reload-at" });
 
 const root = ReactDOM.createRoot(document.getElementById("root") as HTMLElement);
 // Data router (see router.tsx): required for useBlocker-based dirty guards.

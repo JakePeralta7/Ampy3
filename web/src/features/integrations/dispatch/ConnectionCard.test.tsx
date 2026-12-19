@@ -1,10 +1,9 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { expectNoSeriousAxeViolations } from "@ui/test/axe";
 import { HttpResponse, http } from "msw";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-
 import type { IntegrationConnection, IntegrationOut } from "../../../api/integrations";
-import { expectNoSeriousAxeViolations } from "../../../test/axe";
 import {
   DISPATCH_INTEGRATION,
   makeConnection,

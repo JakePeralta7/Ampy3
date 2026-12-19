@@ -1,37 +1,34 @@
+import { installVitePreloadErrorHandler } from "@ui/lib/preloadError";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { installVitePreloadErrorHandler } from "./preloadError";
 
-describe("vite:preloadError handler", () => {
+// Ampy3 consumes the shared preload-recovery helper; this test pins the app's
+// storage key and the anti-loop guard semantics to that configuration.
+const STORAGE_KEY = "ampy3:vite-preload-error-reload-at";
+
+describe("vite:preloadError handler (shared helper, Ampy3 key)", () => {
   const reload = vi.fn(() => undefined);
-  const originalLocation = window.location;
+  let now = 1_000_000;
+  let uninstall: (() => void) | undefined;
 
   beforeAll(() => {
-    // jsdom's Location.reload cannot be redefined or spied on, so shadow
-    // the whole location object with one that delegates reads to the real
-    // Location and overrides only reload.
-    const fakeLocation = Object.create(window.location) as Location;
-    Object.defineProperty(fakeLocation, "reload", { configurable: true, value: reload });
-    Object.defineProperty(window, "location", {
-      configurable: true,
-      value: fakeLocation,
-      writable: true,
+    uninstall = installVitePreloadErrorHandler({
+      storageKey: STORAGE_KEY,
+      now: () => now,
+      reload,
+      storage: window.sessionStorage,
     });
-    installVitePreloadErrorHandler();
     // Installing again must be a no-op (registered once at app entry).
-    installVitePreloadErrorHandler();
+    installVitePreloadErrorHandler({ storageKey: STORAGE_KEY, reload });
   });
 
   beforeEach(() => {
     reload.mockClear();
+    now = 1_000_000;
     window.sessionStorage.clear();
   });
 
   afterAll(() => {
-    Object.defineProperty(window, "location", {
-      configurable: true,
-      value: originalLocation,
-      writable: true,
-    });
+    uninstall?.();
   });
 
   function dispatchPreloadError(): void {
@@ -53,17 +50,11 @@ describe("vite:preloadError handler", () => {
   });
 
   it("reloads again once the guard window has expired", () => {
-    let now = 1_000_000;
-    const nowSpy = vi.spyOn(Date, "now").mockImplementation(() => now);
-    try {
-      dispatchPreloadError();
-      now += 10_001;
-      dispatchPreloadError();
+    dispatchPreloadError();
+    now += 10_001;
+    dispatchPreloadError();
 
-      expect(reload).toHaveBeenCalledTimes(2);
-    } finally {
-      nowSpy.mockRestore();
-    }
+    expect(reload).toHaveBeenCalledTimes(2);
   });
 
   it("ignores non-preload errors", () => {
