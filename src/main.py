@@ -558,7 +558,7 @@ if web_dist_path.exists():
             or path.startswith("api/")
             or first_segment in {"health", "healthz", "ready", "readyz", "livez", "healthcheck"}
         ):
-            return problem_response(request, status=404, detail="Not found")
+            return problem_response(request, status=404, detail="Not Found")
         # Confine file serving to the web dist directory to prevent path traversal
         web_dist_resolved = web_dist_path.resolve()
         requested = (web_dist_resolved / path).resolve()
