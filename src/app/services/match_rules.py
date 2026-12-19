@@ -21,6 +21,7 @@ from src.app.core.models import TrackMetadata
 from src.app.core.services.matcher import MatchEngine, compile_rule_yaml
 from src.app.db import AsyncSessionLocal
 from src.app.match_rules import ValidationError, validate_rule_yaml
+from src.app.match_rules.schema import RuleDefinition
 from src.app.models import MatchRule
 from src.app.services import get_sync_target, list_sync_targets
 from src.app.services.audit import log_event
@@ -99,6 +100,28 @@ def build_starter_rule_yaml(name: str = "New Rule") -> str:
 
     graph = {**STARTER_RULE_GRAPH, "name": name}
     return yaml.safe_dump(graph, sort_keys=False, allow_unicode=True)
+
+
+def validate_savable_rule(yaml_content: str) -> RuleDefinition:
+    """Validate a rule YAML and its node types against the live registry.
+
+    The schema layer keeps ``NodeType`` static and free of core imports (no
+    ``match_rules <-> core`` cycle); this save-time check is where a rule
+    referencing an unregistered node type is rejected, so persisted rules
+    always reference types the executor can actually instantiate.
+    """
+    rule_def = validate_rule_yaml(yaml_content)
+
+    import src.app.core.nodes  # noqa: F401  (populates the registry)
+    from src.app.core.nodes.registry import NodeRegistry
+
+    registered = set(NodeRegistry.ids())
+    unknown = sorted({str(node.type) for node in rule_def.nodes.values()} - registered)
+    if unknown:
+        raise ValidationError(
+            [f"Unknown node type(s): {unknown}. Registered types: {sorted(registered)}"]
+        )
+    return rule_def
 
 
 def list_node_types() -> list[dict[str, str]]:
@@ -205,9 +228,9 @@ class MatchRuleService:
         self, name: str, yaml_content: str, *, session: AsyncSession | None = None
     ) -> dict[str, Any]:
         """Create a new user-defined match rule from a YAML definition."""
-        # Validate YAML before touching the DB
+        # Validate YAML (and node types) before touching the DB
         try:
-            validate_rule_yaml(yaml_content)
+            validate_savable_rule(yaml_content)
         except ValidationError as exc:
             raise ValidationFailedError("Rule YAML is invalid", details=exc.errors) from exc
 
@@ -437,10 +460,10 @@ class MatchRuleService:
                         "Clone this rule to create an editable copy."
                     )
 
-            # Validate YAML before persisting
+            # Validate YAML (and node types) before persisting
             if yaml_content is not None:
                 try:
-                    validate_rule_yaml(yaml_content)
+                    validate_savable_rule(yaml_content)
                 except ValidationError as exc:
                     raise ValidationFailedError("Rule YAML is invalid", details=exc.errors) from exc
 

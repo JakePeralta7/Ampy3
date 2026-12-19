@@ -12,8 +12,12 @@ import pytest
 
 import src.app.core.nodes  # noqa: F401  (populates the registry)
 from src.app.core.nodes.registry import get_registered_types
-from src.app.match_rules import validate_rule_yaml
-from src.app.services.match_rules import build_starter_rule_yaml, list_node_types
+from src.app.match_rules import ValidationError, validate_rule_yaml
+from src.app.services.match_rules import (
+    build_starter_rule_yaml,
+    list_node_types,
+    validate_savable_rule,
+)
 
 ROOT = Path(__file__).resolve().parents[1]
 SNAPSHOT = ROOT / "web" / "src" / "features" / "rules" / "nodeTypes.snapshot.json"
@@ -77,6 +81,22 @@ def test_template_name_can_be_overridden():
     rule = validate_rule_yaml(build_starter_rule_yaml("My Rule"))
 
     assert rule.name == "My Rule"
+
+
+def test_save_time_validation_rejects_unregistered_node_type():
+    # NodeType is static in the schema layer (no core import), so the
+    # registry check must happen on save: an unknown type is a 422, never a
+    # persisted rule the executor cannot instantiate.
+    yaml_text = build_starter_rule_yaml().replace("match_composite", "not_a_node_type")
+
+    with pytest.raises(ValidationError, match="Unknown node type"):
+        validate_savable_rule(yaml_text)
+
+
+def test_save_time_validation_accepts_registered_types():
+    rule = validate_savable_rule(build_starter_rule_yaml())
+
+    assert {node.type for node in rule.nodes.values()} <= set(get_registered_types())
 
 
 def test_list_node_types_returns_the_registry():

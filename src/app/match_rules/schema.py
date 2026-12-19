@@ -48,11 +48,12 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, Field, field_validator, model_validator
 
-# Import node submodules so the registry is populated, then build the type.
-import src.app.core.nodes  # noqa: F401
-from src.app.core.nodes.registry import build_node_type_literal
-
-NodeType = build_node_type_literal()
+#: Node type identifier. Deliberately static (plain ``str``): this package
+#: must not import the node registry (that would recreate the
+#: ``match_rules <-> core`` import cycle). Save-time validation in
+#: ``services.match_rules.validate_savable_rule`` checks every type against
+#: ``NodeRegistry``, which stays the single source of truth.
+NodeType = str
 
 
 # ─── Per-node-type config schemas ─────────────────────────────────
