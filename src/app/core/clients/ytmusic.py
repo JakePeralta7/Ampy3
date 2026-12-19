@@ -33,7 +33,7 @@ from ytmusicapi.navigation import (
 from ytmusicapi.parsers.browsing import parse_playlist
 
 from src.app.core.clients.base import MusicSourceClient
-from src.app.settings import settings
+from src.app.settings_context import current_settings
 
 logger = logging.getLogger(__name__)
 
@@ -102,7 +102,7 @@ class YouTubeMusicClient(MusicSourceClient):
 
     @property
     def _explore_timeout(self) -> int:
-        return settings.ytmusic_explore_timeout_seconds
+        return current_settings().ytmusic_explore_timeout_seconds
 
     async def _resolve_auth(self) -> dict[str, Any] | None:
         """Return the caller-supplied auth snapshot (``None`` = anonymous)."""
@@ -198,7 +198,7 @@ class YouTubeMusicClient(MusicSourceClient):
         On timeout, the lock is held until the background thread completes
         to prevent concurrent access to the non-thread-safe SDK.
         """
-        timeout = settings.yt_dlp_timeout if timeout_seconds is None else timeout_seconds
+        timeout = current_settings().yt_dlp_timeout if timeout_seconds is None else timeout_seconds
         if _auth is _UNSET:
             client = await self._get_client()
         else:

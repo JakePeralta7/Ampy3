@@ -26,13 +26,16 @@ from cryptography.fernet import Fernet, InvalidToken, MultiFernet
 from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 
-from src.app.settings import settings
+from src.app.settings_context import current_settings
 
 logger = logging.getLogger(__name__)
 
-_MULTIFERNET: MultiFernet | None = None
-_SESSION_KEY: bytes | None = None
-_OIDC_STATE_KEY: bytes | None = None
+# Caches are keyed by the master secret they were derived from: a settings
+# scope with a different secret_key (tests, a rotated key) never reuses
+# another context's cipher material. None means "nothing cached".
+_MULTIFERNET: tuple[str, MultiFernet] | None = None
+_SESSION_KEY: tuple[str, bytes] | None = None
+_OIDC_STATE_KEY: tuple[str, bytes] | None = None
 
 # Stored master-key format when a wrap key is configured.
 WRAPPED_SECRET_PREFIX = "wrapped:v1:"
@@ -73,7 +76,7 @@ def _derive_key(purpose: bytes, secret_key: str | None = None) -> bytes:
         salt=None,
         info=purpose,
     )
-    key_material = settings.secret_key if secret_key is None else secret_key
+    key_material = current_settings().secret_key if secret_key is None else secret_key
     return hkdf.derive(key_material.encode())
 
 
@@ -87,7 +90,7 @@ def _resolve_wrap_key(wrap_key: str | None) -> str:
     """Resolve a wrap key argument: ``None`` means the settings/env value
     (``AMPY3_SECRET_WRAP_KEY``); an explicit ``""`` means no wrap key."""
     if wrap_key is None:
-        return getattr(settings, "ampy3_secret_wrap_key", "") or ""
+        return getattr(current_settings(), "ampy3_secret_wrap_key", "") or ""
     return wrap_key or ""
 
 
@@ -185,10 +188,14 @@ def _get_multifernet() -> MultiFernet:
     """
     global _MULTIFERNET
     _require_secret("token encryption")
-    if _MULTIFERNET is None:
-        fernet = _fernet_for(settings.secret_key)
-        _MULTIFERNET = MultiFernet([fernet])
-    return _MULTIFERNET
+    secret = current_settings().secret_key
+    cached = _MULTIFERNET
+    if cached is None or cached[0] != secret:
+        cached = (secret, MultiFernet([_fernet_for(secret)]))
+        _MULTIFERNET = cached
+    # Return the local tuple: another thread may have swapped the global for a
+    # different secret between the assignment and this return.
+    return cached[1]
 
 
 def get_session_signing_key() -> bytes:
@@ -201,19 +208,22 @@ def get_session_signing_key() -> bytes:
     a signed cookie for any (e.g. predictable) session ID. Refusing to
     derive closes that path even on a misconfigured deployment.
     """
-    if not settings.secret_key:
+    secret = current_settings().secret_key
+    if not secret:
         raise RuntimeError(
             "SECRET_KEY is not set; refusing to derive a session signing key "
             "from an empty secret. Complete setup first."
         )
     global _SESSION_KEY
-    if _SESSION_KEY is None:
-        _SESSION_KEY = _derive_key(b"session-signing")
-    return _SESSION_KEY
+    cached = _SESSION_KEY
+    if cached is None or cached[0] != secret:
+        cached = (secret, _derive_key(b"session-signing", secret))
+        _SESSION_KEY = cached
+    return cached[1]
 
 
 def _require_secret(purpose_label: str) -> None:
-    if not settings.secret_key:
+    if not current_settings().secret_key:
         raise RuntimeError(
             f"SECRET_KEY is not set; refusing to derive a {purpose_label} key "
             "from an empty secret. Complete setup first."
@@ -247,9 +257,12 @@ def get_oidc_state_signing_key() -> bytes:
     """
     _require_secret("OIDC state signing")
     global _OIDC_STATE_KEY
-    if _OIDC_STATE_KEY is None:
-        _OIDC_STATE_KEY = _derive_key(b"oidc-state-signing-v1")
-    return _OIDC_STATE_KEY
+    secret = current_settings().secret_key
+    cached = _OIDC_STATE_KEY
+    if cached is None or cached[0] != secret:
+        cached = (secret, _derive_key(b"oidc-state-signing-v1", secret))
+        _OIDC_STATE_KEY = cached
+    return cached[1]
 
 
 def get_pin_binding_key() -> bytes:

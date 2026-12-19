@@ -26,7 +26,7 @@ from src.app.services.base import ServiceBase
 from src.app.services.dispatcher import get_task_dispatcher
 from src.app.services.sync_tasks import register_sync_task, register_sync_task_async
 from src.app.services.valkey import ValkeyService
-from src.app.settings import settings
+from src.app.settings_context import current_settings
 
 logger = logging.getLogger(__name__)
 
@@ -433,7 +433,7 @@ def _dispatch_prune_history() -> str | None:
     failures are logged and swallowed so the scheduler loop and the next
     daily tick are unaffected.
     """
-    if not settings.history_retention_enabled:
+    if not current_settings().history_retention_enabled:
         logger.info("History retention disabled — skipping scheduled prune dispatch")
         return None
     try:
@@ -480,10 +480,11 @@ class SchedulerService(ServiceBase):
         # rows on the scheduler loop, and this engine lives in the web
         # process alongside the main API pool (see the connection budget
         # in docs/operations/monitoring.md).
+        current = current_settings()
         engine = create_async_engine(
-            settings.async_database_url,
+            current.async_database_url,
             **async_engine_kwargs(
-                settings,
+                current,
                 pool_size=_SCHEDULER_POOL_SIZE,
                 max_overflow=_SCHEDULER_MAX_OVERFLOW,
             ),

@@ -10,7 +10,7 @@ from src.app.constants import SOURCE_YOUTUBE_MUSIC, SOURCE_YOUTUBE_MUSIC_DISPLAY
 from src.app.core.clients import get_ytmusic_client
 from src.app.core.models import IPlatformSource, PlaylistMetadata, TrackMetadata
 from src.app.core.sources.registry import register_source
-from src.app.settings import settings
+from src.app.settings_context import current_settings
 
 
 @register_source(SOURCE_YOUTUBE_MUSIC)
@@ -73,7 +73,7 @@ class YouTubeMusicSource(IPlatformSource):
             data = await get_ytmusic_client().get_playlist(playlist_id, limit=None)
         except TimeoutError:
             raise RuntimeError(
-                f"Playlist extraction timed out ({settings.yt_dlp_timeout}s)."
+                f"Playlist extraction timed out ({current_settings().yt_dlp_timeout}s)."
             ) from None
         except YTMusicError as exc:
             raise RuntimeError(f"YouTube Music request failed: {exc}") from exc

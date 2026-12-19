@@ -941,7 +941,6 @@ async def test_reconfigure_engines_async_rebuilds_with_stored_db_timeouts(monkey
     assert async_factory._resolve() is new_async_factory
     assert sync_factory._resolve() is new_sync_factory
     assert dbmod._ENGINE_SETTINGS == (7, 1234)
-    assert dbmod._ENGINE_SETTINGS == (7, 1234)
 
     # Unchanged settings are a no-op (no fresh engines built).
     assert await dbmod.reconfigure_engines_async() is False

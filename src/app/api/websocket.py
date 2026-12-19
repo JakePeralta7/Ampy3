@@ -14,7 +14,7 @@ from src.app.services.audit import log_security_event, set_audit_actor
 from src.app.services.crypto import get_session_signing_key
 from src.app.services.schedule_service import user_owns_schedule
 from src.app.services.websocket_manager import get_websocket_manager
-from src.app.settings import settings
+from src.app.settings_context import current_settings
 from src.app.startup import resolve_configured
 
 logger = logging.getLogger(__name__)
@@ -83,6 +83,7 @@ def _origin_allowed(websocket: WebSocket) -> bool:
     against (scheme + Host). A missing Origin header means a
     non-browser client, which is not a CSWSH vector, so it is allowed.
     """
+    settings = current_settings()
     if not settings.require_auth:
         return True
     headers = getattr(websocket, "headers", None) or {}
@@ -131,6 +132,7 @@ async def _authenticate(websocket: WebSocket) -> dict[str, Any] | None:
     the session cookie must carry a valid session. Returns ``None`` when the
     connection is not authorized.
     """
+    settings = current_settings()
     if not settings.require_auth:
         # Auth-off is a persisted post-setup choice only; an unconfigured
         # instance (no secret_key config row, as recorded on app.state)
@@ -173,7 +175,7 @@ async def _serve_websocket(
     """
     manager = get_websocket_manager()
     user_id = user["plex_user_id"]
-    session_cap = max(int(getattr(settings, "session_ttl_hours", 168) or 168) * 3600, 1)
+    session_cap = max(int(getattr(current_settings(), "session_ttl_hours", 168) or 168) * 3600, 1)
     max_lifetime = WS_MAX_CONNECTION_SECONDS or session_cap
     revalidation_interval = float(WS_REVALIDATION_INTERVAL_SECONDS)
     loop = asyncio.get_running_loop()

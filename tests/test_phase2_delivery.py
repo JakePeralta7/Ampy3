@@ -23,7 +23,7 @@ def _settings(**kwargs) -> Settings:
 
 def test_load_overrides_records_decrypt_failures(monkeypatch):
     s = _settings()
-    monkeypatch.setattr(crypto, "settings", s)
+    monkeypatch.setattr("src.app.settings.settings", s)
     monkeypatch.setattr(crypto, "_MULTIFERNET", None)
     monkeypatch.setattr(crypto, "_SESSION_KEY", None)
     s.secret_key = OLD_KEY

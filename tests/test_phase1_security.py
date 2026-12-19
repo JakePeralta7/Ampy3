@@ -21,6 +21,7 @@ from src.app.services import owner as owner_module
 from src.app.services import sync_service as sync_service_module
 from src.app.services import sync_task_status as sync_task_status_module
 from src.app.services.sync_service import SyncNotFoundError
+from src.app.settings import settings as process_settings
 
 
 def test_cors_policy_requires_auth_true():
@@ -194,9 +195,9 @@ def test_forwarded_proto_requires_a_trusted_peer():
 
 
 def test_cookie_secure_ignores_spoofed_forwarded_proto(monkeypatch):
-    monkeypatch.setattr(auth_router.settings, "app_env", "development")
-    monkeypatch.setattr(auth_router.settings, "behind_proxy", True)
-    monkeypatch.setattr(auth_router.settings, "trusted_proxies", ["10.0.0.0/8"])
+    monkeypatch.setattr(process_settings, "app_env", "development")
+    monkeypatch.setattr(process_settings, "behind_proxy", True)
+    monkeypatch.setattr(process_settings, "trusted_proxies", ["10.0.0.0/8"])
     request = SimpleNamespace(
         client=SimpleNamespace(host="203.0.113.9"),
         headers={"x-forwarded-proto": "https"},

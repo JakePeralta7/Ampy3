@@ -105,3 +105,134 @@ def test_snapshot_refresh_re_captures_the_override_revision() -> None:
     # Reads are live, but the captured version lags until refresh().
     assert snapshot.version != fresh.settings_version
     assert snapshot.refresh().version == fresh.settings_version
+
+
+def test_current_settings_defaults_to_the_process_view() -> None:
+    from src.app.settings_context import current_settings
+
+    assert current_settings().database_host == process_settings.database_host
+
+
+def test_settings_scope_isolates_and_restores() -> None:
+    from src.app.settings_context import current_settings, settings_scope, settings_source
+
+    fresh = Settings()
+    fresh.yt_dlp_timeout = 4321
+    with settings_scope(fresh):
+        assert current_settings().yt_dlp_timeout == 4321
+        assert settings_source() is fresh
+    assert current_settings().yt_dlp_timeout == process_settings.yt_dlp_timeout
+
+
+def test_nested_settings_scopes_restore_the_outer_view() -> None:
+    from src.app.settings_context import current_settings, settings_scope
+
+    outer = Settings()
+    outer.yt_dlp_timeout = 10
+    inner = Settings()
+    inner.yt_dlp_timeout = 20
+    with settings_scope(outer):
+        with settings_scope(inner):
+            assert current_settings().yt_dlp_timeout == 20
+        assert current_settings().yt_dlp_timeout == 10
+
+
+async def test_settings_scope_is_task_local() -> None:
+    import asyncio
+
+    from src.app.settings_context import current_settings, settings_scope
+
+    fresh = Settings()
+    fresh.yt_dlp_timeout = 111
+    with settings_scope(fresh):
+
+        async def child() -> None:
+            assert current_settings().yt_dlp_timeout == 111
+            other = Settings()
+            other.yt_dlp_timeout = 222
+            with settings_scope(other):
+                assert current_settings().yt_dlp_timeout == 222
+            assert current_settings().yt_dlp_timeout == 111
+
+        await asyncio.create_task(child())
+        assert current_settings().yt_dlp_timeout == 111
+
+
+def test_request_middleware_binds_the_app_settings() -> None:
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    from src.app.core.http_middleware import SettingsContextMiddleware
+    from src.app.settings_context import current_settings
+
+    app = FastAPI()
+    app.add_middleware(SettingsContextMiddleware)
+    fresh = Settings()
+    fresh.yt_dlp_timeout = 777
+    app.state.settings = SettingsSnapshot(fresh)
+
+    @app.get("/probe")
+    def probe() -> dict[str, int]:
+        return {"timeout": current_settings().yt_dlp_timeout}
+
+    response = TestClient(app).get("/probe")
+    assert response.status_code == 200
+    assert response.json()["timeout"] == 777
+
+
+def test_celery_tasks_run_inside_a_settings_scope(monkeypatch) -> None:
+    from src.app import settings_context
+    from src.app.worker.app import SettingsScopedTask, celery_app
+
+    assert issubclass(celery_app.Task, SettingsScopedTask)
+
+    @celery_app.task(name="tests.settings_scope_probe")
+    def probe() -> int:
+        return settings_context.current_settings().yt_dlp_timeout
+
+    binds: list[int] = []
+    original_bind = settings_context.bind_settings
+
+    def recording_bind(source=None):
+        token = original_bind(source)
+        binds.append(settings_context.current_settings().yt_dlp_timeout)
+        return token
+
+    monkeypatch.setattr(settings_context, "bind_settings", recording_bind)
+
+    fresh = Settings()
+    fresh.yt_dlp_timeout = 999
+    with settings_context.settings_scope(fresh):
+        before = len(binds)
+        assert probe() == 999
+        # The task opened its own scope: an implementation that only read the
+        # caller's scope would leave the bind count unchanged.
+        assert len(binds) == before + 1
+
+    other = Settings()
+    other.yt_dlp_timeout = 888
+    with settings_context.settings_scope(other):
+        before = len(binds)
+        assert probe() == 888
+        assert len(binds) == before + 1
+    # The task scope never leaks into the surrounding context.
+    assert settings_context.current_settings().yt_dlp_timeout == process_settings.yt_dlp_timeout
+
+
+def test_settings_service_defaults_to_the_scoped_source() -> None:
+    from src.app.settings_context import settings_scope
+
+    fresh = Settings()
+    with settings_scope(fresh):
+        assert SettingsService()._settings is fresh
+
+
+def test_settings_source_follows_a_replaced_process_settings(monkeypatch) -> None:
+    from src.app.settings_context import current_settings, settings_source
+
+    fresh = Settings()
+    fresh.yt_dlp_timeout = 5555
+    monkeypatch.setattr("src.app.settings.settings", fresh)
+
+    assert settings_source() is fresh
+    assert current_settings().yt_dlp_timeout == 5555

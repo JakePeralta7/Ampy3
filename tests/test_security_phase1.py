@@ -23,6 +23,7 @@ from src.app.services import sync_service as sync_service_module
 from src.app.services import sync_task_status as sync_task_status_module
 from src.app.services.sync_service import SyncNotFoundError
 from src.app.services.websocket_manager import WebSocketConnectionManager
+from src.app.settings import settings as process_settings
 
 
 @pytest.fixture(autouse=True)
@@ -151,8 +152,8 @@ def compile_sql(stmt) -> str:
 
 async def test_ws_authenticate_allows_local_user_when_auth_disabled(monkeypatch):
     """With REQUIRE_AUTH=false the WebSocket endpoints accept the local stub user."""
-    monkeypatch.setattr(ws_api.settings, "require_auth", False)
-    monkeypatch.setattr(ws_api.settings, "secret_key", "a" * 32)
+    monkeypatch.setattr(process_settings, "require_auth", False)
+    monkeypatch.setattr(process_settings, "secret_key", "a" * 32)
 
     user = await ws_api._authenticate(FakeWebSocket())
 
@@ -162,8 +163,8 @@ async def test_ws_authenticate_allows_local_user_when_auth_disabled(monkeypatch)
 
 async def test_ws_authenticate_rejects_missing_session(monkeypatch):
     """With REQUIRE_AUTH=true a missing/invalid session is rejected."""
-    monkeypatch.setattr(ws_api.settings, "secret_key", "a" * 32)
-    monkeypatch.setattr(ws_api.settings, "require_auth", True)
+    monkeypatch.setattr(process_settings, "secret_key", "a" * 32)
+    monkeypatch.setattr(process_settings, "require_auth", True)
     monkeypatch.setattr(ws_api, "verify_session", AsyncMock(return_value=None))
 
     assert await ws_api._authenticate(FakeWebSocket()) is None
@@ -171,8 +172,8 @@ async def test_ws_authenticate_rejects_missing_session(monkeypatch):
 
 async def test_ws_authenticate_rejects_broken_session(monkeypatch):
     """A raising session verifier must not authenticate the connection."""
-    monkeypatch.setattr(ws_api.settings, "secret_key", "a" * 32)
-    monkeypatch.setattr(ws_api.settings, "require_auth", True)
+    monkeypatch.setattr(process_settings, "secret_key", "a" * 32)
+    monkeypatch.setattr(process_settings, "require_auth", True)
     monkeypatch.setattr(ws_api, "verify_session", AsyncMock(side_effect=ValueError("bad cookie")))
 
     assert await ws_api._authenticate(FakeWebSocket()) is None
@@ -180,8 +181,8 @@ async def test_ws_authenticate_rejects_broken_session(monkeypatch):
 
 async def test_ws_authenticate_returns_session_user(monkeypatch):
     """A valid session yields the session user."""
-    monkeypatch.setattr(ws_api.settings, "secret_key", "a" * 32)
-    monkeypatch.setattr(ws_api.settings, "require_auth", True)
+    monkeypatch.setattr(process_settings, "secret_key", "a" * 32)
+    monkeypatch.setattr(process_settings, "require_auth", True)
     monkeypatch.setattr(
         ws_api,
         "verify_session",
@@ -199,8 +200,8 @@ async def test_ws_syncs_closes_unauthorized_connection(monkeypatch):
     The socket is accepted first: a close frame can only be delivered after
     the handshake, otherwise the client only sees a bare HTTP 403.
     """
-    monkeypatch.setattr(ws_api.settings, "secret_key", "a" * 32)
-    monkeypatch.setattr(ws_api.settings, "require_auth", True)
+    monkeypatch.setattr(process_settings, "secret_key", "a" * 32)
+    monkeypatch.setattr(process_settings, "require_auth", True)
     monkeypatch.setattr(ws_api, "verify_session", AsyncMock(return_value=None))
 
     ws = FakeWebSocket()
@@ -212,8 +213,8 @@ async def test_ws_syncs_closes_unauthorized_connection(monkeypatch):
 
 async def test_ws_syncs_connects_without_auth_when_disabled(monkeypatch):
     """REQUIRE_AUTH=false keeps the realtime channel working."""
-    monkeypatch.setattr(ws_api.settings, "require_auth", False)
-    monkeypatch.setattr(ws_api.settings, "secret_key", "a" * 32)
+    monkeypatch.setattr(process_settings, "require_auth", False)
+    monkeypatch.setattr(process_settings, "secret_key", "a" * 32)
     manager = WebSocketConnectionManager()
     monkeypatch.setattr(ws_api, "get_websocket_manager", lambda: manager)
 
@@ -226,8 +227,8 @@ async def test_ws_syncs_connects_without_auth_when_disabled(monkeypatch):
 
 async def test_ws_pipeline_rejects_non_owner(monkeypatch):
     """Only the owner of a sync may subscribe to its pipeline channel."""
-    monkeypatch.setattr(ws_api.settings, "secret_key", "a" * 32)
-    monkeypatch.setattr(ws_api.settings, "require_auth", True)
+    monkeypatch.setattr(process_settings, "secret_key", "a" * 32)
+    monkeypatch.setattr(process_settings, "require_auth", True)
     monkeypatch.setattr(
         ws_api, "verify_session", AsyncMock(return_value={"plex_user_id": "user-2"})
     )
@@ -243,8 +244,8 @@ async def test_ws_pipeline_rejects_non_owner(monkeypatch):
 
 async def test_ws_pipeline_rejects_invalid_sync_id(monkeypatch):
     """A non-numeric sync id is rejected before touching the database."""
-    monkeypatch.setattr(ws_api.settings, "secret_key", "a" * 32)
-    monkeypatch.setattr(ws_api.settings, "require_auth", True)
+    monkeypatch.setattr(process_settings, "secret_key", "a" * 32)
+    monkeypatch.setattr(process_settings, "require_auth", True)
     monkeypatch.setattr(
         ws_api, "verify_session", AsyncMock(return_value={"plex_user_id": "user-1"})
     )
@@ -258,8 +259,8 @@ async def test_ws_pipeline_rejects_invalid_sync_id(monkeypatch):
 
 async def test_ws_pipeline_allows_owner(monkeypatch):
     """The owner of a sync may subscribe to its pipeline channel."""
-    monkeypatch.setattr(ws_api.settings, "secret_key", "a" * 32)
-    monkeypatch.setattr(ws_api.settings, "require_auth", True)
+    monkeypatch.setattr(process_settings, "secret_key", "a" * 32)
+    monkeypatch.setattr(process_settings, "require_auth", True)
     monkeypatch.setattr(
         ws_api, "verify_session", AsyncMock(return_value={"plex_user_id": "user-1"})
     )
@@ -278,8 +279,8 @@ async def test_ws_syncs_sets_audit_actor(monkeypatch):
     """Realtime connections attribute downstream audit rows to their user."""
     actors: list[dict] = []
     monkeypatch.setattr(ws_api, "set_audit_actor", actors.append)
-    monkeypatch.setattr(ws_api.settings, "require_auth", False)
-    monkeypatch.setattr(ws_api.settings, "secret_key", "a" * 32)
+    monkeypatch.setattr(process_settings, "require_auth", False)
+    monkeypatch.setattr(process_settings, "secret_key", "a" * 32)
     manager = WebSocketConnectionManager()
     monkeypatch.setattr(ws_api, "get_websocket_manager", lambda: manager)
 
@@ -293,8 +294,8 @@ async def test_ws_pipeline_sets_audit_actor_for_authenticated_owner(monkeypatch)
     """Pipeline sockets use the authenticated owner, not the stub user."""
     actors: list[dict] = []
     monkeypatch.setattr(ws_api, "set_audit_actor", actors.append)
-    monkeypatch.setattr(ws_api.settings, "require_auth", True)
-    monkeypatch.setattr(ws_api.settings, "secret_key", "a" * 32)
+    monkeypatch.setattr(process_settings, "require_auth", True)
+    monkeypatch.setattr(process_settings, "secret_key", "a" * 32)
     monkeypatch.setattr(
         ws_api, "verify_session", AsyncMock(return_value={"plex_user_id": "user-1"})
     )
@@ -670,8 +671,8 @@ class FakePlexClient:
 @pytest.fixture
 def plex_login_env(monkeypatch):
     """Patch out everything plex_login touches except the rate limiter."""
-    monkeypatch.setattr(auth_router.settings, "secret_key", "a" * 32)
-    monkeypatch.setattr(auth_router.settings, "require_auth", True)
+    monkeypatch.setattr(process_settings, "secret_key", "a" * 32)
+    monkeypatch.setattr(process_settings, "require_auth", True)
     monkeypatch.setattr(auth_router, "_get_client_id", AsyncMock(return_value="client-id"))
     monkeypatch.setattr(plex_auth_module.httpx, "AsyncClient", FakePlexClient)
     # The blocking (sync) client must never be used from an async handler.

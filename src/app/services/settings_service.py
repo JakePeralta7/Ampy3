@@ -32,7 +32,8 @@ from src.app.services.crypto import (
     wrap_secret_key,
 )
 from src.app.services.settings_domain import SettingsSnapshot
-from src.app.settings import Settings, settings
+from src.app.settings import Settings
+from src.app.settings_context import current_settings, settings_source
 from src.app.startup import invalidate_setup_token
 
 logger = logging.getLogger(__name__)
@@ -40,7 +41,7 @@ logger = logging.getLogger(__name__)
 
 def _wrap_key(settings_obj: Settings | None = None) -> str:
     """The deployment wrap key from the environment-backed settings field."""
-    return getattr(settings_obj or settings, "ampy3_secret_wrap_key", "") or ""
+    return getattr(settings_obj or current_settings(), "ampy3_secret_wrap_key", "") or ""
 
 
 def _stored_secret_value(secret_key: str, settings_obj: Settings | None = None) -> str:
@@ -147,7 +148,9 @@ RUNTIME_CONFIG_KEYS = [
 ]
 
 
-def _validate_updates_before_commit(incoming: dict[str, Any]) -> None:
+def _validate_updates_before_commit(
+    incoming: dict[str, Any], settings_obj: Settings | None = None
+) -> None:
     """Validate *incoming* against a throwaway Settings copy (no DB writes).
 
     Mutates ``incoming["app_url"]`` to its origin-normalized form when
@@ -177,7 +180,7 @@ def _validate_updates_before_commit(incoming: dict[str, Any]) -> None:
             raise BadRequestError(str(exc)) from exc
 
     sensitive_keys = _sensitive_user_keys()
-    candidate = settings.model_copy(deep=True)
+    candidate = (settings_obj or settings_source()).model_copy(deep=True)
     try:
         for key, value in incoming.items():
             # Explicit null clears a sensitive key; validate as empty.
@@ -225,7 +228,7 @@ class SettingsService:
         keeps the process-wide instance; tests and embedded callers pass an
         isolated ``Settings()`` so nothing leaks into the singleton.
         """
-        self._settings: Settings = settings_obj if settings_obj is not None else settings
+        self._settings: Settings = settings_obj if settings_obj is not None else settings_source()
 
     # ── Internal Helpers ──────────────────────────────────────────
 
@@ -501,7 +504,7 @@ class SettingsService:
         was_require_auth = self._settings.require_auth
 
         # Validate the merged update BEFORE any DB write/commit.
-        _validate_updates_before_commit(incoming)
+        _validate_updates_before_commit(incoming, self._settings)
 
         # Persisted restart-required keys are allowed (never rejected): the
         # response reports which saved keys need a worker restart to apply.

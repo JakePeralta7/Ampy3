@@ -21,7 +21,7 @@ from typing import Any
 from ytmusicapi import YTMusic
 
 from src.app.services.crypto import decrypt_token
-from src.app.settings import settings
+from src.app.settings_context import current_settings
 
 logger = logging.getLogger(__name__)
 
@@ -37,7 +37,7 @@ def _load_ytmusic_auth_sync() -> dict[str, Any] | None:
     """Synchronously load and normalize the auth payload from DB/env."""
     raw = _stored_ytmusic_auth()
     if not raw:
-        raw = settings.ytmusic_auth
+        raw = current_settings().ytmusic_auth
     if not raw:
         return None
     try:

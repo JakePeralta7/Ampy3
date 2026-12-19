@@ -17,7 +17,7 @@ from sqlalchemy.orm import DeclarativeBase, sessionmaker
 from starlette.requests import Request
 
 from alembic import command
-from src.app.settings import settings
+from src.app.settings_context import current_settings
 
 logger = logging.getLogger(__name__)
 
@@ -42,7 +42,7 @@ MIGRATION_ADVISORY_LOCK_KEY = -0x416D70334C4F434B
 
 
 def _statement_timeout_ms(settings_obj: Any | None = None) -> int:
-    s = settings_obj or settings
+    s = settings_obj or current_settings()
     return getattr(s, "db_statement_timeout_ms", 60_000) or 0
 
 
@@ -76,7 +76,7 @@ def async_engine_kwargs(
     defaults to the process settings; tests and the app factory pass their
     own snapshot explicitly.
     """
-    s = settings_obj or settings
+    s = settings_obj or current_settings()
     return {
         "echo": False,
         "future": True,
@@ -91,7 +91,7 @@ def async_engine_kwargs(
 
 def sync_engine_kwargs(settings_obj: Any | None = None) -> dict[str, Any]:
     """Explicit pool/connect kwargs for the worker sync engine."""
-    s = settings_obj or settings
+    s = settings_obj or current_settings()
     return {
         "echo": False,
         "pool_pre_ping": True,
@@ -105,13 +105,13 @@ def sync_engine_kwargs(settings_obj: Any | None = None) -> dict[str, Any]:
 
 def _build_async_engine(settings_obj: Any | None = None):
     """Construct the async engine from explicit settings values."""
-    s = settings_obj or settings
+    s = settings_obj or current_settings()
     return create_async_engine(s.async_database_url, **async_engine_kwargs(s))
 
 
 def _build_sync_engine(settings_obj: Any | None = None):
     """Construct the sync engine from explicit settings values."""
-    s = settings_obj or settings
+    s = settings_obj or current_settings()
     return create_engine(s.sync_database_url, **sync_engine_kwargs(s))
 
 
@@ -201,13 +201,13 @@ SessionLocal = _Lazy(_sync_session_factory)
 # with, so startup only rebuilds when stored settings differ from the bootstrap
 # defaults (keeping import-time/test behavior unchanged when nothing changed).
 _ENGINE_SETTINGS: tuple[int, int] = (
-    settings.db_pool_timeout_seconds,
-    settings.db_statement_timeout_ms,
+    current_settings().db_pool_timeout_seconds,
+    current_settings().db_statement_timeout_ms,
 )
 
 
 def _desired_engine_settings(settings_obj: Any | None = None) -> tuple[int, int]:
-    s = settings_obj or settings
+    s = settings_obj or current_settings()
     return (s.db_pool_timeout_seconds, s.db_statement_timeout_ms)
 
 
@@ -256,8 +256,8 @@ async def reconfigure_engines_async() -> bool:
         logger.warning("Failed to dispose previous sync engine: %s", exc)
     logger.info(
         "Database engines rebuilt with stored pool timeout (%ss) and statement timeout (%sms)",
-        settings.db_pool_timeout_seconds,
-        settings.db_statement_timeout_ms,
+        current_settings().db_pool_timeout_seconds,
+        current_settings().db_statement_timeout_ms,
     )
     return True
 
@@ -280,8 +280,8 @@ def reconfigure_engines_sync() -> bool:
         logger.warning("Failed to dispose previous sync engine: %s", exc)
     logger.info(
         "Database engines rebuilt with stored pool timeout (%ss) and statement timeout (%sms)",
-        settings.db_pool_timeout_seconds,
-        settings.db_statement_timeout_ms,
+        current_settings().db_pool_timeout_seconds,
+        current_settings().db_statement_timeout_ms,
     )
     return True
 
@@ -345,7 +345,7 @@ async def session_scope(session: AsyncSession | None = None) -> AsyncIterator[As
 
 def _alembic_config() -> Config:
     cfg = Config("alembic/alembic.ini")
-    cfg.set_main_option("sqlalchemy.url", settings.sync_database_url)
+    cfg.set_main_option("sqlalchemy.url", current_settings().sync_database_url)
     return cfg
 
 

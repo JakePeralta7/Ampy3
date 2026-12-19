@@ -134,16 +134,17 @@ def run_retention_sweep(
     ``session_factory`` is injectable for tests; the production default
     is the sync ``SessionLocal`` used by Celery workers.
     """
-    from src.app.settings import settings
+    from src.app.settings_context import current_settings
 
     if session_factory is None:
         from src.app.db import SessionLocal
 
         session_factory = SessionLocal
+    current = current_settings()
     reference = now or datetime.now(UTC)
-    effective_batch = max(1, batch_size or settings.retention_batch_size)
-    run_days = sync_run_days if sync_run_days is not None else settings.sync_run_retention_days
-    audit_days = audit_log_days if audit_log_days is not None else settings.audit_log_retention_days
+    effective_batch = max(1, batch_size or current.retention_batch_size)
+    run_days = sync_run_days if sync_run_days is not None else current.sync_run_retention_days
+    audit_days = audit_log_days if audit_log_days is not None else current.audit_log_retention_days
 
     with session_factory() as session:
         deleted_runs = prune_sync_runs(

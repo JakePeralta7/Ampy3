@@ -14,7 +14,7 @@ from fastapi import Depends, Request
 
 from src.app.auth.csrf import SESSION_COOKIE
 from src.app.core.errors import UnauthorizedError
-from src.app.settings import settings
+from src.app.settings_context import current_settings
 from src.app.startup import resolve_configured
 
 
@@ -61,9 +61,10 @@ def get_current_user(request: Request) -> CurrentUser:
     secret_key config row, as recorded on ``app.state`` by the lifespan)
     there is no authenticated context at all.
     """
-    if not settings.require_auth:
+    current = current_settings()
+    if not current.require_auth:
         app_state = getattr(getattr(request, "app", None), "state", None)
-        if not resolve_configured(app_state, settings):
+        if not resolve_configured(app_state, current):
             raise UnauthorizedError("not configured")
         return CurrentUser(plex_user_id="local", username="local")
 

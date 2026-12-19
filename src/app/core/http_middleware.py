@@ -29,7 +29,12 @@ from src.app.core.problems import PROBLEM_CONTENT_TYPE, problem_payload
 from src.app.core.trusted_proxies import forwarded_proto
 from src.app.log_config import request_id_var
 from src.app.metrics import record_http_request
-from src.app.settings import settings
+from src.app.settings_context import (
+    app_settings,
+    bind_settings,
+    current_settings,
+    reset_settings,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -91,9 +96,10 @@ def _should_send_hsts(scope: Scope) -> bool:
     Behind a trusted proxy the forwarded proto (right-walked against
     ``trusted_proxies``) counts as HTTPS, mirroring ``_cookie_secure``.
     """
-    if str(settings.app_env).lower() == "production":
+    current = current_settings()
+    if str(current.app_env).lower() == "production":
         return True
-    if str(settings.app_url or "").lower().startswith("https://"):
+    if str(current.app_url or "").lower().startswith("https://"):
         return True
     if scope.get("scheme") == "https":
         return True
@@ -102,8 +108,8 @@ def _should_send_hsts(scope: Scope) -> bool:
     proto = forwarded_proto(
         peer_ip,
         _header_value(scope, b"x-forwarded-proto") or None,
-        behind_proxy=settings.behind_proxy,
-        trusted_proxies=settings.trusted_proxies,
+        behind_proxy=current.behind_proxy,
+        trusted_proxies=current.trusted_proxies,
         forwarded_for=_header_value(scope, b"x-forwarded-for") or None,
     )
     return proto == "https"
@@ -149,6 +155,32 @@ class SecurityHeadersMiddleware:
             await send(message)
 
         await self.app(scope, receive, send_with_headers)
+
+
+class SettingsContextMiddleware:
+    """Bind the serving app's settings snapshot to each request context.
+
+    Pure ASGI, registered just inside the outermost request-id middleware and
+    outside every settings-consuming middleware, so the session middleware,
+    CORS/security/body-limit middlewares, route handlers and the services they
+    call all resolve the same immutable view through
+    ``settings_context.current_settings()``. HTTP and WebSocket scopes are
+    covered; lifespan keeps the process bootstrap settings.
+    """
+
+    def __init__(self, app: ASGIApp) -> None:
+        self.app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] not in ("http", "websocket"):
+            await self.app(scope, receive, send)
+            return
+
+        token = bind_settings(app_settings(scope.get("app")))
+        try:
+            await self.app(scope, receive, send)
+        finally:
+            reset_settings(token)
 
 
 async def _send_problem(send: Send, scope: Scope, status_code: int, detail: str) -> None:

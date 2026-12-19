@@ -20,6 +20,7 @@ from src.app.services.crypto import (
     get_session_signing_key,
     rotate_token,
 )
+from src.app.settings import settings as process_settings
 
 
 class TestCrypto:
@@ -77,7 +78,7 @@ class TestCrypto:
         """Session signing key is derived consistently."""
         import src.app.services.crypto as crypto_mod
 
-        monkeypatch.setattr(crypto_mod.settings, "secret_key", "k" * 32)
+        monkeypatch.setattr(process_settings, "secret_key", "k" * 32)
         monkeypatch.setattr(crypto_mod, "_SESSION_KEY", None)
         key1 = get_session_signing_key()
         key2 = get_session_signing_key()

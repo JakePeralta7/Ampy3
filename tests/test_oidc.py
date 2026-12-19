@@ -26,6 +26,7 @@ from src.app.auth import oidc
 from src.app.constants import ENV_ONLY_CONFIG_KEYS
 from src.app.services import crypto as crypto_mod
 from src.app.settings import Settings
+from src.app.settings import settings as process_settings
 
 ISSUER = "https://issuer.example.test"
 CLIENT_ID = "ampy3-web"
@@ -257,7 +258,7 @@ class TestOidcSettings:
         from src.app.services import crypto as crypto_mod
 
         master = "k" * 32
-        monkeypatch.setattr(crypto_mod.settings, "secret_key", master)
+        monkeypatch.setattr(process_settings, "secret_key", master)
         crypto_mod.reset_crypto_caches()
         encrypted_secret = crypto_mod.encrypt_token_with_key(CLIENT_SECRET, master)
         try:
@@ -309,7 +310,7 @@ class TestOidcStateSigningKey:
     def test_key_is_stable_32_bytes_and_domain_separated(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        monkeypatch.setattr(crypto_mod.settings, "secret_key", "k" * 32)
+        monkeypatch.setattr(process_settings, "secret_key", "k" * 32)
         monkeypatch.setattr(crypto_mod, "_OIDC_STATE_KEY", None)
         crypto_mod.reset_crypto_caches()
         key1 = crypto_mod.get_oidc_state_signing_key()
@@ -323,20 +324,22 @@ class TestOidcStateSigningKey:
         }
         assert key1 not in other_keys
 
-    def test_reset_clears_cache_and_secret_change_rederives(
+    def test_secret_change_rederives_and_reset_keeps_the_same_key(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        monkeypatch.setattr(crypto_mod.settings, "secret_key", "a" * 32)
+        monkeypatch.setattr(process_settings, "secret_key", "a" * 32)
         monkeypatch.setattr(crypto_mod, "_OIDC_STATE_KEY", None)
         first = crypto_mod.get_oidc_state_signing_key()
-        monkeypatch.setattr(crypto_mod.settings, "secret_key", "b" * 32)
-        assert crypto_mod.get_oidc_state_signing_key() == first
-        crypto_mod.reset_crypto_caches()
+        # The cache is keyed by the master secret: another secret can never
+        # reuse this context's derived key, even without an explicit reset.
+        monkeypatch.setattr(process_settings, "secret_key", "b" * 32)
         second = crypto_mod.get_oidc_state_signing_key()
         assert second != first
+        crypto_mod.reset_crypto_caches()
+        assert crypto_mod.get_oidc_state_signing_key() == second
 
     def test_empty_secret_raises_runtime_error(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        monkeypatch.setattr(crypto_mod.settings, "secret_key", "")
+        monkeypatch.setattr(process_settings, "secret_key", "")
         monkeypatch.setattr(crypto_mod, "_OIDC_STATE_KEY", None)
         with pytest.raises(RuntimeError):
             crypto_mod.get_oidc_state_signing_key()

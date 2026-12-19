@@ -44,7 +44,7 @@ from src.app.services.owner import try_register_oidc_owner as _try_register_oidc
 from src.app.services.owner import try_register_plex_owner as _try_register_owner
 from src.app.services.valkey import RATE_LIMIT_SCRIPT, ValkeyService
 from src.app.services.websocket_manager import get_websocket_manager
-from src.app.settings import settings
+from src.app.settings_context import current_settings
 
 logger = logging.getLogger(__name__)
 
@@ -104,12 +104,13 @@ def _client_ip(request: Request) -> str:
     spoofed) by the untrusted client are ignored. Direct peers are used
     as-is.
     """
+    current = current_settings()
     peer_ip = request.client.host if request.client else None
     resolved = resolve_client_ip(
         peer_ip,
         request.headers.get("x-forwarded-for"),
-        behind_proxy=settings.behind_proxy,
-        trusted_proxies=settings.trusted_proxies,
+        behind_proxy=current.behind_proxy,
+        trusted_proxies=current.trusted_proxies,
     )
     return resolved or "unknown"
 
@@ -191,18 +192,19 @@ def _cookie_secure(request: Request | None = None) -> bool:
     https, regardless of environment label casing (app_env is normalized
     at settings load; the lower() here keeps monkeypatched values honest).
     """
-    if str(settings.app_env).lower() == "production":
+    current = current_settings()
+    if str(current.app_env).lower() == "production":
         return True
-    if settings.require_auth:
+    if current.require_auth:
         return True
-    if str(settings.app_url or "").lower().startswith("https://"):
+    if str(current.app_url or "").lower().startswith("https://"):
         return True
     if request:
         proto = forwarded_proto(
             request.client.host if request.client else None,
             request.headers.get("x-forwarded-proto"),
-            behind_proxy=settings.behind_proxy,
-            trusted_proxies=settings.trusted_proxies,
+            behind_proxy=current.behind_proxy,
+            trusted_proxies=current.trusted_proxies,
             forwarded_for=request.headers.get("x-forwarded-for"),
         )
         return proto == "https"
@@ -266,6 +268,7 @@ async def plex_login(request: Request):
 
     Accepts `?setup=true` query parameter to indicate this is part of initial setup.
     """
+    settings = current_settings()
     if not settings.require_auth:
         return RedirectResponse("/")
 
@@ -371,6 +374,7 @@ async def plex_callback(
     request: Request,
 ):
     """Handle the OAuth callback from plex.tv."""
+    settings = current_settings()
     if not settings.require_auth:
         return RedirectResponse("/")
 
@@ -705,7 +709,7 @@ async def auth_me(user: CurrentUserDep):
         "username": user.username,
         "email": user.email,
         "thumb": user.thumb,
-        "require_auth": settings.require_auth,
+        "require_auth": current_settings().require_auth,
     }
 
 
@@ -715,6 +719,7 @@ async def auth_logout(
     user: CurrentUserDep,
 ):
     """Revoke the session server-side and clear the cookie."""
+    settings = current_settings()
     session_id = user.session_id
     if session_id:
         await destroy_session(session_id)
