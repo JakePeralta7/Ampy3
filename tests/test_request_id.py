@@ -107,7 +107,10 @@ def test_request_id_echoed_on_probe_shaped_404():
     assert response.status_code == 404
     assert response.headers["x-request-id"] == "corr-404"
     assert response.headers["Content-Type"].startswith("application/problem+json")
-    assert response.json()["detail"] == "Not found"
+    # Same canonical phrase as Starlette's unmatched-route 404 (and the
+    # problem envelope title), so the assertion holds with or without a
+    # built web/dist SPA mount.
+    assert response.json()["detail"] == "Not Found"
     assert response.json()["code"] == "not_found"
 
 
