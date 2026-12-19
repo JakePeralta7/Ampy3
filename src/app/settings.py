@@ -53,13 +53,21 @@ _TargetConfigBase: type[BaseSettings] = create_model(  # type: ignore[call-overl
 
 
 class SettingsSnapshot:
-    """Immutable, versioned view of the process settings (EAB-43).
+    """Read-only, versioned view of the process settings (EAB-43).
 
     Request handlers resolve this from ``app.state`` instead of importing the
-    mutable singleton. Reads are live (the same object ``load_overrides``
-    updates) while writes are rejected; ``version`` is the override revision
-    captured when the snapshot was taken, and ``refresh`` returns a new view
-    after an override load.
+    mutable singleton.
+
+    Guarantees and limits:
+    * Field assignment through the view is rejected.
+    * Reads are live: they reflect the underlying object, which
+      ``load_overrides`` updates in place. Use ``refresh()`` after an
+      override load to re-capture ``version``.
+    * ``version`` is the override revision at capture time, not a live
+      property; it can lag the underlying object until refreshed.
+    * Delegated methods (for example ``load_overrides``) still mutate the
+      underlying object; every such mutation bumps the revision through
+      ``Settings.note_overrides_applied``.
     """
 
     __slots__ = ("_settings", "_version")
@@ -259,6 +267,10 @@ class Settings(_TargetConfigBase, DbPoolSettings):  # type: ignore[misc]
     def settings_version(self) -> int:
         """Monotonic revision of DB overrides applied to this object."""
         return self._settings_revision
+
+    def note_overrides_applied(self) -> None:
+        """Record an in-place override mutation so snapshots can re-version."""
+        self._settings_revision += 1
 
     # Values for target keys whose factory registered after this class was
     # built (e.g. a test double): exposed via __getattr__/__setattr__ so
@@ -473,7 +485,7 @@ class Settings(_TargetConfigBase, DbPoolSettings):  # type: ignore[misc]
         # have been updated from the database. This ensures Fernet ciphers
         # are re-derived with the current working key.
         reset_crypto_caches()
-        self._settings_revision += 1
+        self.note_overrides_applied()
 
 
 settings = Settings()

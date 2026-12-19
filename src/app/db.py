@@ -130,7 +130,7 @@ class _Lazy:
 
     def __init__(self, builder: Any) -> None:
         self._builder = builder
-        self._lock = threading.Lock()
+        self._lock = threading.RLock()
         self._value = None
 
     def _resolve(self) -> Any:
@@ -148,8 +148,14 @@ class _Lazy:
         return self._value is not None
 
     def replace(self, value: Any) -> None:
-        """Swap the inner object, e.g. when startup rebuilds the engines."""
-        self._value = value
+        """Swap the inner object, e.g. when startup rebuilds the engines.
+
+        Takes the same lock as ``_resolve``: a reconfiguration racing the
+        first request waits for the build and then wins, instead of being
+        overwritten by the builder (which would leak the built engine).
+        """
+        with self._lock:
+            self._value = value
 
     def __getattr__(self, name: str) -> Any:
         return getattr(self._resolve(), name)

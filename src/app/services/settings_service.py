@@ -416,6 +416,7 @@ class SettingsService:
         # Update in-memory settings object so subsequent requests see the new values
         self._settings.secret_key = secret_key
         self._settings.require_auth = require_auth
+        self._settings.note_overrides_applied()
         reset_crypto_caches()
 
         # Setup completes the configured transition: burn the bootstrap token
@@ -751,6 +752,7 @@ class SettingsService:
 
         # Only after a successful commit switch the working key.
         self._settings.secret_key = new_secret_key
+        self._settings.note_overrides_applied()
         reset_crypto_caches()
 
         return (

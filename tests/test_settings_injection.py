@@ -75,3 +75,35 @@ def test_get_settings_dependency_reads_app_state() -> None:
         app=SimpleNamespace(state=SimpleNamespace(settings=snapshot))
     )
     assert get_settings(request) is snapshot  # type: ignore[arg-type]
+
+
+def test_get_settings_falls_back_without_app_state() -> None:
+    request = SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace()))
+    snapshot = get_settings(request)  # type: ignore[arg-type]
+    assert isinstance(snapshot, SettingsSnapshot)
+    assert snapshot.database_host == process_settings.database_host
+
+
+def test_bare_app_route_before_lifespan_uses_fallback() -> None:
+    from fastapi import Depends, FastAPI
+    from fastapi.testclient import TestClient
+
+    app = FastAPI()
+
+    @app.get("/probe")
+    def probe(settings=Depends(get_settings)):  # noqa: B008 - mirrors real routers
+        return {"host": settings.database_host, "version": settings.version}
+
+    response = TestClient(app).get("/probe")
+    assert response.status_code == 200
+    assert response.json()["host"] == process_settings.database_host
+
+
+def test_snapshot_refresh_re_captures_the_override_revision() -> None:
+    fresh = Settings()
+    snapshot = SettingsSnapshot(fresh)
+    assert snapshot.version == fresh.settings_version
+    fresh.note_overrides_applied()
+    # Reads are live, but the captured version lags until refresh().
+    assert snapshot.version != fresh.settings_version
+    assert snapshot.refresh().version == fresh.settings_version
