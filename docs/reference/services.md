@@ -66,6 +66,15 @@ The pattern is implemented in [`ServiceBase`][app.services.base.ServiceBase].
         - log_event
         - log_event_sync
 
+### Match rules
+
+::: app.services.match_rules
+    options:
+      show_source: true
+      members:
+        - get_active_rules
+        - get_active_rules_sync
+
 ### Base
 
 ::: app.services.base

@@ -907,25 +907,28 @@ async def test_reconfigure_engines_async_rebuilds_with_stored_db_timeouts(monkey
         def dispose(self) -> None:
             self.disposed = True
 
-    class FakeSessionFactory:
-        def __init__(self) -> None:
-            self.binds: list[object] = []
-
-        def configure(self, *, bind: object) -> None:
-            self.binds.append(bind)
-
     old_async = FakeAsyncEngine()
     old_sync = FakeSyncEngine()
     new_async = FakeAsyncEngine()
     new_sync = FakeSyncEngine()
-    async_factory = FakeSessionFactory()
-    sync_factory = FakeSessionFactory()
-    monkeypatch.setattr(dbmod, "async_engine", old_async)
-    monkeypatch.setattr(dbmod, "sync_engine", old_sync)
+    new_async_factory = object()
+    new_sync_factory = object()
+    # The engines and session factories are lazy proxies swapped in place, so
+    # resolve the old inner objects first: those are what reconfigure disposes.
+    async_engine = dbmod._Lazy(lambda: old_async)
+    sync_engine = dbmod._Lazy(lambda: old_sync)
+    async_factory = dbmod._Lazy(object)
+    sync_factory = dbmod._Lazy(object)
+    async_engine._resolve()
+    sync_engine._resolve()
+    monkeypatch.setattr(dbmod, "async_engine", async_engine)
+    monkeypatch.setattr(dbmod, "sync_engine", sync_engine)
     monkeypatch.setattr(dbmod, "AsyncSessionLocal", async_factory)
     monkeypatch.setattr(dbmod, "SessionLocal", sync_factory)
     monkeypatch.setattr(dbmod, "_build_async_engine", lambda: new_async)
     monkeypatch.setattr(dbmod, "_build_sync_engine", lambda: new_sync)
+    monkeypatch.setattr(dbmod, "_async_session_factory", lambda: new_async_factory)
+    monkeypatch.setattr(dbmod, "_sync_session_factory", lambda: new_sync_factory)
     monkeypatch.setattr(dbmod, "_ENGINE_SETTINGS", (30, 60_000))
     monkeypatch.setattr(settings, "db_pool_timeout_seconds", 7)
     monkeypatch.setattr(settings, "db_statement_timeout_ms", 1234)
@@ -933,10 +936,11 @@ async def test_reconfigure_engines_async_rebuilds_with_stored_db_timeouts(monkey
     assert await dbmod.reconfigure_engines_async() is True
     assert old_async.disposed is True
     assert old_sync.disposed is True
-    assert dbmod.async_engine is new_async
-    assert dbmod.sync_engine is new_sync
-    assert async_factory.binds == [new_async]
-    assert sync_factory.binds == [new_sync]
+    assert async_engine._resolve() is new_async
+    assert sync_engine._resolve() is new_sync
+    assert async_factory._resolve() is new_async_factory
+    assert sync_factory._resolve() is new_sync_factory
+    assert dbmod._ENGINE_SETTINGS == (7, 1234)
     assert dbmod._ENGINE_SETTINGS == (7, 1234)
 
     # Unchanged settings are a no-op (no fresh engines built).
