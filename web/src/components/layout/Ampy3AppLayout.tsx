@@ -28,7 +28,10 @@ import {
 } from "lucide-react";
 import { Outlet, useLocation, useNavigate } from "react-router-dom";
 import { useAuth } from "../../contexts/AuthContext";
-import { useSourceCatalog } from "../../hooks/useSourceCatalog";
+import {
+  SourceCatalogProvider,
+  shouldLoadSourceCatalog,
+} from "../../contexts/SourceCatalogContext";
 import { useVersion } from "../../hooks/useVersion";
 import { ICONS } from "../../lib/icons";
 import { isSafeHttpUrl, safeImageUrl } from "../../lib/urls";
@@ -139,11 +142,12 @@ export function RouteBoundary() {
 }
 
 export function Ampy3AppLayout() {
-  const { user, logout, requireAuth } = useAuth();
+  const { user, logout, requireAuth, loading } = useAuth();
   const { pathname } = useLocation();
-  // Public routes have no session yet; the catalog query would only 401 there.
-  const isPublicRoute = pathname.startsWith("/login") || pathname.startsWith("/setup");
-  useSourceCatalog(!isPublicRoute);
+  // Public routes have no session and protected deep links are unauthenticated
+  // until the /auth/me probe resolves; firing the catalog query before then
+  // would only 401 and retry.
+  const catalogEnabled = shouldLoadSourceCatalog({ pathname, user, loading });
   const { version, repositoryUrl } = useVersion();
   const safeRepositoryUrl = isSafeHttpUrl(repositoryUrl) ? repositoryUrl : null;
   const userAvatar = safeImageUrl(user?.thumb ?? undefined);
@@ -178,7 +182,9 @@ export function Ampy3AppLayout() {
       }
       toaster={<ThemedToaster position="bottom-right" richColors closeButton duration={4000} />}
     >
-      <RouteBoundary />
+      <SourceCatalogProvider enabled={catalogEnabled}>
+        <RouteBoundary />
+      </SourceCatalogProvider>
     </AppLayout>
   );
 }

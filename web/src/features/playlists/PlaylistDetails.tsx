@@ -8,6 +8,7 @@ import type { ScheduledSync } from "../../api/schedules";
 import type { SyncTracksResponse, TrackDetail } from "../../api/syncs";
 import { syncsAPI } from "../../api/syncs";
 import { ErrorBanner } from "../../components/ui/ErrorBanner";
+import { useSourceCatalog } from "../../contexts/SourceCatalogContext";
 import { getSourceLabel } from "../../lib/presentation";
 import { isSafeHttpUrl } from "../../lib/urls";
 import { formatDuration } from "../../lib/utils";
@@ -90,6 +91,7 @@ export function PlaylistDetails({
   // outcomes are toasted once by handleMatch. Toasting `error` here too
   // double-reported every match failure (hook error + match message).
   const targetIds = sync?.target_ids ?? [];
+  const sourceCatalog = useSourceCatalog();
 
   const [selectedTab, setSelectedTab] = useState<string>(
     () => activeTab ?? targetIds[0] ?? "history",
@@ -261,7 +263,9 @@ export function PlaylistDetails({
 
   const tabs = [...targetIds.map((id) => ({ id, label: id })), { id: "history", label: "History" }];
 
-  const subtitle = playlistDetails ? `Source: ${getSourceLabel(sync.source)}` : undefined;
+  const subtitle = playlistDetails
+    ? `Source: ${getSourceLabel(sync.source, sourceCatalog)}`
+    : undefined;
 
   return (
     <>

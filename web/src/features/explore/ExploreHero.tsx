@@ -1,5 +1,6 @@
 import { ArrowUpRight } from "lucide-react";
 import type { ExploreItemOut } from "../../api/explore";
+import { useSourceCatalog } from "../../contexts/SourceCatalogContext";
 import { safeImageUrl } from "../../lib/urls";
 import { cleanSubtitle, itemTypeLabel } from "./itemMeta";
 
@@ -9,8 +10,9 @@ interface ExploreHeroProps {
 }
 
 export function ExploreHero({ item, onSelect }: ExploreHeroProps) {
+  const sourceCatalog = useSourceCatalog();
   const thumbnail = safeImageUrl(item.thumbnail_url);
-  const subtitle = cleanSubtitle(item);
+  const subtitle = cleanSubtitle(item, sourceCatalog);
 
   return (
     <button

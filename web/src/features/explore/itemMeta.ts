@@ -1,5 +1,5 @@
 import type { ExploreItemOut } from "../../api/explore";
-import { getSourceLabel } from "../../lib/presentation";
+import { getSourceLabel, type SourceInfoLike } from "../../lib/presentation";
 
 const TYPE_LABELS: Record<ExploreItemOut["item_type"], string> = {
   album: "Album",
@@ -36,11 +36,11 @@ function escapeRegExp(value: string): string {
  * Provider subtitles mix in the item type and platform ("Playlist • YouTube
  * Music"), both of which the card already implies. Keep the meaningful part.
  */
-export function cleanSubtitle(item: ExploreItemOut): string {
+export function cleanSubtitle(item: ExploreItemOut, catalog?: readonly SourceInfoLike[]): string {
   const subtitle = item.subtitle?.trim() ?? "";
   if (!subtitle) return "";
 
-  const sourceLabel = getSourceLabel(item.source_id);
+  const sourceLabel = getSourceLabel(item.source_id, catalog);
   const withoutSource = subtitle
     .replace(new RegExp(`\\s*[•·]\\s*${escapeRegExp(sourceLabel)}\\s*$`, "i"), "")
     .trim();

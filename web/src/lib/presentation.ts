@@ -2,10 +2,9 @@
  * Source and interval presentation - the one place that turns registry ids
  * into what the UI shows.
  *
- * The source catalog is fed by GET /v1/sources/ (see hooks/useSourceCatalog,
- * mounted once by the app layout). Keeping it here means every consumer
- * (playlists, explore, home, pipeline) resolves the same display names, and
- * the fallback map only covers the first paint or a missing server entry.
+ * Source display names are fed by GET /v1/sources/ through the
+ * SourceCatalogProvider (see contexts/SourceCatalogContext); the fallback
+ * labels below only cover the first paint or a missing server entry.
  */
 
 export interface SourceInfoLike {
@@ -26,20 +25,8 @@ const FALLBACK_SOURCE_LABELS: Record<string, string> = {
   deezer: "Deezer",
 };
 
-let sourceCatalog: readonly SourceInfoLike[] = [];
-
-/** Feed the presentation module with the latest /sources response. */
-export function setSourceCatalog(sources: readonly SourceInfoLike[] | undefined): void {
-  sourceCatalog = sources ?? [];
-}
-
-/** Drop the catalog (tests); the next query result repopulates it. */
-export function resetSourceCatalog(): void {
-  sourceCatalog = [];
-}
-
-export function getSourceLabel(source: string): string {
-  const registered = sourceCatalog.find((entry) => entry.id === source);
+export function getSourceLabel(source: string, catalog?: readonly SourceInfoLike[]): string {
+  const registered = catalog?.find((entry) => entry.id === source);
   if (registered) return registered.name;
   // Object.hasOwn: inherited keys ("toString", ...) must fall back to the raw
   // id instead of resolving through the prototype.
@@ -47,12 +34,12 @@ export function getSourceLabel(source: string): string {
 }
 
 /** Select options for every known source (catalog first, fallback ids too). */
-export function getSourceOptions(): SelectOption[] {
+export function getSourceOptions(catalog?: readonly SourceInfoLike[]): SelectOption[] {
   const ids = new Set([
     ...Object.keys(FALLBACK_SOURCE_LABELS),
-    ...sourceCatalog.map((entry) => entry.id),
+    ...(catalog ?? []).map((entry) => entry.id),
   ]);
-  return [...ids].map((id) => ({ value: id, label: getSourceLabel(id) }));
+  return [...ids].map((id) => ({ value: id, label: getSourceLabel(id, catalog) }));
 }
 
 /** Canonical interval options for the schedule form. */

@@ -2,6 +2,7 @@ import { cn } from "@ui";
 import type { LucideIcon } from "lucide-react";
 import { Disc3, ListMusic, Maximize2, Mic2, Music2, Video } from "lucide-react";
 import type { ExploreItemOut } from "../../api/explore";
+import { useSourceCatalog } from "../../contexts/SourceCatalogContext";
 import { safeImageUrl } from "../../lib/urls";
 import { cleanSubtitle } from "./itemMeta";
 
@@ -21,9 +22,10 @@ interface ExploreCardProps {
 }
 
 export function ExploreCard({ item, onSelect, layout = "rail" }: ExploreCardProps) {
+  const sourceCatalog = useSourceCatalog();
   const ItemIcon = typeIcons[item.item_type] ?? Music2;
   const thumbnail = safeImageUrl(item.thumbnail_url);
-  const subtitle = cleanSubtitle(item);
+  const subtitle = cleanSubtitle(item, sourceCatalog);
 
   return (
     <button

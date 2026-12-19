@@ -3,6 +3,7 @@ import { Pause, Pencil, Play, RotateCw, Trash2 } from "lucide-react";
 import { useCallback, useMemo, useState } from "react";
 import type { ScheduledSync } from "../../api/schedules";
 import { ErrorBanner } from "../../components/ui/ErrorBanner";
+import { useSourceCatalog } from "../../contexts/SourceCatalogContext";
 import { getIntervalLabel, getSourceLabel } from "../../lib/presentation";
 import { formatTimestamp } from "../../lib/utils";
 
@@ -123,6 +124,7 @@ export function SchedulesList({
   onRetry,
   refreshing = false,
 }: SchedulesListProps) {
+  const sourceCatalog = useSourceCatalog();
   const [selectedIds, setSelectedIds] = useState<Set<number>>(new Set());
   const [bulkDeleteConfirm, setBulkDeleteConfirm] = useState(false);
 
@@ -208,7 +210,7 @@ export function SchedulesList({
         filterable: true,
         cell: (sync: ScheduledSync) => (
           <span className="text-fg-muted inline-flex items-center gap-1.5 group">
-            <span>{getSourceLabel(sync.source)}</span>
+            <span>{getSourceLabel(sync.source, sourceCatalog)}</span>
             <CopyButton value={sync.source} label="source" />
           </span>
         ),
@@ -297,7 +299,7 @@ export function SchedulesList({
         ),
       },
     ],
-    [onEdit, onDelete, onToggleActive, onSyncNow, selectedIds, toggleOne],
+    [onEdit, onDelete, onToggleActive, onSyncNow, selectedIds, toggleOne, sourceCatalog],
   );
 
   if (error && syncs.length === 0) {
@@ -424,7 +426,9 @@ export function SchedulesList({
                     <div className="flex gap-2">
                       <dt className="w-20 shrink-0 text-fg-muted">Source</dt>
                       <dd className="text-fg-muted flex min-w-0 items-center gap-1.5">
-                        <span className="break-words">{getSourceLabel(sync.source)}</span>
+                        <span className="break-words">
+                          {getSourceLabel(sync.source, sourceCatalog)}
+                        </span>
                         <CopyButton value={sync.source} label="source" />
                       </dd>
                     </div>

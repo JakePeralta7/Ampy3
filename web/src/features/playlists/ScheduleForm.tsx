@@ -3,6 +3,7 @@ import type React from "react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { CreateScheduledSyncInput, ScheduledSync } from "../../api/schedules";
 import { TargetSelectDropdown } from "../../components/ui/TargetSelectDropdown";
+import { useSourceCatalog } from "../../contexts/SourceCatalogContext";
 import { SOURCE_YOUTUBE_MUSIC, TARGET_PLEX } from "../../lib/constants";
 import { getSourceOptions, SCHEDULE_INTERVALS } from "../../lib/presentation";
 
@@ -34,6 +35,7 @@ export function ScheduleForm({
   isLoading = false,
   error,
 }: ScheduleFormProps) {
+  const sourceCatalog = useSourceCatalog();
   const [source, setSource] = useState(SOURCE_YOUTUBE_MUSIC);
   const [targetIds, setTargetIds] = useState<string[]>([TARGET_PLEX]);
   const [sourceUrl, setSourceUrl] = useState("");
@@ -133,7 +135,7 @@ export function ScheduleForm({
 
         <Field id="schedule-source" label="Source *">
           <Select value={source} onChange={(e) => setSource(e.target.value)} disabled={isLoading}>
-            {getSourceOptions().map((s) => (
+            {getSourceOptions(sourceCatalog).map((s) => (
               <option key={s.value} value={s.value}>
                 {s.label}
               </option>
