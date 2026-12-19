@@ -158,9 +158,7 @@ def test_process_defers_sibling_when_probe_is_half_open(sync_db_factory) -> None
     assert enqueue.calls == [(delivery_id, 60.0)]
 
 
-def test_process_schedules_backoff_retry_for_transient_report(
-    sync_db_factory, monkeypatch
-) -> None:
+def test_process_schedules_backoff_retry_for_transient_report(sync_db_factory, monkeypatch) -> None:
     connection_id = _seed_connection(sync_db_factory)
     delivery_id = _seed_delivery(sync_db_factory, connection_id)
     enqueue = FakeEnqueue()

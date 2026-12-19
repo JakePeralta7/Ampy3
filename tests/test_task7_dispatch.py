@@ -476,7 +476,7 @@ def test_permanent_parent_failure_decrements_once_per_unspawned_slot(monkeypatch
     assert decrements == [(7, "token-1"), (7, "token-1")]
     # A dispatched child remains outstanding, so the parent postrun must not
     # release the lock outright.
-    assert worker_tasks.sync_playlists_task.spawned_targets is True
+    assert _parent_outcome().spawned_targets is True
 
 
 # ─── Retried parent must not release the lock under an in-flight child ────
@@ -546,7 +546,7 @@ def test_retry_fetch_permanent_failure_keeps_lock_until_dispatched_child_finishe
         )
 
     # Parent postrun must not release outright while Plex's child runs.
-    assert worker_tasks.sync_playlists_task.spawned_targets is True
+    assert _parent_outcome().spawned_targets is True
     worker_tasks._release_dispatch_lock_on_postrun(
         sender=worker_tasks.sync_playlists_task,
         kwargs={
@@ -628,7 +628,7 @@ def test_permanent_failure_helper_raising_preserves_original_and_spawned_state(m
     assert "broker down mid-loop" in str(excinfo.value)
     assert "db exploded" not in str(excinfo.value)
     assert decrements == []
-    assert worker_tasks.sync_playlists_task.spawned_targets is True
+    assert _parent_outcome().spawned_targets is True
 
 
 def test_early_parent_exits_derive_spawned_from_db(monkeypatch):
@@ -674,13 +674,13 @@ def test_early_parent_exits_derive_spawned_from_db(monkeypatch):
         monkeypatch.setattr(worker_tasks.SyncPipeline, "fetch_source", staticmethod(fetch))
         result = run_parent()
         assert result["status"] == expected_status
-        assert worker_tasks.sync_playlists_task.spawned_targets is True
+        assert _parent_outcome().spawned_targets is True
 
     # Once the DB no longer shows a running child, the same exits release.
     store.by_target["Plex"]["status"] = "completed"
     monkeypatch.setattr(worker_tasks.SyncPipeline, "fetch_source", staticmethod(empty_fetch))
     assert run_parent()["status"] == "SUCCESS"
-    assert worker_tasks.sync_playlists_task.spawned_targets is False
+    assert _parent_outcome().spawned_targets is False
 
 
 def test_db_dispatched_check_fails_safe_on_lookup_error(monkeypatch):
@@ -737,6 +737,11 @@ def test_dispatch_mints_stable_execution_id_when_omitted(monkeypatch):
 # ─── Parent fetch-phase keying + spawned-flag reset order ─────────────────
 
 
+def _parent_outcome():
+    key = worker_tasks._dispatch_task_key(worker_tasks.sync_playlists_task)
+    return worker_tasks._dispatch_outcomes[key]
+
+
 def _patch_parent(monkeypatch, fetch_result):
     from src.app.worker import pipeline as pipeline_module
 
@@ -784,12 +789,15 @@ def test_spawned_flag_reset_before_config_refresh(monkeypatch):
         raise RuntimeError("secret_key could not be unwrapped")
 
     monkeypatch.setattr(worker_tasks, "_refresh_config_if_changed", boom)
-    worker_tasks.sync_playlists_task.spawned_targets = True
+    key = worker_tasks._dispatch_task_key(worker_tasks.sync_playlists_task)
+    worker_tasks._dispatch_outcomes[key] = worker_tasks.SyncDispatchOutcome(spawned_targets=True)
 
     with pytest.raises(RuntimeError, match="unwrapped"):
         worker_tasks.sync_playlists_task.run(playlist_url="https://example.test/pl")
 
-    assert worker_tasks.sync_playlists_task.spawned_targets is False
+    # The stale outcome is cleared on entry and nothing replaces it when the
+    # fail-closed config refresh raises before orchestration starts.
+    assert worker_tasks._dispatch_outcomes.get(key) is None
 
 
 # ─── Revocation set at async enqueue time ─────────────────────────────────

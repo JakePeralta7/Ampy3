@@ -301,9 +301,7 @@ class DeliveryProcessor:
 
     # ── Execute phase ─────────────────────────────────────────
 
-    def execute(
-        self, claim: DeliveryClaim, *, traceparent: str | None = None
-    ) -> DeliveryResult:
+    def execute(self, claim: DeliveryClaim, *, traceparent: str | None = None) -> DeliveryResult:
         """Re-validate the lease, reconcile and finalize (second transaction)."""
         try:
             with self._session() as db:
@@ -340,9 +338,7 @@ class DeliveryProcessor:
                         now=claim.reference,
                     )
                     db.commit()
-                    return DeliveryResult(
-                        delivery_id=claim.delivery_id, outcome="retired_config"
-                    )
+                    return DeliveryResult(delivery_id=claim.delivery_id, outcome="retired_config")
                 retirement = _delivery_scope_retirement(claim.payload, connection)
                 if retirement is None:
                     retirement = _delivery_connection_retirement(connection)
@@ -403,9 +399,7 @@ class DeliveryProcessor:
         tasks, pointers, task_map, pointer_map = _svc()._load_dispatch_records(
             db, claim.connection_id
         )
-        tracks = _build_track_entries(
-            db, connection=connection, config=config, pointers=pointers
-        )
+        tracks = _build_track_entries(db, connection=connection, config=config, pointers=pointers)
 
         day_start = claim.reference.replace(hour=0, minute=0, second=0, microsecond=0)
         created_today = sum(

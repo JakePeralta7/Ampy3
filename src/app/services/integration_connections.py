@@ -865,5 +865,3 @@ async def list_managed_tasks(
     if state:
         stmt = stmt.where(DispatchArtistTask.state == state)
     return list((await session.execute(stmt)).scalars().all())
-
-

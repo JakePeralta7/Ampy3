@@ -1376,6 +1376,7 @@ def run_dispatch_retention_sweep(
     )
     return {"artist_tasks": pruned_tasks, "track_pointers": pruned_pointers}
 
+
 # ── Public facade ───────────────────────────────────────────────
 # The implementation is split into focused modules (connection CRUD and the
 # durable delivery processor); this module keeps the shared helpers and
