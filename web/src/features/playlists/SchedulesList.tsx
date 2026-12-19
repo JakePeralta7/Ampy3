@@ -3,7 +3,8 @@ import { Pause, Pencil, Play, RotateCw, Trash2 } from "lucide-react";
 import { useCallback, useMemo, useState } from "react";
 import type { ScheduledSync } from "../../api/schedules";
 import { ErrorBanner } from "../../components/ui/ErrorBanner";
-import { getSourceLabel } from "../../lib/constants";
+import { useSourceCatalog } from "../../contexts/SourceCatalogContext";
+import { getIntervalLabel, getSourceLabel } from "../../lib/presentation";
 import { formatTimestamp } from "../../lib/utils";
 
 interface SchedulesListProps {
@@ -20,19 +21,6 @@ interface SchedulesListProps {
   onBulkDelete: (ids: number[]) => Promise<void>;
   onRetry?: () => void;
   refreshing?: boolean;
-}
-
-const INTERVAL_LABELS: Record<string, string> = {
-  every_6h: "Every 6h",
-  every_12h: "Every 12h",
-  every_24h: "Every 24h",
-  daily: "Daily",
-  weekly: "Weekly",
-};
-
-function intervalLabel(interval: string): string {
-  // Prototype-safe: server-supplied values like "toString" must render raw.
-  return Object.hasOwn(INTERVAL_LABELS, interval) ? INTERVAL_LABELS[interval] : interval;
 }
 
 /** Backend sets `status: "running"` while an in-flight SyncRun exists. */
@@ -136,6 +124,7 @@ export function SchedulesList({
   onRetry,
   refreshing = false,
 }: SchedulesListProps) {
+  const sourceCatalog = useSourceCatalog();
   const [selectedIds, setSelectedIds] = useState<Set<number>>(new Set());
   const [bulkDeleteConfirm, setBulkDeleteConfirm] = useState(false);
 
@@ -221,7 +210,7 @@ export function SchedulesList({
         filterable: true,
         cell: (sync: ScheduledSync) => (
           <span className="text-fg-muted inline-flex items-center gap-1.5 group">
-            <span>{getSourceLabel(sync.source)}</span>
+            <span>{getSourceLabel(sync.source, sourceCatalog)}</span>
             <CopyButton value={sync.source} label="source" />
           </span>
         ),
@@ -250,9 +239,9 @@ export function SchedulesList({
         header: "Schedule",
         sortable: true,
         filterable: true,
-        sortValue: (sync: ScheduledSync) => intervalLabel(sync.schedule_interval),
+        sortValue: (sync: ScheduledSync) => getIntervalLabel(sync.schedule_interval),
         cell: (sync: ScheduledSync) => (
-          <span className="text-fg-muted">{intervalLabel(sync.schedule_interval)}</span>
+          <span className="text-fg-muted">{getIntervalLabel(sync.schedule_interval)}</span>
         ),
       },
       {
@@ -310,7 +299,7 @@ export function SchedulesList({
         ),
       },
     ],
-    [onEdit, onDelete, onToggleActive, onSyncNow, selectedIds, toggleOne],
+    [onEdit, onDelete, onToggleActive, onSyncNow, selectedIds, toggleOne, sourceCatalog],
   );
 
   if (error && syncs.length === 0) {
@@ -437,7 +426,9 @@ export function SchedulesList({
                     <div className="flex gap-2">
                       <dt className="w-20 shrink-0 text-fg-muted">Source</dt>
                       <dd className="text-fg-muted flex min-w-0 items-center gap-1.5">
-                        <span className="break-words">{getSourceLabel(sync.source)}</span>
+                        <span className="break-words">
+                          {getSourceLabel(sync.source, sourceCatalog)}
+                        </span>
                         <CopyButton value={sync.source} label="source" />
                       </dd>
                     </div>
@@ -456,7 +447,7 @@ export function SchedulesList({
                     </div>
                     <div className="flex gap-2">
                       <dt className="w-20 shrink-0 text-fg-muted">Schedule</dt>
-                      <dd className="text-fg-muted">{intervalLabel(sync.schedule_interval)}</dd>
+                      <dd className="text-fg-muted">{getIntervalLabel(sync.schedule_interval)}</dd>
                     </div>
                     <div className="flex gap-2">
                       <dt className="w-20 shrink-0 text-fg-muted">Last sync</dt>

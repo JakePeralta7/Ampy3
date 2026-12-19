@@ -4,7 +4,9 @@ import { useMemo, useState } from "react";
 import { toast } from "sonner";
 import type { ExploreItemOut } from "../../api/explore";
 import { type CreateScheduledSyncInput, scheduledSyncsAPI } from "../../api/schedules";
-import { getSourceLabel, SOURCE_YOUTUBE_MUSIC } from "../../lib/constants";
+import { useSourceCatalog } from "../../contexts/SourceCatalogContext";
+import { SOURCE_YOUTUBE_MUSIC } from "../../lib/constants";
+import { getSourceLabel } from "../../lib/presentation";
 import { isSafeHttpUrl, safeImageUrl } from "../../lib/urls";
 import { getErrorMessage } from "../../lib/utils";
 import { ScheduleFormModal } from "../playlists/ScheduleFormModal";
@@ -23,6 +25,7 @@ export function SourcePlaylistModal({
   onClose,
   onSyncCreated,
 }: SourcePlaylistModalProps) {
+  const sourceCatalog = useSourceCatalog();
   const [showScheduleForm, setShowScheduleForm] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -60,8 +63,8 @@ export function SourcePlaylistModal({
   );
 
   if (!item) return null;
-  const sourceLabel = getSourceLabel(item.source_id);
-  const subtitle = cleanSubtitle(item);
+  const sourceLabel = getSourceLabel(item.source_id, sourceCatalog);
+  const subtitle = cleanSubtitle(item, sourceCatalog);
   const canSync = canCreateSync(item);
 
   return (

@@ -38,9 +38,8 @@ Mixing the two is the most common bug — an async session inside a Celery task 
 `src/app/services/__init__.py` provides a small dependency-injection layer. Instead of creating clients at import time, you call factories:
 
 ```python
-from src.app.services import get_celery_app, get_valkey_client, get_sync_target
+from src.app.services import get_valkey_client, get_sync_target
 
-celery_app = get_celery_app()         # returns CeleryService.get_instance()
 valkey     = get_valkey_client()      # returns ValkeyService.get_instance()
 target     = await get_sync_target()  # TargetService — async because construction is
 ```

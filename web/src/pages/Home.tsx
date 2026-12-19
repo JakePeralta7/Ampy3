@@ -11,12 +11,14 @@ import {
 } from "lucide-react";
 import { useMemo } from "react";
 import { ErrorBanner } from "../components/ui/ErrorBanner";
+import { useSourceCatalog } from "../contexts/SourceCatalogContext";
 import { useScheduledSyncs } from "../hooks/useScheduledSyncs";
-import { getSourceLabel } from "../lib/constants";
+import { getSourceLabel } from "../lib/presentation";
 import { formatNextSync, formatRelativeTime } from "../lib/utils";
 
 export function HomePage() {
   const { syncs, loading, error, refetch } = useScheduledSyncs();
+  const sourceCatalog = useSourceCatalog();
 
   const stats = useMemo(() => {
     const active = syncs.filter((s) => s.is_active).length;
@@ -35,7 +37,7 @@ export function HomePage() {
       .find((t): t is string => typeof t === "string" && new Date(t) > new Date());
     const sources = syncs.reduce(
       (acc, s) => {
-        const label = getSourceLabel(s.source);
+        const label = getSourceLabel(s.source, sourceCatalog);
         // Prototype-safe count: a raw label like "toString" must start at 0,
         // not inherit Object.prototype members.
         acc[label] = (Object.hasOwn(acc, label) ? acc[label] : 0) + 1;
@@ -53,7 +55,7 @@ export function HomePage() {
       nextSyncTime: formatNextSync(nextUpcoming ?? null),
       sources,
     };
-  }, [syncs]);
+  }, [syncs, sourceCatalog]);
 
   return (
     <PageLayout title="Dashboard" icon={<LayoutDashboard size={28} className="text-fg-muted" />}>

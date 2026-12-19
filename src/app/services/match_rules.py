@@ -3,8 +3,6 @@
 from __future__ import annotations
 
 import logging
-from collections.abc import AsyncIterator
-from contextlib import asynccontextmanager
 from typing import TYPE_CHECKING, Any
 
 from sqlalchemy import func, select
@@ -19,7 +17,7 @@ from src.app.core.errors import (
 )
 from src.app.core.models import TrackMetadata
 from src.app.core.services.matcher import MatchEngine, compile_rule_yaml
-from src.app.db import AsyncSessionLocal, SessionLocal
+from src.app.db import AsyncSessionLocal, SessionLocal, session_scope
 from src.app.match_rules import ValidationError, validate_rule_yaml
 from src.app.match_rules.schema import RuleDefinition
 from src.app.models import MatchRule
@@ -27,24 +25,6 @@ from src.app.services import get_sync_target, list_sync_targets
 from src.app.services.audit import log_event
 
 logger = logging.getLogger(__name__)
-
-
-@asynccontextmanager
-async def _session_scope(session: AsyncSession | None) -> AsyncIterator[AsyncSession]:
-    """Use the caller's session when injected, otherwise open one.
-
-    Routes pass the request session; background and test callers may omit it.
-    An injected session is never closed here — its owner (the FastAPI
-    dependency) is responsible for that — so it stays usable after the call.
-
-    ``isinstance`` (not ``is not None``) matters: tests call route functions
-    directly, which passes the ``Depends(...)`` marker rather than a session.
-    """
-    if isinstance(session, AsyncSession):
-        yield session
-    else:
-        async with AsyncSessionLocal() as owned:
-            yield owned
 
 
 # Canonical starter graph. It is serialised (never hand-written in the UI) and
@@ -228,7 +208,7 @@ class MatchRuleService:
 
     async def list_rules(self, *, session: AsyncSession | None = None) -> list[dict[str, Any]]:
         """List all match rules ordered by priority."""
-        async with _session_scope(session) as session:
+        async with session_scope(session) as session:
             stmt = select(MatchRule).order_by(MatchRule.priority)
             result = await session.execute(stmt)
             rules = result.scalars().all()
@@ -238,7 +218,7 @@ class MatchRuleService:
         self, rule_id: int, *, session: AsyncSession | None = None
     ) -> dict[str, Any] | None:
         """Get a specific match rule by ID."""
-        async with _session_scope(session) as session:
+        async with session_scope(session) as session:
             stmt = select(MatchRule).where(MatchRule.id == rule_id)
             result = await session.execute(stmt)
             rule = result.scalars().first()
@@ -256,7 +236,7 @@ class MatchRuleService:
         except ValidationError as exc:
             raise ValidationFailedError("Rule YAML is invalid", details=exc.errors) from exc
 
-        async with _session_scope(session) as session:
+        async with session_scope(session) as session:
             # Check name uniqueness
             existing = await session.execute(select(MatchRule).where(MatchRule.name == name))
             if existing.scalars().first() is not None:
@@ -288,7 +268,7 @@ class MatchRuleService:
         self, rule_id: int, name: str | None = None, *, session: AsyncSession | None = None
     ) -> dict[str, Any]:
         """Clone a rule (especially useful for immutable default rules)."""
-        async with _session_scope(session) as session:
+        async with session_scope(session) as session:
             stmt = select(MatchRule).where(MatchRule.id == rule_id)
             result = await session.execute(stmt)
             source = result.scalars().first()
@@ -350,7 +330,7 @@ class MatchRuleService:
         sequential priorities starting after the highest default priority, in the
         order they appear in the request.
         """
-        async with _session_scope(session) as session:
+        async with session_scope(session) as session:
             all_rules_result = await session.execute(select(MatchRule))
             all_rules = {r.id: r for r in all_rules_result.scalars().all()}
 
@@ -401,7 +381,7 @@ class MatchRuleService:
         )
 
         if rule_ids:
-            async with _session_scope(session) as session:
+            async with session_scope(session) as session:
                 result = await session.execute(
                     select(MatchRule.id).where(MatchRule.id.in_(rule_ids))
                 )
@@ -464,7 +444,7 @@ class MatchRuleService:
         Default rules are immutable — only ``is_active`` can be toggled.
         Clone them to create an editable copy.
         """
-        async with _session_scope(session) as session:
+        async with session_scope(session) as session:
             stmt = select(MatchRule).where(MatchRule.id == rule_id)
             result = await session.execute(stmt)
             rule = result.scalars().first()
@@ -543,7 +523,7 @@ class MatchRuleService:
 
     async def delete_rule(self, rule_id: int, *, session: AsyncSession | None = None) -> bool:
         """Delete a match rule (default rules cannot be deleted)."""
-        async with _session_scope(session) as session:
+        async with session_scope(session) as session:
             stmt = select(MatchRule).where(MatchRule.id == rule_id)
             result = await session.execute(stmt)
             rule = result.scalars().first()

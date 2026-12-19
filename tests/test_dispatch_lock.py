@@ -355,7 +355,7 @@ async def test_api_trigger_refuses_when_a_run_is_in_flight(monkeypatch):
         async def rollback(self):
             pass
 
-    monkeypatch.setattr(sync_service_module, "AsyncSessionLocal", lambda: _Session())
+    monkeypatch.setattr("src.app.db.AsyncSessionLocal", lambda: _Session())
 
     body = SimpleNamespace(
         schedule_id=5,

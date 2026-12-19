@@ -1,4 +1,4 @@
-import { render, screen } from "@testing-library/react";
+import { render, screen, waitFor } from "@testing-library/react";
 import { RouterProvider } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -22,6 +22,28 @@ function stubNoSession(secretKeySet: boolean) {
       return { secret_key_set: secretKeySet } as never;
     }
     throw new ApiError("unauthenticated", 401);
+  });
+}
+
+/** Authenticated session with a live source catalog; everything else 404s. */
+function stubAuthenticated() {
+  apiGetMock.mockImplementation(async (endpoint: string) => {
+    if (endpoint === "/v1/settings/setup-status") {
+      return { secret_key_set: true } as never;
+    }
+    if (endpoint === "/auth/me") {
+      return {
+        plex_user_id: "u1",
+        username: "u1",
+        email: null,
+        thumb: null,
+        require_auth: true,
+      } as never;
+    }
+    if (endpoint === "/v1/sources/") {
+      return [{ id: "deezer", name: "Deezer", auth_required: false, auth_set: null }] as never;
+    }
+    throw new ApiError("not found", 404);
   });
 }
 
@@ -68,5 +90,18 @@ describe("app router", () => {
 
     expect(await screen.findByRole("button", { name: /sign in with plex/i })).toBeInTheDocument();
     expect(router.state.location.pathname).toBe("/login");
+    // No session yet: the layout must not fire the catalog query.
+    expect(apiGetMock).not.toHaveBeenCalledWith("/v1/sources/");
+  });
+
+  it("loads the source catalog once the authenticated layout mounts", async () => {
+    stubAuthenticated();
+
+    renderAppAtRoot();
+
+    await waitFor(() => expect(apiGetMock).toHaveBeenCalledWith("/v1/sources/"));
+    expect(apiGetMock.mock.calls.filter(([endpoint]) => endpoint === "/v1/sources/")).toHaveLength(
+      1,
+    );
   });
 });

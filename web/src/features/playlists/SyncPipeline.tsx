@@ -1,6 +1,8 @@
 import type { PipelineStatusResponse } from "../../api/syncs";
-import { getSourceLabel, TARGET_JELLYFIN, TARGET_PLEX } from "../../lib/constants";
+import { useSourceCatalog } from "../../contexts/SourceCatalogContext";
+import { TARGET_JELLYFIN, TARGET_PLEX } from "../../lib/constants";
 import { ICONS } from "../../lib/icons";
+import { getSourceLabel } from "../../lib/presentation";
 import { PipelineNode, type PipelineStatus } from "./PipelineNode";
 
 const SOURCE_ICONS: Record<string, string> = {
@@ -45,22 +47,18 @@ interface SyncPipelineProps {
 }
 
 export function SyncPipeline({ pipeline }: SyncPipelineProps) {
+  const sourceCatalog = useSourceCatalog();
   const sourceIcon = SOURCE_ICONS[pipeline.source] ?? ICONS.ytmusic;
+  const sourceLabel = getSourceLabel(pipeline.source, sourceCatalog);
 
   return (
     <div className="space-y-2 py-1">
       <PipelineNode
-        title={pipeline.orchestrator.label || `Fetch ${getSourceLabel(pipeline.source)}`}
+        title={pipeline.orchestrator.label || `Fetch ${sourceLabel}`}
         subtitle={pipeline.orchestrator.detail ?? undefined}
         status={toPipelineStatus(pipeline.orchestrator.status)}
         icon={
-          <img
-            src={sourceIcon}
-            alt={getSourceLabel(pipeline.source)}
-            width={16}
-            height={16}
-            className="shrink-0"
-          />
+          <img src={sourceIcon} alt={sourceLabel} width={16} height={16} className="shrink-0" />
         }
       />
 

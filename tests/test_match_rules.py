@@ -219,7 +219,7 @@ async def test_create_rule_rejects_invalid_yaml_before_touching_db(monkeypatch):
     def fail_if_db_used():
         pytest.fail("Invalid YAML must be rejected before opening a database session")
 
-    monkeypatch.setattr("src.app.services.match_rules.AsyncSessionLocal", fail_if_db_used)
+    monkeypatch.setattr("src.app.db.AsyncSessionLocal", fail_if_db_used)
 
     with pytest.raises(ValidationFailedError) as exc:
         await service.create_rule("Broken", "nodes: {}")
@@ -239,7 +239,7 @@ async def test_update_default_rule_rejects_yaml_change(monkeypatch):
     def fake_session():
         return _FakeSession([rule])
 
-    monkeypatch.setattr("src.app.services.match_rules.AsyncSessionLocal", fake_session)
+    monkeypatch.setattr("src.app.db.AsyncSessionLocal", fake_session)
 
     with pytest.raises(ConflictError) as exc:
         await service.update_rule(1, yaml_content=VALID_YAML)

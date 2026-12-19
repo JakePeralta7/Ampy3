@@ -18,7 +18,6 @@ The pattern is implemented in [`ServiceBase`][app.services.base.ServiceBase].
     options:
       show_source: true
       members:
-        - get_celery_app
         - get_valkey_client
         - get_sync_target
         - list_sync_targets

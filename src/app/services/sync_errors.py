@@ -4,8 +4,8 @@ from src.app.core.errors import (
     AppError,
     ConflictError,
     NotFoundError,
+    SyncValidationError,
     UpstreamUnavailableError,
-    ValidationFailedError,
 )
 
 
@@ -13,10 +13,6 @@ class SyncNotFoundError(NotFoundError):
     """Raised when a sync record is missing or not owned by the user."""
 
     default_message = "Sync not found"
-
-
-class SyncValidationError(ValidationFailedError):
-    """Raised when a trigger request fails validation."""
 
 
 class SyncConflictError(ConflictError):
@@ -32,3 +28,12 @@ class SyncEnqueueError(AppError):
 
 class SyncTargetUnavailableError(UpstreamUnavailableError):
     """Raised when the sync target cannot produce an answer (e.g. playlist URL)."""
+
+
+__all__ = [
+    "SyncConflictError",
+    "SyncEnqueueError",
+    "SyncNotFoundError",
+    "SyncTargetUnavailableError",
+    "SyncValidationError",
+]

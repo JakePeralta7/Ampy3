@@ -44,6 +44,15 @@ class ValidationFailedError(AppError):
     default_message = "Validation failed"
 
 
+class SyncValidationError(ValidationFailedError):
+    """A sync request or pipeline input is permanently invalid.
+
+    One class for both the API request path and the worker pipeline: a
+    validation failure can never succeed on retry, so the worker's
+    non-retry branch catches every instance instead of only its own copy.
+    """
+
+
 class BadRequestError(AppError):
     """The request cannot be processed as sent (malformed values, unknown keys)."""
 

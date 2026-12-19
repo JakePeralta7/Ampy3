@@ -421,7 +421,7 @@ def _endpoint_request(headers=None):
 
 
 def _patch_setup_service(monkeypatch, fake_session):
-    monkeypatch.setattr(svc_module, "AsyncSessionLocal", lambda: fake_session)
+    monkeypatch.setattr("src.app.db.AsyncSessionLocal", lambda: fake_session)
     monkeypatch.setattr(svc_module, "_align_local_stub", AsyncMock())
     monkeypatch.setattr("src.app.services.get_valkey_client", lambda: _FakeValkey())
     # Task 11: the setup endpoint rate-limits token attempts via Valkey
@@ -639,7 +639,7 @@ async def test_update_settings_transition_to_auth_revokes_stub(monkeypatch):
         SimpleNamespace(key="secret_key", value="k" * 32),
     ]
     fake = _FakeConfigSession([_FakeResult(scalar=None), _FakeResult(rows=rows)])
-    monkeypatch.setattr(svc_module, "AsyncSessionLocal", lambda: fake)
+    monkeypatch.setattr("src.app.db.AsyncSessionLocal", lambda: fake)
     align = AsyncMock()
     monkeypatch.setattr(svc_module, "_align_local_stub", align)
 

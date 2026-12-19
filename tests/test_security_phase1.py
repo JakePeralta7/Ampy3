@@ -316,7 +316,7 @@ async def test_ws_pipeline_sets_audit_actor_for_authenticated_owner(monkeypatch)
 async def test_unmatched_tracks_are_scoped_to_the_user(monkeypatch):
     """get_unmatched_tracks must filter on the owning user."""
     fake = FakeSession()
-    monkeypatch.setattr(sync_service_module, "AsyncSessionLocal", lambda: fake)
+    monkeypatch.setattr("src.app.db.AsyncSessionLocal", lambda: fake)
 
     await syncs_api.get_unmatched_tracks(
         limit=50, db=None, _user=CurrentUser(plex_user_id="user-1")

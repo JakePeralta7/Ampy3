@@ -370,7 +370,7 @@ async def test_trigger_sync_commits_the_new_sync_record(monkeypatch, trigger_env
     from src.app.api import syncs as syncs_api
 
     fake = FakeSession()
-    monkeypatch.setattr(sync_service_module, "AsyncSessionLocal", lambda: fake)
+    monkeypatch.setattr("src.app.db.AsyncSessionLocal", lambda: fake)
 
     response = await syncs_api.trigger_sync(
         body=_request(execution_id="exec-1"),
@@ -392,7 +392,7 @@ async def test_trigger_sync_is_idempotent(monkeypatch, trigger_env):
 
     existing = SimpleNamespace(id=99)
     fake = FakeSession(results=[FakeResult(row=existing)])
-    monkeypatch.setattr(sync_service_module, "AsyncSessionLocal", lambda: fake)
+    monkeypatch.setattr("src.app.db.AsyncSessionLocal", lambda: fake)
 
     response = await syncs_api.trigger_sync(
         body=_request(execution_id="exec-1"),
@@ -413,7 +413,7 @@ async def test_trigger_sync_persists_execution_id_for_scheduled_syncs(monkeypatc
 
     schedule = SimpleNamespace(id=7, execution_id=None)
     fake = FakeSession(results=[FakeResult(row=None), FakeResult(row=schedule)])
-    monkeypatch.setattr(sync_service_module, "AsyncSessionLocal", lambda: fake)
+    monkeypatch.setattr("src.app.db.AsyncSessionLocal", lambda: fake)
 
     response = await syncs_api.trigger_sync(
         body=_request(execution_id="exec-2", schedule_id=7),
@@ -433,7 +433,7 @@ async def test_trigger_sync_scopes_the_idempotency_lookup_to_the_request_target(
     from src.app.api import syncs as syncs_api
 
     fake = FakeSession()
-    monkeypatch.setattr(sync_service_module, "AsyncSessionLocal", lambda: fake)
+    monkeypatch.setattr("src.app.db.AsyncSessionLocal", lambda: fake)
 
     await syncs_api.trigger_sync(
         body=_request(execution_id="exec-1"),
@@ -452,7 +452,7 @@ async def test_trigger_sync_scopes_the_idempotency_lookup_to_the_schedule(monkey
 
     schedule = SimpleNamespace(id=7, execution_id=None)
     fake = FakeSession(results=[FakeResult(row=None), FakeResult(row=schedule)])
-    monkeypatch.setattr(sync_service_module, "AsyncSessionLocal", lambda: fake)
+    monkeypatch.setattr("src.app.db.AsyncSessionLocal", lambda: fake)
 
     await syncs_api.trigger_sync(
         body=_request(execution_id="exec-2", schedule_id=7),
@@ -470,7 +470,7 @@ async def test_trigger_sync_registers_the_task_mapping_before_answering(monkeypa
     from src.app.api import syncs as syncs_api
 
     fake = FakeSession()
-    monkeypatch.setattr(sync_service_module, "AsyncSessionLocal", lambda: fake)
+    monkeypatch.setattr("src.app.db.AsyncSessionLocal", lambda: fake)
 
     await syncs_api.trigger_sync(
         body=_request(execution_id="exec-1"),
@@ -494,7 +494,7 @@ async def test_trigger_sync_discards_the_record_when_the_broker_refuses(monkeypa
     monkeypatch.setattr(scheduler_module, "get_task_dispatcher", lambda: BoomDispatcher())
 
     fake = FakeSession()
-    monkeypatch.setattr(sync_service_module, "AsyncSessionLocal", lambda: fake)
+    monkeypatch.setattr("src.app.db.AsyncSessionLocal", lambda: fake)
 
     with pytest.raises(SyncEnqueueError) as exc_info:
         await syncs_api.trigger_sync(
@@ -525,7 +525,7 @@ async def test_trigger_sync_restores_the_schedule_key_when_the_broker_refuses(
     fake = FakeSession(
         results=[FakeResult(row=None), FakeResult(row=schedule)], get_result=schedule
     )
-    monkeypatch.setattr(sync_service_module, "AsyncSessionLocal", lambda: fake)
+    monkeypatch.setattr("src.app.db.AsyncSessionLocal", lambda: fake)
 
     with pytest.raises(SyncEnqueueError) as exc_info:
         await syncs_api.trigger_sync(

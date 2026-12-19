@@ -68,7 +68,7 @@ The DB pool timeout and per-connection statement timeout are UI-owned startup-bo
 When running locally (no Docker), set `DATABASE_HOST=127.0.0.1` plus `DATABASE_USERNAME`/`DATABASE_PASSWORD` to your local Postgres credentials (or run Postgres in Docker, as in [Local setup](../development/local-setup.md)).
 
 !!! danger "Don't mix session factories"
-    FastAPI routes get an `AsyncSession` via the `get_async_session()` dependency in [`src/app/db.py`][app.db]. Celery tasks get a `Session` via [`session_scope`][app.worker.session.session_scope] (or `get_sync_session()`). Using an async session inside a Celery task will deadlock; using a sync session inside an async route will block the event loop.
+    FastAPI routes get an `AsyncSession` via the `get_async_session()` dependency in [`src/app/db.py`][app.db]. Celery tasks get a `Session` via [`session_scope`][app.worker.session.session_scope]. Using an async session inside a Celery task will deadlock; using a sync session inside an async route will block the event loop.
 
 ## Section: Celery / Valkey
 

@@ -7,8 +7,6 @@ config persistence, and config fingerprint management.
 import json
 import logging
 import secrets
-from collections.abc import AsyncIterator
-from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 
@@ -21,7 +19,7 @@ from src.app.constants import STATIC_USER_CONFIG_KEYS, sensitive_config_keys
 from src.app.core.errors import BadRequestError
 from src.app.core.targets.registry import TargetRegistry
 from src.app.core.urls import InvalidServerUrlError, validate_app_url
-from src.app.db import AsyncSessionLocal, ensure_local_stub_session, revoke_local_stub_session
+from src.app.db import ensure_local_stub_session, revoke_local_stub_session, session_scope
 from src.app.models import Config, IntegrationConnection, UserSession
 from src.app.services.crypto import (
     DecryptionError,
@@ -81,24 +79,6 @@ async def _sync_local_stub_after_auth_change(
     """Align the local stub session row only when the auth mode changed."""
     if was_require_auth != now_require_auth:
         await _align_local_stub(now_require_auth)
-
-
-@asynccontextmanager
-async def _session_scope(session: AsyncSession | None) -> AsyncIterator[AsyncSession]:
-    """Use the caller's session when injected, otherwise open one.
-
-    Routes pass the request session; background and test callers may omit it.
-    An injected session is never closed here — its owner (the FastAPI
-    dependency) is responsible for that — so it stays usable after the call.
-
-    ``isinstance`` (not ``is not None``) matters: tests call route functions
-    directly, which passes the ``Depends(...)`` marker rather than a session.
-    """
-    if isinstance(session, AsyncSession):
-        yield session
-    else:
-        async with AsyncSessionLocal() as owned:
-            yield owned
 
 
 # Non-target user-editable config keys (stored in DB config table).
@@ -361,7 +341,7 @@ class SettingsService:
         Row-presence detection only -- the stored value is not decrypted or
         format-checked, so wrapping stored secrets later cannot break this.
         """
-        async with _session_scope(session) as session:
+        async with session_scope(session) as session:
             stmt = select(Config).where(Config.key == "secret_key")
             result = await session.execute(stmt)
             existing = result.scalar_one_or_none()
@@ -378,7 +358,7 @@ class SettingsService:
         if len(secret_key) < 32:
             return False, "Secret key must be at least 32 characters"
 
-        async with _session_scope(session) as session:
+        async with session_scope(session) as session:
             # Check if already configured
             stmt = select(Config).where(Config.key == "secret_key")
             result = await session.execute(stmt)
@@ -435,7 +415,7 @@ class SettingsService:
 
     async def get_settings(self, *, session: AsyncSession | None = None) -> SettingsSnapshot:
         """Return current settings (env defaults merged with DB overrides)."""
-        async with _session_scope(session) as session:
+        async with session_scope(session) as session:
             stmt = select(Config).where(Config.key.in_(user_config_keys()))
             result = await session.execute(stmt)
             rows = result.scalars().all()
@@ -507,7 +487,7 @@ class SettingsService:
         restart_keys = sorted(k for k in incoming if k in RESTART_REQUIRED_KEYS)
 
         # Encrypt sensitive tokens before storage
-        async with _session_scope(session) as session:
+        async with session_scope(session) as session:
             for key, value in incoming.items():
                 if key not in user_config_keys():
                     raise BadRequestError(f"Unknown setting: {key}")
@@ -607,7 +587,7 @@ class SettingsService:
             new_secret_key = secrets.token_hex(32)
             auto_generated = True
 
-        async with _session_scope(session) as session:
+        async with session_scope(session) as session:
             # Get all sensitive config keys that need re-encryption
             stmt = select(Config).where(Config.key.in_(sensitive_config_keys()))
             result = await session.execute(stmt)
@@ -761,7 +741,7 @@ class SettingsService:
 
     async def get_overrides(self, *, session: AsyncSession | None = None) -> dict[str, str]:
         """Get all config overrides from the database."""
-        async with _session_scope(session) as session:
+        async with session_scope(session) as session:
             stmt = select(Config).where(Config.key.in_(user_config_keys()))
             result = await session.execute(stmt)
             rows = result.scalars().all()

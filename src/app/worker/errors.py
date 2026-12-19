@@ -1,5 +1,7 @@
 """Domain exceptions for the sync pipeline."""
 
+from src.app.core.errors import SyncValidationError
+
 
 class SyncScheduleMissingError(RuntimeError):
     """Raised when a scheduled sync's parent row no longer exists.
@@ -12,14 +14,6 @@ class SyncScheduleMissingError(RuntimeError):
     def __init__(self, sync_id: int) -> None:
         super().__init__(f"Scheduled sync {sync_id} no longer exists")
         self.sync_id = sync_id
-
-
-class SyncValidationError(RuntimeError):
-    """Raised for permanent validation errors that should not be retried.
-
-    Examples: invalid source URL, malformed playlist URL, unknown target.
-    These errors are not transient and will not succeed on retry.
-    """
 
 
 class SyncTargetConnectionError(RuntimeError):
@@ -53,3 +47,13 @@ class FinalizeError(RuntimeError):
     Typically indicates a target API error (permissions, rate limits, server
     error). Usually transient and retryable.
     """
+
+
+__all__ = [
+    "FinalizeError",
+    "MatchError",
+    "SyncScheduleMissingError",
+    "SyncSourceError",
+    "SyncTargetConnectionError",
+    "SyncValidationError",
+]

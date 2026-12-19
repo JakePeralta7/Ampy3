@@ -38,11 +38,6 @@ def reset_services() -> None:
     logger.info("All services reset")
 
 
-def get_celery_app() -> Any:
-    """Dependency injection: Get Celery app instance (lazy singleton)."""
-    return CeleryService.get_instance()
-
-
 def get_valkey_client() -> Any:
     """Dependency injection: Get Valkey client instance (lazy singleton)."""
     return ValkeyService.get_instance()
@@ -124,7 +119,6 @@ def get_sync_service() -> SyncService:
 
 __all__ = [
     "reset_services",
-    "get_celery_app",
     "get_valkey_client",
     "get_ytmusic_client",
     "get_deezer_client",

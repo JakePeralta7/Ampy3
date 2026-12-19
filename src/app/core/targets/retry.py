@@ -24,10 +24,8 @@ from __future__ import annotations
 import asyncio
 import logging
 import random
-import time
 from collections.abc import Awaitable, Callable
 from email.utils import parsedate_to_datetime
-from typing import Any
 
 import httpx
 
@@ -187,34 +185,4 @@ async def call_with_retry[T](
                 exc,
             )
             await sleep(delay)
-            attempt += 1
-
-
-def call_sync_with_retry[T](
-    operation: Callable[[], T],
-    *,
-    max_retries: int = DEFAULT_MAX_RETRIES,
-    is_transient: Callable[[BaseException], bool] = is_transient_http_error,
-    sleep: Callable[[float], None] | None = None,
-    base_delay: float = DEFAULT_BASE_DELAY,
-    max_delay: float = DEFAULT_MAX_DELAY,
-    jitter: Callable[[], float] | None = None,
-) -> T:
-    """Synchronous twin of :func:`call_with_retry` for blocking clients."""
-    if sleep is None:
-        sleep = time.sleep
-    retries = max(0, max_retries)
-    attempt = 0
-    while True:
-        try:
-            return operation()
-        except Exception as exc:  # noqa: BLE001 - classified below
-            if attempt >= retries or not is_transient(exc):
-                raise
-            delay = retry_after_from_exc(exc)
-            if delay is None:
-                delay = backoff_delay(
-                    attempt, base_delay=base_delay, max_delay=max_delay, jitter=jitter
-                )
-            sleep(delay)
             attempt += 1
