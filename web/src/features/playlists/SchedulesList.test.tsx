@@ -4,10 +4,6 @@ import { describe, expect, it, vi } from "vitest";
 import type { ScheduledSync } from "../../api/schedules";
 import { SchedulesList } from "./SchedulesList";
 
-vi.mock("../../hooks/useSourceCatalog", () => ({
-  useSourceCatalog: () => ({ data: undefined }),
-}));
-
 function sync(id: number, isActive: boolean): ScheduledSync {
   return {
     id,

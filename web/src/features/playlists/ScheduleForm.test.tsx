@@ -3,10 +3,6 @@ import { describe, expect, it, vi } from "vitest";
 
 import { ScheduleForm } from "./ScheduleForm";
 
-vi.mock("../../hooks/useSourceCatalog", () => ({
-  useSourceCatalog: () => ({ data: undefined }),
-}));
-
 vi.mock("../../components/ui/TargetSelectDropdown", () => ({
   TargetSelectDropdown: ({
     value,

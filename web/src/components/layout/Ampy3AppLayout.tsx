@@ -28,6 +28,7 @@ import {
 } from "lucide-react";
 import { Outlet, useLocation, useNavigate } from "react-router-dom";
 import { useAuth } from "../../contexts/AuthContext";
+import { useSourceCatalog } from "../../hooks/useSourceCatalog";
 import { useVersion } from "../../hooks/useVersion";
 import { ICONS } from "../../lib/icons";
 import { isSafeHttpUrl, safeImageUrl } from "../../lib/urls";
@@ -139,6 +140,10 @@ export function RouteBoundary() {
 
 export function Ampy3AppLayout() {
   const { user, logout, requireAuth } = useAuth();
+  const { pathname } = useLocation();
+  // Public routes have no session yet; the catalog query would only 401 there.
+  const isPublicRoute = pathname.startsWith("/login") || pathname.startsWith("/setup");
+  useSourceCatalog(!isPublicRoute);
   const { version, repositoryUrl } = useVersion();
   const safeRepositoryUrl = isSafeHttpUrl(repositoryUrl) ? repositoryUrl : null;
   const userAvatar = safeImageUrl(user?.thumb ?? undefined);
