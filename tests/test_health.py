@@ -150,12 +150,21 @@ def test_readiness_never_raises_when_connect_raises(monkeypatch):
 
 
 def test_readiness_timeout_default_is_two_seconds():
-    assert main._READINESS_TIMEOUT_SECONDS == 2.0
+    from src.app.readiness import READY_TIMEOUT_SECONDS
+
+    assert READY_TIMEOUT_SECONDS == 2.0
 
 
 def test_readiness_slow_dep_times_out_into_503(monkeypatch):
-    monkeypatch.setattr(main, "_READINESS_TIMEOUT_SECONDS", 0.2)
+    from src.app.readiness import DatabaseProbe, ReadinessService
+
     monkeypatch.setattr(db_module, "async_engine", _FakeEngine(delay=5.0))
+    monkeypatch.setattr(
+        main.app.state,
+        "readiness_service",
+        ReadinessService(DatabaseProbe(lambda: db_module.async_engine), timeout=0.2),
+        raising=False,
+    )
     started = time.monotonic()
     response = _client().get("/readyz")
     elapsed = time.monotonic() - started

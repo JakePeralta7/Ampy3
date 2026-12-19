@@ -169,6 +169,38 @@ async def test_init_db_bootstraps_when_version_table_empty_and_no_app_tables(mon
     assert events == [("stamp", "head")]
 
 
+def test_ensure_session_factory_reuses_app_state():
+    from types import SimpleNamespace
+
+    app = SimpleNamespace(state=SimpleNamespace())
+    sentinel = object()
+    app.state.session_factory = sentinel
+    assert db.ensure_session_factory(app) is sentinel
+
+
+def test_ensure_session_factory_caches_the_module_factory():
+    from types import SimpleNamespace
+
+    app = SimpleNamespace(state=SimpleNamespace())
+    factory = db.ensure_session_factory(app)
+    assert factory is db.AsyncSessionLocal
+    assert app.state.session_factory is factory
+    assert db.ensure_session_factory(app) is factory
+
+
+def test_ensure_session_factory_builds_from_app_settings():
+    from types import SimpleNamespace
+
+    from src.app.settings import Settings
+
+    settings_obj = Settings()
+    app = SimpleNamespace(state=SimpleNamespace(settings=settings_obj))
+    factory = db.ensure_session_factory(app)
+    assert app.state.session_factory is factory
+    assert str(app.state.engine.url).startswith("postgresql+asyncpg://")
+    assert factory.kw["expire_on_commit"] is True
+
+
 def test_alembic_has_orm_baseline_revision():
     versions_dir = Path(__file__).parents[1] / "alembic" / "versions"
     revisions = sorted(

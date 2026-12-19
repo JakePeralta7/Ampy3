@@ -480,7 +480,7 @@ class SchedulerService(ServiceBase):
         # rows on the scheduler loop, and this engine lives in the web
         # process alongside the main API pool (see the connection budget
         # in docs/operations/monitoring.md).
-        db_url = settings.database_url.replace("postgresql://", "postgresql+asyncpg://")
+        db_url = settings.async_database_url
         statement_timeout_ms = getattr(settings, "db_statement_timeout_ms", 60_000) or 0
         engine = create_async_engine(
             db_url,
