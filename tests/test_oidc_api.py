@@ -39,6 +39,7 @@ from src.app.db import Base
 from src.app.models import AuditLog, Config, UserSession
 from src.app.services import audit as audit_module
 from src.app.services import crypto as crypto_module
+from src.app.services import owner as owner_module
 from src.app.settings import settings
 
 ISSUER = "https://issuer.example.test"
@@ -179,7 +180,7 @@ async def oidc_db(tmp_path, monkeypatch):
     async with engine.begin() as conn:
         await conn.run_sync(Base.metadata.create_all)
     factory = async_sessionmaker(engine, class_=AsyncSession, expire_on_commit=False)
-    monkeypatch.setattr(auth_router, "AsyncSessionLocal", factory)
+    monkeypatch.setattr(owner_module, "AsyncSessionLocal", factory)
     monkeypatch.setattr(tokens_module, "AsyncSessionLocal", factory)
     monkeypatch.setattr(audit_module, "AsyncSessionLocal", factory)
     yield factory

@@ -8,14 +8,11 @@ import hashlib
 import hmac
 import logging
 import secrets
-import uuid
-from datetime import UTC, datetime
 from typing import Any
 
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import JSONResponse, RedirectResponse
 from pydantic import BaseModel, Field
-from sqlalchemy.exc import IntegrityError
 
 from src.app.auth.csrf import (
     ANONYMOUS_BINDING,
@@ -29,15 +26,21 @@ from src.app.auth.plex import PLEX_AUTH_URL, PlexAuthClient
 from src.app.auth.tokens import create_session, destroy_session
 from src.app.core.trusted_proxies import forwarded_proto, resolve_client_ip
 from src.app.core.urls import InvalidServerUrlError, validate_server_url
-from src.app.db import AsyncSessionLocal
-from src.app.models import Config
 from src.app.services.audit import log_event
 from src.app.services.crypto import (
-    decrypt_token,
-    encrypt_token,
     get_pin_binding_key,
     get_session_signing_key,
 )
+from src.app.services.owner import get_owner_id as _get_owner_id
+from src.app.services.owner import get_owner_oidc_binding as _get_owner_oidc_binding
+from src.app.services.owner import (
+    get_owner_plex_token,
+    get_plex_server_url,
+    save_plex_target,
+)
+from src.app.services.owner import get_plex_client_id as _get_client_id
+from src.app.services.owner import try_register_oidc_owner as _try_register_oidc_owner
+from src.app.services.owner import try_register_plex_owner as _try_register_owner
 from src.app.services.valkey import RATE_LIMIT_SCRIPT, ValkeyService
 from src.app.services.websocket_manager import get_websocket_manager
 from src.app.settings import settings
@@ -67,112 +70,6 @@ PIN_CALLBACK_IP_MAX_ATTEMPTS = 10
 PIN_CALLBACK_ID_MAX_ATTEMPTS = 5
 
 
-async def _get_client_id() -> str:
-    """Return a stable Plex client identifier (persisted in the config table).
-
-    Reads the config row on each call (no process cache) so an update through
-    the Settings API takes effect live for the next Plex login/setup request.
-    """
-    async with AsyncSessionLocal() as session:
-        from sqlalchemy import select
-
-        row = (
-            await session.execute(select(Config).where(Config.key == "plex_client_id"))
-        ).scalar_one_or_none()
-
-        if row and row.value:
-            return row.value
-
-        new_id = str(uuid.uuid4())
-        if row is not None:
-            row.value = new_id
-        else:
-            session.add(Config(key="plex_client_id", value=new_id))
-        try:
-            await session.commit()
-        except IntegrityError:
-            # A concurrent first login inserted the row first (mirrors
-            # _try_register_owner): roll back and re-read the winning id
-            # instead of failing with a 500.
-            await session.rollback()
-            row = (
-                await session.execute(select(Config).where(Config.key == "plex_client_id"))
-            ).scalar_one_or_none()
-            if row is None or not row.value:
-                raise
-            return row.value
-        return new_id
-
-
-async def _get_owner_id() -> str | None:
-    """Return the stored owner plex_user_id, or ``None`` if unregistered."""
-    async with AsyncSessionLocal() as session:
-        from sqlalchemy import select
-
-        row = (
-            await session.execute(select(Config).where(Config.key == "owner_plex_user_id"))
-        ).scalar_one_or_none()
-        return row.value if row else None
-
-
-async def _try_register_owner(plex_user_id: str, auth_token: str) -> bool:
-    """Atomically claim the owner role; return False if another user won.
-
-    ``config.key`` is a primary key, so two simultaneous first logins cannot
-    both insert ``owner_plex_user_id``. The loser gets an IntegrityError and
-    re-reads the stored owner instead of trusting its own read-then-write.
-    """
-    async with AsyncSessionLocal() as session:
-        session.add(Config(key="owner_plex_user_id", value=plex_user_id))
-        session.add(Config(key="owner_plex_token", value=encrypt_token(auth_token)))
-        try:
-            await session.commit()
-            return True
-        except IntegrityError:
-            await session.rollback()
-            return False
-
-
-async def _get_owner_oidc_binding() -> tuple[str | None, str | None]:
-    """Return the stored OIDC owner (issuer, subject) pair, if present."""
-    async with AsyncSessionLocal() as session:
-        from sqlalchemy import select
-
-        rows = (
-            (
-                await session.execute(
-                    select(Config).where(
-                        Config.key.in_(("owner_oidc_issuer", "owner_oidc_subject"))
-                    )
-                )
-            )
-            .scalars()
-            .all()
-        )
-        values = {row.key: row.value for row in rows}
-        return values.get("owner_oidc_issuer"), values.get("owner_oidc_subject")
-
-
-async def _try_register_oidc_owner(owner_id: str, issuer: str, subject: str) -> bool:
-    """Atomically claim the owner role for an OIDC identity.
-
-    Inserts the synthetic ``owner_plex_user_id`` key and the OIDC binding rows
-    in one transaction. ``config.key`` is a primary key, so a concurrent
-    first login (Plex or OIDC) that won the race yields IntegrityError; the
-    rows roll back and the caller re-reads the stored owner instead.
-    """
-    async with AsyncSessionLocal() as session:
-        session.add(Config(key="owner_plex_user_id", value=owner_id))
-        session.add(Config(key="owner_oidc_issuer", value=issuer))
-        session.add(Config(key="owner_oidc_subject", value=subject))
-        try:
-            await session.commit()
-            return True
-        except IntegrityError:
-            await session.rollback()
-            return False
-
-
 async def claim_or_verify_oidc_owner(issuer: str, subject: str) -> tuple[str | None, bool]:
     """Claim the owner for an OIDC subject, or verify it is the stored owner.
 
@@ -196,28 +93,6 @@ async def claim_or_verify_oidc_owner(issuer: str, subject: str) -> tuple[str | N
     if stored_issuer == issuer and stored_subject == subject:
         return owner_id, False
     return None, False
-
-
-async def get_owner_plex_token() -> str | None:
-    """Return the owner's Plex token, or ``None`` if not stored."""
-    async with AsyncSessionLocal() as session:
-        from sqlalchemy import select
-
-        row = (
-            await session.execute(select(Config).where(Config.key == "owner_plex_token"))
-        ).scalar_one_or_none()
-        return decrypt_token(row.value) if row else None
-
-
-async def get_plex_server_url() -> str | None:
-    """Return the configured Plex Media Server URL, or ``None``."""
-    async with AsyncSessionLocal() as session:
-        from sqlalchemy import select
-
-        row = (
-            await session.execute(select(Config).where(Config.key == "plex_server_url"))
-        ).scalar_one_or_none()
-        return row.value if row else None
 
 
 def _client_ip(request: Request) -> str:
@@ -806,23 +681,7 @@ async def plex_setup(
     # Use the verified working URL instead of the user's selection
     server_url = working_url
 
-    async with AsyncSessionLocal() as session:
-        from sqlalchemy import select
-
-        for key, value in [("plex_host", server_url), ("plex_token", encrypt_token(access_token))]:
-            stmt = select(Config).where(Config.key == key)
-            row = (await session.execute(stmt)).scalar_one_or_none()
-            if row:
-                row.value = value
-                row.updated_at = datetime.now(UTC)
-            else:
-                session.add(Config(key=key, value=value, updated_at=datetime.now(UTC)))
-
-        await session.commit()
-
-    from src.app.services.target import TargetService
-
-    TargetService.reset()
+    await save_plex_target(server_url, access_token)
 
     await log_event(
         "plex_target_configured",

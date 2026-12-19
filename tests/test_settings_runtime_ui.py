@@ -24,6 +24,7 @@ from src.app.core.errors import BadRequestError
 from src.app.models import Config
 from src.app.schemas.settings import SettingsOut, SettingsUpdate
 from src.app.services import crypto
+from src.app.services import owner as owner_module
 from src.app.services.settings_service import (
     RESTART_REQUIRED_KEYS,
     SettingsService,
@@ -347,7 +348,7 @@ def test_worker_restart_loads_retention_settings_from_db(
 async def test_plex_client_id_applies_live_from_config_row(
     session_factory, monkeypatch: pytest.MonkeyPatch
 ):
-    monkeypatch.setattr(auth_router, "AsyncSessionLocal", session_factory)
+    monkeypatch.setattr(owner_module, "AsyncSessionLocal", session_factory)
     service = SettingsService()
 
     async with session_factory() as db:
