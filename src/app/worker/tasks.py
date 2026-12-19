@@ -390,6 +390,421 @@ def _spawn_target_children(  # noqa: PLR0913
     return spawned_any, pending_run_ids
 
 
+@dataclasses.dataclass
+class SyncDispatchOutcome:
+    """Result of one ``SyncDispatch`` run.
+
+    Carries the task return payload plus the control facts the Celery task and
+    the postrun signal need: whether per-target children were spawned (the
+    dispatch lock must outlive this run), and whether the task should retry.
+    """
+
+    status: str = "SUCCESS"
+    sync_id: int | None = None
+    execution_id: str | None = None
+    stats: dict[str, int] | None = None
+    spawned_targets: bool = False
+    error: BaseException | None = None
+    error_traceback: Any = None
+    retry_kwargs: dict[str, Any] | None = None
+    retry_countdown: int | None = None
+
+    def as_result(self) -> dict[str, Any]:
+        if self.status == "SUCCESS":
+            return {"status": "SUCCESS", "stats": self.stats or {"matched": 0, "failed": 0}}
+        if self.status == "DISPATCHED":
+            return {
+                "status": "DISPATCHED",
+                "sync_id": self.sync_id,
+                "execution_id": self.execution_id,
+            }
+        return {"status": self.status, "sync_id": self.sync_id}
+
+
+class SyncDispatch:
+    """Orchestrates one ``sync_playlists_task`` execution.
+
+    Owns the fetch-once-then-spawn-children flow and returns a
+    :class:`SyncDispatchOutcome` instead of raising Celery control exceptions;
+    the thin task wrapper performs the retry/re-raise. Per-run state lives on
+    the outcome (never on the reused Celery task object); the postrun signal
+    reads it from the per-execution registry.
+    """
+
+    def __init__(
+        self,
+        task: Any,
+        *,
+        playlist_url: str,
+        source: str = DEFAULT_SOURCE,
+        target_ids: list[str] | None = None,
+        schedule_id: int | None = None,
+        target_playlist_name: str | None = None,
+        dispatch_token: str | None = None,
+        execution_id: str | None = None,
+        user_id: str | None = None,
+        sync_id: int | None = None,
+    ) -> None:
+        self._task = task
+        self.playlist_url = playlist_url
+        self.source = source
+        self.target_ids = target_ids
+        self.schedule_id = schedule_id
+        self.target_playlist_name = target_playlist_name
+        self.dispatch_token = dispatch_token
+        self.execution_id = execution_id
+        self.user_id = user_id
+        self.sync_id = sync_id
+
+    def run(self) -> SyncDispatchOutcome:
+        task = self._task
+        playlist_url = self.playlist_url
+        source = self.source
+        target_ids = self.target_ids
+        schedule_id = self.schedule_id
+        target_playlist_name = self.target_playlist_name
+        dispatch_token = self.dispatch_token
+        execution_id = self.execution_id
+        user_id = self.user_id
+        sync_id = self.sync_id
+        outcome = SyncDispatchOutcome()
+
+        # Same per-process fingerprint check as the child tasks, at parent entry:
+        # the fetch phase decrypts source credentials (e.g. ytmusic_auth) in this
+        # process before dispatching any children, so a rotation must refresh
+        # settings/crypto here first — children refreshing later cannot rescue a
+        # parent that already failed (or fetched) under the old key.
+        _refresh_config_if_changed()
+
+        if not target_ids:
+            target_ids = [DEFAULT_TARGET]
+
+        # The id the task is tracked under. API-triggered runs know the sync
+        # record upfront (ad-hoc: pre-created by the handler, scheduled: the
+        # schedule id); scheduler-triggered runs only know the schedule id.
+        registry_id = sync_id or schedule_id
+        if registry_id is not None:
+            register_sync_task(registry_id, task.request.id)
+
+        resource_id = str(schedule_id) if schedule_id else None
+        log_event_sync(
+            event_type="sync.started",
+            resource_type="playlist",
+            resource_id=resource_id,
+            summary=(
+                f"Sync started for {source} playlist — {playlist_url} ({len(target_ids)} target(s))"
+            ),
+            actor_user_id=user_id,
+        )
+
+        started_at: str | None = None
+        execution_id = execution_id or uuid.uuid4().hex
+        requested_sync_id = sync_id
+        # Claims whose child was never enqueued (partial spawn); failed
+        # terminally only if this parent attempt fails permanently. The spawn
+        # helper updates this progress dict as it goes so a mid-loop broker
+        # failure still reports what was dispatched/claimed before the raise.
+        spawn_progress: dict[str, Any] = {
+            "spawned_any": False,
+            "pending_run_ids": [],
+            "started": False,
+        }
+
+        with task_scope(
+            # sync_id is known upfront for API-triggered syncs (created in the
+            # API handler for idempotency); scheduler-triggered syncs fall back
+            # to schedule_id.
+            task_id=task.request.id,
+            task_name=task.name,
+            sync_id=sync_id or schedule_id,
+            target_id=",".join(target_ids),
+        ):
+            t0 = time.monotonic()
+            logger.info(
+                "Sync started: source=%s url=%s targets=%d sync_id=%s",
+                source,
+                playlist_url,
+                len(target_ids),
+                sync_id,
+            )
+
+            try:
+                title = target_playlist_name or playlist_url
+                started_at = datetime.now(UTC).isoformat()
+                # Key the fetch phase by sync_id or schedule_id consistently
+                # (ad-hoc syncs have no schedule_id; keying only by schedule
+                # left their fetch status invisible until completion).
+                if registry_id is not None:
+                    set_fetch_phase(
+                        registry_id,
+                        "running",
+                        started_at=started_at,
+                        execution_id=execution_id,
+                    )
+
+                result = SyncPipeline.fetch_source(
+                    playlist_url,
+                    source,
+                    schedule_id,
+                    target_ids,
+                    playlist_title=title,
+                    execution_id=execution_id,
+                    user_id=user_id,
+                    sync_id=sync_id,
+                )
+                sync_id = result["sync_id"]
+                update_log_context(sync_id=sync_id)
+                track_items = result["track_items"]
+                set_fetch_phase(
+                    sync_id,
+                    "completed",
+                    started_at=started_at,
+                    completed_at=datetime.now(UTC).isoformat(),
+                    execution_id=execution_id,
+                )
+
+                if not track_items:
+                    logger.info(
+                        "No tracks to match for sync %d (Sync finished in %.2fs)",
+                        sync_id,
+                        time.monotonic() - t0,
+                    )
+                    # A retry attempt can reach this exit with fresh spawn
+                    # progress while an earlier attempt's child is still in
+                    # flight; only the DB knows. Keep the lock in that case.
+                    outcome.spawned_targets = _db_has_dispatched_child(sync_id, execution_id)
+                    if registry_id is not None:
+                        unregister_sync_task(registry_id, task.request.id)
+                    outcome.status = "SUCCESS"
+                    outcome.stats = {"matched": 0, "failed": 0}
+                    outcome.sync_id = sync_id
+                    outcome.execution_id = execution_id
+                    return outcome
+
+                # Claim-then-dispatch per target: a retry/redelivery after a
+                # partial failure respawns only the targets still pending.
+                spawned_any, _pending = _spawn_target_children(
+                    sync_id=sync_id,
+                    target_ids=target_ids,
+                    playlist_title=result["playlist_title"],
+                    track_items=track_items,
+                    source=source,
+                    playlist_url=playlist_url,
+                    resource_id=resource_id,
+                    execution_id=execution_id,
+                    user_id=user_id,
+                    schedule_id=schedule_id,
+                    dispatch_token=dispatch_token,
+                    progress=spawn_progress,
+                )
+                outcome.spawned_targets = spawned_any
+
+                if registry_id is not None:
+                    unregister_sync_task(registry_id, task.request.id)
+                logger.info(
+                    "Dispatched %d target task(s) for sync %d in %.2fs",
+                    len(target_ids),
+                    sync_id,
+                    time.monotonic() - t0,
+                )
+                outcome.status = "DISPATCHED"
+                outcome.sync_id = sync_id
+                outcome.execution_id = execution_id
+                return outcome
+            except SyncScheduleMissingError as exc:
+                outcome.spawned_targets = _db_has_dispatched_child(
+                    _parent_effective_sync_id(sync_id, requested_sync_id, schedule_id),
+                    execution_id,
+                )
+                if registry_id is not None:
+                    unregister_sync_task(registry_id, task.request.id)
+                set_fetch_phase(
+                    registry_id,
+                    "failed",
+                    started_at=started_at,
+                    completed_at=datetime.now(UTC).isoformat(),
+                    execution_id=execution_id,
+                )
+                logger.warning("Dropping task: %s", exc)
+                outcome.status = "DROPPED"
+                outcome.sync_id = registry_id
+                return outcome
+            except SyncValidationError as exc:
+                # Validation errors are permanent — do not retry
+                log_event_sync(
+                    event_type="sync.failed",
+                    resource_type="playlist",
+                    resource_id=resource_id,
+                    summary=f"Sync validation failed: {exc} — {playlist_url}",
+                    details={"error": str(exc), "playlist_url": playlist_url},
+                    actor_user_id=user_id,
+                )
+                logger.error("Sync validation error (non-retryable): %s — %s", exc, playlist_url)
+                outcome.spawned_targets = _db_has_dispatched_child(
+                    _parent_effective_sync_id(sync_id, requested_sync_id, schedule_id),
+                    execution_id,
+                )
+                if registry_id is not None:
+                    unregister_sync_task(registry_id, task.request.id)
+                set_fetch_phase(
+                    registry_id,
+                    "failed",
+                    started_at=started_at,
+                    completed_at=datetime.now(UTC).isoformat(),
+                    execution_id=execution_id,
+                )
+                outcome.status = "VALIDATION_ERROR"
+                outcome.sync_id = registry_id
+                return outcome
+            except Exception as exc:
+                log_event_sync(
+                    event_type="sync.failed",
+                    resource_type="playlist",
+                    resource_id=resource_id,
+                    summary=f"Sync failed: {exc} — {playlist_url}",
+                    details={"error": str(exc), "playlist_url": playlist_url},
+                    actor_user_id=user_id,
+                )
+                attempt = task.request.retries + 1
+                if task.request.retries >= task.max_retries:
+                    logger.error(
+                        "Sync failed permanently after %d attempt(s): %s — %s",
+                        attempt,
+                        exc,
+                        playlist_url,
+                        exc_info=True,
+                    )
+                    # Partial spawn under upfront slot counting: every target's
+                    # slot was counted at lock acquire, so targets whose child
+                    # was never enqueued (claimed-and-rolled-back, or never
+                    # reached this loop) are recorded terminally failed now —
+                    # not left pending until the lock TTL — and each such slot
+                    # is retired with exactly one compensating decrement,
+                    # gated by the pending→failed transition in
+                    # fail_unspawned_target_runs. Already-dispatched children
+                    # still own their slots' terminal decrements, so the lock
+                    # drains as they finish; with none dispatched (or
+                    # outstanding) the postrun releases it outright.
+                    from src.app.services.scheduler import decrement_dispatch_counter
+                    from src.app.worker.pipeline import (
+                        fail_pending_runs,
+                        fail_pending_runs_for_execution,
+                        fail_unspawned_target_runs,
+                    )
+
+                    effective_sync_id = _parent_effective_sync_id(
+                        sync_id, requested_sync_id, schedule_id
+                    )
+                    # DB-derived dispatched state first: on a retry attempt that
+                    # exits before the spawn loop, per-attempt progress knows
+                    # nothing of children an earlier attempt dispatched, but the
+                    # SyncRun rows for this execution do. Assign BEFORE the
+                    # fail helpers below so a helper failure cannot skip the
+                    # assignment (the postrun would otherwise release the lock
+                    # under an in-flight child) or mask the original error.
+                    outcome.spawned_targets = bool(spawn_progress.get("spawned_any")) or (
+                        _db_has_dispatched_child(effective_sync_id, execution_id)
+                    )
+                    compensable_run_ids: list[int] = []
+                    try:
+                        if effective_sync_id is not None and (
+                            spawn_progress.get("started") or outcome.spawned_targets
+                        ):
+                            # (Re)claims per target DB-scoped by execution: fails
+                            # earlier attempts' pending claims and never-claimed
+                            # targets alike, each with exactly one compensating
+                            # decrement below, gated by pending→failed.
+                            compensable_run_ids, has_dispatched = fail_unspawned_target_runs(
+                                effective_sync_id, target_ids, execution_id, str(exc)
+                            )
+                            if has_dispatched:
+                                outcome.spawned_targets = True
+                        elif effective_sync_id is not None:
+                            # No child dispatched by any attempt (nothing keeps
+                            # the lock after this postrun), but earlier attempts
+                            # may still have left pending claims behind: fail
+                            # those DB-scoped rather than leaving them pending.
+                            compensable_run_ids = fail_pending_runs_for_execution(
+                                effective_sync_id, execution_id, str(exc)
+                            )
+                        else:
+                            fail_pending_runs(
+                                list(spawn_progress.get("pending_run_ids") or []), str(exc)
+                            )
+                    except Exception:
+                        # The original failure is the one that must propagate;
+                        # terminal-failure bookkeeping is best-effort on top of
+                        # it (unretired slots fall back to the lock TTL).
+                        logger.warning(
+                            "Failed to terminally fail unspawned target runs for sync %s "
+                            "execution %s",
+                            effective_sync_id,
+                            execution_id,
+                            exc_info=True,
+                        )
+                        compensable_run_ids = []
+                    if schedule_id is not None and dispatch_token:
+                        for _run_id in compensable_run_ids:
+                            decrement_dispatch_counter(int(schedule_id), str(dispatch_token))
+                    set_fetch_phase(
+                        registry_id,
+                        "failed",
+                        started_at=started_at,
+                        completed_at=datetime.now(UTC).isoformat(),
+                        execution_id=execution_id,
+                    )
+                    if registry_id is not None:
+                        unregister_sync_task(registry_id, task.request.id)
+                    outcome.error = exc
+                    outcome.error_traceback = exc.__traceback__
+                    outcome.sync_id = registry_id
+                    return outcome
+                logger.warning(
+                    "Sync failed (attempt %d/%d), retrying in ~%ds: %s — %s",
+                    attempt,
+                    task.max_retries,
+                    _retry_countdown(task.request.retries),
+                    exc,
+                    playlist_url,
+                    exc_info=True,
+                )
+                # Carry the (possibly locally minted) execution_id into the
+                # retry message so per-target claims dedupe across attempts
+                # even when the original enqueue omitted it.
+                outcome.retry_kwargs = {
+                    "playlist_url": playlist_url,
+                    "source": source,
+                    "target_ids": target_ids,
+                    "schedule_id": schedule_id,
+                    "target_playlist_name": target_playlist_name,
+                    "dispatch_token": dispatch_token,
+                    "execution_id": execution_id,
+                    "user_id": user_id,
+                    "sync_id": requested_sync_id,
+                }
+                outcome.retry_countdown = _retry_countdown(task.request.retries)
+                outcome.error = exc
+                outcome.error_traceback = exc.__traceback__
+                outcome.sync_id = registry_id
+                return outcome
+
+
+# Per-execution outcomes for the dispatch-lock postrun signal. Keyed by
+# Celery request id so nothing is stored on the reused task object; the task
+# records its outcome before any retry/re-raise and the signal pops it.
+_dispatch_outcomes: dict[str, SyncDispatchOutcome] = {}
+
+
+def _dispatch_task_key(sender: Any) -> str:
+    request = getattr(sender, "request", None)
+    task_id = getattr(request, "id", None)
+    return str(task_id) if task_id is not None else ""
+
+
+def _take_dispatch_outcome(sender: Any) -> SyncDispatchOutcome | None:
+    return _dispatch_outcomes.pop(_dispatch_task_key(sender), None)
+
+
 @celery_app.task(
     bind=True,
     max_retries=3,
@@ -410,316 +825,37 @@ def sync_playlists_task(
 ):
     """Fetch source playlist once, then dispatch per-target sync tasks.
 
-    ``dispatch_token`` is the owner token of the per-schedule dispatch lock
-    acquired by the scheduler. The lock is handed to this run's per-target
-    children (see ``_release_dispatch_lock_on_postrun``); this task only
-    releases it when it never spawned any children.
-
-    ``sync_id`` is the pre-created ScheduledPlaylistSync record ID (for idempotency).
+    Thin Celery wrapper: :class:`SyncDispatch` owns the orchestration and
+    returns an outcome; this function records it for the postrun lock release,
+    then performs the retry/re-raise. ``dispatch_token`` is the owner token of
+    the per-schedule dispatch lock acquired by the scheduler; the lock is
+    handed to this run's per-target children (see
+    ``_release_dispatch_lock_on_postrun``).
     """
-    # Whether this run handed the dispatch lock to per-target children. See
-    # ``_release_dispatch_lock_on_postrun`` — the parent only releases the
-    # lock when it never spawned children. Reset *before* the config
-    # refresh: Celery task objects are reused across executions in a worker
-    # process, so a stale True left by a previous run would make the
-    # fail-closed RuntimeError path skip the dispatch-lock release and leak
-    # the lock until its TTL.
-    self.spawned_targets = False
-
-    # Same per-process fingerprint check as the child tasks, at parent entry:
-    # the fetch phase decrypts source credentials (e.g. ytmusic_auth) in this
-    # process before dispatching any children, so a rotation must refresh
-    # settings/crypto here first — children refreshing later cannot rescue a
-    # parent that already failed (or fetched) under the old key.
-    _refresh_config_if_changed()
-
-    if not target_ids:
-        target_ids = [DEFAULT_TARGET]
-
-    # The id the task is tracked under. API-triggered runs know the sync
-    # record upfront (ad-hoc: pre-created by the handler, scheduled: the
-    # schedule id); scheduler-triggered runs only know the schedule id.
-    registry_id = sync_id or schedule_id
-    if registry_id is not None:
-        register_sync_task(registry_id, self.request.id)
-
-    resource_id = str(schedule_id) if schedule_id else None
-    log_event_sync(
-        event_type="sync.started",
-        resource_type="playlist",
-        resource_id=resource_id,
-        summary=(
-            f"Sync started for {source} playlist — {playlist_url} ({len(target_ids)} target(s))"
-        ),
-        actor_user_id=user_id,
-    )
-
-    started_at: str | None = None
-    execution_id = execution_id or uuid.uuid4().hex
-    requested_sync_id = sync_id
-    # Claims whose child was never enqueued (partial spawn); failed
-    # terminally only if this parent attempt fails permanently. The spawn
-    # helper updates this progress dict as it goes so a mid-loop broker
-    # failure still reports what was dispatched/claimed before the raise.
-    spawn_progress: dict[str, Any] = {"spawned_any": False, "pending_run_ids": [], "started": False}
-
-    with task_scope(
-        # sync_id is known upfront for API-triggered syncs (created in API handler for idempotency)
-        # For scheduler-triggered syncs, sync_id is None and we fall back to schedule_id
-        task_id=self.request.id,
-        task_name=self.name,
-        sync_id=sync_id or schedule_id,
-        target_id=",".join(target_ids),
-    ):
-        t0 = time.monotonic()
-        logger.info(
-            "Sync started: source=%s url=%s targets=%d sync_id=%s",
-            source,
-            playlist_url,
-            len(target_ids),
-            sync_id,
-        )
-
-        try:
-            title = target_playlist_name or playlist_url
-            started_at = datetime.now(UTC).isoformat()
-            # Key the fetch phase by sync_id or schedule_id consistently
-            # (ad-hoc syncs have no schedule_id; keying only by schedule
-            # left their fetch status invisible until completion).
-            if registry_id is not None:
-                set_fetch_phase(
-                    registry_id,
-                    "running",
-                    started_at=started_at,
-                    execution_id=execution_id,
-                )
-
-            result = SyncPipeline.fetch_source(
-                playlist_url,
-                source,
-                schedule_id,
-                target_ids,
-                playlist_title=title,
-                execution_id=execution_id,
-                user_id=user_id,
-                sync_id=sync_id,
-            )
-            sync_id = result["sync_id"]
-            update_log_context(sync_id=sync_id)
-            track_items = result["track_items"]
-            set_fetch_phase(
-                sync_id,
-                "completed",
-                started_at=started_at,
-                completed_at=datetime.now(UTC).isoformat(),
-                execution_id=execution_id,
-            )
-
-            if not track_items:
-                logger.info(
-                    "No tracks to match for sync %d (Sync finished in %.2fs)",
-                    sync_id,
-                    time.monotonic() - t0,
-                )
-                # A retry attempt can reach this exit with fresh spawn
-                # progress while an earlier attempt's child is still in
-                # flight; only the DB knows. Keep the lock in that case.
-                self.spawned_targets = _db_has_dispatched_child(sync_id, execution_id)
-                if registry_id is not None:
-                    unregister_sync_task(registry_id, self.request.id)
-                return {"status": "SUCCESS", "stats": {"matched": 0, "failed": 0}}
-
-            # Claim-then-dispatch per target: a retry/redelivery after a
-            # partial failure respawns only the targets still pending.
-            spawned_any, _pending = _spawn_target_children(
-                sync_id=sync_id,
-                target_ids=target_ids,
-                playlist_title=result["playlist_title"],
-                track_items=track_items,
-                source=source,
-                playlist_url=playlist_url,
-                resource_id=resource_id,
-                execution_id=execution_id,
-                user_id=user_id,
-                schedule_id=schedule_id,
-                dispatch_token=dispatch_token,
-                progress=spawn_progress,
-            )
-            self.spawned_targets = spawned_any
-
-            if registry_id is not None:
-                unregister_sync_task(registry_id, self.request.id)
-            logger.info(
-                "Dispatched %d target task(s) for sync %d in %.2fs",
-                len(target_ids),
-                sync_id,
-                time.monotonic() - t0,
-            )
-            return {"status": "DISPATCHED", "sync_id": sync_id, "execution_id": execution_id}
-        except SyncScheduleMissingError as e:
-            self.spawned_targets = _db_has_dispatched_child(
-                _parent_effective_sync_id(sync_id, requested_sync_id, schedule_id), execution_id
-            )
-            if registry_id is not None:
-                unregister_sync_task(registry_id, self.request.id)
-            set_fetch_phase(
-                registry_id,
-                "failed",
-                started_at=started_at,
-                completed_at=datetime.now(UTC).isoformat(),
-                execution_id=execution_id,
-            )
-            logger.warning("Dropping task: %s", e)
-            return {"status": "DROPPED", "sync_id": registry_id}
-        except SyncValidationError as e:
-            # Validation errors are permanent — do not retry
-            log_event_sync(
-                event_type="sync.failed",
-                resource_type="playlist",
-                resource_id=resource_id,
-                summary=f"Sync validation failed: {e} — {playlist_url}",
-                details={"error": str(e), "playlist_url": playlist_url},
-                actor_user_id=user_id,
-            )
-            logger.error("Sync validation error (non-retryable): %s — %s", e, playlist_url)
-            self.spawned_targets = _db_has_dispatched_child(
-                _parent_effective_sync_id(sync_id, requested_sync_id, schedule_id), execution_id
-            )
-            if registry_id is not None:
-                unregister_sync_task(registry_id, self.request.id)
-            set_fetch_phase(
-                registry_id,
-                "failed",
-                started_at=started_at,
-                completed_at=datetime.now(UTC).isoformat(),
-                execution_id=execution_id,
-            )
-            return {"status": "VALIDATION_ERROR", "sync_id": registry_id}
-        except Exception as e:
-            log_event_sync(
-                event_type="sync.failed",
-                resource_type="playlist",
-                resource_id=resource_id,
-                summary=f"Sync failed: {e} — {playlist_url}",
-                details={"error": str(e), "playlist_url": playlist_url},
-                actor_user_id=user_id,
-            )
-            attempt = self.request.retries + 1
-            if self.request.retries >= self.max_retries:
-                logger.error(
-                    "Sync failed permanently after %d attempt(s): %s — %s",
-                    attempt,
-                    e,
-                    playlist_url,
-                    exc_info=True,
-                )
-                # Partial spawn under upfront slot counting: every target's
-                # slot was counted at lock acquire, so targets whose child
-                # was never enqueued (claimed-and-rolled-back, or never
-                # reached this loop) are recorded terminally failed now —
-                # not left pending until the lock TTL — and each such slot
-                # is retired with exactly one compensating decrement,
-                # gated by the pending→failed transition in
-                # fail_unspawned_target_runs. Already-dispatched children
-                # still own their slots' terminal decrements, so the lock
-                # drains as they finish; with none dispatched (or
-                # outstanding) the postrun releases it outright.
-                from src.app.services.scheduler import decrement_dispatch_counter
-                from src.app.worker.pipeline import (
-                    fail_pending_runs,
-                    fail_pending_runs_for_execution,
-                    fail_unspawned_target_runs,
-                )
-
-                effective_sync_id = _parent_effective_sync_id(
-                    sync_id, requested_sync_id, schedule_id
-                )
-                # DB-derived dispatched state first: on a retry attempt that
-                # exits before the spawn loop, per-attempt progress knows
-                # nothing of children an earlier attempt dispatched, but the
-                # SyncRun rows for this execution do. Assign BEFORE the
-                # fail helpers below so a helper failure cannot skip the
-                # assignment (the postrun would otherwise release the lock
-                # under an in-flight child) or mask the original error.
-                self.spawned_targets = bool(spawn_progress.get("spawned_any")) or (
-                    _db_has_dispatched_child(effective_sync_id, execution_id)
-                )
-                compensable_run_ids: list[int] = []
-                try:
-                    if effective_sync_id is not None and (
-                        spawn_progress.get("started") or self.spawned_targets
-                    ):
-                        # (Re)claims per target DB-scoped by execution: fails
-                        # earlier attempts' pending claims and never-claimed
-                        # targets alike, each with exactly one compensating
-                        # decrement below, gated by pending→failed.
-                        compensable_run_ids, has_dispatched = fail_unspawned_target_runs(
-                            effective_sync_id, target_ids, execution_id, str(e)
-                        )
-                        if has_dispatched:
-                            self.spawned_targets = True
-                    elif effective_sync_id is not None:
-                        # No child dispatched by any attempt (nothing keeps
-                        # the lock after this postrun), but earlier attempts
-                        # may still have left pending claims behind: fail
-                        # those DB-scoped rather than leaving them pending.
-                        compensable_run_ids = fail_pending_runs_for_execution(
-                            effective_sync_id, execution_id, str(e)
-                        )
-                    else:
-                        fail_pending_runs(list(spawn_progress.get("pending_run_ids") or []), str(e))
-                except Exception:
-                    # The original failure is the one that must propagate;
-                    # terminal-failure bookkeeping is best-effort on top of
-                    # it (unretired slots fall back to the lock TTL).
-                    logger.warning(
-                        "Failed to terminally fail unspawned target runs for sync %s execution %s",
-                        effective_sync_id,
-                        execution_id,
-                        exc_info=True,
-                    )
-                    compensable_run_ids = []
-                if schedule_id is not None and dispatch_token:
-                    for _run_id in compensable_run_ids:
-                        decrement_dispatch_counter(int(schedule_id), str(dispatch_token))
-                set_fetch_phase(
-                    registry_id,
-                    "failed",
-                    started_at=started_at,
-                    completed_at=datetime.now(UTC).isoformat(),
-                    execution_id=execution_id,
-                )
-                if registry_id is not None:
-                    unregister_sync_task(registry_id, self.request.id)
-                raise
-            logger.warning(
-                "Sync failed (attempt %d/%d), retrying in ~%ds: %s — %s",
-                attempt,
-                self.max_retries,
-                _retry_countdown(self.request.retries),
-                e,
-                playlist_url,
-                exc_info=True,
-            )
-            # Carry the (possibly locally minted) execution_id into the
-            # retry message so per-target claims dedupe across attempts
-            # even when the original enqueue omitted it.
-            retry_kwargs: dict[str, Any] = {
-                "playlist_url": playlist_url,
-                "source": source,
-                "target_ids": target_ids,
-                "schedule_id": schedule_id,
-                "target_playlist_name": target_playlist_name,
-                "dispatch_token": dispatch_token,
-                "execution_id": execution_id,
-                "user_id": user_id,
-                "sync_id": requested_sync_id,
-            }
-            raise self.retry(
-                exc=e,
-                countdown=_retry_countdown(self.request.retries),
-                kwargs=retry_kwargs,
-            ) from e
+    task_key = _dispatch_task_key(self)
+    _dispatch_outcomes.pop(task_key, None)
+    outcome = SyncDispatch(
+        self,
+        playlist_url=playlist_url,
+        source=source,
+        target_ids=target_ids,
+        schedule_id=schedule_id,
+        target_playlist_name=target_playlist_name,
+        dispatch_token=dispatch_token,
+        execution_id=execution_id,
+        user_id=user_id,
+        sync_id=sync_id,
+    ).run()
+    _dispatch_outcomes[task_key] = outcome
+    if outcome.retry_countdown is not None:
+        raise self.retry(
+            exc=outcome.error,
+            countdown=outcome.retry_countdown,
+            kwargs=outcome.retry_kwargs,
+        ) from outcome.error
+    if outcome.error is not None:
+        raise outcome.error.with_traceback(outcome.error_traceback)
+    return outcome.as_result()
 
 
 @task_postrun.connect
@@ -752,10 +888,16 @@ def _release_dispatch_lock_on_postrun(sender=None, kwargs=None, state=None, **_)
     if schedule_id is None or not token:
         return
     if state == "RETRY":
+        # A retry re-runs under the same request id; drop this attempt's
+        # outcome so a stale spawned flag can never leak into the next run.
+        _take_dispatch_outcome(sender)
         return
     if "target_id" in task_kwargs:
         _child_finished_dispatch_lock(int(schedule_id), str(token))
-    elif not getattr(sender, "spawned_targets", False):
+    else:
+        outcome = _take_dispatch_outcome(sender)
+        if outcome is not None and outcome.spawned_targets:
+            return
         execution_id = task_kwargs.get("execution_id")
         effective_sync_id = task_kwargs.get("sync_id")
         if effective_sync_id is None:

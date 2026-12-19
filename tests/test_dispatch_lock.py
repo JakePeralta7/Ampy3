@@ -503,8 +503,11 @@ def test_postrun_parent_releases_when_never_spawned(monkeypatch):
     monkeypatch.setattr(scheduler_service, "release_dispatch_lock", fake_release)
     monkeypatch.setattr(scheduler_service, "_child_finished_dispatch_lock", fake_child_release)
 
-    sender = SimpleNamespace(spawned_targets=False)
+    sender = SimpleNamespace()
     kwargs = {"schedule_id": 7, "dispatch_token": "token-1", "target_ids": ["Plex"]}
+    monkeypatch.setitem(
+        worker_tasks._dispatch_outcomes, "", worker_tasks.SyncDispatchOutcome(spawned_targets=False)
+    )
 
     worker_tasks._release_dispatch_lock_on_postrun(sender=sender, kwargs=kwargs, state="SUCCESS")
     assert released == [(7, "token-1")]
@@ -524,10 +527,31 @@ def test_postrun_parent_keeps_lock_when_children_spawned(monkeypatch):
     monkeypatch.setattr(scheduler_service, "release_dispatch_lock", fake_release)
     monkeypatch.setattr(scheduler_service, "_child_finished_dispatch_lock", fake_child_release)
 
-    sender = SimpleNamespace(spawned_targets=True)
+    sender = SimpleNamespace()
     kwargs = {"schedule_id": 7, "dispatch_token": "token-1", "target_ids": ["Plex"]}
+    monkeypatch.setitem(
+        worker_tasks._dispatch_outcomes, "", worker_tasks.SyncDispatchOutcome(spawned_targets=True)
+    )
 
     worker_tasks._release_dispatch_lock_on_postrun(sender=sender, kwargs=kwargs, state="SUCCESS")
+
+
+def test_postrun_retry_clears_outcome_without_releasing(monkeypatch):
+    released = []
+    monkeypatch.setattr(
+        scheduler_service, "release_dispatch_lock", lambda sid, tok: released.append((sid, tok))
+    )
+    sender = SimpleNamespace()
+    monkeypatch.setitem(
+        worker_tasks._dispatch_outcomes, "", worker_tasks.SyncDispatchOutcome(spawned_targets=True)
+    )
+    kwargs = {"schedule_id": 7, "dispatch_token": "token-1", "target_ids": ["Plex"]}
+
+    worker_tasks._release_dispatch_lock_on_postrun(sender=sender, kwargs=kwargs, state="RETRY")
+
+    # The retry keeps the lock but must not leave this attempt's outcome behind.
+    assert released == []
+    assert "" not in worker_tasks._dispatch_outcomes
 
 
 def test_postrun_parent_db_backstop_keeps_lock_under_dispatched_child(monkeypatch):
@@ -549,7 +573,10 @@ def test_postrun_parent_db_backstop_keeps_lock_under_dispatched_child(monkeypatc
 
     monkeypatch.setattr(scheduler_service, "_child_finished_dispatch_lock", fail_child_release)
 
-    sender = SimpleNamespace(spawned_targets=False)
+    sender = SimpleNamespace()
+    monkeypatch.setitem(
+        worker_tasks._dispatch_outcomes, "", worker_tasks.SyncDispatchOutcome(spawned_targets=False)
+    )
     kwargs = {
         "schedule_id": 7,
         "dispatch_token": "token-1",
