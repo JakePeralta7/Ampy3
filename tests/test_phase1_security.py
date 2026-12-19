@@ -123,6 +123,36 @@ def test_dynamic_cors_middleware_blocks_disallowed_origin(monkeypatch):
         assert "access-control-allow-origin" not in r.headers
 
 
+def test_dynamic_cors_middleware_preflight_rejection_is_canonical(monkeypatch):
+    """A rejected preflight keeps its 400 but answers the problem envelope."""
+    from src.app.core.cors import DynamicCORSMiddleware
+
+    monkeypatch.setattr(main.settings, "require_auth", True)
+    monkeypatch.setattr(main.settings, "app_url", "https://app.example.com")
+
+    app = FastAPI()
+    app.add_middleware(DynamicCORSMiddleware)
+
+    @app.get("/api/test")
+    async def test_endpoint():
+        return {"ok": True}
+
+    with TestClient(app) as client:
+        r = client.options(
+            "/api/test",
+            headers={"Origin": "https://evil.example", "Access-Control-Request-Method": "GET"},
+        )
+
+    assert r.status_code == 400
+    assert r.headers["content-type"] == "application/problem+json"
+    body = r.json()
+    assert body["status"] == 400
+    assert body["code"] == "bad_request"
+    assert body["detail"] == "Disallowed CORS origin"
+    assert body["instance"] == "/api/test"
+    assert "access-control-allow-origin" not in r.headers
+
+
 async def test_setup_endpoint_is_public(monkeypatch):
     monkeypatch.setattr(main.settings, "require_auth", True)
     request = SimpleNamespace(
