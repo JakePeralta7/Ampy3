@@ -6,10 +6,15 @@ from src.app.core.matching import _normalize_album
 from src.app.core.models import TrackMetadata
 from src.app.core.nodes.base import NodeHandlerBase, NodeInputs, NodeOutputs
 from src.app.core.nodes.registry import register_node
+from src.app.match_rules.schema import FilterConfig, SimilarityConfig, ThresholdConfig
 
 
 @register_node("similarity")
 class SimilarityNode(NodeHandlerBase):
+    config_model = SimilarityConfig
+    in_handles = frozenset({"a", "b", "in"})
+    out_handles = frozenset({"out"})
+
     async def execute(self, track: TrackMetadata, inputs: NodeInputs) -> NodeOutputs:
         a = str(inputs.get("a", inputs.get("in", "")))
         b = str(inputs.get("b", self._config.get("value", "")))
@@ -48,6 +53,10 @@ class SimilarityNode(NodeHandlerBase):
 
 @register_node("threshold")
 class ThresholdNode(NodeHandlerBase):
+    config_model = ThresholdConfig
+    in_handles = frozenset({"in"})
+    out_handles = frozenset({"out"})
+
     async def execute(self, track: TrackMetadata, inputs: NodeInputs) -> NodeOutputs:
         value = inputs.get("in", 0)
         threshold = self._config.get("threshold", 0.75)
@@ -67,6 +76,11 @@ class FilterNode(NodeHandlerBase):
     - threshold: minimum similarity to keep a candidate (0.0-1.0). Default: 0.6
     - substring_score: score awarded for substring containment. Default: 0.85
     """
+
+    config_model = FilterConfig
+    in_handles = frozenset({"candidates", "in", "reference"})
+    out_handles = frozenset({"out"})
+    accepts_reference = True
 
     async def execute(self, track: TrackMetadata, inputs: NodeInputs) -> NodeOutputs:
         candidates = inputs.get("candidates", inputs.get("in", []))

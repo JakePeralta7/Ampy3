@@ -1683,11 +1683,49 @@
         "type": "object"
       },
       "NodeTypeOut": {
-        "description": "A node type the backend registry can execute.",
+        "description": "A node type the backend registry can execute, with its capabilities.",
         "properties": {
+          "accepts_reference": {
+            "title": "Accepts Reference",
+            "type": "boolean"
+          },
+          "config_schema": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Config Schema"
+          },
+          "emits_match": {
+            "title": "Emits Match",
+            "type": "boolean"
+          },
+          "in_handles": {
+            "items": {
+              "type": "string"
+            },
+            "title": "In Handles",
+            "type": "array"
+          },
           "name": {
             "title": "Name",
             "type": "string"
+          },
+          "out_handles": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Out Handles",
+            "type": "array"
+          },
+          "produces_candidates": {
+            "title": "Produces Candidates",
+            "type": "boolean"
           },
           "type": {
             "title": "Type",
@@ -1696,7 +1734,12 @@
         },
         "required": [
           "type",
-          "name"
+          "name",
+          "in_handles",
+          "out_handles",
+          "emits_match",
+          "produces_candidates",
+          "accepts_reference"
         ],
         "title": "NodeTypeOut",
         "type": "object"

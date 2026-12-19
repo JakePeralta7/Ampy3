@@ -6,12 +6,15 @@ which made every "Add rule" fail with a 422.
 """
 
 import json
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
 
 import src.app.core.nodes  # noqa: F401  (populates the registry)
-from src.app.core.nodes.registry import get_registered_types
+from scripts.export_node_capabilities import build_snapshot
+from src.app.core.nodes.registry import NodeRegistry, get_registered_types
 from src.app.match_rules import ValidationError, validate_rule_yaml
 from src.app.services.match_rules import (
     build_starter_rule_yaml,
@@ -27,11 +30,68 @@ DEFAULTS = ROOT / "src" / "app" / "match_rules" / "defaults"
 def test_frontend_snapshot_matches_the_backend_registry():
     snapshot = json.loads(SNAPSHOT.read_text(encoding="utf-8"))
 
-    assert sorted(snapshot["types"]) == sorted(get_registered_types()), (
+    assert snapshot == build_snapshot(), (
         "The node registry changed. Regenerate "
-        "web/src/features/rules/nodeTypes.snapshot.json from get_registered_types() "
-        "and add UI metadata for any new type."
+        "web/src/features/rules/nodeTypes.snapshot.json with "
+        "`python -m scripts.export_node_capabilities` and add UI metadata for any new type."
     )
+
+
+def test_schema_tables_are_derived_from_the_registry():
+    from src.app.match_rules import schema
+
+    capabilities = NodeRegistry.capability_map()
+
+    assert {
+        node_type: caps.config_model
+        for node_type, caps in capabilities.items()
+        if caps.config_model is not None
+    } == schema.NODE_CONFIG_MODELS
+    assert dict(schema.NODE_IN_HANDLES) == {
+        node_type: caps.in_handles for node_type, caps in capabilities.items()
+    }
+    assert dict(schema.NODE_OUT_HANDLES) == {
+        node_type: caps.out_handles for node_type, caps in capabilities.items()
+    }
+    assert set(schema.CANDIDATE_PRODUCING_TYPES) == {
+        node_type for node_type, caps in capabilities.items() if caps.produces_candidates
+    }
+
+
+def test_match_rules_fallback_tables_match_the_registry():
+    """The tables used before core.nodes loads must not drift from the registry."""
+    code = (
+        "import json; from src.app.match_rules import schema; "
+        "print(json.dumps({"
+        "'config_models': sorted(schema.NODE_CONFIG_MODELS), "
+        "'in_handles': {k: sorted(v) for k, v in schema.NODE_IN_HANDLES.items()}, "
+        "'out_handles': {k: sorted(v) for k, v in schema.NODE_OUT_HANDLES.items()}, "
+        "'candidates': sorted(schema.CANDIDATE_PRODUCING_TYPES)}))"
+    )
+    result = subprocess.run(
+        [sys.executable, "-c", code],
+        cwd=SNAPSHOT.parents[4],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    fallback = json.loads(result.stdout)
+
+    capabilities = NodeRegistry.capability_map()
+    assert fallback == {
+        "config_models": sorted(
+            node_type for node_type, caps in capabilities.items() if caps.config_model is not None
+        ),
+        "in_handles": {
+            node_type: sorted(caps.in_handles) for node_type, caps in capabilities.items()
+        },
+        "out_handles": {
+            node_type: sorted(caps.out_handles) for node_type, caps in capabilities.items()
+        },
+        "candidates": sorted(
+            node_type for node_type, caps in capabilities.items() if caps.produces_candidates
+        ),
+    }
 
 
 @pytest.mark.parametrize("path", sorted(DEFAULTS.glob("*.yaml")), ids=lambda p: p.name)
@@ -106,3 +166,23 @@ def test_list_node_types_returns_the_registry():
     assert all(entry["name"] for entry in list_node_types())
     # Registration order follows autoload traversal; the listing is sorted.
     assert [entry["type"] for entry in list_node_types()] == get_registered_types()
+
+
+def test_list_node_types_exposes_capabilities_and_config_schema():
+    entries = {entry["type"]: entry for entry in list_node_types()}
+    capabilities = NodeRegistry.capability_map()
+
+    for node_type, entry in entries.items():
+        caps = capabilities[node_type]
+        assert entry["in_handles"] == sorted(caps.in_handles)
+        assert entry["out_handles"] == sorted(caps.out_handles)
+        assert entry["emits_match"] is caps.emits_match
+        assert entry["produces_candidates"] is caps.produces_candidates
+        assert entry["accepts_reference"] is caps.accepts_reference
+        assert (entry["config_schema"] is not None) is (caps.config_model is not None)
+
+    search_schema = entries["search"]["config_schema"]
+    assert search_schema is not None
+    assert set(search_schema["properties"]) == {"fields", "max_results"}
+    assert entries["match_output"]["out_handles"] == []
+    assert entries["match_fuzzy"]["emits_match"] is True

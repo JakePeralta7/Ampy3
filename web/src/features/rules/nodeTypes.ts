@@ -298,7 +298,8 @@ export const NODE_TYPE_DEFS: Record<string, NodeTypeDef> = {
   },
 
   // ── Match nodes (replace the phantom "compare" type) ──
-  // Handles mirror NODE_IN_HANDLES/NODE_OUT_HANDLES in match_rules/schema.py.
+  // Handles mirror the backend registry's in/out handles; nodeTypes.test.ts
+  // checks them (and every config option/default) against nodeTypes.snapshot.json.
   match_fuzzy: {
     type: "match_fuzzy",
     label: "Match Fuzzy",
@@ -654,24 +655,56 @@ export function getNodeDef(type: string): NodeTypeDef {
 }
 
 /**
- * Build the palette registry from the backend ``GET /v1/match-rules/nodes``
- * payload. The endpoint currently carries only ``{type, name}`` (the handler
- * class name) — no config fields or handles — so curated defs keyed by type
- * supply the editable fields for known types, and endpoint-only types get a
- * generic def labelled from the class name with the ``Node`` suffix stripped.
+ * Backend node metadata from ``GET /v1/match-rules/nodes``.
+ *
+ * The registry payload now carries the handler's capability contract
+ * (handles, match/candidate/reference flags and config JSON schema) in
+ * addition to ``{type, name}``; curated defs keyed by type still supply the
+ * editable fields for known types, and endpoint-only types get a generic def
+ * whose ports come from the backend handles.
  */
-export function nodeDefFromEndpoint(node: { type: string; name: string }): NodeTypeDef {
+export interface NodeEndpointDescriptor {
+  type: string;
+  name: string;
+  in_handles?: string[];
+  out_handles?: string[];
+  emits_match?: boolean;
+  produces_candidates?: boolean;
+  accepts_reference?: boolean;
+  config_schema?: Record<string, unknown> | null;
+}
+
+function handleLabel(handle: string): string {
+  if (handle === "in") return "Input";
+  if (handle === "out") return "Output";
+  return handle
+    .split("_")
+    .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
+    .join(" ");
+}
+
+function portsFromHandles(handles: readonly string[] | undefined, fallback: string): PortDef[] {
+  const resolved = handles ?? [fallback];
+  return resolved.map((handle) => ({ id: handle, label: handleLabel(handle), type: "any" }));
+}
+
+export function nodeDefFromEndpoint(node: NodeEndpointDescriptor): NodeTypeDef {
   const curated = NODE_TYPE_DEFS[node.type];
   if (curated) return curated;
   const label = node.name
     .replace(/Node$/, "")
     .replace(/([a-z0-9])([A-Z])/g, "$1 $2")
     .trim();
-  return genericNodeDef(node.type, label.length > 0 ? label : undefined);
+  const base = genericNodeDef(node.type, label.length > 0 ? label : undefined);
+  return {
+    ...base,
+    inputs: portsFromHandles(node.in_handles, "in"),
+    outputs: portsFromHandles(node.out_handles, "out"),
+  };
 }
 
 export function buildNodeDefs(
-  nodes: readonly { type: string; name: string }[],
+  nodes: readonly NodeEndpointDescriptor[],
 ): Record<string, NodeTypeDef> {
   const defs: Record<string, NodeTypeDef> = {};
   for (const node of nodes) {

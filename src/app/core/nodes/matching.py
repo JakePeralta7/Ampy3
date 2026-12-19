@@ -15,6 +15,7 @@ from src.app.core.matching.strategies import (
 from src.app.core.models import TrackMetadata
 from src.app.core.nodes.base import NodeHandlerBase, NodeInputs, NodeOutputs
 from src.app.core.nodes.registry import register_node
+from src.app.match_rules.schema import AlbumMatchConfig, CompositeMatchConfig, FuzzyMatchConfig
 
 
 def _parse_candidates(candidates_raw: list[dict]) -> list[TrackCandidate]:
@@ -70,6 +71,13 @@ class FuzzyMatchNode(NodeHandlerBase):
     - artist_weight: weight for artist score when combining. Default: 0.4
     """
 
+    config_model = FuzzyMatchConfig
+    in_handles = frozenset({"candidates", "in", "reference"})
+    out_handles = frozenset({"out"})
+    emits_match = True
+    produces_candidates = True
+    accepts_reference = True
+
     async def execute(self, track: TrackMetadata, inputs: NodeInputs) -> NodeOutputs:
         candidates_raw = inputs.get("candidates", inputs.get("in", []))
         if not isinstance(candidates_raw, list) or not candidates_raw:
@@ -95,6 +103,13 @@ class AlbumMatchNode(NodeHandlerBase):
     - strategy: album matching strategy - "exact" | "contains" | "fuzzy". Default: exact
     - threshold: minimum score to accept a match. Default: 0.70
     """
+
+    config_model = AlbumMatchConfig
+    in_handles = frozenset({"candidates", "in", "reference"})
+    out_handles = frozenset({"out"})
+    emits_match = True
+    produces_candidates = True
+    accepts_reference = True
 
     async def execute(self, track: TrackMetadata, inputs: NodeInputs) -> NodeOutputs:
         candidates_raw = inputs.get("candidates") or []
@@ -127,6 +142,13 @@ class CompositeMatchNode(NodeHandlerBase):
     - require_all: if true, all strategies must match (AND). Default: false (OR)
     - mode: "sequential" | "intersection". Default: "sequential"
     """
+
+    config_model = CompositeMatchConfig
+    in_handles = frozenset({"candidates", "in", "reference"})
+    out_handles = frozenset({"out"})
+    emits_match = True
+    produces_candidates = True
+    accepts_reference = True
 
     async def execute(self, track: TrackMetadata, inputs: NodeInputs) -> NodeOutputs:
         candidates_raw = inputs.get("candidates", inputs.get("in", []))
@@ -175,6 +197,10 @@ class MatchOutputNode(NodeHandlerBase):
 
     Used as the final node in a match chain to emit the matched candidate.
     """
+
+    in_handles = frozenset({"in"})
+    out_handles = frozenset()
+    emits_match = True
 
     async def execute(self, track: TrackMetadata, inputs: NodeInputs) -> NodeOutputs:
         return {"out": inputs.get("in")}

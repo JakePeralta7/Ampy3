@@ -8,6 +8,7 @@ from src.app.core.models import TrackMetadata
 from src.app.core.nodes.base import NodeHandlerBase, NodeInputs, NodeOutputs
 from src.app.core.nodes.registry import get_current_target, register_node
 from src.app.core.search_cache import cached_search, search_cache_key
+from src.app.match_rules.schema import PlexSearchConfig, SearchFieldsConfig
 
 logger = logging.getLogger(__name__)
 
@@ -102,6 +103,11 @@ def _source_ids(track: TrackMetadata, data: dict):  # noqa: ANN001, ANN202
 
 @register_node("plex_search")
 class PlexSearchNode(NodeHandlerBase):
+    config_model = PlexSearchConfig
+    in_handles = frozenset({"in"})
+    out_handles = frozenset({"out"})
+    produces_candidates = True
+
     async def execute(self, track: TrackMetadata, inputs: NodeInputs) -> NodeOutputs:
         target = get_current_target()
         data = inputs.get("in", {}) if isinstance(inputs.get("in", {}), dict) else {}
@@ -178,6 +184,11 @@ class SearchNode(NodeHandlerBase):
     - fields: list of fields to include (search_title, search_artist, search_album)
     - max_results: maximum number of results to return. Default: 50
     """
+
+    config_model = SearchFieldsConfig
+    in_handles = frozenset({"in"})
+    out_handles = frozenset({"out"})
+    produces_candidates = True
 
     async def execute(self, track: TrackMetadata, inputs: NodeInputs) -> NodeOutputs:
         target = get_current_target()

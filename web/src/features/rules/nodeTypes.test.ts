@@ -17,6 +17,40 @@ import snapshot from "./nodeTypes.snapshot.json";
 
 const PHANTOM_TYPES = ["compare", "string_op", "pick_best", "sort_by_score"];
 
+type JsonSchema = Record<string, unknown>;
+
+interface SnapshotNode {
+  config_schema: JsonSchema | null;
+  in_handles: string[];
+  out_handles: string[];
+  emits_match: boolean;
+  produces_candidates: boolean;
+  accepts_reference: boolean;
+}
+
+const snapshotNodes = snapshot.nodes as Record<string, SnapshotNode>;
+
+/** Collect every value of *key* nested anywhere in a JSON schema fragment. */
+function schemaValues(schema: unknown, key: "enum" | "minimum" | "maximum"): unknown[] {
+  const values: unknown[] = [];
+  const walk = (value: unknown): void => {
+    if (Array.isArray(value)) {
+      value.forEach(walk);
+      return;
+    }
+    if (!value || typeof value !== "object") return;
+    const record = value as Record<string, unknown>;
+    const candidate = record[key];
+    if (key === "enum" && Array.isArray(candidate)) values.push(...candidate);
+    if ((key === "minimum" || key === "maximum") && typeof candidate === "number") {
+      values.push(candidate);
+    }
+    Object.values(record).forEach(walk);
+  };
+  walk(schema);
+  return values;
+}
+
 describe("node type registry", () => {
   it("does not define a type the backend does not register", () => {
     // A phantom type here becomes a rule the API rejects with a 422.
@@ -152,6 +186,20 @@ describe("node type registry", () => {
     expect(defs.transform).toBeUndefined();
   });
 
+  it("uses the endpoint handles for uncurated node types", () => {
+    const defs = buildNodeDefs([
+      {
+        type: "brand_new_node",
+        name: "BrandNewNode",
+        in_handles: ["a", "b"],
+        out_handles: ["out", "true"],
+      },
+    ]);
+
+    expect(defs.brand_new_node?.inputs.map((port) => port.id)).toEqual(["a", "b"]);
+    expect(defs.brand_new_node?.outputs.map((port) => port.id)).toEqual(["out", "true"]);
+  });
+
   it("derives a generic endpoint def from the class name when uncurated", () => {
     const def = nodeDefFromEndpoint({ type: "match_composite", name: "CompositeMatchNode" });
     // Curated wins over the endpoint name.
@@ -179,5 +227,82 @@ describe("node type registry", () => {
     expect(updated[0]).toMatchObject({ title_threshold: 0.9 });
     expect(updated[1]).toBe(strategies[1]);
     expect(strategies[0]?.title_threshold).toBe(0.75);
+  });
+
+  it("mirrors the backend handles for every curated definition", () => {
+    for (const [type, meta] of Object.entries(snapshotNodes)) {
+      const def = NODE_TYPE_DEFS[type];
+      expect(def, `missing UI def for ${type}`).toBeDefined();
+      expect(def.inputs.map((port) => port.id).sort()).toEqual([...meta.in_handles].sort());
+      expect(def.outputs.map((port) => port.id).sort()).toEqual([...meta.out_handles].sort());
+    }
+  });
+
+  it("keeps MATCH_NODE_TYPES aligned with backend match/reference capabilities", () => {
+    const backendMatchTypes = Object.entries(snapshotNodes)
+      .filter(([, meta]) => meta.emits_match && meta.accepts_reference)
+      .map(([type]) => type);
+
+    expect([...MATCH_NODE_TYPES].sort()).toEqual(backendMatchTypes.sort());
+  });
+
+  it("keeps every curated config field, option and default aligned with the backend schema", () => {
+    for (const [type, meta] of Object.entries(snapshotNodes)) {
+      const def = NODE_TYPE_DEFS[type];
+      expect(def, `missing UI def for ${type}`).toBeDefined();
+      const schema = meta.config_schema;
+      if (!schema) continue;
+      const properties = (schema.properties ?? {}) as Record<string, unknown>;
+
+      // Every backend config key is surfaced in the UI (field or default).
+      for (const key of Object.keys(properties)) {
+        const surfaced =
+          (def.configFields ?? []).some((field) => field.key === key) || key in def.defaultConfig;
+        expect(surfaced, `${type}.${key} from the backend schema is not surfaced in the UI`).toBe(
+          true,
+        );
+      }
+
+      // Every UI default is a real backend config key.
+      for (const key of Object.keys(def.defaultConfig)) {
+        expect(
+          properties[key],
+          `${type}.defaultConfig.${key} is not a backend config key`,
+        ).toBeDefined();
+      }
+
+      for (const field of def.configFields ?? []) {
+        const property = properties[field.key];
+        expect(
+          property,
+          `${type}.configFields.${field.key} is not a backend config key`,
+        ).toBeDefined();
+
+        const enumValues = schemaValues(property, "enum");
+        const options = (field.options ?? []).map((option) => option.value);
+        if (options.length > 0 && enumValues.length > 0) {
+          expect([...new Set(options)].sort(), `${type}.${field.key} options`).toEqual(
+            [...new Set(enumValues)].sort(),
+          );
+        }
+        if (field.type === "select" && enumValues.length > 0) {
+          expect(enumValues, `${type}.${field.key} default`).toContain(field.default);
+        }
+        if (field.type === "checkbox_list" && Array.isArray(field.default)) {
+          for (const value of field.default) expect(enumValues).toContain(value);
+        }
+
+        const minimums = schemaValues(property, "minimum");
+        const maximums = schemaValues(property, "maximum");
+        if (field.min !== undefined && minimums.length > 0) expect(minimums).toContain(field.min);
+        if (field.max !== undefined && maximums.length > 0) expect(maximums).toContain(field.max);
+        if (typeof field.default === "number") {
+          const minimum = minimums[0];
+          const maximum = maximums[0];
+          if (typeof minimum === "number") expect(field.default).toBeGreaterThanOrEqual(minimum);
+          if (typeof maximum === "number") expect(field.default).toBeLessThanOrEqual(maximum);
+        }
+      }
+    }
   });
 });
