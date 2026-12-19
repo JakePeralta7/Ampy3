@@ -1,23 +1,10 @@
-import { QueryClient } from "@tanstack/react-query";
-
-import { shouldRetryQuery } from "./client";
-
 /**
- * App-wide TanStack Query defaults + migration conventions. The scheduled
- * syncs feature is the pilot (hook in ../hooks/useScheduledSyncs.ts);
- * remaining features migrate following the checklist below.
- *
- * Defaults harmonized from Gateway (web/src/api/query-client.ts), Dispatch
- * (web/src/api/hooks.ts createQueryClient), and Plogger's landed pilot
- * (web/src/api/query-client.ts), each value sourced from the union:
- * - staleTime 30_000 (Dispatch/Plogger): remounts within 30s reuse the
- *   cache; mutations always invalidate, so own writes never go stale.
- * - refetchOnWindowFocus false (Gateway/Plogger): refresh arrives via
- *   mutation invalidation, explicit retry, or polling - not window focus.
- * - retry: shouldRetryQuery (all templates): 4xx ApiErrors never retry,
- *   transient failures retry at most twice. Mutations never retry (all).
- * - gcTime: TanStack default (5 min). No template sets a global gcTime
- *   (Dispatch overrides it only for its CSRF priming query), so none here.
+ * App-wide TanStack Query conventions. The client defaults (staleTime 30s,
+ * no refetch on focus, the shared retry predicate, mutations never retry)
+ * come from `createQueryClient` in
+ * `@jakeperalta7/ui-components/lib/query-client`; Ampy3 has no global
+ * override, so this module re-exports it as the app's single import seam
+ * (query client creation in router.tsx and every test helper).
  *
  * Conventions for migrated features:
  * 1. Keys live only in ./query-keys.ts (QUERY_KEYS), hierarchical
@@ -126,17 +113,4 @@ import { shouldRetryQuery } from "./client";
  *    30s shared (settings polls, rules list/editor, audit), 60s Explore
  *    idle, 2s/10s SyncHistory active/idle, 3s/60s scheduled fast poll.
  */
-export function createQueryClient(): QueryClient {
-  return new QueryClient({
-    defaultOptions: {
-      queries: {
-        staleTime: 30_000,
-        refetchOnWindowFocus: false,
-        retry: shouldRetryQuery,
-      },
-      mutations: {
-        retry: false,
-      },
-    },
-  });
-}
+export { createQueryClient } from "@ui/lib/query-client";

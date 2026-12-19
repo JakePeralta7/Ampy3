@@ -1,7 +1,7 @@
 import { act, renderHook } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-import { ApiError } from "../../../api/client";
+import { makeApiError } from "../../../test/apiError";
 import {
   DISPATCH_INTEGRATION,
   makeConnection,
@@ -132,7 +132,7 @@ describe("useConnectionActions", () => {
 
   it("opens the abandon confirmation when the backend asks for it", async () => {
     mutationsMock.save.mutateAsync.mockRejectedValueOnce(
-      new ApiError("project_change_requires_confirmation: confirm", 409),
+      makeApiError("project_change_requires_confirmation: confirm", 409),
     );
     const { result } = renderActions();
     await act(async () => {
@@ -143,7 +143,7 @@ describe("useConnectionActions", () => {
 
   it("surfaces a revision conflict with reload guidance", async () => {
     mutationsMock.save.mutateAsync.mockRejectedValueOnce(
-      new ApiError("settings_revision_conflict: stale", 409),
+      makeApiError("settings_revision_conflict: stale", 409),
     );
     const { result } = renderActions();
     await act(async () => {
@@ -155,7 +155,7 @@ describe("useConnectionActions", () => {
 
   it("maps backend field errors onto the draft", async () => {
     mutationsMock.save.mutateAsync.mockRejectedValueOnce(
-      new ApiError("Invalid integration configuration", 422, {
+      makeApiError("Invalid integration configuration", 422, {
         base_url: "Enter a valid URL",
       }),
     );

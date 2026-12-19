@@ -1,7 +1,7 @@
 import { fireEvent, render, screen } from "@testing-library/react";
+import { expectNoSeriousAxeViolations } from "@ui/test/axe";
 import { describe, expect, it, vi } from "vitest";
 import type { ExploreItemOut } from "../../api/explore";
-import { expectNoSeriousAxeViolations } from "../../test/axe";
 import { ExploreSection } from "./ExploreSection";
 
 const item: ExploreItemOut = {

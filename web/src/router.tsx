@@ -34,7 +34,7 @@ import { TargetsPage } from "./pages/Targets";
 // when the match-rule editor route is visited. Route path/params and
 // the page's dirty-guard/save/clone behaviour are unchanged — only the
 // seam moved. A stale-chunk load failure is normally recovered earlier
-// by the vite:preloadError handler (see preloadError.ts); a non-stale
+// by the vite:preloadError handler (see @ui/lib/preloadError); a non-stale
 // failure rejects into the pathname-keyed RouteBoundary around the
 // routed Outlet (Ampy3AppLayout), the same boundary every other page
 // error uses, with the root ErrorBoundary in App.tsx as backstop.

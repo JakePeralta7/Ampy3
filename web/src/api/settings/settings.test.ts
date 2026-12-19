@@ -2,7 +2,7 @@ import { HttpResponse, http } from "msw";
 import { describe, expect, it } from "vitest";
 
 import { server } from "../../test/server";
-import { ApiError } from "../client";
+import { ApiError, fieldErrorsOf } from "../client";
 import { type AppSettings, settingsAPI } from "./index";
 
 const BASE_SETTINGS: AppSettings = {
@@ -129,9 +129,9 @@ describe("settingsAPI (MSW)", () => {
     expect(error).toBeInstanceOf(ApiError);
     const apiError = error as ApiError;
     expect(apiError.status).toBe(422);
-    expect(apiError.fieldErrors).toEqual({
+    expect(fieldErrorsOf(apiError)).toEqual({
       oidc_issuer_url: "OIDC Issuer URL must be an absolute http(s) URL",
     });
-    expect(JSON.stringify(apiError.fieldErrors)).not.toContain("secret-value");
+    expect(JSON.stringify(fieldErrorsOf(apiError))).not.toContain("secret-value");
   });
 });

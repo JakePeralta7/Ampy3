@@ -2,12 +2,11 @@ import { QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-
-import { ApiError } from "../../api/client";
 import { createQueryClient } from "../../api/query-client";
 import { QUERY_KEYS } from "../../api/query-keys";
 import { type SetupStatus, settingsAPI } from "../../api/settings";
 import { invalidateSetupProbes } from "../../hooks/useSetupProbes";
+import { makeApiError } from "../../test/apiError";
 import { CheckSetup } from "./CheckSetup";
 
 vi.mock("../../api/settings", () => ({
@@ -78,7 +77,7 @@ describe("CheckSetup", () => {
   });
 
   it("treats a 401 probe as unauthenticated (children pass through), not as incomplete setup", async () => {
-    getSetupStatus.mockRejectedValueOnce(new ApiError("unauthenticated", 401));
+    getSetupStatus.mockRejectedValueOnce(makeApiError("unauthenticated", 401));
 
     renderGuarded();
 
@@ -87,7 +86,7 @@ describe("CheckSetup", () => {
   });
 
   it("on a 500/network failure shows a retryable error instead of redirecting to /setup", async () => {
-    getSetupStatus.mockRejectedValueOnce(new ApiError("HTTP 500: boom", 500));
+    getSetupStatus.mockRejectedValueOnce(makeApiError("HTTP 500: boom", 500));
 
     renderGuarded();
 
@@ -129,7 +128,7 @@ describe("CheckSetup", () => {
     expect(screen.queryByText("protected-content")).not.toBeInTheDocument();
 
     // Failing refetch surfaces the retryable error, still no bounce.
-    rejectProbe(new ApiError("HTTP 500: boom", 500));
+    rejectProbe(makeApiError("HTTP 500: boom", 500));
     expect(await screen.findByText(/HTTP 500: boom/)).toBeInTheDocument();
     expect(screen.queryByText("setup-wizard")).not.toBeInTheDocument();
 

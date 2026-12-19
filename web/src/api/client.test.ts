@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { resetUnauthorized, UNAUTHORIZED_EVENT, type UnauthorizedDetail } from "../lib/authEvents";
-import { ApiError, apiGet, apiPost, isUnauthorizedError } from "./client";
+import { ApiError, apiGet, apiPost, fieldErrorsOf, isUnauthorizedError } from "./client";
 
 const fetchMock = vi.fn();
 
@@ -9,7 +9,9 @@ function jsonResponse(body: unknown, status = 200, statusText = "OK"): Response 
     ok: status >= 200 && status < 300,
     status,
     statusText,
-    json: async () => body,
+    url: "",
+    headers: new Headers(),
+    text: async () => (body === undefined ? "" : JSON.stringify(body)),
   } as Response;
 }
 
@@ -72,6 +74,23 @@ describe("apiRequest", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it("resolves 204 responses to undefined", async () => {
+    fetchMock.mockResolvedValue(jsonResponse(undefined, 204, "No Content"));
+
+    await expect(apiGet("/thing")).resolves.toBeUndefined();
+  });
+
+  it("surfaces network failures as the shared ApiError with status 0", async () => {
+    fetchMock.mockRejectedValue(new TypeError("Failed to fetch"));
+
+    const error = await apiGet("/thing").catch((e: unknown) => e);
+
+    expect(error).toBeInstanceOf(ApiError);
+    expect((error as ApiError).status).toBe(0);
+    expect((error as ApiError).code).toBe("network_error");
+    expect((error as Error).message).toBe("Failed to fetch");
   });
 
   it("reports a timeout instead of an unknown error", async () => {
@@ -142,7 +161,7 @@ describe("apiRequest", () => {
     expect((error as Error).message).toBe(
       "oidc_issuer_url: OIDC Issuer URL must be an absolute http(s) URL; oidc_client_id: String should have at most 512 characters",
     );
-    expect((error as { fieldErrors: Record<string, string> }).fieldErrors).toEqual({
+    expect(fieldErrorsOf(error as ApiError)).toEqual({
       oidc_issuer_url: "OIDC Issuer URL must be an absolute http(s) URL",
       oidc_client_id: "String should have at most 512 characters",
     });
@@ -169,7 +188,7 @@ describe("apiRequest", () => {
     expect((error as Error).message).toBe(
       "Invalid integration configuration: base_url: Enter a valid URL",
     );
-    expect((error as { fieldErrors: Record<string, string> }).fieldErrors).toEqual({
+    expect(fieldErrorsOf(error as ApiError)).toEqual({
       base_url: "Enter a valid URL",
       token: "Required to enable the connection",
     });
@@ -199,13 +218,18 @@ describe("apiRequest", () => {
     const error = await apiGet("/thing").catch((e: unknown) => e);
 
     expect(error).toBeInstanceOf(ApiError);
+    expect((error as ApiError).status).toBe(422);
     expect((error as ApiError).code).toBe("validation_error");
     expect((error as ApiError).title).toBe("Unprocessable Entity");
     expect((error as ApiError).requestId).toBe("req-42");
     expect((error as Error).message).toBe("Request validation failed");
-    expect((error as ApiError).fieldErrors).toEqual({
+    expect(fieldErrorsOf(error as ApiError)).toEqual({
       count: "Input should be at least 1",
       name: "Field required",
+    });
+    expect((error as ApiError).fields).toEqual({
+      count: ["Input should be at least 1"],
+      name: ["Field required"],
     });
   });
 
@@ -224,7 +248,7 @@ describe("apiRequest", () => {
     const error = await apiGet("/thing").catch((e: unknown) => e);
 
     expect((error as Error).message).toBe("base_url: Enter a valid URL");
-    expect((error as ApiError).fieldErrors).toEqual({ base_url: "Enter a valid URL" });
+    expect(fieldErrorsOf(error as ApiError)).toEqual({ base_url: "Enter a valid URL" });
   });
 
   it("accepts the legacy message shape", async () => {
@@ -244,7 +268,7 @@ describe("apiRequest", () => {
 
     const error = await apiGet("/thing").catch((e: unknown) => e);
 
-    expect((error as ApiError).fieldErrors).toEqual({ token: "Required" });
+    expect(fieldErrorsOf(error as ApiError)).toEqual({ token: "Required" });
   });
 
   it("keeps a bare detail string as the message", async () => {

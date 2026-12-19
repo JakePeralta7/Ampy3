@@ -2,11 +2,10 @@ import { QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-
-import { ApiError } from "../api/client";
 import { createQueryClient } from "../api/query-client";
 import { QUERY_KEYS } from "../api/query-keys";
 import { settingsAPI } from "../api/settings";
+import { makeApiError } from "../test/apiError";
 import { UnifiedSetupPage } from "./UnifiedSetup";
 
 vi.mock("../api/settings", () => ({
@@ -258,7 +257,7 @@ describe("UnifiedSetupPage (shared first-run shell)", () => {
   });
 
   it("surfaces the preserved 401 on the token field with restart recovery copy", async () => {
-    setup.mockRejectedValueOnce(new ApiError("unauthenticated", 401));
+    setup.mockRejectedValueOnce(makeApiError("unauthenticated", 401));
     renderSetup();
     fillSystemStep("wrong-token");
 
@@ -520,7 +519,7 @@ describe("UnifiedSetupPage (shared first-run shell)", () => {
   });
 
   it("409 surfaces the form-level message and a successful retry clears it and advances", async () => {
-    setup.mockRejectedValueOnce(new ApiError("conflict", 409));
+    setup.mockRejectedValueOnce(makeApiError("conflict", 409));
     renderSetup();
     await waitFor(() =>
       expect(clientHolder.current.getQueryState(QUERY_KEYS.settingsProbe)?.fetchStatus).toBe(
@@ -546,7 +545,7 @@ describe("UnifiedSetupPage (shared first-run shell)", () => {
   });
 
   it("401 server field error clears on correction and the successful retry re-checks the setup probes", async () => {
-    setup.mockRejectedValueOnce(new ApiError("unauthenticated", 401));
+    setup.mockRejectedValueOnce(makeApiError("unauthenticated", 401));
     renderSetup();
     await waitFor(() =>
       expect(clientHolder.current.getQueryState(QUERY_KEYS.settingsProbe)?.fetchStatus).toBe(

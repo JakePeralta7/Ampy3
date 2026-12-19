@@ -1,11 +1,20 @@
 /**
  * Unified HTTP client for API communication.
  *
- * Handles base configuration, error handling, and request/response intercepting.
- * All API calls should use this client or services built on top of it.
+ * Transport, timeout and cancellation come from the shared
+ * `fetchJson` (@jakeperalta7/ui-components/lib/http); this module keeps the
+ * Ampy3 policy on top of it: the `/api` base URL, JSON headers, the CSRF
+ * double-submit header and one-shot retry, 401 signalling, and the app's
+ * FastAPI/legacy error message formatting. All API calls go through this
+ * client or services built on it.
  */
 
+import { ApiError, type ApiFieldError, fetchJson, TimeoutError } from "@ui/lib/http";
+
 import { emitUnauthorized } from "../lib/authEvents";
+
+/** The shared HTTP error class: one ApiError across the app. */
+export { ApiError } from "@ui/lib/http";
 
 const API_BASE_URL = "/api";
 
@@ -48,6 +57,10 @@ function stringValue(value: unknown): string | undefined {
   return typeof value === "string" && value ? value : undefined;
 }
 
+function normalizeErrorBody(body: unknown): ApiErrorBody {
+  return body !== null && typeof body === "object" ? (body as ApiErrorBody) : {};
+}
+
 function formatIssue(issue: ValidationIssue | string): string | null {
   if (typeof issue === "string") return issue || null;
   const location = issue.loc
@@ -88,21 +101,6 @@ function formatErrorEntries(errors: unknown): string[] {
   return [];
 }
 
-function buildApiError(response: Response, body: ApiErrorBody, fallbackMessage?: string): ApiError {
-  const formatted = formatApiError(body, response.status, response.statusText);
-  const isHttpFallback = formatted === `HTTP ${response.status}: ${response.statusText}`;
-  return new ApiError(
-    isHttpFallback && fallbackMessage ? fallbackMessage : formatted,
-    response.status,
-    extractFieldErrors(body.detail, body.errors, body.fields),
-    {
-      code: stringValue(body.code),
-      requestId: stringValue(body.request_id),
-      title: stringValue(body.title),
-    },
-  );
-}
-
 function formatApiError(body: ApiErrorBody, status: number, statusText: string): string {
   const detail = body.detail;
   if (typeof detail === "string" && detail) return detail;
@@ -127,22 +125,17 @@ function formatApiError(body: ApiErrorBody, status: number, statusText: string):
 }
 
 /**
- * Extract field-keyed validation messages from an error payload.
- *
- * Accepts the canonical `errors` array (`{field, code, detail}`), the legacy
- * `errors` / `fields` maps, and FastAPI's `detail` issue array with a `loc`
- * path. Pages use these to render inline field errors and an accessible
- * summary; the raw `detail` string remains the fallback.
+ * Normalize a body's field errors into the shared `ApiFieldError` shape, in
+ * the same precedence and order the app has always merged them: FastAPI
+ * `detail` issues, then the canonical `errors` array/map, then a legacy
+ * `fields` map. `ApiError.fields` groups these per field; `fieldErrorsOf`
+ * keeps the legacy `Record<string, string>` view pages render.
  */
-export function extractFieldErrors(
-  detail: unknown,
-  errors?: unknown,
-  fields?: unknown,
-): Record<string, string> {
-  const fieldErrors: Record<string, string> = {};
-  const merge = (key: string, message: string) => {
-    if (!key || !message) return;
-    fieldErrors[key] = fieldErrors[key] ? `${fieldErrors[key]}; ${message}` : message;
+function collectFieldErrors(detail: unknown, errors: unknown, fields: unknown): ApiFieldError[] {
+  const collected: ApiFieldError[] = [];
+  const add = (field: string, code: string, message: string) => {
+    if (!field || !message) return;
+    collected.push({ field, code, detail: message });
   };
 
   if (Array.isArray(detail)) {
@@ -156,17 +149,17 @@ export function extractFieldErrors(
         typeof issue.msg === "string" && issue.msg
           ? issue.msg.replace(/^Value error,\s*/, "")
           : "Invalid value";
-      merge(parts.join("."), message);
+      add(parts.join("."), issue.type ?? "invalid", message);
     }
   }
 
   if (Array.isArray(errors)) {
     for (const raw of errors) {
       if (!raw || typeof raw !== "object") continue;
-      const entry = raw as { field?: unknown; detail?: unknown; message?: unknown };
+      const entry = raw as { field?: unknown; detail?: unknown; message?: unknown; code?: unknown };
       const key = stringValue(entry.field);
       const message = stringValue(entry.detail) ?? stringValue(entry.message);
-      if (key && message) merge(key, message);
+      if (key && message) add(key, stringValue(entry.code) ?? "invalid", message);
     }
   } else if (errors && typeof errors === "object") {
     for (const [key, value] of Object.entries(errors as Record<string, unknown>)) {
@@ -176,17 +169,57 @@ export function extractFieldErrors(
           ? (stringValue((value as { detail?: unknown }).detail) ??
             stringValue((value as { message?: unknown }).message))
           : undefined);
-      if (message) merge(key, message);
+      if (message) add(key, "invalid", message);
     }
   }
 
   if (fields && typeof fields === "object" && !Array.isArray(fields)) {
     for (const [key, value] of Object.entries(fields as Record<string, unknown>)) {
       const message = stringValue(value);
-      if (message) merge(key, message);
+      if (message) add(key, "invalid", message);
     }
   }
+
+  return collected;
+}
+
+/**
+ * Legacy field-error view (`field -> detail`) from a shared ApiError.
+ *
+ * The shared error stores `fields` as arrays (a field can have several
+ * issues); pages render one message per field, so multiple details are
+ * joined with `"; "` exactly as the old app-local ApiError merged them.
+ */
+export function fieldErrorsOf(error: ApiError): Record<string, string> {
+  const fieldErrors: Record<string, string> = {};
+  for (const [field, details] of Object.entries(error.fields)) {
+    fieldErrors[field] = details.join("; ");
+  }
   return fieldErrors;
+}
+
+function buildApiError(
+  response: Response,
+  body: ApiErrorBody,
+  suppressUnauthorized: boolean,
+  fallbackMessage?: string,
+): ApiError {
+  if (response.status === 401 && !suppressUnauthorized) {
+    emitUnauthorized();
+  }
+  const formatted = formatApiError(body, response.status, response.statusText);
+  const isHttpFallback = formatted === `HTTP ${response.status}: ${response.statusText}`;
+  return new ApiError({
+    status: response.status,
+    code: stringValue(body.code),
+    message: isHttpFallback && fallbackMessage ? fallbackMessage : formatted,
+    title: stringValue(body.title),
+    detail: typeof body.detail === "string" ? body.detail : undefined,
+    errors: collectFieldErrors(body.detail, body.errors, body.fields),
+    requestId: stringValue(body.request_id),
+    body,
+    url: response.url || undefined,
+  });
 }
 
 const CSRF_COOKIE = "ampy3_csrf";
@@ -207,52 +240,16 @@ function isCsrfRejection(detail: unknown): boolean {
   return typeof detail === "string" && detail.toLowerCase().includes("csrf");
 }
 
-/**
- * Error raised for a non-2xx response, carrying the HTTP status so callers can
- * branch on 404/409/422 instead of matching message strings.
- */
-export interface ApiErrorOptions {
-  code?: string;
-  requestId?: string;
-  title?: string;
-}
-
-export class ApiError extends Error {
-  readonly status: number;
-  readonly fieldErrors: Record<string, string>;
-  /** Stable machine-readable code from the canonical problem envelope. */
-  readonly code?: string;
-  /** Server correlation id, when the response carried one. */
-  readonly requestId?: string;
-  /** Canonical problem title, when the response carried one. */
-  readonly title?: string;
-
-  constructor(
-    message: string,
-    status: number,
-    fieldErrors: Record<string, string> = {},
-    options: ApiErrorOptions = {},
-  ) {
-    super(message);
-    this.name = "ApiError";
-    this.status = status;
-    this.fieldErrors = fieldErrors;
-    this.code = options.code;
-    this.requestId = options.requestId;
-    this.title = options.title;
+function buildHeaders(headers: HeadersInit | undefined, csrfToken: string | null): Headers {
+  const result = new Headers({ "Content-Type": "application/json" });
+  if (csrfToken) result.set("X-CSRF-Token", csrfToken);
+  // Caller headers win, as they did when they were spread last.
+  if (headers) {
+    new Headers(headers).forEach((value, key) => {
+      result.set(key, value);
+    });
   }
-}
-
-/**
- * Query retry policy (harmonized with Gateway/Dispatch/Plogger):
- * deterministic 4xx client errors are never retried; transient failures
- * (5xx responses and non-ApiError throws such as network failures) retry
- * at most twice. TanStack passes the count of failures so far, starting
- * at 0.
- */
-export function shouldRetryQuery(failureCount: number, error: Error): boolean {
-  if (error instanceof ApiError && error.status >= 400 && error.status < 500) return false;
-  return failureCount < 2;
+  return result;
 }
 
 /** True when an error from this client represents a 401 response. */
@@ -279,8 +276,8 @@ function isAbortError(error: unknown): boolean {
  *
  * @param endpoint - API endpoint path (relative to API base URL)
  * @param options - Fetch options (method, body, headers, timeout, etc.)
- * @returns Response from the server
- * @throws Error if the request fails
+ * @returns Parsed response body (`undefined` for 204/empty responses)
+ * @throws ApiError on non-2xx responses and network failures
  */
 export async function apiRequest<T = unknown>(
   endpoint: string,
@@ -290,72 +287,47 @@ export async function apiRequest<T = unknown>(
   // Double-submit CSRF: echo the token cookie on state-changing requests.
   const method = (fetchOptions.method ?? "GET").toUpperCase();
   const isMutating = method !== "GET" && method !== "HEAD";
-  const externalSignal = fetchOptions.signal;
   const url = `${API_BASE_URL}${endpoint}`;
-  const controller = new AbortController();
-  const abortFromCaller = () => controller.abort(externalSignal?.reason);
-
-  if (externalSignal?.aborted) {
-    controller.abort(externalSignal.reason);
-  } else {
-    externalSignal?.addEventListener("abort", abortFromCaller, { once: true });
-  }
-  let timedOut = false;
-  const timeoutId = setTimeout(() => {
-    timedOut = true;
-    controller.abort();
-  }, timeout);
+  const init: RequestInit = {
+    ...fetchOptions,
+    credentials: "include",
+    headers: buildHeaders(fetchOptions.headers, isMutating ? readCookie(CSRF_COOKIE) : null),
+  };
 
   try {
-    // The loop runs at most twice: a CSRF 403 carries a freshly minted
-    // token cookie, so re-reading the cookie and retrying exactly once
-    // recovers from secret rotation / partial cookie clearing. Any other
-    // failure — including a second CSRF 403 — surfaces as an ApiError.
-    for (let attempt = 0; ; attempt++) {
-      const csrfToken = isMutating ? readCookie(CSRF_COOKIE) : null;
-      const response = await fetch(url, {
-        ...fetchOptions,
-        signal: controller.signal,
-        credentials: "include",
-        headers: {
-          "Content-Type": "application/json",
-          ...(csrfToken ? { "X-CSRF-Token": csrfToken } : {}),
-          ...fetchOptions.headers,
-        },
-      });
-
-      if (!response.ok) {
-        const errorData = (await response.json().catch(() => ({}))) as ApiErrorBody;
-        if (response.status === 401) {
-          if (!suppressUnauthorized) emitUnauthorized();
-          throw buildApiError(response, errorData, "unauthenticated");
-        }
-        if (
-          response.status === 403 &&
-          attempt === 0 &&
-          isMutating &&
-          (isCsrfRejection(errorData.detail) || errorData.code === "csrf_error")
-        ) {
-          continue;
-        }
-        throw buildApiError(response, errorData);
-      }
-
-      return await response.json();
-    }
+    const data = await fetchJson<T>(url, init, {
+      timeoutMs: timeout,
+      parseError: (response, body) =>
+        buildApiError(
+          response,
+          normalizeErrorBody(body),
+          suppressUnauthorized,
+          response.status === 401 ? "unauthenticated" : undefined,
+        ),
+      // One-shot CSRF retry: the rejected response carries a freshly minted
+      // token cookie, so re-reading it recovers from secret rotation /
+      // partial cookie clearing. A second 403 is surfaced as the error.
+      retry: ({ error, init: retryInit }) => {
+        if (!isMutating) return false;
+        const body = normalizeErrorBody(error.body);
+        if (!isCsrfRejection(body.detail) && error.code !== "csrf_error") return false;
+        return {
+          ...retryInit,
+          headers: buildHeaders(fetchOptions.headers, readCookie(CSRF_COOKIE)),
+        };
+      },
+    });
+    return data as T;
   } catch (error) {
+    // Keep the app's public error contract for cancellation while the
+    // transport (shared fetchJson) owns the abort/timeout composition.
+    if (error instanceof TimeoutError) {
+      throw new Error(`Request timed out after ${Math.round(timeout / 1000)}s`);
+    }
     if (isAbortError(error)) {
-      throw new Error(
-        timedOut ? `Request timed out after ${Math.round(timeout / 1000)}s` : "Request cancelled",
-      );
+      throw new Error("Request cancelled");
     }
-    if (error instanceof Error) {
-      throw error;
-    }
-    throw new Error("Unknown API error occurred");
-  } finally {
-    clearTimeout(timeoutId);
-    externalSignal?.removeEventListener("abort", abortFromCaller);
+    throw error;
   }
 }
 

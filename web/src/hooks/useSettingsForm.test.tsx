@@ -2,10 +2,9 @@ import { QueryClientProvider } from "@tanstack/react-query";
 import { act, renderHook, waitFor } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-
-import { ApiError } from "../api/client";
 import { createQueryClient } from "../api/query-client";
 import { settingsAPI } from "../api/settings";
+import { makeApiError } from "../test/apiError";
 import { useSettingsForm } from "./useSettingsForm";
 
 vi.mock("../api/settings", () => ({
@@ -159,7 +158,7 @@ describe("useSettingsForm", () => {
 
   it("maps ApiError fieldErrors and clears a field error when that field changes", async () => {
     updateSettings.mockRejectedValueOnce(
-      new ApiError("oidc_issuer_url: must be an absolute http(s) URL", 422, {
+      makeApiError("oidc_issuer_url: must be an absolute http(s) URL", 422, {
         oidc_issuer_url: "OIDC Issuer URL must be an absolute http(s) URL",
       }),
     );
@@ -224,7 +223,7 @@ describe("useSettingsForm", () => {
 
   it("updates the baseline after a successful save and clears a field error on edit", async () => {
     updateSettings.mockRejectedValueOnce(
-      new ApiError("app_url: bad", 422, { app_url: "App URL must be an absolute http(s) URL" }),
+      makeApiError("app_url: bad", 422, { app_url: "App URL must be an absolute http(s) URL" }),
     );
     const { result } = renderHook(
       () => useSettingsForm({ pick: (data) => ({ app_url: data.app_url }) }),

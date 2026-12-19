@@ -2,8 +2,9 @@ import { render, screen, waitFor } from "@testing-library/react";
 import { RouterProvider } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-import { ApiError, apiGet } from "./api/client";
+import { apiGet } from "./api/client";
 import { createAppBrowserRouter, routes } from "./router";
+import { makeApiError } from "./test/apiError";
 
 vi.mock("./api/client", async (importOriginal) => {
   const actual = await importOriginal<typeof import("./api/client")>();
@@ -21,7 +22,7 @@ function stubNoSession(secretKeySet: boolean) {
     if (endpoint === "/v1/settings/setup-status") {
       return { secret_key_set: secretKeySet } as never;
     }
-    throw new ApiError("unauthenticated", 401);
+    throw makeApiError("unauthenticated", 401);
   });
 }
 
@@ -43,7 +44,7 @@ function stubAuthenticated() {
     if (endpoint === "/v1/sources/") {
       return [{ id: "deezer", name: "Deezer", auth_required: false, auth_set: null }] as never;
     }
-    throw new ApiError("not found", 404);
+    throw makeApiError("not found", 404);
   });
 }
 

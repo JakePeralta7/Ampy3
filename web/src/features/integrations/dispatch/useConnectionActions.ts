@@ -5,7 +5,7 @@
  */
 
 import { useState } from "react";
-import { ApiError } from "../../../api/client";
+import { ApiError, fieldErrorsOf } from "../../../api/client";
 import type { IntegrationConnection } from "../../../api/integrations";
 import { useIntegrationConnectionMutations } from "../../../hooks/useIntegrations";
 import { getErrorMessage } from "../../../lib/utils";
@@ -71,8 +71,9 @@ export function useConnectionActions({
       });
       setTestResult(result);
     } catch (err) {
-      if (err instanceof ApiError && Object.keys(err.fieldErrors).length > 0) {
-        setFieldErrors(err.fieldErrors);
+      if (err instanceof ApiError) {
+        const fieldErrors = fieldErrorsOf(err);
+        if (Object.keys(fieldErrors).length > 0) setFieldErrors(fieldErrors);
       }
       setError(getErrorMessage(err, "Failed to test connection"));
     } finally {
@@ -114,8 +115,9 @@ export function useConnectionActions({
         setError(REVISION_CONFLICT_MESSAGE);
         return;
       }
-      if (err instanceof ApiError && Object.keys(err.fieldErrors).length > 0) {
-        setFieldErrors(err.fieldErrors);
+      if (err instanceof ApiError) {
+        const fieldErrors = fieldErrorsOf(err);
+        if (Object.keys(fieldErrors).length > 0) setFieldErrors(fieldErrors);
       }
       setError(getErrorMessage(err, "Failed to save connection"));
     } finally {

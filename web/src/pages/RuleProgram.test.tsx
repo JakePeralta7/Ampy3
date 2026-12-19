@@ -3,9 +3,9 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import type { ReactElement } from "react";
 import { createMemoryRouter, Link, Outlet, RouterProvider, useNavigate } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { ApiError } from "../api/client";
 import { createQueryClient } from "../api/query-client";
 import { type MatchRule, matchRulesAPI } from "../api/rules";
+import { makeApiError } from "../test/apiError";
 import { isNotFoundError, RuleProgramPage } from "./RuleProgram";
 
 const getMock = vi.fn();
@@ -150,14 +150,14 @@ describe("RuleProgramPage poll errors", () => {
   });
 
   it("classifies only 404s as not-found", () => {
-    expect(isNotFoundError(new ApiError("missing", 404))).toBe(true);
-    expect(isNotFoundError(new ApiError("boom", 500))).toBe(false);
+    expect(isNotFoundError(makeApiError("missing", 404))).toBe(true);
+    expect(isNotFoundError(makeApiError("boom", 500))).toBe(false);
     expect(isNotFoundError(new Error("network down"))).toBe(false);
     expect(isNotFoundError(null)).toBe(false);
   });
 
   it("navigates away on an initial 404", async () => {
-    getMock.mockRejectedValue(new ApiError("Match rule 1 not found", 404));
+    getMock.mockRejectedValue(makeApiError("Match rule 1 not found", 404));
 
     renderPage();
 
@@ -165,7 +165,7 @@ describe("RuleProgramPage poll errors", () => {
   });
 
   it("shows an inline error with retry on an initial transient failure, then recovers", async () => {
-    getMock.mockRejectedValue(new ApiError("backend down", 500));
+    getMock.mockRejectedValue(makeApiError("backend down", 500));
 
     renderPage();
 
@@ -189,7 +189,7 @@ describe("RuleProgramPage poll errors", () => {
     fireEvent.click(screen.getByRole("button", { name: /edit name/i }));
     expect(screen.getByTestId("rule-name")).toHaveTextContent("Edited name");
 
-    getMock.mockRejectedValue(new ApiError("backend down", 500));
+    getMock.mockRejectedValue(makeApiError("backend down", 500));
     expect(await screen.findByRole("alert")).toHaveTextContent(/backend down/);
     // Still editing, edits intact, not ejected to the list.
     expect(screen.getByTestId("rule-name")).toHaveTextContent("Edited name");
@@ -215,7 +215,7 @@ describe("RuleProgramPage poll errors", () => {
     renderPage();
     expect(await screen.findByTestId("rule-name")).toBeInTheDocument();
 
-    getMock.mockRejectedValue(new ApiError("gone", 404));
+    getMock.mockRejectedValue(makeApiError("gone", 404));
     expect(await screen.findByText("Rules list")).toBeInTheDocument();
   });
 

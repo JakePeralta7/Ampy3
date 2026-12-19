@@ -15,7 +15,7 @@
 
 import { useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ApiError } from "../api/client";
+import { ApiError, fieldErrorsOf } from "../api/client";
 import { QUERY_KEYS } from "../api/query-keys";
 import type { AppSettings, SettingsUpdate } from "../api/settings";
 import { getErrorMessage } from "../lib/utils";
@@ -192,7 +192,7 @@ export function useSettingsForm<K extends string>({
         return true;
       } catch (err) {
         if (err instanceof ApiError) {
-          setFieldErrors(err.fieldErrors);
+          setFieldErrors(fieldErrorsOf(err));
         }
         setActionError(getErrorMessage(err, saveErrorMessage));
         return false;

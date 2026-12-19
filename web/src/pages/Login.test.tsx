@@ -1,12 +1,11 @@
 import { QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { expectNoSeriousAxeViolations } from "@ui/test/axe";
 import { HttpResponse, http } from "msw";
 import { MemoryRouter } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-
 import { createQueryClient } from "../api/query-client";
 import { QUERY_KEYS } from "../api/query-keys";
-import { expectNoSeriousAxeViolations } from "../test/axe";
 import { server } from "../test/server";
 import { LoginPage } from "./Login";
 
