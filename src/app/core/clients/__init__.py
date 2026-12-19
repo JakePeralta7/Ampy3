@@ -23,9 +23,13 @@ def get_ytmusic_client() -> YouTubeMusicClient:
     """Return the shared ``YouTubeMusicClient`` instance (lazy singleton)."""
     global _ytmusic_client
     if _ytmusic_client is None:
+        # Composition root: the client takes auth through an injected
+        # provider, so core never imports the service layer that owns
+        # config access (lazy import here keeps module scope clean).
         from src.app.core.clients.ytmusic import YouTubeMusicClient
+        from src.app.services.ytauth import get_ytmusic_auth
 
-        _ytmusic_client = YouTubeMusicClient()
+        _ytmusic_client = YouTubeMusicClient(auth_provider=get_ytmusic_auth)
     return _ytmusic_client
 
 

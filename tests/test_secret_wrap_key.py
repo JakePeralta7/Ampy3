@@ -16,14 +16,14 @@ from unittest.mock import AsyncMock
 import pytest
 from cryptography.fernet import InvalidToken
 
+from src.app import startup
 from src.app import worker as worker_pkg
 from src.app.constants import ENV_ONLY_CONFIG_KEYS
-from src.app.core import startup
-from src.app.core.startup import enforce_startup_gate, validate_worker_startup
 from src.app.services import crypto as crypto_mod
 from src.app.services import settings_service as svc_module
 from src.app.services.settings_service import SettingsService
 from src.app.settings import Settings, settings
+from src.app.startup import enforce_startup_gate, validate_worker_startup
 
 ROOT = Path(__file__).resolve().parents[1]
 MASTER = "m" * 32
@@ -368,7 +368,7 @@ async def test_update_settings_rewraps_legacy_on_next_write_without_churn(monkey
 
 
 def test_worker_reload_on_fingerprint_change(monkeypatch):
-    from src.app.core import startup as startup_mod
+    from src.app import startup as startup_mod
     from src.app.services import ytauth
     from src.app.services.target import TargetService
     from src.app.worker import tasks
@@ -478,7 +478,7 @@ def _patch_parent_fetch(monkeypatch, tasks, fetch_source):
 def test_parent_fetch_refreshes_config_before_decrypting_source_auth(monkeypatch):
     """Rotation regression: the parent fetch decrypts ytmusic_auth in-process
     before dispatching children, so it must reload settings/crypto first."""
-    from src.app.core import startup as startup_mod
+    from src.app import startup as startup_mod
     from src.app.services import ytauth
     from src.app.services.target import TargetService
     from src.app.worker import tasks
@@ -521,7 +521,7 @@ def test_parent_fetch_refreshes_config_before_decrypting_source_auth(monkeypatch
 
 
 def test_parent_fetch_noop_when_fingerprint_unchanged(monkeypatch):
-    from src.app.core import startup as startup_mod
+    from src.app import startup as startup_mod
     from src.app.services.target import TargetService
     from src.app.worker import tasks
 

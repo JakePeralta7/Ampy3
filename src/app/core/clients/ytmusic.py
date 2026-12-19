@@ -17,7 +17,7 @@ import asyncio
 import hashlib
 import json
 import logging
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from typing import Any
 
 from ytmusicapi import YTMusic
@@ -33,10 +33,14 @@ from ytmusicapi.navigation import (
 from ytmusicapi.parsers.browsing import parse_playlist
 
 from src.app.core.clients.base import MusicSourceClient
-from src.app.services.ytauth import get_ytmusic_auth
 from src.app.settings import settings
 
 logger = logging.getLogger(__name__)
+
+#: Resolves the current stored YouTube Music auth payload (None = anonymous).
+#: Supplied by the caller/composition root: this module never imports the
+#: service layer that owns config access.
+AuthProvider = Callable[[], Awaitable[dict[str, Any] | None]]
 
 # Sentinel distinguishing "no auth snapshot supplied" (resolve the current
 # stored auth at call time, the historical behaviour) from an explicit
@@ -87,7 +91,8 @@ class YouTubeMusicClient(MusicSourceClient):
 
     source_id = "youtube_music"
 
-    def __init__(self) -> None:
+    def __init__(self, auth_provider: AuthProvider | None = None) -> None:
+        self._auth_provider = auth_provider
         self._client: YTMusic | None = None
         self._client_auth_key: str | None = None
         self._lock: asyncio.Lock | None = None
@@ -99,6 +104,12 @@ class YouTubeMusicClient(MusicSourceClient):
     def _explore_timeout(self) -> int:
         return settings.ytmusic_explore_timeout_seconds
 
+    async def _resolve_auth(self) -> dict[str, Any] | None:
+        """Return the caller-supplied auth snapshot (``None`` = anonymous)."""
+        if self._auth_provider is None:
+            return None
+        return await self._auth_provider()
+
     async def _get_client(self, auth: Any = _UNSET) -> YTMusic:
         """Return the SDK instance for the stored auth payload.
 
@@ -108,7 +119,7 @@ class YouTubeMusicClient(MusicSourceClient):
         snapshot the cache key was derived from.
         """
         if auth is _UNSET:
-            auth = await get_ytmusic_auth()
+            auth = await self._resolve_auth()
         key = json.dumps(auth, sort_keys=True) if auth else None
         if self._client is not None and self._client_auth_key == key:
             return self._client
@@ -137,7 +148,7 @@ class YouTubeMusicClient(MusicSourceClient):
         results, which can also vary by signed-in account/region.
         """
         if auth is _UNSET:
-            auth = await get_ytmusic_auth()
+            auth = await self._resolve_auth()
         return self._tag_for_auth(auth)
 
     async def _auth_snapshot(self) -> tuple[dict[str, Any] | None, str]:
@@ -148,7 +159,7 @@ class YouTubeMusicClient(MusicSourceClient):
         can never serve the new session's payload under the old key (or
         vice versa).
         """
-        auth = await get_ytmusic_auth()
+        auth = await self._resolve_auth()
         return auth, self._tag_for_auth(auth)
 
     async def _run(
@@ -260,7 +271,7 @@ class YouTubeMusicClient(MusicSourceClient):
         Lets callers skip endpoints that can only fail without credentials —
         ``get_home`` spends seconds failing before it reports auth-required.
         """
-        return bool(await get_ytmusic_auth())
+        return bool(await self._resolve_auth())
 
     async def get_charts(self, force: bool = False) -> dict[str, Any]:
         return await self._cached(

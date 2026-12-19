@@ -21,6 +21,7 @@ from starlette.requests import Request
 from src import main
 from src.app.api import integrations as integrations_api
 from src.app.auth import oidc, oidc_router
+from src.app.auth import plex as plex_auth_module
 from src.app.auth import router as auth_router
 from src.app.auth.dependencies import CurrentUser
 from src.app.auth.oidc import OIDC_STATE_COOKIE
@@ -1359,7 +1360,7 @@ async def test_plex_callback_redirects_without_tokens_and_explains_unauthorized(
         auth_router.ValkeyService, "get_instance", classmethod(lambda cls: fake_valkey)
     )
     monkeypatch.setattr(auth_router, "_get_client_id", AsyncMock(return_value="client-id"))
-    monkeypatch.setattr(auth_router.httpx, "AsyncClient", _FakePlexClient)
+    monkeypatch.setattr(plex_auth_module.httpx, "AsyncClient", _FakePlexClient)
     monkeypatch.setattr(auth_router, "log_event", AsyncMock())
     monkeypatch.setattr(auth_router, "create_session", AsyncMock(return_value="session.sig"))
     try:

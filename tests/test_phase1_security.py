@@ -12,10 +12,12 @@ from starlette.responses import Response
 
 from src import main
 from src.app.api import syncs as syncs_api
+from src.app.auth import plex as plex_auth_module
 from src.app.auth import router as auth_router
 from src.app.auth.dependencies import CurrentUser
 from src.app.core.cors import cors_policy, validate_cors_settings
 from src.app.core.trusted_proxies import forwarded_proto
+from src.app.services import owner as owner_module
 from src.app.services import sync_service as sync_service_module
 from src.app.services import sync_task_status as sync_task_status_module
 from src.app.services.sync_service import SyncNotFoundError
@@ -226,7 +228,7 @@ async def test_machine_identifier_blocks_cross_origin_redirect(monkeypatch):
             assert headers == {"X-Plex-Token": "token123"}
             return RedirectResponse()
 
-    monkeypatch.setattr(auth_router.httpx, "AsyncClient", FakeClient)
+    monkeypatch.setattr(plex_auth_module.httpx, "AsyncClient", FakeClient)
 
     machine_id, error = await auth_router._fetch_machine_identifier(
         "http://plex.local:32400", "token123"
@@ -258,7 +260,7 @@ async def test_owner_registration_rolls_back_when_another_user_wins(monkeypatch)
             self.rolled_back = True
 
     session = FakeSession()
-    monkeypatch.setattr(auth_router, "AsyncSessionLocal", lambda: session)
+    monkeypatch.setattr(owner_module, "AsyncSessionLocal", lambda: session)
 
     assert await auth_router._try_register_owner("user-1", "token") is False
     assert session.rolled_back
@@ -305,7 +307,7 @@ async def test_get_client_id_rolls_back_and_rereads_when_insert_races(monkeypatc
             self.rolled_back = True
 
     session = FakeSession()
-    monkeypatch.setattr(auth_router, "AsyncSessionLocal", lambda: session)
+    monkeypatch.setattr(owner_module, "AsyncSessionLocal", lambda: session)
 
     assert await auth_router._get_client_id() == "winner-id"
     assert session.rolled_back

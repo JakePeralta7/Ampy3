@@ -15,13 +15,13 @@ from sqlalchemy.exc import IntegrityError
 
 from src import main
 from src.app import db as db_module
+from src.app import startup
 from src.app.api import settings as settings_api
 from src.app.api.websocket import _authenticate
 from src.app.auth import router as auth_router
 from src.app.auth.csrf import CSRF_COOKIE, CSRF_HEADER, csrf_token_matches
 from src.app.auth.dependencies import get_current_user
 from src.app.auth.tokens import _sign, verify_session_id
-from src.app.core import startup
 from src.app.core.errors import BadRequestError, UnauthorizedError
 from src.app.services import crypto as crypto_mod
 from src.app.services import settings_service as svc_module
@@ -334,7 +334,7 @@ def test_setup_token_can_be_recovered_after_exhaustion_only_via_reset():
 def test_failed_setup_token_attempts_logged_with_counts_only(caplog):
     token = startup.get_or_create_setup_token()
     candidate = "wrong-candidate-DO-NOT-LOG"
-    with caplog.at_level(logging.WARNING, logger="src.app.core.startup"):
+    with caplog.at_level(logging.WARNING, logger="src.app.startup"):
         for _ in range(startup.SETUP_TOKEN_MAX_FAILURES - 1):
             assert startup.verify_setup_token(candidate) is False
         assert startup.verify_setup_token(candidate) is False  # budget-th failure

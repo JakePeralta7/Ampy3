@@ -16,6 +16,7 @@ from starlette.requests import Request
 from src.app.api import audit as audit_api
 from src.app.api import syncs as syncs_api
 from src.app.api import websocket as ws_api
+from src.app.auth import plex as plex_auth_module
 from src.app.auth import router as auth_router
 from src.app.auth.dependencies import CurrentUser
 from src.app.services import sync_service as sync_service_module
@@ -672,7 +673,7 @@ def plex_login_env(monkeypatch):
     monkeypatch.setattr(auth_router.settings, "secret_key", "a" * 32)
     monkeypatch.setattr(auth_router.settings, "require_auth", True)
     monkeypatch.setattr(auth_router, "_get_client_id", AsyncMock(return_value="client-id"))
-    monkeypatch.setattr(auth_router.httpx, "AsyncClient", FakePlexClient)
+    monkeypatch.setattr(plex_auth_module.httpx, "AsyncClient", FakePlexClient)
     # The blocking (sync) client must never be used from an async handler.
     monkeypatch.setattr(
         auth_router.ValkeyService,

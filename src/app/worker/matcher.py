@@ -15,9 +15,10 @@ from typing import Any
 from sqlalchemy import select
 
 from src.app.core.models import TrackMetadata
-from src.app.core.services.matcher import MatchEngine, get_active_rules_sync
+from src.app.core.services.matcher import MatchEngine
 from src.app.models import PlaylistTrack
 from src.app.services.audit import log_event_sync
+from src.app.services.match_rules import get_active_rules_sync
 from src.app.worker.context import MatchResult, SyncContext
 from src.app.worker.match_persist import (
     clear_target_match,

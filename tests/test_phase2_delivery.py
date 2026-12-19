@@ -7,10 +7,10 @@ from types import SimpleNamespace
 import pytest
 
 from src.app import worker
-from src.app.core.startup import validate_worker_startup
 from src.app.services import crypto
 from src.app.services.scheduler import SchedulerService
 from src.app.settings import Settings
+from src.app.startup import validate_worker_startup
 
 ROOT = Path(__file__).resolve().parents[1]
 OLD_KEY = "o" * 32

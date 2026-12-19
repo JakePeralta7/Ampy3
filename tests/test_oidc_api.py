@@ -28,6 +28,7 @@ from starlette.requests import Request
 
 from src import main
 from src.app.auth import oidc
+from src.app.auth import plex as plex_auth_module
 from src.app.auth import router as auth_router
 from src.app.auth import tokens as tokens_module
 from src.app.auth.csrf import CSRF_COOKIE, CSRF_HEADER
@@ -38,6 +39,7 @@ from src.app.db import Base
 from src.app.models import AuditLog, Config, UserSession
 from src.app.services import audit as audit_module
 from src.app.services import crypto as crypto_module
+from src.app.services import owner as owner_module
 from src.app.settings import settings
 
 ISSUER = "https://issuer.example.test"
@@ -178,7 +180,7 @@ async def oidc_db(tmp_path, monkeypatch):
     async with engine.begin() as conn:
         await conn.run_sync(Base.metadata.create_all)
     factory = async_sessionmaker(engine, class_=AsyncSession, expire_on_commit=False)
-    monkeypatch.setattr(auth_router, "AsyncSessionLocal", factory)
+    monkeypatch.setattr(owner_module, "AsyncSessionLocal", factory)
     monkeypatch.setattr(tokens_module, "AsyncSessionLocal", factory)
     monkeypatch.setattr(audit_module, "AsyncSessionLocal", factory)
     yield factory
@@ -755,7 +757,7 @@ async def test_oidc_owned_instance_rejects_plex_callback(oidc_settings, oidc_db,
         auth_router.ValkeyService, "get_instance", classmethod(lambda cls: fake_valkey)
     )
     monkeypatch.setattr(auth_router, "_get_client_id", AsyncMock(return_value="client-id"))
-    monkeypatch.setattr(auth_router.httpx, "AsyncClient", _FakePlexClient)
+    monkeypatch.setattr(plex_auth_module.httpx, "AsyncClient", _FakePlexClient)
     await auth_router._store_pin_binding(fake_valkey, "client-id", 123, "ABCD")
 
     response = await auth_router.plex_callback(_plex_callback_request())

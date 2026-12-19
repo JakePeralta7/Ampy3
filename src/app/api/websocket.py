@@ -10,12 +10,12 @@ from fastapi.websockets import WebSocket
 from src.app.auth.dependencies import SESSION_COOKIE
 from src.app.auth.tokens import verify_session
 from src.app.core.http_middleware import origin_tuple
-from src.app.core.startup import resolve_configured
 from src.app.services.audit import log_security_event, set_audit_actor
 from src.app.services.crypto import get_session_signing_key
 from src.app.services.schedule_service import user_owns_schedule
 from src.app.services.websocket_manager import get_websocket_manager
 from src.app.settings import settings
+from src.app.startup import resolve_configured
 
 logger = logging.getLogger(__name__)
 

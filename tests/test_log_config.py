@@ -40,7 +40,7 @@ CONTEXT_FIELDS = ("task_id", "task_name", "sync_id", "target_id")
 SHARED_FIELDS = {"timestamp", "level", "logger", "service", "version", "message"}
 RFC3339_UTC = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$")
 
-# The exact first-run bootstrap template (app/core/startup.py
+# The exact first-run bootstrap template (app/startup.py
 # get_or_create_setup_token) whose %s arg is the per-boot setup token the
 # operator retrieves from the logs.
 BOOTSTRAP_TEMPLATE = (
@@ -48,7 +48,7 @@ BOOTSTRAP_TEMPLATE = (
     "(valid until setup completes, the attempt budget is exhausted, "
     "or the process restarts; keep it secret)"
 )
-BOOTSTRAP_LOGGER = "src.app.core.startup"
+BOOTSTRAP_LOGGER = "src.app.startup"
 
 
 def _root() -> logging.Logger:
@@ -400,8 +400,8 @@ def test_redact_text_quoted_and_url_patterns():
 
 def test_setup_token_exemption_is_scoped_to_the_bootstrap_emission():
     # Scoped exemption: ONLY the real bootstrap emission (logger
-    # src.app.core.startup + the exact get_or_create_setup_token template,
-    # the single call site in app/core/startup.py) survives redaction,
+    # src.app.startup + the exact get_or_create_setup_token template,
+    # the single call site in app/startup.py) survives redaction,
     # because the operator retrieves the per-boot setup token by grepping
     # the logs and the token dies once setup completes.
     with _captured(BOOTSTRAP_LOGGER) as stream:

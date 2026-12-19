@@ -18,8 +18,8 @@ from the dispatch-mcp ``runtime.safe_message`` patterns via the
 Dispatch logging config) so credential-shaped values in messages,
 extras, and exception text never reach an emitted line. The one
 scoped exemption is the first-run bootstrap emission itself (the
-setup-token warning on logger ``src.app.core.startup``,
-``app/core/startup.py:get_or_create_setup_token``): the operator
+setup-token warning on logger ``src.app.startup``,
+``app/startup.py:get_or_create_setup_token``): the operator
 retrieves the per-boot setup token by grepping the logs and the token
 dies once setup completes. The exemption matches that exact
 logger+template pair only (see ``_is_bootstrap_emission``); every
@@ -169,11 +169,11 @@ def redact_value(value: Any, key: str | None = None) -> Any:
 
 
 # The ONE scoped redaction exemption: the first-run bootstrap emission in
-# app/core/startup.py ("Ampy3 setup token for this boot: %s ..." on the
-# src.app.core.startup logger), which prints the per-boot setup token for
+# app/startup.py ("Ampy3 setup token for this boot: %s ..." on the
+# src.app.startup logger), which prints the per-boot setup token for
 # the operator to retrieve from the log. Matching is exact on logger name
 # AND message template, so no other token shape rides through.
-_BOOTSTRAP_LOGGER = "src.app.core.startup"
+_BOOTSTRAP_LOGGER = "src.app.startup"
 _BOOTSTRAP_TEMPLATE = (
     "Ampy3 setup token for this boot: %s "
     "(valid until setup completes, the attempt budget is exhausted, "

@@ -284,6 +284,129 @@ def test_services_do_not_import_worker_at_module_scope(path: Path) -> None:
     )
 
 
+CORE_RUNTIME_LAYERS = ("src.app.db", "src.app.models", "src.app.services")
+
+#: Documented adapter exceptions for module-scope core -> runtime imports.
+#: The list may only shrink. Today it is empty on purpose: the core adapters
+#: that legitimately need db/models/services (core.targets.factory and
+#: core.integrations.dispatch.client_factory) import them inside the call
+#: path, which is the lazy seam this guard protects.
+CORE_RUNTIME_MODULE_SCOPE_EXCEPTIONS: dict[str, str] = {}
+
+
+def _imports_layer(module: str, layers: tuple[str, ...]) -> bool:
+    return any(module == layer or module.startswith(layer + ".") for layer in layers)
+
+
+@pytest.mark.parametrize("path", _python_files(SRC / "core"), ids=_id)
+def test_core_imports_runtime_layers_lazily(path: Path) -> None:
+    """Module-scope core -> db/models/services imports are forbidden.
+
+    Core domain logic must import cleanly without a database or service
+    container; adapters that genuinely need those layers import them inside
+    the function that uses them (see the exception map above).
+    """
+    relative = _id(path)
+    offenders = sorted(
+        name for name in _module_scope_imports(path) if _imports_layer(name, CORE_RUNTIME_LAYERS)
+    )
+    if relative in CORE_RUNTIME_MODULE_SCOPE_EXCEPTIONS:
+        assert offenders, (
+            f"{relative} no longer imports runtime layers at module scope - "
+            "remove it from CORE_RUNTIME_MODULE_SCOPE_EXCEPTIONS"
+        )
+        return
+    assert not offenders, (
+        f"{relative} imports runtime layers at module scope: {offenders}. "
+        "Move them inside the function that needs them."
+    )
+
+
+@pytest.mark.parametrize("path", _python_files(SRC / "auth"), ids=_id)
+def test_auth_does_not_import_api_or_worker(path: Path) -> None:
+    """Auth is a runtime layer below the HTTP edge: no API/worker imports.
+
+    The auth package may use core, db, models and services, but importing the
+    API routers or the Celery worker from it would invert the dependency
+    (both import auth at their own module scope).
+    """
+    offenders = sorted(
+        name
+        for name in _module_scope_imports(path)
+        if _imports_layer(name, ("src.app.api", "src.app.worker"))
+    )
+    assert not offenders, f"{path.relative_to(ROOT)} imports upward: {offenders}"
+
+
+@pytest.mark.parametrize("path", _python_files(SRC / "core"), ids=_id)
+def test_core_does_not_import_auth(path: Path) -> None:
+    """Auth is an edge layer; core must never depend on it."""
+    offenders = sorted(
+        name for name in _module_scope_imports(path) if _imports_layer(name, ("src.app.auth",))
+    )
+    assert not offenders, f"{path.relative_to(ROOT)} imports the auth layer: {offenders}"
+
+
+def _package_dependencies(package: str) -> set[str]:
+    """Top-level src.app subpackages imported anywhere in *package*."""
+    dependencies: set[str] = set()
+    for path in _python_files(SRC / package):
+        for name in _all_imports(path):
+            parts = name.split(".")
+            if len(parts) > 2 and parts[0] == "src" and parts[1] == "app":
+                dependencies.add(parts[2])
+    return dependencies
+
+
+def test_core_and_match_rules_have_no_import_cycle() -> None:
+    """No mutual core <-> match_rules imports (core -> match_rules is one-way).
+
+    schema.py used to import core.nodes to build a dynamic NodeType literal
+    while core.services.matcher imported the match_rules parser/validator.
+    NodeType is static now and the registry check lives in the service layer,
+    so the match_rules package must stay independent of core.
+    """
+    core_imports = _package_dependencies("core")
+    match_rules_imports = _package_dependencies("match_rules")
+
+    assert "core" not in match_rules_imports, (
+        "match_rules imports core again: "
+        f"{sorted(match_rules_imports & {'core'})}. Keep NodeType static and "
+        "validate against NodeRegistry outside the match_rules package."
+    )
+    assert not ("match_rules" in core_imports and "core" in match_rules_imports)
+
+
+def test_core_domain_modules_import_without_database_env() -> None:
+    """core unit tests need no DB env: the domain modules import bare.
+
+    Runs in a subprocess with every DATABASE_* variable removed, so a
+    reintroduced module-scope db/models/services import in these modules fails
+    here instead of only in a deployed environment.
+    """
+    import os
+    import subprocess
+    import sys
+
+    code = (
+        "import src.app.core\n"
+        "import src.app.core.nodes\n"
+        "import src.app.core.services.matcher\n"
+        "import src.app.core.models\n"
+        "print('ok')\n"
+    )
+    env = {key: value for key, value in os.environ.items() if not key.startswith("DATABASE_")}
+    env["PYTHONPATH"] = os.pathsep.join([str(ROOT), str(ROOT / "src")])
+    result = subprocess.run(
+        [sys.executable, "-c", code],
+        cwd=ROOT,
+        env=env,
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode == 0, result.stderr
+
+
 def test_services_import_without_celery() -> None:
     """Every services module must import with Celery unavailable.
 

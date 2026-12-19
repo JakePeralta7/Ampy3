@@ -8,17 +8,11 @@ import hashlib
 import hmac
 import logging
 import secrets
-import uuid
-import xml.etree.ElementTree as ET
-from datetime import UTC, datetime
 from typing import Any
-from urllib.parse import urljoin, urlsplit
 
-import httpx
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import JSONResponse, RedirectResponse
 from pydantic import BaseModel, Field
-from sqlalchemy.exc import IntegrityError
 
 from src.app.auth.csrf import (
     ANONYMOUS_BINDING,
@@ -28,18 +22,25 @@ from src.app.auth.csrf import (
     set_session_cookie,
 )
 from src.app.auth.dependencies import CurrentUserDep
+from src.app.auth.plex import PLEX_AUTH_URL, PlexAuthClient
 from src.app.auth.tokens import create_session, destroy_session
 from src.app.core.trusted_proxies import forwarded_proto, resolve_client_ip
 from src.app.core.urls import InvalidServerUrlError, validate_server_url
-from src.app.db import AsyncSessionLocal
-from src.app.models import Config
 from src.app.services.audit import log_event
 from src.app.services.crypto import (
-    decrypt_token,
-    encrypt_token,
     get_pin_binding_key,
     get_session_signing_key,
 )
+from src.app.services.owner import get_owner_id as _get_owner_id
+from src.app.services.owner import get_owner_oidc_binding as _get_owner_oidc_binding
+from src.app.services.owner import (
+    get_owner_plex_token,
+    get_plex_server_url,
+    save_plex_target,
+)
+from src.app.services.owner import get_plex_client_id as _get_client_id
+from src.app.services.owner import try_register_oidc_owner as _try_register_oidc_owner
+from src.app.services.owner import try_register_plex_owner as _try_register_owner
 from src.app.services.valkey import RATE_LIMIT_SCRIPT, ValkeyService
 from src.app.services.websocket_manager import get_websocket_manager
 from src.app.settings import settings
@@ -48,8 +49,9 @@ logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/auth", tags=["auth"])
 
-PLEX_TV_API = "https://plex.tv/api/v2"
-PLEX_AUTH_URL = "https://app.plex.tv/auth"
+_plex = PlexAuthClient()
+# Bound at module scope so tests can patch the probe the router uses.
+_fetch_machine_identifier = _plex.fetch_machine_identifier
 
 # Server-side PIN binding: an HMAC (domain-separated PIN-binding key, see
 # services/crypto.py) of (client_id, pin_id, pin_code) is kept in Valkey
@@ -66,112 +68,6 @@ PIN_BINDING_TTL_SECONDS = 15 * 60
 PIN_CALLBACK_WINDOW_SECONDS = 300
 PIN_CALLBACK_IP_MAX_ATTEMPTS = 10
 PIN_CALLBACK_ID_MAX_ATTEMPTS = 5
-
-
-async def _get_client_id() -> str:
-    """Return a stable Plex client identifier (persisted in the config table).
-
-    Reads the config row on each call (no process cache) so an update through
-    the Settings API takes effect live for the next Plex login/setup request.
-    """
-    async with AsyncSessionLocal() as session:
-        from sqlalchemy import select
-
-        row = (
-            await session.execute(select(Config).where(Config.key == "plex_client_id"))
-        ).scalar_one_or_none()
-
-        if row and row.value:
-            return row.value
-
-        new_id = str(uuid.uuid4())
-        if row is not None:
-            row.value = new_id
-        else:
-            session.add(Config(key="plex_client_id", value=new_id))
-        try:
-            await session.commit()
-        except IntegrityError:
-            # A concurrent first login inserted the row first (mirrors
-            # _try_register_owner): roll back and re-read the winning id
-            # instead of failing with a 500.
-            await session.rollback()
-            row = (
-                await session.execute(select(Config).where(Config.key == "plex_client_id"))
-            ).scalar_one_or_none()
-            if row is None or not row.value:
-                raise
-            return row.value
-        return new_id
-
-
-async def _get_owner_id() -> str | None:
-    """Return the stored owner plex_user_id, or ``None`` if unregistered."""
-    async with AsyncSessionLocal() as session:
-        from sqlalchemy import select
-
-        row = (
-            await session.execute(select(Config).where(Config.key == "owner_plex_user_id"))
-        ).scalar_one_or_none()
-        return row.value if row else None
-
-
-async def _try_register_owner(plex_user_id: str, auth_token: str) -> bool:
-    """Atomically claim the owner role; return False if another user won.
-
-    ``config.key`` is a primary key, so two simultaneous first logins cannot
-    both insert ``owner_plex_user_id``. The loser gets an IntegrityError and
-    re-reads the stored owner instead of trusting its own read-then-write.
-    """
-    async with AsyncSessionLocal() as session:
-        session.add(Config(key="owner_plex_user_id", value=plex_user_id))
-        session.add(Config(key="owner_plex_token", value=encrypt_token(auth_token)))
-        try:
-            await session.commit()
-            return True
-        except IntegrityError:
-            await session.rollback()
-            return False
-
-
-async def _get_owner_oidc_binding() -> tuple[str | None, str | None]:
-    """Return the stored OIDC owner (issuer, subject) pair, if present."""
-    async with AsyncSessionLocal() as session:
-        from sqlalchemy import select
-
-        rows = (
-            (
-                await session.execute(
-                    select(Config).where(
-                        Config.key.in_(("owner_oidc_issuer", "owner_oidc_subject"))
-                    )
-                )
-            )
-            .scalars()
-            .all()
-        )
-        values = {row.key: row.value for row in rows}
-        return values.get("owner_oidc_issuer"), values.get("owner_oidc_subject")
-
-
-async def _try_register_oidc_owner(owner_id: str, issuer: str, subject: str) -> bool:
-    """Atomically claim the owner role for an OIDC identity.
-
-    Inserts the synthetic ``owner_plex_user_id`` key and the OIDC binding rows
-    in one transaction. ``config.key`` is a primary key, so a concurrent
-    first login (Plex or OIDC) that won the race yields IntegrityError; the
-    rows roll back and the caller re-reads the stored owner instead.
-    """
-    async with AsyncSessionLocal() as session:
-        session.add(Config(key="owner_plex_user_id", value=owner_id))
-        session.add(Config(key="owner_oidc_issuer", value=issuer))
-        session.add(Config(key="owner_oidc_subject", value=subject))
-        try:
-            await session.commit()
-            return True
-        except IntegrityError:
-            await session.rollback()
-            return False
 
 
 async def claim_or_verify_oidc_owner(issuer: str, subject: str) -> tuple[str | None, bool]:
@@ -197,28 +93,6 @@ async def claim_or_verify_oidc_owner(issuer: str, subject: str) -> tuple[str | N
     if stored_issuer == issuer and stored_subject == subject:
         return owner_id, False
     return None, False
-
-
-async def get_owner_plex_token() -> str | None:
-    """Return the owner's Plex token, or ``None`` if not stored."""
-    async with AsyncSessionLocal() as session:
-        from sqlalchemy import select
-
-        row = (
-            await session.execute(select(Config).where(Config.key == "owner_plex_token"))
-        ).scalar_one_or_none()
-        return decrypt_token(row.value) if row else None
-
-
-async def get_plex_server_url() -> str | None:
-    """Return the configured Plex Media Server URL, or ``None``."""
-    async with AsyncSessionLocal() as session:
-        from sqlalchemy import select
-
-        row = (
-            await session.execute(select(Config).where(Config.key == "plex_server_url"))
-        ).scalar_one_or_none()
-        return row.value if row else None
 
 
 def _client_ip(request: Request) -> str:
@@ -357,52 +231,6 @@ async def _verify_resource_identity(
     return True, None
 
 
-async def _fetch_machine_identifier(
-    server_url: str, access_token: str
-) -> tuple[str | None, str | None]:
-    """Return the Plex ``machineIdentifier`` advertised at *server_url*, and error reason if any.
-
-    Calls GET / on the Plex server and parses the XML root element.
-    Requires the access_token to authenticate the request.
-
-    Returns: (machine_id, error_reason) where machine_id is None if unreachable/failed.
-    """
-    url = server_url.rstrip("/")
-    try:
-        parsed = urlsplit(url)
-        if parsed.scheme not in ("http", "https") or not parsed.hostname:
-            return None, "invalid server URL"
-        origin = (parsed.scheme, parsed.hostname.lower(), parsed.port)
-
-        # Follow redirects manually: httpx would attach X-Plex-Token to every
-        # hop, including redirects to a different origin.
-        async with httpx.AsyncClient(timeout=15.0, follow_redirects=False) as client:
-            for _ in range(6):
-                resp = await client.get(url, headers={"X-Plex-Token": access_token})
-                location = resp.headers.get("location")
-                if resp.status_code in (301, 302, 303, 307, 308) and location:
-                    next_url = urljoin(url, location)
-                    next_parsed = urlsplit(next_url)
-                    next_origin = (
-                        next_parsed.scheme,
-                        (next_parsed.hostname or "").lower(),
-                        next_parsed.port,
-                    )
-                    if next_parsed.scheme not in ("http", "https") or next_origin != origin:
-                        return None, "cross-origin redirect blocked"
-                    url = next_url
-                    continue
-
-                resp.raise_for_status()
-                root = ET.fromstring(resp.text)
-                machine_id = root.get("machineIdentifier", "")
-                return (machine_id or None, None)
-        return None, "too many redirects"
-    except Exception as exc:
-        exc_name = type(exc).__name__
-        return (None, f"{exc_name}: {str(exc)}")
-
-
 # ── Schemas ───────────────────────────────────────────────────────────
 
 
@@ -479,18 +307,7 @@ async def plex_login(request: Request):
 
     client_id = await _get_client_id()
 
-    async with httpx.AsyncClient(timeout=10.0) as client:
-        resp = await client.post(
-            f"{PLEX_TV_API}/pins",
-            params={"strong": "true"},
-            headers={
-                "Accept": "application/json",
-                "X-Plex-Client-Identifier": client_id,
-                "X-Plex-Product": "Ampy3",
-            },
-        )
-        resp.raise_for_status()
-        pin = resp.json()
+    pin = await _plex.create_pin(client_id)
 
     pin_id = pin["id"]
     pin_code = pin["code"]
@@ -632,28 +449,17 @@ async def plex_callback(
 
     # ── 4. Exchange the PIN for the user's access token ───────────────
     try:
-        async with httpx.AsyncClient(timeout=10.0) as client:
-            resp = await client.get(
-                f"{PLEX_TV_API}/pins/{pin_id}",
-                params={"code": pin_code},
-                headers={
-                    "Accept": "application/json",
-                    "X-Plex-Client-Identifier": client_id,
-                    "X-Plex-Product": "Ampy3",
-                },
+        pin = await _plex.exchange_pin(client_id, pin_id, pin_code)
+        # The pin must have been issued to *this* app instance. A pin
+        # belonging to a different client identifier is never exchanged.
+        if pin.get("clientIdentifier") != client_id:
+            logger.warning(
+                "PIN client mismatch (ours=%s, pin=%s)",
+                client_id,
+                pin.get("clientIdentifier"),
             )
-            resp.raise_for_status()
-            pin = resp.json()
-            # The pin must have been issued to *this* app instance. A pin
-            # belonging to a different client identifier is never exchanged.
-            if pin.get("clientIdentifier") != client_id:
-                logger.warning(
-                    "PIN client mismatch (ours=%s, pin=%s)",
-                    client_id,
-                    pin.get("clientIdentifier"),
-                )
-                return _fail("pin_mismatch")
-            auth_token = pin.get("authToken")
+            return _fail("pin_mismatch")
+        auth_token = pin.get("authToken")
     except Exception:
         logger.exception("Failed to exchange Plex PIN")
         return _fail("token_exchange_failed")
@@ -663,16 +469,7 @@ async def plex_callback(
 
     # ── 5. Fetch user profile ─────────────────────────────────────────
     try:
-        async with httpx.AsyncClient(timeout=10.0) as client:
-            resp = await client.get(
-                f"{PLEX_TV_API}/user",
-                headers={
-                    "Accept": "application/json",
-                    "X-Plex-Token": auth_token,
-                },
-            )
-            resp.raise_for_status()
-            user_data = resp.json()
+        user_data = await _plex.get_user(auth_token)
     except Exception:
         logger.exception("Failed to fetch Plex user profile")
         return _fail("profile_fetch_failed")
@@ -761,17 +558,7 @@ async def plex_resources(
 
     client_id = await _get_client_id()
 
-    async with httpx.AsyncClient(timeout=15.0) as client:
-        resp = await client.get(
-            f"{PLEX_TV_API}/resources",
-            headers={
-                "Accept": "application/json",
-                "X-Plex-Token": plex_token,
-                "X-Plex-Client-Identifier": client_id,
-            },
-        )
-        resp.raise_for_status()
-        raw = resp.json()
+    raw = await _plex.get_resources(plex_token, client_id)
 
     servers = []
     for r in raw or []:
@@ -837,17 +624,7 @@ async def plex_setup(
 
     client_id = await _get_client_id()
 
-    async with httpx.AsyncClient(timeout=15.0) as client:
-        resp = await client.get(
-            f"{PLEX_TV_API}/resources",
-            headers={
-                "Accept": "application/json",
-                "X-Plex-Token": plex_token,
-                "X-Plex-Client-Identifier": client_id,
-            },
-        )
-        resp.raise_for_status()
-        raw = resp.json()
+    raw = await _plex.get_resources(plex_token, client_id)
 
     # Find the selected server by client_identifier
     access_token = None
@@ -904,23 +681,7 @@ async def plex_setup(
     # Use the verified working URL instead of the user's selection
     server_url = working_url
 
-    async with AsyncSessionLocal() as session:
-        from sqlalchemy import select
-
-        for key, value in [("plex_host", server_url), ("plex_token", encrypt_token(access_token))]:
-            stmt = select(Config).where(Config.key == key)
-            row = (await session.execute(stmt)).scalar_one_or_none()
-            if row:
-                row.value = value
-                row.updated_at = datetime.now(UTC)
-            else:
-                session.add(Config(key=key, value=value, updated_at=datetime.now(UTC)))
-
-        await session.commit()
-
-    from src.app.services.target import TargetService
-
-    TargetService.reset()
+    await save_plex_target(server_url, access_token)
 
     await log_event(
         "plex_target_configured",

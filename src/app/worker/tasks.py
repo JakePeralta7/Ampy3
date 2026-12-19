@@ -145,10 +145,10 @@ def _refresh_config_if_changed() -> None:
     precedence over the canonical import.
     """
     global _fp_check_cache
-    from src.app.core.startup import load_settings_overrides_sync as _load_settings
     from src.app.services.crypto import reset_crypto_caches as _reset_crypto
     from src.app.services.target import TargetService as _TargetService
     from src.app.services.ytauth import invalidate_ytmusic_auth_cache as _invalidate_ytauth
+    from src.app.startup import load_settings_overrides_sync as _load_settings
 
     target_service = globals().get("TargetService") or _TargetService
     load_settings_overrides_sync = globals().get("load_settings_overrides_sync") or _load_settings

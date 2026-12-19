@@ -30,15 +30,6 @@ from src.app.core.http_middleware import (
     RequestIdMiddleware,
     SecurityHeadersMiddleware,
 )
-from src.app.core.startup import enforce_startup_gate as _enforce_startup_gate
-from src.app.core.startup import (
-    get_or_create_setup_token,
-    invalidate_setup_token,
-    load_settings_overrides_async,
-    overrides_indicate_configured,
-    resolve_configured,
-    validate_worker_startup,
-)
 from src.app.db import (
     close_db,
     ensure_local_stub_session,
@@ -53,6 +44,15 @@ from src.app.services.audit import log_security_event, set_audit_actor
 from src.app.services.crypto import get_session_signing_key
 from src.app.services.scheduler import SchedulerService
 from src.app.settings import settings
+from src.app.startup import enforce_startup_gate as _enforce_startup_gate
+from src.app.startup import (
+    get_or_create_setup_token,
+    invalidate_setup_token,
+    load_settings_overrides_async,
+    overrides_indicate_configured,
+    resolve_configured,
+    validate_worker_startup,
+)
 
 logger = logging.getLogger(__name__)
 # Bootstrap logging at import time (before the DB is reachable). After startup

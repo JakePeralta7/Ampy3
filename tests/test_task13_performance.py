@@ -684,7 +684,7 @@ async def test_yt_playlist_key_includes_limit_and_session(fake_valkey, monkeypat
         return {"title": "Mix", "tracks": []}
 
     monkeypatch.setattr(client, "_run", fake_run)
-    monkeypatch.setattr("src.app.core.clients.ytmusic.get_ytmusic_auth", _auth_none)
+    monkeypatch.setattr(client, "_auth_provider", _auth_none)
 
     await client.get_playlist("PL1")
     await client.get_playlist("PL1", limit=25)
@@ -718,7 +718,7 @@ async def test_yt_playlist_auth_snapshot_resolved_once_per_call(fake_valkey, mon
         return {"title": "Mix", "tracks": []}
 
     monkeypatch.setattr(client, "_run", fake_run)
-    monkeypatch.setattr("src.app.core.clients.ytmusic.get_ytmusic_auth", counting_auth)
+    monkeypatch.setattr(client, "_auth_provider", counting_auth)
 
     await client.get_playlist("PL9")
 
@@ -738,7 +738,7 @@ async def test_yt_search_key_session_tagged(fake_valkey, monkeypatch):
         return []
 
     monkeypatch.setattr(client, "_run", fake_run)
-    monkeypatch.setattr("src.app.core.clients.ytmusic.get_ytmusic_auth", _auth_none)
+    monkeypatch.setattr(client, "_auth_provider", _auth_none)
 
     await client.search_playlists("jazz")
 

@@ -13,6 +13,7 @@ from unittest.mock import AsyncMock
 import pytest
 from starlette.requests import Request
 
+from src.app.auth import plex as plex_auth_module
 from src.app.auth import router as auth_router
 from src.app.core.trusted_proxies import forwarded_proto, resolve_client_ip
 
@@ -134,7 +135,7 @@ def pin_env(monkeypatch):
     monkeypatch.setattr(auth_router.settings, "trusted_proxies", [])
     monkeypatch.setattr(auth_router.settings, "secret_key", "a" * 32)
     monkeypatch.setattr(auth_router, "_get_client_id", AsyncMock(return_value="client-id"))
-    monkeypatch.setattr(auth_router.httpx, "AsyncClient", RecordingPlexClient)
+    monkeypatch.setattr(plex_auth_module.httpx, "AsyncClient", RecordingPlexClient)
     monkeypatch.setattr(
         auth_router.ValkeyService,
         "get_instance",

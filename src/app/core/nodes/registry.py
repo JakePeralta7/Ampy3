@@ -74,20 +74,6 @@ def get_registered_types() -> list[str]:
     return NodeRegistry.ids()
 
 
-def build_node_type_literal() -> type:
-    """Build a ``Literal`` type from all registered node types.
-
-    Must be called **after** all handler submodules have been imported.
-    Returns a ``Literal["type_a", "type_b", ...]`` union.
-    """
-    from typing import Literal
-
-    types = get_registered_types()
-    if not types:
-        return str  # type: ignore[return-value]
-    return Literal[tuple(types)]  # type: ignore[misc]
-
-
 # ─── Target Context ───────────────────────────────────────────
 
 current_target: contextvars.ContextVar[BaseTarget | None] = contextvars.ContextVar(
