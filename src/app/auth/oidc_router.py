@@ -37,6 +37,7 @@ from src.app.auth.oidc import (
 )
 from src.app.auth.router import _cookie_secure, claim_or_verify_oidc_owner
 from src.app.auth.tokens import create_session
+from src.app.core.problems import problem_response
 from src.app.services.audit import log_event
 from src.app.services.crypto import get_oidc_state_signing_key, get_session_signing_key
 from src.app.settings import settings
@@ -87,8 +88,8 @@ def _fail(reason: str) -> RedirectResponse:
     return resp
 
 
-def _json_fail(status_code: int, detail: str) -> JSONResponse:
-    resp = JSONResponse(status_code=status_code, content={"detail": detail})
+def _json_fail(request: Request, status_code: int, detail: str) -> JSONResponse:
+    resp = problem_response(request, status=status_code, detail=detail)
     resp.delete_cookie(OIDC_STATE_COOKIE, path="/")
     return resp
 
@@ -117,18 +118,18 @@ async def oidc_login(request: Request) -> Response:
     if not settings.require_auth:
         return RedirectResponse("/")
     if not settings.oidc_configured:
-        return JSONResponse(status_code=404, content={"detail": "OIDC is not configured"})
+        return problem_response(request, status=404, detail="OIDC is not configured")
     try:
         state_key = get_oidc_state_signing_key()
     except RuntimeError:
         logger.warning("OIDC login refused: instance has no secret key configured")
-        return JSONResponse(status_code=503, content={"detail": "OIDC sign-in unavailable"})
+        return problem_response(request, status=503, detail="OIDC sign-in unavailable")
 
     try:
         doc = await fetch_discovery(settings.oidc_issuer_url)
     except Exception as exc:  # noqa: BLE001 - fail closed, log only the error type
         logger.warning("OIDC discovery failed: %s", type(exc).__name__)
-        return JSONResponse(status_code=502, content={"detail": "OIDC provider unavailable"})
+        return problem_response(request, status=502, detail="OIDC provider unavailable")
 
     verifier, challenge = new_pkce_pair()
     state = secrets.token_urlsafe(32)
@@ -168,7 +169,7 @@ async def oidc_callback(request: Request) -> Response:
         _clear_state_cookie(resp)
         return resp
     if not settings.oidc_configured:
-        return _json_fail(404, "OIDC is not configured")
+        return _json_fail(request, 404, "OIDC is not configured")
 
     state_param = request.query_params.get("state")
     raw_state = request.cookies.get(OIDC_STATE_COOKIE)
