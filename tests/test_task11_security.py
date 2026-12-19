@@ -159,6 +159,8 @@ def test_oversized_body_rejected_413_by_real_app(signed_env):
     response = client.post("/api/v1/syncs/", json={"x": "a" * (MAX_REQUEST_BODY_BYTES + 1)})
     assert response.status_code == 413
     assert response.headers["Content-Security-Policy-Report-Only"] == CSP_REPORT_ONLY
+    assert response.headers["Content-Type"] == "application/problem+json"
+    assert response.json()["code"] == "payload_too_large"
 
 
 async def _run_asgi(app, messages, headers=None):

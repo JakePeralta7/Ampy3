@@ -25,6 +25,7 @@ from urllib.parse import urlsplit
 
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
+from src.app.core.problems import PROBLEM_CONTENT_TYPE, problem_payload
 from src.app.core.trusted_proxies import forwarded_proto
 from src.app.log_config import request_id_var
 from src.app.metrics import record_http_request
@@ -150,14 +151,20 @@ class SecurityHeadersMiddleware:
         await self.app(scope, receive, send_with_headers)
 
 
-async def _send_json(send: Send, status_code: int, detail: str) -> None:
-    body = json.dumps({"detail": detail}).encode()
+async def _send_problem(send: Send, scope: Scope, status_code: int, detail: str) -> None:
+    """Send the canonical problem envelope for a pre-routing rejection."""
+    payload = problem_payload(
+        status=status_code,
+        detail=detail,
+        instance=str(scope.get("path") or "") or None,
+    )
+    body = json.dumps(payload).encode()
     await send(
         {
             "type": "http.response.start",
             "status": status_code,
             "headers": [
-                (b"content-type", b"application/json"),
+                (b"content-type", PROBLEM_CONTENT_TYPE.encode()),
                 (b"content-length", str(len(body)).encode()),
             ],
         }
@@ -193,7 +200,7 @@ class RequestBodyLimitMiddleware:
                         content_length,
                         scope.get("path"),
                     )
-                    await _send_json(send, 413, "Request body too large")
+                    await _send_problem(send, scope, 413, "Request body too large")
                     return
             except ValueError:
                 pass
@@ -214,7 +221,7 @@ class RequestBodyLimitMiddleware:
                     self.max_bytes,
                     scope.get("path"),
                 )
-                await _send_json(send, 413, "Request body too large")
+                await _send_problem(send, scope, 413, "Request body too large")
                 return
             buffered.append(message)
             if not message.get("more_body"):
@@ -323,12 +330,12 @@ class RequestIdMiddleware:
     reset in ``finally`` runs on success, error, and cancellation alike,
     so no ID can leak into the next request handled on this context.
 
-    If an unhandled exception escapes before the response starts, a
-    plain 500 (the same shape Starlette's ``ServerErrorMiddleware``
-    sends) is emitted through the stamping ``send`` and the exception
-    re-raised: ``ServerErrorMiddleware`` sits outside the user stack,
-    sees the response has started, and sends no second response, while
-    still logging/propagating the error. Cancellation needs no handling:
+    If an unhandled exception escapes before the response starts, the
+    canonical problem envelope for a 500 is emitted through the
+    stamping ``send`` and the exception re-raised:
+    ``ServerErrorMiddleware`` sits outside the user stack, sees the
+    response has started, and sends no second response, while still
+    logging/propagating the error. Cancellation needs no handling:
     on Python 3.14 ``asyncio.CancelledError`` derives directly from
     ``BaseException``, so ``except Exception`` never catches it.
     """
@@ -362,18 +369,7 @@ class RequestIdMiddleware:
             await self.app(scope, receive, send_with_request_id)
         except Exception:
             if not response_started:
-                body = b"Internal Server Error"
-                await send_with_request_id(
-                    {
-                        "type": "http.response.start",
-                        "status": 500,
-                        "headers": [
-                            (b"content-type", b"text/plain; charset=utf-8"),
-                            (b"content-length", str(len(body)).encode("ascii")),
-                        ],
-                    }
-                )
-                await send_with_request_id({"type": "http.response.body", "body": body})
+                await _send_problem(send_with_request_id, scope, 500, "Internal Server Error")
             raise
         finally:
             request_id_var.reset(token)

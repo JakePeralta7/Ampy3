@@ -24,6 +24,7 @@ from src.app.auth.csrf import (
 from src.app.auth.dependencies import CurrentUserDep
 from src.app.auth.plex import PLEX_AUTH_URL, PlexAuthClient
 from src.app.auth.tokens import create_session, destroy_session
+from src.app.core.problems import problem_response
 from src.app.core.trusted_proxies import forwarded_proto, resolve_client_ip
 from src.app.core.urls import InvalidServerUrlError, validate_server_url
 from src.app.services.audit import log_event
@@ -292,17 +293,19 @@ async def plex_login(request: Request):
             logger.warning(
                 f"PIN generation rate limit exceeded for IP {client_ip}: {attempt_count} attempts"
             )
-            return JSONResponse(
-                status_code=429,
-                content={"detail": "Too many PIN requests. Try again in 5 minutes."},
+            return problem_response(
+                request,
+                status=429,
+                detail="Too many PIN requests. Try again in 5 minutes.",
             )
     except Exception as e:
         logger.error(f"Rate limit check failed: {e}")
         # Fail closed: an outage must not silently turn off brute-force
         # protection on the PIN endpoint.
-        return JSONResponse(
-            status_code=503,
-            content={"detail": "Rate limiter unavailable. Try again shortly."},
+        return problem_response(
+            request,
+            status=503,
+            detail="Rate limiter unavailable. Try again shortly.",
         )
 
     client_id = await _get_client_id()
@@ -322,9 +325,10 @@ async def plex_login(request: Request):
         await _store_pin_binding(valkey_client, client_id, pin_id, pin_code)
     except Exception as e:
         logger.error(f"Failed to store PIN binding: {e}")
-        return JSONResponse(
-            status_code=503,
-            content={"detail": "Unable to start Plex login. Try again shortly."},
+        return problem_response(
+            request,
+            status=503,
+            detail="Unable to start Plex login. Try again shortly.",
         )
 
     base = settings.app_url.rstrip("/")
@@ -391,7 +395,7 @@ async def plex_callback(
         return _fail("invalid_pin")
 
     def _json_fail(status_code: int, detail: str) -> JSONResponse:
-        resp = JSONResponse(status_code=status_code, content={"detail": detail})
+        resp = problem_response(request, status=status_code, detail=detail)
         resp.delete_cookie("plex_pin_data", path="/")
         resp.delete_cookie("plex_setup_mode", path="/")
         return resp

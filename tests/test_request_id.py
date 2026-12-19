@@ -127,6 +127,13 @@ def test_request_id_echoed_on_body_limit_413(monkeypatch):
     assert response.status_code == 413
     assert response.headers["x-request-id"] == "corr-413"
     assert response.headers["Content-Security-Policy-Report-Only"]
+    assert response.headers["Content-Type"] == "application/problem+json"
+    body = response.json()
+    assert body["status"] == 413
+    assert body["code"] == "payload_too_large"
+    assert body["detail"] == "Request body too large"
+    assert body["instance"] == "/api/v1/syncs/"
+    assert body["request_id"] == "corr-413"
 
 
 def test_request_id_echoed_on_validation_422():
@@ -187,7 +194,12 @@ def test_unhandled_exception_500_carries_request_id():
     response = client.get("/", headers={"X-Request-ID": "corr-500"})
     assert response.status_code == 500
     assert response.headers["x-request-id"] == "corr-500"
-    assert response.content == b"Internal Server Error"
+    assert response.headers["Content-Type"] == "application/problem+json"
+    body = response.json()
+    assert body["status"] == 500
+    assert body["code"] == "internal_error"
+    assert body["detail"] == "Internal Server Error"
+    assert body["request_id"] == "corr-500"
 
 
 def test_unhandled_exception_still_propagates():

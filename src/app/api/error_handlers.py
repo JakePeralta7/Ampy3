@@ -11,8 +11,6 @@ alias; validation errors additionally keep the raw FastAPI issue list under
 from __future__ import annotations
 
 import logging
-from collections.abc import Mapping
-from http import HTTPStatus
 from typing import Any, cast
 
 from fastapi import FastAPI, Request
@@ -22,42 +20,14 @@ from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from src.app.core.errors import AppError
-from src.app.log_config import request_id_var
+from src.app.core.problems import (
+    PROBLEM_CONTENT_TYPE,
+    problem_response,
+    title_for_status,
+)
 from src.app.schemas.problems import ProblemDetails
 
 logger = logging.getLogger(__name__)
-
-PROBLEM_CONTENT_TYPE = "application/problem+json"
-PROBLEM_TYPE = "about:blank"
-
-_STATUS_CODES: dict[int, str] = {
-    400: "bad_request",
-    401: "unauthorized",
-    403: "forbidden",
-    404: "not_found",
-    405: "method_not_allowed",
-    409: "conflict",
-    413: "payload_too_large",
-    415: "unsupported_media_type",
-    422: "validation_error",
-    429: "rate_limited",
-    500: "internal_error",
-    502: "upstream_unavailable",
-    503: "service_unavailable",
-    504: "upstream_timeout",
-}
-
-
-def error_code_for_status(status: int) -> str:
-    """Stable machine-readable code for an HTTP status."""
-    return _STATUS_CODES.get(status, "http_error" if status < 500 else "internal_error")
-
-
-def _title_for_status(status: int) -> str:
-    try:
-        return HTTPStatus(status).phrase
-    except ValueError:
-        return "Error"
 
 
 def _clean_field(parts: tuple[Any, ...] | list[Any]) -> str:
@@ -98,65 +68,6 @@ def _canonical_errors(details: Any) -> list[dict[str, str]] | None:
     else:
         items.append({"field": "", "code": "invalid", "detail": str(details)})
     return items or None
-
-
-def problem_payload(
-    *,
-    status: int,
-    detail: str,
-    code: str | None = None,
-    title: str | None = None,
-    instance: str | None = None,
-    errors: list[dict[str, str]] | None = None,
-    extra: dict[str, Any] | None = None,
-) -> dict[str, Any]:
-    """Build the canonical problem body (optionally with legacy aliases)."""
-    payload: dict[str, Any] = {
-        "type": PROBLEM_TYPE,
-        "title": title or _title_for_status(status),
-        "status": status,
-        "detail": detail,
-        "code": code or error_code_for_status(status),
-    }
-    if instance:
-        payload["instance"] = instance
-    request_id = request_id_var.get()
-    if request_id:
-        payload["request_id"] = request_id
-    if errors:
-        payload["errors"] = errors
-    if extra:
-        for key, value in extra.items():
-            payload[key] = value
-    return payload
-
-
-def problem_response(
-    request: Request | None,
-    *,
-    status: int,
-    detail: str,
-    code: str | None = None,
-    title: str | None = None,
-    errors: list[dict[str, str]] | None = None,
-    extra: dict[str, Any] | None = None,
-    headers: Mapping[str, str] | None = None,
-) -> JSONResponse:
-    """Render the canonical problem envelope as a JSON response."""
-    return JSONResponse(
-        status_code=status,
-        content=problem_payload(
-            status=status,
-            detail=detail,
-            code=code,
-            title=title,
-            instance=request.url.path if request is not None else None,
-            errors=errors,
-            extra=extra,
-        ),
-        media_type=PROBLEM_CONTENT_TYPE,
-        headers=headers,
-    )
 
 
 def _document_problem_responses(app: FastAPI) -> None:
@@ -255,7 +166,7 @@ def register_exception_handlers(app: FastAPI) -> None:
             detail = exc.detail
             errors = None
         else:
-            detail = _title_for_status(exc.status_code)
+            detail = title_for_status(exc.status_code)
             errors = _canonical_errors(exc.detail)
         return problem_response(
             request,

@@ -357,12 +357,16 @@ async def test_default_off_config_probe_false_and_no_outbound_calls(
 
     login = await client.get("/api/auth/oidc/login")
     assert login.status_code == 404
+    assert login.headers["content-type"] == "application/problem+json"
     assert login.json()["detail"] == "OIDC is not configured"
+    assert login.json()["code"] == "not_found"
     assert not _set_cookie_headers(login, OIDC_STATE_COOKIE)
 
     callback = await client.get("/api/auth/oidc/callback")
     assert callback.status_code == 404
+    assert callback.headers["content-type"] == "application/problem+json"
     assert callback.json()["detail"] == "OIDC is not configured"
+    assert callback.json()["code"] == "not_found"
     _assert_state_cookie_cleared(callback)
     assert provider.calls == []
 
@@ -488,6 +492,8 @@ async def test_login_unconfigured_instance_no_secret_returns_503(client, oidc_se
     oidc_settings.secret_key = ""
     response = await client.get("/api/auth/oidc/login")
     assert response.status_code == 503
+    assert response.headers["content-type"] == "application/problem+json"
+    assert response.json()["code"] == "service_unavailable"
     assert "detail" in response.json()
     assert provider.calls == []
 
@@ -498,6 +504,7 @@ async def test_login_discovery_failure_returns_502_without_secrets(client, provi
         response = await client.get("/api/auth/oidc/login")
     assert response.status_code == 502
     assert response.json()["detail"] == "OIDC provider unavailable"
+    assert response.json()["code"] == "upstream_unavailable"
     assert not _set_cookie_headers(response, OIDC_STATE_COOKIE)
     assert CLIENT_SECRET not in caplog.text
     assert provider.calls == [("GET", f"{ISSUER}/.well-known/openid-configuration")]
