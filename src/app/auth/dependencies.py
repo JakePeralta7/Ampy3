@@ -34,6 +34,12 @@ class CurrentUser:
     thumb: str | None = None
     plex_token: str = ""
     session_id: str | None = None
+    # Additive auth provenance (hub ADR 0022): "session" for a browser
+    # session, "token" for a validated bearer API token, "local" for the
+    # auth-off stub. Existing constructions keep working via the defaults.
+    auth_method: str = "session"
+    api_token_id: int | None = None
+    token_scopes: tuple[str, ...] = ()
 
 
 def _to_current_user(user: dict[str, Any] | CurrentUser) -> CurrentUser:
@@ -47,6 +53,9 @@ def _to_current_user(user: dict[str, Any] | CurrentUser) -> CurrentUser:
         thumb=user.get("thumb"),
         plex_token=user.get("plex_token", ""),
         session_id=user.get("session_id"),
+        auth_method=user.get("auth_method", "session"),
+        api_token_id=user.get("api_token_id"),
+        token_scopes=tuple(user.get("token_scopes") or ()),
     )
 
 
@@ -62,16 +71,20 @@ def get_current_user(request: Request) -> CurrentUser:
     there is no authenticated context at all.
     """
     current = current_settings()
+    # The middleware resolves both a bearer token and a session into
+    # request.state.user; that identity wins in every auth mode (an
+    # auth-off instance must still honour a present, validated bearer).
+    user = getattr(request.state, "user", None)
+    if user is not None:
+        return _to_current_user(user)
+
     if not current.require_auth:
         app_state = getattr(getattr(request, "app", None), "state", None)
         if not resolve_configured(app_state, current):
             raise UnauthorizedError("not configured")
-        return CurrentUser(plex_user_id="local", username="local")
+        return CurrentUser(plex_user_id="local", username="local", auth_method="local")
 
-    user = getattr(request.state, "user", None)
-    if user is None:
-        raise UnauthorizedError("unauthenticated")
-    return _to_current_user(user)
+    raise UnauthorizedError("unauthenticated")
 
 
 #: Route-parameter alias for handlers (see ``src.app.api.deps`` for the full

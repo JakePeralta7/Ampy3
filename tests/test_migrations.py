@@ -701,3 +701,48 @@ def test_env_include_object_excludes_apscheduler_tables():
     assert include_object(None, "jobs", "column", True, None) is True
     # Wired into both migration contexts.
     assert source.count("include_object=include_object") == 2
+
+
+def test_010_creates_and_drops_api_tokens_sqlite(tmp_path, monkeypatch):
+    """010 adds the api_tokens table on SQLite and its downgrade removes it."""
+    url = f"sqlite:///{(tmp_path / 'm010.db').as_posix()}"
+    engine = create_engine(url)
+    try:
+        with engine.begin() as conn:
+            conn.execute(text("CREATE TABLE alembic_version (version_num VARCHAR(32) NOT NULL)"))
+            conn.execute(
+                text(
+                    "INSERT INTO alembic_version (version_num) VALUES ('009_dispatch_integration')"
+                )
+            )
+    finally:
+        engine.dispose()
+
+    monkeypatch.setattr("src.app.settings.settings", SimpleNamespace(sync_database_url=url))
+    cfg = _alembic_config_for(url)
+    command.upgrade(cfg, "head")
+
+    engine = create_engine(url)
+    try:
+        with engine.connect() as conn:
+            inspector = inspect(conn)
+            assert inspector.has_table("api_tokens")
+            reflected = {column["name"] for column in inspector.get_columns("api_tokens")}
+            assert reflected == {
+                column.name for column in Base.metadata.tables["api_tokens"].columns
+            }
+            unique = {
+                constraint["column_names"][0]
+                for constraint in inspector.get_unique_constraints("api_tokens")
+            }
+            assert "token_hash" in unique
+    finally:
+        engine.dispose()
+
+    command.downgrade(cfg, "009_dispatch_integration")
+    engine = create_engine(url)
+    try:
+        with engine.connect() as conn:
+            assert not inspect(conn).has_table("api_tokens")
+    finally:
+        engine.dispose()

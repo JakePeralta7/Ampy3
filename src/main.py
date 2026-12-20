@@ -11,6 +11,7 @@ from fastapi.staticfiles import StaticFiles
 from src.app import __version__
 from src.app.api import register_routers
 from src.app.api.error_handlers import problem_response, register_exception_handlers
+from src.app.auth.api_tokens import TokenPrincipal, authenticate_bearer
 from src.app.auth.csrf import (
     CSRF_COOKIE,
     SESSION_COOKIE,
@@ -22,6 +23,12 @@ from src.app.auth.csrf import (
 )
 from src.app.auth.router import _cookie_secure
 from src.app.auth.tokens import purge_expired_sessions, verify_session
+from src.app.core.api_tokens import (
+    bearer_plaintext,
+    is_csrf_never_exempt_path,
+    is_token_forbidden_path,
+    scopes_allow_method,
+)
 from src.app.core.cors import DynamicCORSMiddleware, validate_cors_settings
 from src.app.core.http_middleware import (
     MetricsMiddleware,
@@ -42,6 +49,7 @@ from src.app.db import (
 from src.app.log_config import setup_logging
 from src.app.metrics import metrics_endpoint
 from src.app.readiness import default_readiness_service, get_readiness_service
+from src.app.schemas.system import HealthResponse, ReadinessResponse
 from src.app.services import get_sync_target
 from src.app.services.audit import log_security_event, set_audit_actor
 from src.app.services.crypto import get_session_signing_key
@@ -330,7 +338,64 @@ async def session_middleware(request: Request, call_next):
     request.state.user = None
     path = request.url.path
 
-    if requires_csrf(request) and not csrf_token_matches(request):
+    # Bearer is the only API credential besides the session cookie: it is
+    # resolved before CSRF so a token that actually validates can waive it
+    # (never on login/logout/OIDC/setup), and a present-but-invalid token
+    # fails closed with a uniform 401 -- it never falls back to the cookie.
+    bearer = bearer_plaintext(request.headers) if path.startswith("/api/") else None
+    token_principal = None
+    if bearer is not None:
+        token_principal = await authenticate_bearer(bearer)
+        if token_principal is None:
+            await log_security_event(
+                "security.bearer_rejected",
+                "Invalid API bearer token rejected",
+                resource_type="http",
+                resource_id=path,
+                details={"method": request.method, "path": path},
+                actor_user_id=None,
+            )
+            return _no_store(
+                _ensure_csrf_cookie(
+                    problem_response(
+                        request,
+                        status=401,
+                        code="invalid_token",
+                        detail="invalid token",
+                    ),
+                    request,
+                )
+            )
+        if is_token_forbidden_path(path, request.method):
+            return _no_store(
+                _ensure_csrf_cookie(
+                    problem_response(
+                        request,
+                        status=403,
+                        code="scope_forbidden",
+                        detail="API token may not access this endpoint",
+                    ),
+                    request,
+                )
+            )
+        if not scopes_allow_method(token_principal.scopes, request.method):
+            return _no_store(
+                _ensure_csrf_cookie(
+                    problem_response(
+                        request,
+                        status=403,
+                        code="insufficient_scope",
+                        detail="API token lacks the required scope",
+                    ),
+                    request,
+                )
+            )
+
+    if (
+        requires_csrf(request)
+        and not (token_principal is not None and not is_csrf_never_exempt_path(path))
+        and not csrf_token_matches(request)
+    ):
         await log_security_event(
             "security.csrf_rejected",
             "CSRF token missing or invalid",
@@ -373,6 +438,11 @@ async def session_middleware(request: Request, call_next):
         return _ensure_csrf_cookie(response, request)
 
     if not current_settings().require_auth:
+        # A validated bearer still wins when auth is off: token management is
+        # disabled, but the token is honoured for ordinary API calls and its
+        # scopes stay enforced (fail-closed, never the local stub).
+        if token_principal is not None:
+            return _no_store(await _serve_token(request, token_principal, call_next))
         # Mirror the stub user returned by ``get_current_user`` so audit
         # entries raised in no-auth mode are attributed to the same identity
         # the API acts as.
@@ -406,6 +476,9 @@ async def session_middleware(request: Request, call_next):
             problem_response(request, status=401, detail="unauthenticated"), request
         )
 
+    if token_principal is not None:
+        return _no_store(await _serve_token(request, token_principal, call_next))
+
     token = request.cookies.get(SESSION_COOKIE)
     if not token:
         return await _unauthenticated("missing_session")
@@ -427,6 +500,42 @@ async def session_middleware(request: Request, call_next):
     finally:
         set_audit_actor(None)
     return _ensure_csrf_cookie(response, request)
+
+
+def _token_user(principal: TokenPrincipal) -> dict:
+    """The request identity for a validated bearer caller.
+
+    The owner id is the audit actor; the token name is display-only and
+    neither the plaintext nor its digest ever appears here.
+    """
+    return {
+        "plex_user_id": principal.owner_id,
+        "username": f"api-token:{principal.name}",
+        "email": None,
+        "thumb": None,
+        "plex_token": "",
+        "session_id": None,
+        "auth_method": "token",
+        "api_token_id": principal.id,
+        "token_scopes": list(principal.scopes),
+    }
+
+
+async def _serve_token(request: Request, principal: TokenPrincipal, call_next):  # noqa: ANN001
+    """Run the handler as the token principal with audit attribution."""
+    user = _token_user(principal)
+    request.state.user = user
+    set_audit_actor(user)
+    try:
+        return await call_next(request)
+    finally:
+        set_audit_actor(None)
+
+
+def _no_store(response):  # noqa: ANN001, ANN202
+    """Token-authenticated responses must never be cached."""
+    response.headers["Cache-Control"] = "no-store"
+    return response
 
 
 def _ensure_csrf_cookie(response, request: Request):  # noqa: ANN001, ANN202
@@ -481,7 +590,7 @@ register_routers(app)
 register_exception_handlers(app)
 
 
-@app.get("/health")
+@app.get("/health", response_model=HealthResponse)
 async def health():
     """Liveness probe for container healthchecks."""
     return {"status": "ok"}
@@ -502,8 +611,16 @@ app.add_route("/metrics", metrics_endpoint, methods=["GET"])
 # stays a thin parse/call/serialize layer.
 
 
-@app.get("/health/ready")
-@app.get("/readyz")
+@app.get(
+    "/health/ready",
+    response_model=ReadinessResponse,
+    responses={503: {"model": ReadinessResponse, "description": "Not ready"}},
+)
+@app.get(
+    "/readyz",
+    response_model=ReadinessResponse,
+    responses={503: {"model": ReadinessResponse, "description": "Not ready"}},
+)
 async def health_ready(request: Request):
     """Readiness probe: report OK only when the database is reachable.
 

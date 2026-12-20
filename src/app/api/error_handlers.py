@@ -18,6 +18,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
+from src.app.core.api_tokens import is_token_forbidden_path
 from src.app.core.errors import AppError
 from src.app.core.problems import (
     PROBLEM_CONTENT_TYPE,
@@ -69,6 +70,40 @@ def _canonical_errors(details: Any) -> list[dict[str, str]] | None:
     return items or None
 
 
+#: Operations reachable before a session exists: no security requirement.
+_PUBLIC_OPERATION_PATHS = frozenset(
+    {
+        "/api/auth/plex/login",
+        "/api/auth/plex/callback",
+        "/api/auth/oidc/config",
+        "/api/auth/oidc/login",
+        "/api/auth/oidc/callback",
+        "/api/v1/settings/setup",
+        "/api/v1/settings/setup-status",
+    }
+)
+_HTTP_METHODS = frozenset({"get", "post", "put", "patch", "delete", "head", "options", "trace"})
+
+
+def _apply_operation_security(schema: dict[str, Any]) -> None:
+    """Declare which credential each operation accepts.
+
+    Cookie (browser session) everywhere; bearer only where API tokens are
+    allowed (the forbidden-path matrix is the single source). Token
+    management is session-only by construction.
+    """
+    for path, path_item in schema.get("paths", {}).items():
+        if not path.startswith("/api/") or path in _PUBLIC_OPERATION_PATHS:
+            continue
+        for method, operation in path_item.items():
+            if method not in _HTTP_METHODS or not isinstance(operation, dict):
+                continue
+            if is_token_forbidden_path(path, method.upper()):
+                operation["security"] = [{"cookieAuth": []}]
+            else:
+                operation["security"] = [{"cookieAuth": []}, {"bearerAuth": []}]
+
+
 def _document_problem_responses(app: FastAPI) -> None:
     """Point FastAPI's auto-documented 422 responses at ProblemDetails."""
     generate_openapi = app.openapi
@@ -77,7 +112,20 @@ def _document_problem_responses(app: FastAPI) -> None:
         if app.openapi_schema:
             return app.openapi_schema
         schema = generate_openapi()
-        components = schema.setdefault("components", {}).setdefault("schemas", {})
+        schema_components = schema.setdefault("components", {})
+        security_schemes = schema_components.setdefault("securitySchemes", {})
+        security_schemes["bearerAuth"] = {
+            "type": "http",
+            "scheme": "bearer",
+            "description": "Ampy3 API token (amp_ prefix), sent as Authorization: Bearer.",
+        }
+        security_schemes["cookieAuth"] = {
+            "type": "apiKey",
+            "in": "cookie",
+            "name": "ampy3_session",
+            "description": "Browser owner session cookie (CSRF header required on writes).",
+        }
+        components = schema_components.setdefault("schemas", {})
         model_schema = ProblemDetails.model_json_schema(ref_template="#/components/schemas/{model}")
         for name, definition in model_schema.pop("$defs", {}).items():
             components[name] = definition
@@ -96,6 +144,7 @@ def _document_problem_responses(app: FastAPI) -> None:
                             }
                         },
                     }
+        _apply_operation_security(schema)
         app.openapi_schema = schema
         return schema
 

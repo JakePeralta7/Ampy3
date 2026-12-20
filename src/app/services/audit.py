@@ -30,6 +30,7 @@ SYSTEM_EVENT_TYPES = frozenset(
         "login_rejected",
         "security.unauthenticated",
         "security.csrf_rejected",
+        "security.bearer_rejected",
         "security.websocket_rejected",
     }
 )

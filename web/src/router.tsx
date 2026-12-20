@@ -12,6 +12,7 @@ import { Ampy3AppLayout } from "./components/layout/Ampy3AppLayout";
 import { SettingsLayout } from "./components/Settings/SettingsLayout";
 import { Ampy3Icon } from "./components/ui/Ampy3Icon";
 import { AuthProvider } from "./contexts/AuthContext";
+import { ApiTokensSettingsPage } from "./pages/ApiTokensSettings";
 import { AuditLogPage } from "./pages/AuditLog";
 import { ConnectionsSettingsPage } from "./pages/ConnectionsSettings";
 import { ExploreDeezerPage } from "./pages/ExploreDeezerPage";
@@ -168,6 +169,7 @@ export const routes: RouteObject[] = [
       { path: "network", element: <NetworkSettingsPage /> },
       { path: "infrastructure", element: <InfrastructureSettingsPage /> },
       { path: "security", element: <SecuritySettingsPage /> },
+      { path: "tokens", element: <ApiTokensSettingsPage /> },
       { path: "server", element: <ServerSettingsPage /> },
       { path: "connections", element: <ConnectionsSettingsPage /> },
     ],

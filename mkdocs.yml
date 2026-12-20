@@ -113,6 +113,7 @@ nav:
       - guides/sources-and-targets.md
       - guides/explore.md
       - guides/auth.md
+      - guides/api-tokens.md
   - Integrations:
       - integrations/dispatch.md
   - Operations:
@@ -125,6 +126,7 @@ nav:
       - development/architecture.md
       - development/lint-format-test.md
       - development/contributing.md
+      - decisions/0001-api-access-tokens.md
   - Reference:
       - reference/api.md
       - reference/services.md

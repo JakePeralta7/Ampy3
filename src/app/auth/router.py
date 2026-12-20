@@ -27,6 +27,7 @@ from src.app.auth.tokens import create_session, destroy_session
 from src.app.core.problems import problem_response
 from src.app.core.trusted_proxies import forwarded_proto, resolve_client_ip
 from src.app.core.urls import InvalidServerUrlError, validate_server_url
+from src.app.schemas.auth import AuthMeResponse, StatusResponse
 from src.app.services.audit import log_event
 from src.app.services.crypto import (
     get_pin_binding_key,
@@ -260,7 +261,15 @@ class PlexResourcesResponse(BaseModel):
 # ── Routes ──────────────────────────────────────────────────────────────
 
 
-@router.get("/plex/login")
+@router.get(
+    "/plex/login",
+    status_code=307,
+    response_class=RedirectResponse,
+    responses={
+        429: {"description": "PIN rate limit exceeded"},
+        503: {"description": "Rate limiter unavailable"},
+    },
+)
 async def plex_login(request: Request):
     """Begin Plex OAuth: create a PIN and redirect the user to plex.tv.
 
@@ -369,7 +378,15 @@ async def plex_login(request: Request):
     return resp
 
 
-@router.get("/plex/callback")
+@router.get(
+    "/plex/callback",
+    status_code=307,
+    response_class=RedirectResponse,
+    responses={
+        429: {"description": "Callback rate limit exceeded"},
+        503: {"description": "Rate limiter unavailable"},
+    },
+)
 async def plex_callback(
     request: Request,
 ):
@@ -602,7 +619,7 @@ class PlexSetupRequest(BaseModel):
     client_identifier: str = Field(max_length=256)
 
 
-@router.post("/plex/setup")
+@router.post("/plex/setup", response_model=StatusResponse)
 async def plex_setup(
     body: PlexSetupRequest,
     user: CurrentUserDep,
@@ -701,7 +718,7 @@ async def plex_setup(
     return {"status": "ok"}
 
 
-@router.get("/me")
+@router.get("/me", response_model=AuthMeResponse)
 async def auth_me(user: CurrentUserDep):
     """Return the current authenticated user."""
     return {
@@ -713,7 +730,7 @@ async def auth_me(user: CurrentUserDep):
     }
 
 
-@router.post("/logout")
+@router.post("/logout", response_model=StatusResponse)
 async def auth_logout(
     request: Request,
     user: CurrentUserDep,

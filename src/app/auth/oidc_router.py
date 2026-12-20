@@ -38,6 +38,7 @@ from src.app.auth.oidc import (
 from src.app.auth.router import _cookie_secure, claim_or_verify_oidc_owner
 from src.app.auth.tokens import create_session
 from src.app.core.problems import problem_response
+from src.app.schemas.auth import OidcConfigResponse
 from src.app.services.audit import log_event
 from src.app.services.crypto import get_oidc_state_signing_key, get_session_signing_key
 from src.app.settings_context import current_settings
@@ -106,13 +107,23 @@ def _display_name(claims: dict[str, Any], subject: str) -> str:
     return subject
 
 
-@router.get("/config")
+@router.get("/config", response_model=OidcConfigResponse)
 async def oidc_config() -> dict[str, bool]:
     """Public probe so the login page knows whether to show the SSO action."""
     return {"enabled": bool(current_settings().oidc_configured)}
 
 
-@router.get("/login")
+@router.get(
+    "/login",
+    status_code=302,
+    response_class=RedirectResponse,
+    responses={
+        307: {"description": "Redirect to / when authentication is disabled"},
+        404: {"description": "OIDC is not configured"},
+        502: {"description": "OIDC provider unavailable"},
+        503: {"description": "OIDC sign-in unavailable"},
+    },
+)
 async def oidc_login(request: Request) -> Response:
     """Begin the OIDC authorization-code flow with PKCE S256."""
     settings = current_settings()
@@ -162,7 +173,12 @@ async def oidc_login(request: Request) -> Response:
     return resp
 
 
-@router.get("/callback")
+@router.get(
+    "/callback",
+    status_code=307,
+    response_class=RedirectResponse,
+    responses={404: {"description": "OIDC is not configured"}},
+)
 async def oidc_callback(request: Request) -> Response:
     """Handle the provider callback, bind the single owner, create a session."""
     settings = current_settings()

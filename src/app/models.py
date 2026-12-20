@@ -264,6 +264,32 @@ class UserSession(CreatedAtMixin, Base):
     )
 
 
+class ApiToken(TimestampMixin, Base):
+    """Hashed, scoped, expiring bearer token bound to the single owner.
+
+    Only the SHA-256 hex digest of the plaintext is stored; the plaintext is
+    shown once at mint time. owner_id is the owner_plex_user_id value at mint,
+    compared on every request, so an ownership reset invalidates old tokens
+    without a hook.
+    """
+
+    __tablename__ = "api_tokens"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    owner_id: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
+    name: Mapped[str] = mapped_column(String(100), nullable=False)
+    token_hash: Mapped[str] = mapped_column(String(64), nullable=False, unique=True, index=True)
+    scopes: Mapped[list[str]] = mapped_column(JsonB, default=list, nullable=False)
+    last_used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    expires_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, index=True
+    )
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+    def __repr__(self) -> str:
+        return f"<ApiToken(id={self.id}, name='{self.name}', owner='{self.owner_id}')>"
+
+
 class SyncRun(CreatedAtMixin, Base):
     __tablename__ = "sync_runs"
 
