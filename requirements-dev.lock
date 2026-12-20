@@ -657,6 +657,10 @@ quoin-auth==0.1.0 \
     --hash=sha256:a5df64b8cab2f962b027955147bd5ac65a1d2a15fce0de829700ec4c139018b2 \
     --hash=sha256:f4f432fa3eefcc4a5d7a4cefae4cb5742720b172e7f2a1d6bde1abecb9d9735d
     # via ampy3
+quoin-backup==0.1.0 \
+    --hash=sha256:51bbc7eb52fee1fa356c797a20bc57d9dc898a5761a48a17339e3a91a5ed9d84 \
+    --hash=sha256:a0143c85b2c527651d506b630a60c5bc364586f9cc41c4930db646763c980081
+    # via ampy3
 quoin-metrics==0.1.1 \
     --hash=sha256:12b276d7bf323c08d8738cb81499c6be38e430cc62b756d3cc820276a044254e \
     --hash=sha256:c3716414e762d2f1267258fcfdf44ed26aee10bc193ae3b489bf37f5fdd42da4

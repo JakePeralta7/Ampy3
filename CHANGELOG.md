@@ -73,6 +73,15 @@ changes are recorded in git history and GitHub releases.
   invalid-entry skipping, and exact Host/Origin checks; uvicorn's separate
   `--proxy-headers` layer is no longer enabled, so one ASGI resolver owns
   forwarded headers.
+- The PostgreSQL backup producer now uses the exact-pinned
+  `quoin-backup==0.1.0` package for pg_dump discovery, argv/environment,
+  credential redaction, staged writes/hashing and the manifest
+  envelope/JSON rendering. Ampy3 keeps its database-facts read, manifest
+  payload fields (`database`, `master_key_wrapped`, the separate-custody
+  item with `required_when`, `filesystem_state`), CLI summary and restore
+  documentation.
+- `quoin-metrics` upgraded from `0.1.0` to the exact pin `0.1.1` (relaxed
+  `prometheus-client` range; no Ampy3 behavior change).
 - Auth primitives now come from the exact-pinned `quoin-auth==0.1.0` package:
   the signed CSRF codec, cookie attribute blocks, constant-time comparison
   and the setup-token policy/state machine. Ampy3 keeps its CSRF binding
