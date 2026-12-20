@@ -366,7 +366,9 @@ packaging==26.3 \
 prometheus-client==0.26.0 \
     --hash=sha256:04a91bcf94e2cf74a44a1a874d651a2e853ed354b6e822f3b7487751465d5c2b \
     --hash=sha256:fa93d06737aa02bacd05794768508bb97d2fbee28cb3bca04eaae92f0ca953d6
-    # via ampy3
+    # via
+    #   ampy3
+    #   quoin-metrics
 prompt-toolkit==3.0.53 \
     --hash=sha256:01c0891d7f9237d5e339f7d3e42cdae80b7534abb1c7c0e3352efba6231492f2 \
     --hash=sha256:9ec8a0ad96d5c56148b3f914aa79c1564c3fde5d2e6b876e7bc327e353cf8fa6
@@ -476,6 +478,10 @@ pyyaml==6.0.4 \
 quoin-auth==0.1.0 \
     --hash=sha256:a5df64b8cab2f962b027955147bd5ac65a1d2a15fce0de829700ec4c139018b2 \
     --hash=sha256:f4f432fa3eefcc4a5d7a4cefae4cb5742720b172e7f2a1d6bde1abecb9d9735d
+    # via ampy3
+quoin-metrics==0.1.0 \
+    --hash=sha256:2a59d2a7bc9602b480a60b880edec772c3b2c3e1c2685661257048597c62ddeb \
+    --hash=sha256:b2ae76a6a7d410c651498df072aecfb8650f78b0273730bc064b97a9d59fbf8f
     # via ampy3
 redis==8.2.0 \
     --hash=sha256:4ff649f10fae5e7e97798fb2a84e84a0a66e98310d75cad2b5a572ce0f9f15a7 \

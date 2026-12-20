@@ -8,15 +8,20 @@ src.app.db.AsyncSessionLocal at a file-backed SQLite factory, which the
 endpoint's lazy refresh picks up on scrape.
 """
 
+import asyncio
 import re
+import time
 from contextlib import contextmanager, suppress
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from prometheus_client import CONTENT_TYPE_LATEST, CollectorRegistry, generate_latest
+from quoin_metrics import FLEET_BUCKETS, HttpMetrics, render
+from quoin_metrics import MetricsMiddleware as SharedMetricsMiddleware
 from sqlalchemy import create_engine
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from sqlalchemy.orm import sessionmaker
@@ -304,7 +309,7 @@ def test_metrics_fault_injection_does_not_break_request(monkeypatch):
     def _explode(*args, **kwargs):
         raise RuntimeError("metrics backend down")
 
-    monkeypatch.setattr(http_middleware, "record_http_request", _explode)
+    monkeypatch.setattr(metrics.HTTP_METRICS, "record", _explode)
     client = TestClient(_tiny_app(), raise_server_exceptions=False)
     response = client.get("/items/7")
     assert response.status_code == 200
@@ -320,6 +325,187 @@ def test_downstream_exception_recorded_as_500():
     assert client.get("/boom").status_code == 500
     after = _red_count("ampy3_http_requests_total", **labels)
     assert after - before == 1
+
+
+# -- quoin-metrics adoption parity ---------------------------------------------
+
+
+def test_http_metric_contract_matches_current_series_and_buckets():
+    assert issubclass(http_middleware.MetricsMiddleware, SharedMetricsMiddleware)
+    assert isinstance(metrics.HTTP_METRICS, HttpMetrics)
+    assert metrics.HTTP_REQUESTS_TOTAL is metrics.HTTP_METRICS.requests
+    assert metrics.HTTP_REQUEST_DURATION_SECONDS is metrics.HTTP_METRICS.duration
+    assert metrics.HTTP_METRICS.requests._labelnames == ("method", "endpoint", "status")
+    assert metrics.HTTP_METRICS.duration._labelnames == ("method", "endpoint")
+    assert tuple(metrics.HTTP_METRICS.duration._upper_bounds) == (*FLEET_BUCKETS, float("inf"))
+    # The fleet set is exactly the pre-adoption Ampy3 literal.
+    assert FLEET_BUCKETS == (0.001, 0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1.0, 2.5, 5.0)
+
+    metrics.HTTP_METRICS.record("GET", "/__contract__", 204, 0.0)
+    text = _registry_text()
+    counter_labels = (("endpoint", "/__contract__"), ("method", "GET"), ("status", "204"))
+    assert counter_labels in _series(text, "ampy3_http_requests_total")
+    bucket_labels = [
+        dict(labels)
+        for labels in _series(text, "ampy3_http_request_duration_seconds_bucket")
+        if dict(labels).get("endpoint") == "/__contract__"
+    ]
+    assert {float(labels["le"]) for labels in bucket_labels if labels["le"] != "+Inf"} == set(
+        FLEET_BUCKETS
+    )
+
+
+def test_render_matches_metrics_endpoint_contract():
+    metrics.HTTP_METRICS.record("GET", "/__render__", 200, 0.0)
+    body, content_type = render(metrics.REGISTRY)
+    assert content_type == CONTENT_TYPE_LATEST
+    assert b'endpoint="/__render__"' in body
+    assert b"ampy3_http_request_duration_seconds_bucket" in body
+
+
+def test_metrics_middleware_skips_scrape_and_assets():
+    app = FastAPI()
+    app.add_middleware(MetricsMiddleware)
+
+    @app.get("/items/{item_id}")
+    def get_item(item_id: int):
+        return {"item_id": item_id}
+
+    @app.get("/metrics")
+    def scrape():
+        return "metrics"
+
+    @app.get("/assets/{asset_path:path}")
+    def asset(asset_path: str):
+        return asset_path
+
+    client = TestClient(app, raise_server_exceptions=False)
+    item_labels = {"method": "GET", "endpoint": "/items/{item_id}", "status": "200"}
+    before = _red_count("ampy3_http_requests_total", **item_labels)
+    assert client.get("/items/1").status_code == 200
+    assert client.get("/metrics").status_code == 200
+    assert client.get("/assets/app.js").status_code == 200
+    assert _red_count("ampy3_http_requests_total", **item_labels) - before == 1
+
+    endpoints = {
+        dict(labels).get("endpoint", "")
+        for labels in _series(_registry_text(), "ampy3_http_requests_total")
+    }
+    assert "/metrics" not in endpoints
+    assert not any(endpoint.startswith("/assets/") for endpoint in endpoints)
+
+
+async def test_non_http_scopes_pass_through_unrecorded():
+    seen: list[str] = []
+
+    async def app(scope, receive, send):
+        seen.append(scope["type"])
+
+    async def receive():
+        return {"type": "websocket.connect"}
+
+    async def send(message):
+        raise AssertionError("nothing should be sent")
+
+    middleware = MetricsMiddleware(app)
+    await middleware({"type": "websocket", "path": "/__ws__"}, receive, send)
+    assert seen == ["websocket"]
+    endpoints = {
+        dict(labels).get("endpoint", "")
+        for labels in _series(_registry_text(), "ampy3_http_requests_total")
+    }
+    assert "/__ws__" not in endpoints
+
+
+async def test_duration_stops_at_response_start():
+    endpoint = "/__ttfb__"
+    counter_labels = {"method": "GET", "endpoint": endpoint, "status": "200"}
+    before_count = _red_count("ampy3_http_requests_total", **counter_labels)
+    before_sum = _value(
+        _registry_text(),
+        "ampy3_http_request_duration_seconds_sum",
+        method="GET",
+        endpoint=endpoint,
+    )
+    recorded_at_start: list[float] = []
+
+    async def app(scope, receive, send):
+        await send({"type": "http.response.start", "status": 200, "headers": []})
+        recorded_at_start.append(
+            _red_count("ampy3_http_requests_total", **counter_labels) - before_count
+        )
+        await asyncio.sleep(0.2)
+        await send({"type": "http.response.body", "body": b"ok"})
+
+    async def receive():
+        return {"type": "http.request", "body": b"", "more_body": False}
+
+    async def send(message):
+        return None
+
+    middleware = MetricsMiddleware(app)
+    scope = {
+        "type": "http",
+        "method": "GET",
+        "path": endpoint,
+        "route": SimpleNamespace(path=endpoint),
+    }
+    started = time.perf_counter()
+    await middleware(scope, receive, send)
+    elapsed = time.perf_counter() - started
+    after_sum = _value(
+        _registry_text(),
+        "ampy3_http_request_duration_seconds_sum",
+        method="GET",
+        endpoint=endpoint,
+    )
+
+    assert recorded_at_start == [1.0]
+    assert elapsed >= 0.2
+    assert after_sum - before_sum < 0.2
+
+
+async def test_exception_before_response_records_500_and_reraises():
+    endpoint = "/__boom__"
+    labels = {"method": "GET", "endpoint": endpoint, "status": "500"}
+    before = _red_count("ampy3_http_requests_total", **labels)
+
+    async def app(scope, receive, send):
+        raise RuntimeError("handler exploded")
+
+    async def receive():
+        return {"type": "http.request", "body": b"", "more_body": False}
+
+    async def send(message):
+        raise AssertionError("no response should be sent")
+
+    middleware = MetricsMiddleware(app)
+    scope = {
+        "type": "http",
+        "method": "GET",
+        "path": endpoint,
+        "route": SimpleNamespace(path=endpoint),
+    }
+    with pytest.raises(RuntimeError, match="handler exploded"):
+        await middleware(scope, receive, send)
+    assert _red_count("ampy3_http_requests_total", **labels) - before == 1
+
+
+def test_method_label_whitelist_keeps_verbatim_case():
+    endpoint = "/__method__"
+    other = {"method": "OTHER", "endpoint": endpoint, "status": "200"}
+    get = {"method": "GET", "endpoint": endpoint, "status": "200"}
+    before_other = _red_count("ampy3_http_requests_total", **other)
+    before_get = _red_count("ampy3_http_requests_total", **get)
+
+    # quoin-metrics folds lowercase known verbs to uppercase; Ampy3 has
+    # always matched the verbatim method against its uppercase whitelist.
+    metrics.HTTP_METRICS.record("get", endpoint, 200, 0.0)
+    assert _red_count("ampy3_http_requests_total", **other) - before_other == 1
+    assert _red_count("ampy3_http_requests_total", **get) - before_get == 0
+
+    metrics.HTTP_METRICS.record("GET", endpoint, 200, 0.0)
+    assert _red_count("ampy3_http_requests_total", **get) - before_get == 1
 
 
 # -- Domain gauge against seeded live state --------------------------------------

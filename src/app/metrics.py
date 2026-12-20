@@ -6,6 +6,11 @@ domain gauge (active sync runs by status). No Prometheus server is
 shipped by this repo (DP9 ruling: the endpoint is collector-ready,
 scrape-only) and there is no OTEL exporter (D15).
 
+The HTTP RED pair, its fleet bucket set, the runtime collector bootstrap,
+the fail-open ASGI seam and the text render come from quoin-metrics; this
+module keeps Ampy3's registry, its exact method-label bounding and its
+domain gauge.
+
 Process disposition: Ampy3 runs two process kinds -- the web service
 (single uvicorn process, see docker/entrypoint.py; no --workers) and
 Celery worker processes, which have no HTTP listener. Only the web
@@ -28,20 +33,10 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from threading import Lock
-from weakref import WeakSet
 
-from prometheus_client import (
-    CONTENT_TYPE_LATEST,
-    CollectorRegistry,
-    Counter,
-    Gauge,
-    GCCollector,
-    Histogram,
-    PlatformCollector,
-    ProcessCollector,
-    generate_latest,
-)
+from prometheus_client import CollectorRegistry, Gauge
+from quoin_metrics import HttpMetrics, render
+from quoin_metrics import register_runtime_collectors as _register_runtime_collectors
 from starlette.requests import Request
 from starlette.responses import Response
 
@@ -58,40 +53,20 @@ REGISTRY = CollectorRegistry(auto_describe=True)
 # (PROMETHEUS_MULTIPROC_DIR) is intentionally not configured or supported:
 # the Celery worker processes have no HTTP listener to scrape, and each web
 # scrape reads the serving process's own statistics.
-_runtime_collector_registries: WeakSet[CollectorRegistry] = WeakSet()
-_runtime_collector_lock = Lock()
 
 
 def register_runtime_collectors(registry: CollectorRegistry = REGISTRY) -> None:
     """Attach process/platform/GC collectors to registry once.
 
-    Idempotent per registry: re-importing/reloading the module or reusing
-    the app never registers duplicate collectors or timeseries.
+    Thin Ampy3 wrapper over 'quoin_metrics.register_runtime_collectors',
+    kept so existing callers keep the no-argument call shape. Idempotent
+    per registry: re-importing/reloading the module or reusing the app
+    never registers duplicate collectors or timeseries.
     """
-    with _runtime_collector_lock:
-        if registry in _runtime_collector_registries:
-            return
-        ProcessCollector(registry=registry)
-        PlatformCollector(registry=registry)
-        GCCollector(registry=registry)
-        _runtime_collector_registries.add(registry)
+    _register_runtime_collectors(registry)
 
 
 register_runtime_collectors()
-
-HTTP_REQUESTS_TOTAL = Counter(
-    "ampy3_http_requests_total",
-    "Total number of HTTP requests",
-    ["method", "endpoint", "status"],
-    registry=REGISTRY,
-)
-HTTP_REQUEST_DURATION_SECONDS = Histogram(
-    "ampy3_http_request_duration_seconds",
-    "Duration of HTTP requests (time to first byte; see MetricsMiddleware)",
-    ["method", "endpoint"],
-    buckets=(0.001, 0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1.0, 2.5, 5.0),
-    registry=REGISTRY,
-)
 
 # The one domain gauge: sync runs that are claimed but not terminal
 # (pending/running -- the same pair the retention sweep spares and the
@@ -130,11 +105,33 @@ def _method_label(method: str) -> str:
     return method if method in HTTP_METHOD_LABELS else "OTHER"
 
 
+class _Ampy3HttpMetrics(HttpMetrics):
+    """Shared RED pair with Ampy3's exact method-label bounding.
+
+    quoin-metrics uppercases known verbs before bounding; Ampy3 records at
+    an outermost pre-auth seam and has always matched the verbatim method
+    against the uppercase whitelist, so a lowercase or non-standard token
+    collapses to OTHER instead of being folded into a known verb.
+    """
+
+    def record(self, method: str, route: str, status: int, duration: float) -> None:
+        super().record(_method_label(method), route, status, duration)
+
+
+HTTP_METRICS = _Ampy3HttpMetrics(
+    "ampy3",
+    REGISTRY,
+    route_label="endpoint",
+    method_label="method",
+    status_label="status",
+)
+HTTP_REQUESTS_TOTAL = HTTP_METRICS.requests
+HTTP_REQUEST_DURATION_SECONDS = HTTP_METRICS.duration
+
+
 def record_http_request(method: str, endpoint: str, status: int, duration: float) -> None:
-    """Record one HTTP request's RED observation. Callers fail open."""
-    method_label = _method_label(method)
-    HTTP_REQUESTS_TOTAL.labels(method=method_label, endpoint=endpoint, status=str(status)).inc()
-    HTTP_REQUEST_DURATION_SECONDS.labels(method=method_label, endpoint=endpoint).observe(duration)
+    """Record one HTTP request's RED observation through the shared pair."""
+    HTTP_METRICS.record(method, endpoint, status, duration)
 
 
 async def refresh_sync_run_gauge() -> None:
@@ -174,4 +171,5 @@ async def metrics_endpoint(request: Request | None = None) -> Response:
         await asyncio.wait_for(refresh_sync_run_gauge(), timeout=_GAUGE_REFRESH_TIMEOUT_SECONDS)
     except Exception as exc:  # noqa: BLE001 - scrape must stay available
         logger.warning("Sync-run gauge refresh failed; serving last known values: %s", exc)
-    return Response(content=generate_latest(REGISTRY), media_type=CONTENT_TYPE_LATEST)
+    body, content_type = render(REGISTRY)
+    return Response(content=body, media_type=content_type)
