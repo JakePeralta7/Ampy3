@@ -60,6 +60,11 @@ changes are recorded in git history and GitHub releases.
 
 ### Changed
 
+- Shared web UI: `@jakeperalta7/ui-components` pinned exactly at `2.0.0`.
+  The error parser is canonical-only (`title`, string `detail`, `code`,
+  `request_id`, `errors` array; legacy `message`/`fields`/errors-map shapes
+  fall back to the HTTP status text), and the frontend error contract test
+  consumes the shared `test/errorEnvelopes` table.
 - Auth primitives now come from the exact-pinned `quoin-auth==0.1.0` package:
   the signed CSRF codec, cookie attribute blocks, constant-time comparison
   and the setup-token policy/state machine. Ampy3 keeps its CSRF binding

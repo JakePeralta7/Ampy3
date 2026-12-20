@@ -18,6 +18,9 @@ from src.app.core.errors import (
 from src.app.core.http_middleware import RequestIdMiddleware
 from src.app.schemas.problems import ProblemDetails
 
+# Backend-only fixture: the frontend contract test consumes the shared
+# @jakeperalta7/ui-components/test/errorEnvelopes table instead, so this JSON
+# stays canonical-only and is read only by the Python problem-envelope test.
 CONTRACT_ENVELOPES: dict[str, dict[str, object]] = json.loads(
     (
         Path(__file__).resolve().parents[1]
