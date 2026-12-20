@@ -1,0 +1,89 @@
+name: Publish ampy3-mcp image
+
+# Tag-gated and operator-gated: only an `ampy3-mcp-v<version>` tag reaches the
+# publishing job, and that job runs in the protected `ghcr-ampy3-mcp`
+# environment (manual approval). The tag pattern deliberately does not start
+# with `v`, so it can never trigger the app release workflow. This workflow has
+# not been dispatched: the image is not published.
+on:
+  push:
+    tags: ["ampy3-mcp-v*"]
+
+concurrency:
+  group: publish-ampy3-mcp-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  REGISTRY: ghcr.io
+
+jobs:
+  ci:
+    name: Gate on CI
+    uses: ./.github/workflows/ci.yml
+
+  build-and-push:
+    name: Build & push ampy3-mcp image
+    needs: ci
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment: ghcr-ampy3-mcp
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
+        with:
+          python-version: "3.15"
+
+      - name: Verify tag matches ampy3-mcp version
+        id: version
+        run: |
+          version=$(python -c "import tomllib; print(tomllib.load(open('mcp/ampy3-mcp/pyproject.toml', 'rb'))['project']['version'])")
+          tag="${GITHUB_REF_NAME#ampy3-mcp-v}"
+          if [ "$version" != "$tag" ]; then
+            echo "Tag $tag does not match mcp/ampy3-mcp/pyproject.toml version $version" >&2
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4
+
+      - name: Log in to GHCR
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Lowercase owner
+        id: owner
+        run: echo "name=${GITHUB_REPOSITORY_OWNER,,}" >> "$GITHUB_OUTPUT"
+
+      - name: Extract metadata
+        id: meta
+        uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6
+        with:
+          images: ${{ env.REGISTRY }}/${{ steps.owner.outputs.name }}/ampy3-mcp
+          tags: |
+            type=sha,prefix=sha-
+            type=raw,value=${{ steps.version.outputs.version }}
+            type=raw,value=latest
+
+      - name: Build & push (ampy3-mcp)
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7
+        with:
+          context: .
+          file: mcp/ampy3-mcp/Dockerfile
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+          sbom: true
+          provenance: mode=max

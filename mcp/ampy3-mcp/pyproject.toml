@@ -1,0 +1,61 @@
+[project]
+name = "ampy3-mcp"
+version = "0.1.0"
+description = "MCP server (stdio) for the Ampy3 sync REST API."
+readme = "README.md"
+requires-python = ">=3.14"
+license = "MIT"
+license-files = ["LICENSE"]
+keywords = ["ampy3", "mcp", "playlist-sync"]
+classifiers = [
+    "Programming Language :: Python :: 3 :: Only",
+    "Programming Language :: Python :: 3.14",
+    "Typing :: Typed",
+]
+dependencies = [
+    # First-party client pinned exactly; the path source keeps the monorepo
+    # checkout resolvable until the PyPI release is published.
+    "ampy3-client==0.1.0",
+    "mcp>=2.3,<3",
+    "pydantic>=2.14.4,<3",
+]
+
+[tool.uv.sources]
+ampy3-client = { path = "../../clients/python" }
+
+[project.scripts]
+ampy3-mcp = "ampy3_mcp.server:main"
+
+[dependency-groups]
+dev = [
+    "pytest>=9.2.0,<10",
+    "ruff>=0.17.6,<1",
+    "mypy>=2.4,<3",
+]
+
+[build-system]
+requires = ["uv_build>=0.11.32,<0.12"]
+build-backend = "uv_build"
+
+[tool.uv.build-backend]
+module-root = "src"
+module-name = "ampy3_mcp"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+markers = [
+    "integration: tests that need a live seeded Ampy3 (set AMPY3_INTEGRATION=1)",
+]
+
+[tool.ruff]
+line-length = 100
+target-version = "py314"
+
+[tool.ruff.lint]
+select = ["E", "W", "F", "I", "UP", "B", "C4"]
+
+[tool.mypy]
+python_version = "3.14"
+check_untyped_defs = true
+warn_unused_ignores = true
+ignore_missing_imports = true

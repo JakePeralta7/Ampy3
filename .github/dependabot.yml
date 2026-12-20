@@ -23,6 +23,15 @@ updates:
         patterns:
           - "*"
 
+  - package-ecosystem: uv
+    directory: "/mcp/ampy3-mcp"
+    schedule:
+      interval: weekly
+    groups:
+      python-mcp:
+        patterns:
+          - "*"
+
   - package-ecosystem: npm
     directory: "/web"
     schedule:
