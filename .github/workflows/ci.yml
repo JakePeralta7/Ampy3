@@ -382,6 +382,9 @@ jobs:
       - name: ampy3-mcp build (no sources)
         run: uv build --no-sources
 
+      - name: ampy3-mcp wheel contents
+        run: uv run python scripts/check_wheel.py
+
   docs:
     name: Docs build
     runs-on: ubuntu-latest

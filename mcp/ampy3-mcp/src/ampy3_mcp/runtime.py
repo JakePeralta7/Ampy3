@@ -38,6 +38,7 @@ from mcp.types import ToolAnnotations
 from ampy3_mcp._version import __version__
 from ampy3_mcp.guards import ReadOnlyGuard
 from ampy3_mcp.redaction import SENSITIVE_KEY, safe_message
+from ampy3_mcp.results import UpstreamPayloadError
 
 _NAME = "ampy3-mcp"
 DEFAULT_MAX_ROWS = 100
@@ -323,6 +324,13 @@ def ampy3_errors(fn: Callable[..., Any]) -> Callable[..., Any]:
                 extra={"correlation_id": cid, "tool": fn.__name__, "error": str(mapped)},
             )
             raise mapped from exc
+        except UpstreamPayloadError as exc:
+            message = safe_message(exc, secrets=_secrets)
+            logger.error(
+                "tool_call_error",
+                extra={"correlation_id": cid, "tool": fn.__name__, "error": message},
+            )
+            raise Ampy3McpError("UPSTREAM_ERROR", message) from exc
         except ValueError as exc:
             message = safe_message(exc, secrets=_secrets)
             logger.error(

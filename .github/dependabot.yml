@@ -50,6 +50,15 @@ updates:
         patterns:
           - "*"
 
+  - package-ecosystem: docker
+    directory: "/mcp/ampy3-mcp"
+    schedule:
+      interval: weekly
+    groups:
+      docker-mcp:
+        patterns:
+          - "*"
+
   - package-ecosystem: docker-compose
     directory: "/"
     schedule:

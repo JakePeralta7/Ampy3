@@ -104,6 +104,74 @@ def test_audit_logs_envelope_trims_the_probe_row() -> None:
     assert payload["query_id"] == "req-42"
 
 
+def test_correlation_id_is_sent_as_the_request_id() -> None:
+    client = RecordingClient()
+    _inject(client)
+    call_tool("get_version", {})
+    request_id = client.calls[-1].request_id
+    assert request_id is not None
+    assert len(request_id) == 12
+    assert all(character in "0123456789abcdef" for character in request_id)
+
+
+def test_short_page_with_total_is_topped_up_so_next_page_does_not_skip() -> None:
+    runtime.set_max_rows(50)
+    client = RecordingClient().queue(
+        OperationResult(
+            operation_id="audit.logs",
+            status=200,
+            data={"logs": [{"id": index} for index in range(10)], "total": 100},
+            headers={},
+            request_id="req-1",
+            attempts=1,
+        ),
+        OperationResult(
+            operation_id="audit.logs",
+            status=200,
+            data={"logs": [{"id": index} for index in range(10, 50)], "total": 100},
+            headers={},
+            request_id="req-2",
+            attempts=1,
+        ),
+    )
+    _inject(client)
+    result = call_tool("list_audit_logs", {"limit": 50})
+    payload = result.structured_content
+    assert payload is not None
+    offsets = [call.query["offset"] for call in client.calls if call.query is not None]
+    assert offsets == [0, 10]
+    assert payload["returned_count"] == 50
+    assert [item["id"] for item in payload["items"]] == list(range(50))
+    assert payload["has_more"] is True
+    assert payload["next_page"] == 2  # page 2 starts at offset 50, no rows skipped
+
+
+def test_list_unmatched_tracks_limit_is_clamped_by_max_rows() -> None:
+    runtime.set_max_rows(5)
+    client = RecordingClient()
+    _inject(client)
+    call_tool("list_unmatched_tracks", {"limit": 50})
+    assert client.calls[-1].query == {"limit": 5}
+
+
+def test_non_object_payload_is_an_upstream_error() -> None:
+    from mcp.server.mcpserver.exceptions import ToolError
+
+    client = RecordingClient().queue(
+        OperationResult(
+            operation_id="system.version",
+            status=200,
+            data=[1, 2, 3],
+            headers={},
+            request_id="req-shape",
+            attempts=1,
+        )
+    )
+    _inject(client)
+    with pytest.raises(ToolError, match="UPSTREAM_ERROR"):
+        call_tool("get_version", {})
+
+
 def test_invalid_page_is_rejected_by_the_input_schema() -> None:
     from mcp.server.mcpserver.exceptions import ToolError
 
@@ -133,3 +201,5 @@ def test_real_client_end_to_end_version_and_me() -> None:
     assert all(
         request.headers["Authorization"].startswith("Bearer ") for request in transport.requests
     )
+    request_ids = [request.headers.get("X-Request-ID") for request in transport.requests]
+    assert all(request_id is not None and len(request_id) == 12 for request_id in request_ids)

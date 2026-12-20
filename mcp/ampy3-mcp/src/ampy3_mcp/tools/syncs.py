@@ -58,7 +58,8 @@ def do_get_sync_status(client: Client, task_id: str) -> dict[str, Any]:
 
 @runtime.ampy3_errors
 def do_list_unmatched_tracks(client: Client, limit: int | None = None) -> Any:
-    return payload(client, "syncs.unmatched_tracks", query={"limit": limit})
+    effective = None if limit is None else min(limit, runtime.get_max_rows())
+    return payload(client, "syncs.unmatched_tracks", query={"limit": effective})
 
 
 @runtime.ampy3_errors

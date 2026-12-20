@@ -15,8 +15,8 @@ __all__ = [
     "DeletedResult",
     "ListResult",
     "SuccessResult",
+    "UpstreamPayloadError",
     "json_value",
-    "list_result",
     "object_value",
 ]
 
@@ -46,25 +46,8 @@ class SuccessResult(TypedDict):
     status: int
 
 
-def list_result(
-    rows: list[dict[str, Any]],
-    *,
-    page: int,
-    limit: int,
-    total_count: int | None,
-    query_id: str,
-) -> ListResult:
-    """Trim the probe row and build the standard pagination envelope."""
-    has_more = len(rows) > limit
-    items = rows[:limit]
-    return {
-        "items": items,
-        "total_count": total_count,
-        "returned_count": len(items),
-        "has_more": has_more,
-        "next_page": page + 1 if has_more else None,
-        "query_id": query_id,
-    }
+class UpstreamPayloadError(Exception):
+    """A 2xx response whose JSON shape does not match the operation."""
 
 
 def json_value(data: Any) -> Any:
@@ -87,5 +70,5 @@ def object_value(data: Any) -> dict[str, Any]:
     """Return a JSON object payload or fail with a clear message."""
     value = json_value(data)
     if not isinstance(value, dict):
-        raise ValueError("expected a JSON object from the Ampy3 API")
+        raise UpstreamPayloadError("expected a JSON object from the Ampy3 API")
     return value

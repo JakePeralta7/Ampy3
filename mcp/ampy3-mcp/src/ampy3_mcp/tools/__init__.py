@@ -53,8 +53,7 @@ def register_writes() -> None:
     global _writes_registered
     if _writes_registered:
         return
-    if runtime.is_read_only():
-        raise runtime.Ampy3McpError("READ_ONLY", "write tools cannot be registered while read-only")
+    runtime.ensure_writes_allowed()
     for module in _WRITE_MODULES:
         module.register_writes()
     _writes_registered = True

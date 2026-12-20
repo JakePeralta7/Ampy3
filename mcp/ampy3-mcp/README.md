@@ -2,7 +2,7 @@
 
 MCP server (stdio) for the Ampy3 sync API, maintained in `mcp/ampy3-mcp` in the
 [Ampy3](https://github.com/JakePeralta7/Ampy3) repository. It is a standalone
-adapter over [`ampy3-client`](../..//clients/python): every tool maps to one
+adapter over [`ampy3-client`](../../clients/python): every tool maps to one
 declared client operation, configuration is environment-only, and it never
 imports the Ampy3 server application.
 
@@ -34,7 +34,7 @@ Environment only. The server never reads the Ampy3 database and never imports
 | `AMPY3_API_TOKEN` | yes | -- | Bearer token (`amp_...`), held as `SecretStr`. Mint it in Ampy3 Settings -> API Tokens. |
 | `AMPY3_TIMEOUT` | no | `30` | HTTP read timeout in seconds (positive, finite, capped by the client at 120). |
 | `AMPY3_READ_ONLY` | no | `true` | When true, no write tool is registered and the client seam refuses writes. Writes need an explicit `false`. |
-| `AMPY3_MAX_ROWS` | no | `100` | Hard cap on rows returned by a paginated list tool. |
+| `AMPY3_MAX_ROWS` | no | `100` | Hard cap on rows returned by a paginated list tool; also clamps `list_unmatched_tracks`' optional `limit`. The other non-paginated list tools return bounded collections and are not truncated. |
 
 Booleans accept `true/false/1/0/yes/no/on/off` (case-insensitive). An invalid
 value aborts startup naming the variable. `.env.example` is the canonical list.
@@ -53,8 +53,10 @@ value aborts startup naming the variable. `.env.example` is the canonical list.
   therefore cannot attest that a token has write scope. Write registration
   requires the operator's explicit `AMPY3_READ_ONLY=false`, and a read-scope
   token still fails closed at the API with `403 insufficient_scope`, mapped to
-  the `FORBIDDEN` tool error. Never set `AMPY3_READ_ONLY=false` with a
-  read-only token.
+  the `FORBIDDEN` tool error. The server logs a startup warning when writes are
+  enabled because the scope is unattested; server-side enforcement remains the
+  boundary (recorded in `docs/decisions/0001-api-access-tokens.md`). Never set
+  `AMPY3_READ_ONLY=false` with a read-only token.
 - **Annotations.** Every tool is `READ_ONLY`, `WRITE_SAFE` or
   `WRITE_DESTRUCTIVE`. Destructive tools (`delete_schedule`,
   `bulk_delete_schedules`, `delete_match_rule`) require `confirm=true` and
@@ -64,8 +66,9 @@ value aborts startup naming the variable. `.env.example` is the canonical list.
   are logged as `[REDACTED]`; error text is redacted again before it reaches the
   model (Authorization headers, Bearer values, `amp_` tokens, `token=` pairs,
   URL userinfo).
-- **Correlation.** Each call gets a correlation id used in logs and list
-  envelopes (`query_id`, preferring the Ampy3 request id when present).
+- **Correlation.** Each call gets a correlation id used in logs, sent to the
+  API as the `X-Request-ID` header, and exposed in list envelopes (`query_id`,
+  preferring the Ampy3 request id when present).
 
 ## Tools
 
@@ -159,7 +162,9 @@ Paginated list tools (`list_audit_logs`, `list_sync_history`,
 `list_sync_tracks`) take `page`/`limit`, request one probe row, and return
 `items`, `total_count`, `returned_count`, `has_more`, `next_page` and
 `query_id`. `AMPY3_MAX_ROWS` clamps the page size; server caps (500/1000/5000)
-apply too.
+apply too. A short upstream page is topped up from its `next_offset` before the
+envelope is returned, so one page always covers `limit` consecutive rows and
+`next_page` never skips rows when a total is present.
 
 ## Testing
 

@@ -66,6 +66,7 @@ class RecordedCall:
     path_params: dict[str, Any] | None = None
     query: dict[str, Any] | None = None
     body: Any = None
+    request_id: str | None = None
 
 
 def _default_data(operation_id: str) -> dict[str, Any]:
@@ -102,6 +103,7 @@ class RecordingClient:
                 path_params=dict(path_params) if path_params else None,
                 query=dict(query) if query else None,
                 body=body,
+                request_id=request_id,
             )
         )
         if self.outcomes:

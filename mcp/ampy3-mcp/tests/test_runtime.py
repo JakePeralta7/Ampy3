@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+from pathlib import Path
 from typing import Any
 
 import httpx
@@ -313,6 +314,29 @@ def test_main_wires_read_only_and_runs_stdio(monkeypatch: pytest.MonkeyPatch) ->
     assert calls["run"] == {"transport": "stdio"}
     assert runtime.get_max_rows() == 25
     assert runtime.is_read_only() is True
+
+
+def test_main_warns_when_write_tools_are_enabled(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    from ampy3_mcp import server
+
+    settings = make_settings(read_only=False)
+    monkeypatch.setattr(server, "load_settings", lambda: settings)
+    monkeypatch.setattr(server, "create_client", lambda _: RecordingClient())
+    monkeypatch.setattr(tools, "register_writes", lambda: None)
+    monkeypatch.setattr(runtime.mcp, "run", lambda **kwargs: None)
+
+    with caplog.at_level(logging.WARNING, logger="ampy3_mcp.server"):
+        server.main()
+
+    assert any("token scope cannot be attested" in record.getMessage() for record in caplog.records)
+
+
+def test_package_ships_the_py_typed_marker() -> None:
+    import ampy3_mcp
+
+    assert (Path(ampy3_mcp.__file__).parent / "py.typed").is_file()
 
 
 def test_create_client_uses_the_configured_origin() -> None:
