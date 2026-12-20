@@ -101,7 +101,7 @@ requires-dist = [
     { name = "python-json-logger", specifier = ">=4.2.0" },
     { name = "pyyaml", specifier = ">=6.0.3" },
     { name = "quoin-auth", specifier = "==0.1.0" },
-    { name = "quoin-metrics", specifier = "==0.1.0" },
+    { name = "quoin-metrics", specifier = "==0.1.1" },
     { name = "ruff", marker = "extra == 'dev'", specifier = ">=0.17.4" },
     { name = "sniffio", specifier = ">=1.3" },
     { name = "sqlalchemy", extras = ["asyncio"], specifier = ">=2.1.8" },
@@ -1391,14 +1391,14 @@ wheels = [
 
 [[package]]
 name = "quoin-metrics"
-version = "0.1.0"
+version = "0.1.1"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "prometheus-client" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/86/2c/711d2aa2dbed345d760933acb136c2200c8ef6ff65f134cc53a1315d7788/quoin_metrics-0.1.0.tar.gz", hash = "sha256:b2ae76a6a7d410c651498df072aecfb8650f78b0273730bc064b97a9d59fbf8f", size = 7274, upload-time = "2026-12-20T07:45:36.069Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/5a/dd/96f12d93896acea0da730f125f8d7ca45ebb3875063faf512d7388f8a1e9/quoin_metrics-0.1.1.tar.gz", hash = "sha256:c3716414e762d2f1267258fcfdf44ed26aee10bc193ae3b489bf37f5fdd42da4", size = 7228, upload-time = "2026-12-20T08:44:40.252Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/05/db/ead8cfdcf73e05ba6bc746f3d4f95a26b88e2a1c6c2e24d179c7cde1bb2c/quoin_metrics-0.1.0-py3-none-any.whl", hash = "sha256:2a59d2a7bc9602b480a60b880edec772c3b2c3e1c2685661257048597c62ddeb", size = 9202, upload-time = "2026-12-20T07:45:35.116Z" },
+    { url = "https://files.pythonhosted.org/packages/22/82/5bd49b1cc5973cf95f844400000a84d3d298698fb194d9426e6f3cc95abd/quoin_metrics-0.1.1-py3-none-any.whl", hash = "sha256:12b276d7bf323c08d8738cb81499c6be38e430cc62b756d3cc820276a044254e", size = 9156, upload-time = "2026-12-20T08:44:39.32Z" },
 ]
 
 [[package]]
