@@ -12,12 +12,12 @@ minimumReleaseAgeExcludePrune: true
 minimumReleaseAgeIgnoreMissingTime: false
 # @hookform/resolvers 7.0.20 (bridge peer floor) was published 2026-12-15;
 # exclude the exact pin so the pilot install is not maturity-blocked.
-# @jakeperalta7/ui-components 1.1.0 (shared HTTP/query/preload/axe
-# helpers) was published 2026-12-19; exclude the exact pin for the same reason.
+# @jakeperalta7/ui-components 1.2.0 (shared web-check scripts and
+# Playwright helpers) was published 2026-12-20; exclude the exact pin for the same reason.
 # minimumReleaseAgeExcludePrune: true will remove these automatically once
 # they age past the 4320-minute (3-day) window.
 minimumReleaseAgeExclude:
   - "@hookform/resolvers@7.0.20"
-  - "@jakeperalta7/ui-components@1.1.0"
+  - "@jakeperalta7/ui-components@1.2.0"
 
 trustPolicy: no-downgrade
