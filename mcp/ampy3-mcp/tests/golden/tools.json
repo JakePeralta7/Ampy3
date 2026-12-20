@@ -1,0 +1,1617 @@
+{
+  "bulk_delete_schedules": {
+    "annotations": {
+      "destructive_hint": true,
+      "idempotent_hint": false,
+      "open_world_hint": true,
+      "read_only_hint": false
+    },
+    "description": "Bulk-delete scheduled syncs by id (requires confirm=true).",
+    "input_schema": {
+      "properties": {
+        "confirm": {
+          "default": false,
+          "description": "Must be true to perform this destructive or hard-to-reverse operation.",
+          "type": "boolean"
+        },
+        "ids": {
+          "items": {
+            "type": "integer"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "ids"
+      ],
+      "type": "object"
+    },
+    "output_schema": {
+      "additionalProperties": true,
+      "type": "object"
+    }
+  },
+  "bulk_sync_now": {
+    "annotations": {
+      "destructive_hint": false,
+      "idempotent_hint": false,
+      "open_world_hint": true,
+      "read_only_hint": false
+    },
+    "description": "Trigger several scheduled syncs now by id.",
+    "input_schema": {
+      "properties": {
+        "ids": {
+          "items": {
+            "type": "integer"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "ids"
+      ],
+      "type": "object"
+    },
+    "output_schema": {
+      "additionalProperties": true,
+      "type": "object"
+    }
+  },
+  "bulk_toggle_schedules": {
+    "annotations": {
+      "destructive_hint": false,
+      "idempotent_hint": false,
+      "open_world_hint": true,
+      "read_only_hint": false
+    },
+    "description": "Bulk-enable (true) or disable (false) scheduled syncs by id.",
+    "input_schema": {
+      "properties": {
+        "ids": {
+          "items": {
+            "type": "integer"
+          },
+          "type": "array"
+        },
+        "is_active": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "ids",
+        "is_active"
+      ],
+      "type": "object"
+    },
+    "output_schema": {
+      "additionalProperties": true,
+      "type": "object"
+    }
+  },
+  "clone_match_rule": {
+    "annotations": {
+      "destructive_hint": false,
+      "idempotent_hint": false,
+      "open_world_hint": true,
+      "read_only_hint": false
+    },
+    "description": "Clone a match rule, optionally under a new name.",
+    "input_schema": {
+      "properties": {
+        "name": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "rule_id": {
+          "description": "Match-rule id.",
+          "minimum": 1,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "rule_id"
+      ],
+      "type": "object"
+    },
+    "output_schema": {
+      "additionalProperties": true,
+      "type": "object"
+    }
+  },
+  "create_match_rule": {
+    "annotations": {
+      "destructive_hint": false,
+      "idempotent_hint": false,
+      "open_world_hint": true,
+      "read_only_hint": false
+    },
+    "description": "Create a user-defined match rule from YAML.",
+    "input_schema": {
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "yaml_content": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "yaml_content"
+      ],
+      "type": "object"
+    },
+    "output_schema": {
+      "additionalProperties": true,
+      "type": "object"
+    }
+  },
+  "create_schedule": {
+    "annotations": {
+      "destructive_hint": false,
+      "idempotent_hint": false,
+      "open_world_hint": true,
+      "read_only_hint": false
+    },
+    "description": "Create a scheduled sync from a source URL to a target playlist.",
+    "input_schema": {
+      "properties": {
+        "schedule_interval": {
+          "description": "Schedule interval string accepted by Ampy3 (for example 'daily').",
+          "minLength": 1,
+          "type": "string"
+        },
+        "source": {
+          "type": "string"
+        },
+        "source_url": {
+          "description": "Source playlist URL.",
+          "minLength": 1,
+          "type": "string"
+        },
+        "target_ids": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "target_playlist_name": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "schedule_interval",
+        "source",
+        "source_url",
+        "target_playlist_name"
+      ],
+      "type": "object"
+    },
+    "output_schema": {
+      "additionalProperties": true,
+      "type": "object"
+    }
+  },
+  "delete_match_rule": {
+    "annotations": {
+      "destructive_hint": true,
+      "idempotent_hint": false,
+      "open_world_hint": true,
+      "read_only_hint": false
+    },
+    "description": "Delete a user-defined match rule (requires confirm=true).",
+    "input_schema": {
+      "properties": {
+        "confirm": {
+          "default": false,
+          "description": "Must be true to perform this destructive or hard-to-reverse operation.",
+          "type": "boolean"
+        },
+        "rule_id": {
+          "description": "Match-rule id.",
+          "minimum": 1,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "rule_id"
+      ],
+      "type": "object"
+    },
+    "output_schema": {
+      "additionalProperties": true,
+      "type": "object"
+    }
+  },
+  "delete_schedule": {
+    "annotations": {
+      "destructive_hint": true,
+      "idempotent_hint": false,
+      "open_world_hint": true,
+      "read_only_hint": false
+    },
+    "description": "Delete a scheduled sync (requires confirm=true).",
+    "input_schema": {
+      "properties": {
+        "confirm": {
+          "default": false,
+          "description": "Must be true to perform this destructive or hard-to-reverse operation.",
+          "type": "boolean"
+        },
+        "sync_id": {
+          "description": "Scheduled-sync or sync-record id.",
+          "minimum": 1,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "sync_id"
+      ],
+      "type": "object"
+    },
+    "output_schema": {
+      "description": "Envelope for delete operations.",
+      "properties": {
+        "deleted": {
+          "type": "boolean"
+        },
+        "status": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "deleted",
+        "status"
+      ],
+      "title": "DeletedResult",
+      "type": "object"
+    }
+  },
+  "get_explore_charts": {
+    "annotations": {
+      "destructive_hint": false,
+      "idempotent_hint": true,
+      "open_world_hint": true,
+      "read_only_hint": true
+    },
+    "description": "Provider charts bundle (optional provider; refresh bypasses caches).",
+    "input_schema": {
+      "properties": {
+        "provider": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Explore provider id; all registered providers when omitted."
+        },
+        "refresh": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Bypass cached Explore data when true."
+        }
+      },
+      "type": "object"
+    }
+  },
+  "get_explore_home": {
+    "annotations": {
+      "destructive_hint": false,
+      "idempotent_hint": true,
+      "open_world_hint": true,
+      "read_only_hint": true
+    },
+    "description": "Explore home sections (optional provider; refresh bypasses caches).",
+    "input_schema": {
+      "properties": {
+        "provider": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Explore provider id; all registered providers when omitted."
+        },
+        "refresh": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Bypass cached Explore data when true."
+        }
+      },
+      "type": "object"
+    }
+  },
+  "get_match_rule": {
+    "annotations": {
+      "destructive_hint": false,
+      "idempotent_hint": true,
+      "open_world_hint": true,
+      "read_only_hint": true
+    },
+    "description": "Get one match rule by id.",
+    "input_schema": {
+      "properties": {
+        "rule_id": {
+          "description": "Match-rule id.",
+          "minimum": 1,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "rule_id"
+      ],
+      "type": "object"
+    },
+    "output_schema": {
+      "additionalProperties": true,
+      "type": "object"
+    }
+  },
+  "get_match_rule_template": {
+    "annotations": {
+      "destructive_hint": false,
+      "idempotent_hint": true,
+      "open_world_hint": true,
+      "read_only_hint": true
+    },
+    "description": "A valid starter match rule generated by the backend.",
+    "input_schema": {
+      "properties": {},
+      "type": "object"
+    },
+    "output_schema": {
+      "additionalProperties": true,
+      "type": "object"
+    }
+  },
+  "get_me": {
+    "annotations": {
+      "destructive_hint": false,
+      "idempotent_hint": true,
+      "open_world_hint": true,
+      "read_only_hint": true
+    },
+    "description": "Whoami: the authenticated caller's identity and require_auth flag.",
+    "input_schema": {
+      "properties": {},
+      "type": "object"
+    },
+    "output_schema": {
+      "additionalProperties": true,
+      "type": "object"
+    }
+  },
+  "get_schedule": {
+    "annotations": {
+      "destructive_hint": false,
+      "idempotent_hint": true,
+      "open_world_hint": true,
+      "read_only_hint": true
+    },
+    "description": "Get one scheduled sync by id.",
+    "input_schema": {
+      "properties": {
+        "sync_id": {
+          "description": "Scheduled-sync or sync-record id.",
+          "minimum": 1,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "sync_id"
+      ],
+      "type": "object"
+    },
+    "output_schema": {
+      "additionalProperties": true,
+      "type": "object"
+    }
+  },
+  "get_sync_diff": {
+    "annotations": {
+      "destructive_hint": false,
+      "idempotent_hint": true,
+      "open_world_hint": true,
+      "read_only_hint": true
+    },
+    "description": "Diff two runs of one sync (added, removed and unchanged tracks).",
+    "input_schema": {
+      "properties": {
+        "from_run": {
+          "description": "Sync run id.",
+          "minimum": 1,
+          "type": "integer"
+        },
+        "sync_id": {
+          "description": "Scheduled-sync or sync-record id.",
+          "minimum": 1,
+          "type": "integer"
+        },
+        "to_run": {
+          "description": "Sync run id.",
+          "minimum": 1,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "sync_id",
+        "from_run",
+        "to_run"
+      ],
+      "type": "object"
+    },
+    "output_schema": {
+      "additionalProperties": true,
+      "type": "object"
+    }
+  },
+  "get_sync_open_url": {
+    "annotations": {
+      "destructive_hint": false,
+      "idempotent_hint": true,
+      "open_world_hint": true,
+      "read_only_hint": true
+    },
+    "description": "URL to open a synced playlist in the target's web app.",
+    "input_schema": {
+      "properties": {
+        "sync_id": {
+          "description": "Scheduled-sync or sync-record id.",
+          "minimum": 1,
+          "type": "integer"
+        },
+        "target_id": {
+          "anyOf": [
+            {
+              "description": "Sync target id, for example 'plex' or 'jellyfin' (list_targets shows them).",
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "sync_id"
+      ],
+      "type": "object"
+    },
+    "output_schema": {
+      "additionalProperties": true,
+      "type": "object"
+    }
+  },
+  "get_sync_pipeline": {
+    "annotations": {
+      "destructive_hint": false,
+      "idempotent_hint": true,
+      "open_world_hint": true,
+      "read_only_hint": true
+    },
+    "description": "Pipeline view for one sync execution (optional run id).",
+    "input_schema": {
+      "properties": {
+        "run_id": {
+          "anyOf": [
+            {
+              "description": "Sync run id.",
+              "minimum": 1,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "sync_id": {
+          "description": "Scheduled-sync or sync-record id.",
+          "minimum": 1,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "sync_id"
+      ],
+      "type": "object"
+    },
+    "output_schema": {
+      "additionalProperties": true,
+      "type": "object"
+    }
+  },
+  "get_sync_status": {
+    "annotations": {
+      "destructive_hint": false,
+      "idempotent_hint": true,
+      "open_world_hint": true,
+      "read_only_hint": true
+    },
+    "description": "Celery status payload for a sync task id.",
+    "input_schema": {
+      "properties": {
+        "task_id": {
+          "description": "Celery task id returned by a sync trigger (use get_sync_status to poll it).",
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "task_id"
+      ],
+      "type": "object"
+    },
+    "output_schema": {
+      "additionalProperties": true,
+      "type": "object"
+    }
+  },
+  "get_version": {
+    "annotations": {
+      "destructive_hint": false,
+      "idempotent_hint": true,
+      "open_world_hint": true,
+      "read_only_hint": true
+    },
+    "description": "Running Ampy3 version and its public repository URL.",
+    "input_schema": {
+      "properties": {},
+      "type": "object"
+    },
+    "output_schema": {
+      "additionalProperties": true,
+      "type": "object"
+    }
+  },
+  "list_audit_logs": {
+    "annotations": {
+      "destructive_hint": false,
+      "idempotent_hint": true,
+      "open_world_hint": true,
+      "read_only_hint": true
+    },
+    "description": "List audit log entries, optionally filtered by event type (paginated).",
+    "input_schema": {
+      "properties": {
+        "event_type": {
+          "anyOf": [
+            {
+              "description": "Audit event-type filter, for example 'sync.started'.",
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "limit": {
+          "default": 50,
+          "description": "Maximum items to return (default 50). Values above AMPY3_MAX_ROWS are clamped to that cap.",
+          "minimum": 1,
+          "type": "integer"
+        },
+        "page": {
+          "default": 1,
+          "description": "1-based page number.",
+          "minimum": 1,
+          "type": "integer"
+        }
+      },
+      "type": "object"
+    },
+    "output_schema": {
+      "description": "Uniform envelope for paginated list tools.",
+      "properties": {
+        "has_more": {
+          "type": "boolean"
+        },
+        "items": {
+          "items": {
+            "additionalProperties": true,
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "next_page": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "query_id": {
+          "type": "string"
+        },
+        "returned_count": {
+          "type": "integer"
+        },
+        "total_count": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "items",
+        "total_count",
+        "returned_count",
+        "has_more",
+        "next_page",
+        "query_id"
+      ],
+      "title": "ListResult",
+      "type": "object"
+    }
+  },
+  "list_configured_targets": {
+    "annotations": {
+      "destructive_hint": false,
+      "idempotent_hint": true,
+      "open_world_hint": true,
+      "read_only_hint": true
+    },
+    "description": "Ids of the configured sync targets.",
+    "input_schema": {
+      "properties": {},
+      "type": "object"
+    }
+  },
+  "list_explore_moods": {
+    "annotations": {
+      "destructive_hint": false,
+      "idempotent_hint": true,
+      "open_world_hint": true,
+      "read_only_hint": true
+    },
+    "description": "Mood categories (optional provider; refresh bypasses caches).",
+    "input_schema": {
+      "properties": {
+        "provider": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Explore provider id; all registered providers when omitted."
+        },
+        "refresh": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Bypass cached Explore data when true."
+        }
+      },
+      "type": "object"
+    }
+  },
+  "list_explore_providers": {
+    "annotations": {
+      "destructive_hint": false,
+      "idempotent_hint": true,
+      "open_world_hint": true,
+      "read_only_hint": true
+    },
+    "description": "Registered Explore providers.",
+    "input_schema": {
+      "properties": {},
+      "type": "object"
+    }
+  },
+  "list_match_rule_nodes": {
+    "annotations": {
+      "destructive_hint": false,
+      "idempotent_hint": true,
+      "open_world_hint": true,
+      "read_only_hint": true
+    },
+    "description": "Node types available for building match rules.",
+    "input_schema": {
+      "properties": {},
+      "type": "object"
+    },
+    "output_schema": {
+      "additionalProperties": true,
+      "type": "object"
+    }
+  },
+  "list_match_rules": {
+    "annotations": {
+      "destructive_hint": false,
+      "idempotent_hint": true,
+      "open_world_hint": true,
+      "read_only_hint": true
+    },
+    "description": "List all match rules.",
+    "input_schema": {
+      "properties": {},
+      "type": "object"
+    }
+  },
+  "list_mood_playlists": {
+    "annotations": {
+      "destructive_hint": false,
+      "idempotent_hint": true,
+      "open_world_hint": true,
+      "read_only_hint": true
+    },
+    "description": "Playlists for one mood id (optional provider; refresh bypasses caches).",
+    "input_schema": {
+      "properties": {
+        "mood_id": {
+          "description": "Mood id from list_explore_moods.",
+          "minLength": 1,
+          "type": "string"
+        },
+        "provider": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Explore provider id; all registered providers when omitted."
+        },
+        "refresh": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Bypass cached Explore data when true."
+        }
+      },
+      "required": [
+        "mood_id"
+      ],
+      "type": "object"
+    }
+  },
+  "list_playlist_sources": {
+    "annotations": {
+      "destructive_hint": false,
+      "idempotent_hint": true,
+      "open_world_hint": true,
+      "read_only_hint": true
+    },
+    "description": "Registered music sources (id and display name).",
+    "input_schema": {
+      "properties": {},
+      "type": "object"
+    }
+  },
+  "list_playlists": {
+    "annotations": {
+      "destructive_hint": false,
+      "idempotent_hint": true,
+      "open_world_hint": true,
+      "read_only_hint": true
+    },
+    "description": "List target playlists, optionally for one target id.",
+    "input_schema": {
+      "properties": {
+        "target_id": {
+          "anyOf": [
+            {
+              "description": "Sync target id, for example 'plex' or 'jellyfin' (list_targets shows them).",
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "type": "object"
+    }
+  },
+  "list_schedules": {
+    "annotations": {
+      "destructive_hint": false,
+      "idempotent_hint": true,
+      "open_world_hint": true,
+      "read_only_hint": true
+    },
+    "description": "List scheduled syncs (optional active_only filter).",
+    "input_schema": {
+      "properties": {
+        "active_only": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "type": "object"
+    }
+  },
+  "list_sources": {
+    "annotations": {
+      "destructive_hint": false,
+      "idempotent_hint": true,
+      "open_world_hint": true,
+      "read_only_hint": true
+    },
+    "description": "Registered music sources and their metadata.",
+    "input_schema": {
+      "properties": {},
+      "type": "object"
+    }
+  },
+  "list_sync_history": {
+    "annotations": {
+      "destructive_hint": false,
+      "idempotent_hint": true,
+      "open_world_hint": true,
+      "read_only_hint": true
+    },
+    "description": "Run history for one sync (paginated ListResult).",
+    "input_schema": {
+      "properties": {
+        "limit": {
+          "default": 50,
+          "description": "Maximum items to return (default 50). Values above AMPY3_MAX_ROWS are clamped to that cap.",
+          "minimum": 1,
+          "type": "integer"
+        },
+        "page": {
+          "default": 1,
+          "description": "1-based page number.",
+          "minimum": 1,
+          "type": "integer"
+        },
+        "sync_id": {
+          "description": "Scheduled-sync or sync-record id.",
+          "minimum": 1,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "sync_id"
+      ],
+      "type": "object"
+    },
+    "output_schema": {
+      "description": "Uniform envelope for paginated list tools.",
+      "properties": {
+        "has_more": {
+          "type": "boolean"
+        },
+        "items": {
+          "items": {
+            "additionalProperties": true,
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "next_page": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "query_id": {
+          "type": "string"
+        },
+        "returned_count": {
+          "type": "integer"
+        },
+        "total_count": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "items",
+        "total_count",
+        "returned_count",
+        "has_more",
+        "next_page",
+        "query_id"
+      ],
+      "title": "ListResult",
+      "type": "object"
+    }
+  },
+  "list_sync_tracks": {
+    "annotations": {
+      "destructive_hint": false,
+      "idempotent_hint": true,
+      "open_world_hint": true,
+      "read_only_hint": true
+    },
+    "description": "Track listing for a sync record (paginated ListResult).",
+    "input_schema": {
+      "properties": {
+        "limit": {
+          "default": 50,
+          "description": "Maximum items to return (default 50). Values above AMPY3_MAX_ROWS are clamped to that cap.",
+          "minimum": 1,
+          "type": "integer"
+        },
+        "page": {
+          "default": 1,
+          "description": "1-based page number.",
+          "minimum": 1,
+          "type": "integer"
+        },
+        "sync_id": {
+          "description": "Scheduled-sync or sync-record id.",
+          "minimum": 1,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "sync_id"
+      ],
+      "type": "object"
+    },
+    "output_schema": {
+      "description": "Uniform envelope for paginated list tools.",
+      "properties": {
+        "has_more": {
+          "type": "boolean"
+        },
+        "items": {
+          "items": {
+            "additionalProperties": true,
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "next_page": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "query_id": {
+          "type": "string"
+        },
+        "returned_count": {
+          "type": "integer"
+        },
+        "total_count": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "items",
+        "total_count",
+        "returned_count",
+        "has_more",
+        "next_page",
+        "query_id"
+      ],
+      "title": "ListResult",
+      "type": "object"
+    }
+  },
+  "list_targets": {
+    "annotations": {
+      "destructive_hint": false,
+      "idempotent_hint": true,
+      "open_world_hint": true,
+      "read_only_hint": true
+    },
+    "description": "Registered sync targets and their metadata.",
+    "input_schema": {
+      "properties": {},
+      "type": "object"
+    }
+  },
+  "list_unmatched_tracks": {
+    "annotations": {
+      "destructive_hint": false,
+      "idempotent_hint": true,
+      "open_world_hint": true,
+      "read_only_hint": true
+    },
+    "description": "Unmatched tracks from recent syncs (optional limit).",
+    "input_schema": {
+      "properties": {
+        "limit": {
+          "anyOf": [
+            {
+              "description": "Maximum items to return (default 50). Values above AMPY3_MAX_ROWS are clamped to that cap.",
+              "minimum": 1,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "type": "object"
+    }
+  },
+  "match_track": {
+    "annotations": {
+      "destructive_hint": false,
+      "idempotent_hint": false,
+      "open_world_hint": true,
+      "read_only_hint": false
+    },
+    "description": "Match one track to a target library item (manual correction).",
+    "input_schema": {
+      "properties": {
+        "album_name": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Track album, when known."
+        },
+        "artist_name": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Track artist, when known."
+        },
+        "item_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "sync_id": {
+          "description": "Scheduled-sync or sync-record id.",
+          "minimum": 1,
+          "type": "integer"
+        },
+        "target_id": {
+          "anyOf": [
+            {
+              "description": "Sync target id, for example 'plex' or 'jellyfin' (list_targets shows them).",
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "title": {
+          "description": "Track title.",
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "sync_id",
+        "title"
+      ],
+      "type": "object"
+    },
+    "output_schema": {
+      "additionalProperties": true,
+      "type": "object"
+    }
+  },
+  "reload_scheduler": {
+    "annotations": {
+      "destructive_hint": false,
+      "idempotent_hint": false,
+      "open_world_hint": true,
+      "read_only_hint": false
+    },
+    "description": "Reload the scheduler from persisted schedules.",
+    "input_schema": {
+      "properties": {},
+      "type": "object"
+    },
+    "output_schema": {
+      "additionalProperties": true,
+      "type": "object"
+    }
+  },
+  "reorder_match_rules": {
+    "annotations": {
+      "destructive_hint": false,
+      "idempotent_hint": false,
+      "open_world_hint": true,
+      "read_only_hint": false
+    },
+    "description": "Reorder non-default match rules (the list is the new id order).",
+    "input_schema": {
+      "properties": {
+        "rule_ids": {
+          "items": {
+            "type": "integer"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "rule_ids"
+      ],
+      "type": "object"
+    },
+    "output_schema": {
+      "additionalProperties": true,
+      "type": "object"
+    }
+  },
+  "search_explore": {
+    "annotations": {
+      "destructive_hint": false,
+      "idempotent_hint": true,
+      "open_world_hint": true,
+      "read_only_hint": true
+    },
+    "description": "Search provider playlists by text (optional provider; refresh bypasses caches).",
+    "input_schema": {
+      "properties": {
+        "provider": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Explore provider id; all registered providers when omitted."
+        },
+        "q": {
+          "description": "Playlist search text.",
+          "minLength": 1,
+          "type": "string"
+        },
+        "refresh": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Bypass cached Explore data when true."
+        }
+      },
+      "required": [
+        "q"
+      ],
+      "type": "object"
+    }
+  },
+  "search_playlists": {
+    "annotations": {
+      "destructive_hint": false,
+      "idempotent_hint": true,
+      "open_world_hint": true,
+      "read_only_hint": true
+    },
+    "description": "Search target playlists by text, optionally for one target id.",
+    "input_schema": {
+      "properties": {
+        "query": {
+          "description": "Playlist search text.",
+          "minLength": 1,
+          "type": "string"
+        },
+        "target_id": {
+          "anyOf": [
+            {
+              "description": "Sync target id, for example 'plex' or 'jellyfin' (list_targets shows them).",
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "query"
+      ],
+      "type": "object"
+    },
+    "output_schema": {
+      "additionalProperties": true,
+      "type": "object"
+    }
+  },
+  "sync_schedule_now": {
+    "annotations": {
+      "destructive_hint": false,
+      "idempotent_hint": false,
+      "open_world_hint": true,
+      "read_only_hint": false
+    },
+    "description": "Trigger one scheduled sync now.",
+    "input_schema": {
+      "properties": {
+        "sync_id": {
+          "description": "Scheduled-sync or sync-record id.",
+          "minimum": 1,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "sync_id"
+      ],
+      "type": "object"
+    },
+    "output_schema": {
+      "additionalProperties": true,
+      "type": "object"
+    }
+  },
+  "test_match_rules": {
+    "annotations": {
+      "destructive_hint": false,
+      "idempotent_hint": false,
+      "open_world_hint": true,
+      "read_only_hint": false
+    },
+    "description": "Evaluate one track against the match rules (no mutation, needs write scope).",
+    "input_schema": {
+      "properties": {
+        "album_name": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Track album, when known."
+        },
+        "artist_name": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Track artist, when known."
+        },
+        "rule_ids": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "integer"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "target_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "title": {
+          "description": "Track title.",
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "title"
+      ],
+      "type": "object"
+    },
+    "output_schema": {
+      "additionalProperties": true,
+      "type": "object"
+    }
+  },
+  "trigger_sync": {
+    "annotations": {
+      "destructive_hint": false,
+      "idempotent_hint": false,
+      "open_world_hint": true,
+      "read_only_hint": false
+    },
+    "description": "Trigger a sync; reuse execution_id to make it idempotent.",
+    "input_schema": {
+      "properties": {
+        "execution_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Idempotency key for a sync trigger: reuse it to return the existing sync instead of starting another one."
+        },
+        "playlist_url": {
+          "description": "Source playlist URL.",
+          "minLength": 1,
+          "type": "string"
+        },
+        "schedule_id": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "source": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Music source id from list_playlist_sources; the configured default applies when omitted."
+        },
+        "target_id": {
+          "anyOf": [
+            {
+              "description": "Sync target id, for example 'plex' or 'jellyfin' (list_targets shows them).",
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "target_playlist_name": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Destination playlist name; the server default applies when omitted."
+        }
+      },
+      "required": [
+        "playlist_url"
+      ],
+      "type": "object"
+    },
+    "output_schema": {
+      "additionalProperties": true,
+      "type": "object"
+    }
+  },
+  "update_match_rule": {
+    "annotations": {
+      "destructive_hint": false,
+      "idempotent_hint": false,
+      "open_world_hint": true,
+      "read_only_hint": false
+    },
+    "description": "Update a user-defined match rule (omitted fields are unchanged).",
+    "input_schema": {
+      "properties": {
+        "is_active": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "name": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "rule_id": {
+          "description": "Match-rule id.",
+          "minimum": 1,
+          "type": "integer"
+        },
+        "yaml_content": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "rule_id"
+      ],
+      "type": "object"
+    },
+    "output_schema": {
+      "additionalProperties": true,
+      "type": "object"
+    }
+  },
+  "update_schedule": {
+    "annotations": {
+      "destructive_hint": false,
+      "idempotent_hint": false,
+      "open_world_hint": true,
+      "read_only_hint": false
+    },
+    "description": "Update a scheduled sync (omitted fields are left unchanged).",
+    "input_schema": {
+      "properties": {
+        "is_active": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "schedule_interval": {
+          "anyOf": [
+            {
+              "description": "Schedule interval string accepted by Ampy3 (for example 'daily').",
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "sync_id": {
+          "description": "Scheduled-sync or sync-record id.",
+          "minimum": 1,
+          "type": "integer"
+        },
+        "target_ids": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "target_playlist_name": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Destination playlist name; the server default applies when omitted."
+        }
+      },
+      "required": [
+        "sync_id"
+      ],
+      "type": "object"
+    },
+    "output_schema": {
+      "additionalProperties": true,
+      "type": "object"
+    }
+  }
+}

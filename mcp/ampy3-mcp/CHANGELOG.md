@@ -1,0 +1,25 @@
+# Changelog
+
+All notable changes to `ampy3-mcp` are documented here. The format follows
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
+[Semantic Versioning](https://semver.org/).
+
+## [Unreleased]
+
+## [0.1.0] - 2026-12-20
+
+### Added
+
+- Standalone stdio MCP server over `ampy3-client==0.1.0` (path source until
+  the client is published).
+- 28 read tools and 16 write tools across system, auth, playlists, Explore,
+  syncs, schedules, match rules, targets, sources and audit domains.
+- Environment-only settings (`AMPY3_URL`, `AMPY3_API_TOKEN` as `SecretStr`,
+  `AMPY3_TIMEOUT`, `AMPY3_READ_ONLY` defaulting to true, `AMPY3_MAX_ROWS`).
+- Read-only enforcement at registration and at the client seam, tool
+  annotations, `confirm=true` for destructive tools, RFC 9457 coded error
+  mapping, secret redaction and correlation ids.
+- Golden tool-surface and error-code snapshots, network-free unit tests and an
+  opt-in live integration suite.
+- Digest-pinned non-root Dockerfile and a tag/operator-gated GHCR workflow
+  (not dispatched; image not published).

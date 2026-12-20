@@ -343,6 +343,48 @@ jobs:
       - name: ampy3-client wheel contents
         run: uv run python scripts/check_wheel.py
 
+  ampy3-mcp:
+    name: Ampy3 MCP
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: mcp/ampy3-mcp
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.11.32"
+          # The MCP floor is >=3.14, independent of the server's 3.15.
+          python-version: "3.14"
+          enable-cache: true
+          cache-dependency-glob: mcp/ampy3-mcp/uv.lock
+
+      - name: ampy3-mcp lockfile is current
+        run: uv lock --check
+
+      - name: ampy3-mcp install (locked)
+        run: uv sync --frozen --group dev
+
+      - name: ampy3-mcp lint
+        run: uv run ruff check .
+
+      - name: ampy3-mcp format check
+        run: uv run ruff format --check .
+
+      - name: ampy3-mcp type check
+        run: uv run mypy src
+
+      - name: ampy3-mcp test
+        run: uv run pytest -q
+
+      - name: ampy3-mcp build (no sources)
+        run: uv build --no-sources
+
+      - name: ampy3-mcp wheel contents
+        run: uv run python scripts/check_wheel.py
+
   docs:
     name: Docs build
     runs-on: ubuntu-latest

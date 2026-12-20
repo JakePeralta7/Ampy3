@@ -63,3 +63,15 @@ handle stored or transient credentials (`/api/v1/settings`,
   personal, single-owner deployment model; no role model is introduced.
 - The Python client and MCP server remain separate follow-up work; this record
   only covers the Ampy3 API access foundation.
+
+## Note - MCP write-scope attestation (2026-12-20, EAB-77)
+
+The `ampy3-mcp` stdio server (hub ADR 0022) cannot attest a token's scope at
+startup: `GET /api/auth/me` returns identity only and there is no
+introspection endpoint, and probing scope would require a mutating call. Write
+tools therefore register only on the operator's explicit
+`AMPY3_READ_ONLY=false`, the server logs a startup warning that scope is
+unattested, and this API's own server-side scope check (`403
+insufficient_scope` on unsafe methods without write scope) remains the
+authorization boundary. A read-scope token enabled by mistake fails closed at
+the API, mapped to the MCP `FORBIDDEN` tool error.
