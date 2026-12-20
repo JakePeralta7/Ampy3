@@ -81,6 +81,11 @@ ignore_missing_imports = true
 
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
+# Only the backend suite. clients/python is an independent uv project with its
+# own pytest config and CI job; its tests import ampy3_client, which the backend
+# environment deliberately does not install. Without testpaths a bare `pytest`
+# from the repo root descends into clients/python/tests and fails collection.
+testpaths = ["tests"]
 # Bare `pytest` from the repo root works without PYTHONPATH: "src" mirrors
 # the Docker image (PYTHONPATH=/app/src) and "." makes the `src.app.*`
 # imports used throughout the codebase resolvable.

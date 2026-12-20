@@ -27,6 +27,16 @@ def _mypy_ci_modules() -> set[str]:
     return set(re.findall(r"src/[\w/]+\.py", type_check))
 
 
+def test_root_pytest_is_scoped_to_the_backend_suite():
+    # clients/python is an independent uv project with its own pytest config
+    # and CI job. A bare root `pytest` must not descend into it: those tests
+    # import ampy3_client, which the backend environment does not install.
+    root = tomllib.loads((REPO_ROOT / "pyproject.toml").read_text())
+    assert root["tool"]["pytest"]["ini_options"]["testpaths"] == ["tests"]
+    client = tomllib.loads((REPO_ROOT / "clients" / "python" / "pyproject.toml").read_text())
+    assert client["tool"]["pytest"]["ini_options"]["testpaths"] == ["tests"]
+
+
 def test_mypy_ratchet_baseline_exists_on_disk():
     pyproject = tomllib.loads((REPO_ROOT / "pyproject.toml").read_text())
     ratchet = pyproject["tool"]["ampy3"]["mypy_ratchet"]
