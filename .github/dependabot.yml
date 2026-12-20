@@ -14,6 +14,15 @@ updates:
         patterns:
           - "*"
 
+  - package-ecosystem: uv
+    directory: "/clients/python"
+    schedule:
+      interval: weekly
+    groups:
+      python-client:
+        patterns:
+          - "*"
+
   - package-ecosystem: npm
     directory: "/web"
     schedule:

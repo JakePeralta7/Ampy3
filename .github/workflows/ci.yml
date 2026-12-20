@@ -284,6 +284,65 @@ jobs:
             --hashes --output-file requirements-dev.lock
           git diff --exit-code -- requirements.lock requirements-dev.lock
 
+  python-client:
+    name: Python client
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: clients/python
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.11.32"
+          # The client's floor is >=3.14, independent of the server's 3.15.
+          python-version: "3.14"
+          enable-cache: true
+          cache-dependency-glob: clients/python/uv.lock
+
+      - name: ampy3-client lockfile is current
+        run: uv lock --check
+
+      - name: ampy3-client install (locked)
+        run: uv sync --frozen --group dev
+
+      - name: ampy3-client lint
+        run: uv run ruff check .
+
+      - name: ampy3-client format check
+        run: uv run ruff format --check .
+
+      - name: ampy3-client type check
+        run: uv run mypy src
+
+      - name: ampy3-client import layers
+        run: uv run lint-imports
+
+      - name: ampy3-client registry check
+        run: uv run python -m ampy3_client.registry --check
+
+      - name: ampy3-client OpenAPI contract
+        run: uv run python scripts/check_openapi_contract.py
+
+      - name: ampy3-client generated models are current
+        run: |
+          uv run python scripts/generate_models.py
+          git diff --exit-code -- src/ampy3_client/models/_generated.py
+
+      - name: ampy3-client test
+        run: uv run pytest -q
+
+      # `--no-sources` keeps any local path/workspace source out of the
+      # artifact; the contents check below runs on the wheel before the
+      # publish workflow can upload it.
+      - name: ampy3-client build (no sources)
+        run: uv build --no-sources
+
+      - name: ampy3-client wheel contents
+        run: uv run python scripts/check_wheel.py
+
   docs:
     name: Docs build
     runs-on: ubuntu-latest

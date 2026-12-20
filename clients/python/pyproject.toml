@@ -1,0 +1,84 @@
+[project]
+name = "ampy3-client"
+version = "0.1.0"
+description = "Python client for the Ampy3 sync API."
+readme = "README.md"
+requires-python = ">=3.14"
+license = "MIT"
+license-files = ["LICENSE"]
+keywords = ["ampy3", "api-client", "playlist-sync"]
+classifiers = [
+    "Programming Language :: Python :: 3 :: Only",
+    "Programming Language :: Python :: 3.14",
+    "Typing :: Typed",
+]
+dependencies = [
+    "httpx>=0.28.1,<1",
+    "pydantic>=2.14.4,<3",
+]
+
+[project.urls]
+Homepage = "https://github.com/JakePeralta7/Ampy3"
+Source = "https://github.com/JakePeralta7/Ampy3/tree/main/clients/python"
+Changelog = "https://github.com/JakePeralta7/Ampy3/blob/main/clients/python/CHANGELOG.md"
+
+[dependency-groups]
+dev = [
+    "pytest>=9.2.0,<10",
+    "pytest-asyncio>=1.5.0,<2",
+    "ruff>=0.17.6,<1",
+    "mypy>=2.4,<3",
+    "import-linter>=2.17,<3",
+    "datamodel-code-generator>=0.53,<0.54",
+]
+
+[build-system]
+requires = ["uv_build>=0.11.32,<0.12"]
+build-backend = "uv_build"
+
+[tool.uv.build-backend]
+module-root = "src"
+module-name = "ampy3_client"
+
+[tool.ruff]
+line-length = 100
+target-version = "py314"
+
+[tool.ruff.lint]
+select = ["E", "W", "F", "I", "UP", "B", "C4"]
+
+[tool.ruff.lint.per-file-ignores]
+# Generator output contains long description/title string literals it cannot wrap.
+"src/ampy3_client/models/_generated.py" = ["E501"]
+
+[tool.mypy]
+python_version = "3.14"
+check_untyped_defs = true
+warn_unused_ignores = true
+ignore_missing_imports = true
+
+[[tool.mypy.overrides]]
+module = "ampy3_client.models._generated"
+ignore_errors = true
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+
+[tool.importlinter]
+root_package = "ampy3_client"
+
+[[tool.importlinter.contracts]]
+name = "ampy3_client layers"
+type = "layers"
+layers = [
+    "(ampy3_client.client)",
+    "(ampy3_client.resources)",
+    "ampy3_client.pagination",
+    "(ampy3_client.executor)",
+    "ampy3_client.registry",
+    "ampy3_client.transport",
+    "ampy3_client.errors",
+    "ampy3_client.models",
+]
