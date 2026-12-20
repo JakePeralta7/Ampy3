@@ -1,6 +1,10 @@
-import { mkdir } from "node:fs/promises";
-import { expect, type Locator, type Page, test } from "@playwright/test";
-import axe from "axe-core";
+import {
+  expectNoHorizontalScroll as expectNoHorizontalScrollShared,
+  expectNoSeriousAxe,
+  expectMinTouchTarget as expectTouchTarget,
+  screenshot,
+} from "@jakeperalta7/ui-components/tooling/playwright.mjs";
+import { expect, type Page, test } from "@playwright/test";
 
 /**
  * 320px responsive verification (T74-A): primary pages must not scroll
@@ -208,59 +212,14 @@ async function mockApi(page: Page) {
   });
 }
 
-interface AxeViolation {
-  id: string;
-  impact: string | null;
-  help: string;
-  nodes: string[];
-}
-
-interface AxeRunner {
-  run: (
-    context: Document,
-    options: { resultTypes: string[] },
-  ) => Promise<{
-    violations: (AxeViolation & { nodes: { target: string[]; html: string }[] })[];
-  }>;
-}
-
-async function axeSerious(page: Page): Promise<AxeViolation[]> {
-  const source = (axe as unknown as { source: string }).source;
-  await page.addScriptTag({ content: source });
-  return page.evaluate(async () => {
-    const runner = (window as unknown as { axe: AxeRunner }).axe;
-    const results = await runner.run(document, { resultTypes: ["violations"] });
-    return results.violations
-      .filter((violation) => violation.impact === "serious" || violation.impact === "critical")
-      .map((violation) => ({
-        id: violation.id,
-        impact: violation.impact,
-        help: violation.help,
-        nodes: violation.nodes.map(
-          (node) => `${node.target.join(" ")} :: ${node.html.slice(0, 160)}`,
-        ),
-      }));
-  });
-}
-
-async function expectNoHorizontalScroll(page: Page) {
-  const ok = await page.evaluate(() => {
-    const el = document.documentElement;
-    return el.scrollWidth <= el.clientWidth + 1;
-  });
-  expect(ok, "page must not scroll horizontally").toBe(true);
-}
-
-async function expectTouchTarget(locator: Locator) {
-  const box = await locator.boundingBox();
-  if (!box) throw new Error("element has no bounding box");
-  expect(box.height, "coarse-pointer target height (44px token)").toBeGreaterThanOrEqual(44);
-}
-
-async function shot(page: Page, name: string) {
-  await mkdir("test-results/320", { recursive: true });
-  await page.screenshot({ path: `test-results/320/${name}.png` });
-}
+// Thin host wrappers keep the call sites and the historical behaviour:
+// the shared expectNoHorizontalScroll defaults to zero tolerance while
+// Ampy3 allowed 1px, and Playwright's page.screenshot defaults to
+// fullPage false (the shared screenshot helper defaults to true).
+const expectNoHorizontalScroll = (page: Page) =>
+  expectNoHorizontalScrollShared(page, { tolerance: 1, label: "page" });
+const shot = (page: Page, name: string) =>
+  screenshot(page, name, { dir: "test-results/320", fullPage: false });
 
 test.beforeEach(async ({ page }) => {
   await mockApi(page);
@@ -280,7 +239,7 @@ test("syncs list reflows to cards at 320px and keeps the table on desktop", asyn
     await expect(table).toBeHidden();
     await expectTouchTarget(page.getByRole("button", { name: `Sync now: ${LONG_NAME}` }));
     await shot(page, "syncs");
-    expect(await axeSerious(page)).toEqual([]);
+    await expectNoSeriousAxe(page);
     await cardTitle.click();
     await expect(page).toHaveURL(/[?&]sync=1(&|$)/);
     await expect(page.getByRole("button", { name: TRACK_LONG, exact: true })).toBeVisible();
@@ -304,7 +263,7 @@ test("playlist details tracks reflow to cards in the slideover at 320px", async 
     await expect(matchButton).toBeVisible();
     await expectTouchTarget(matchButton);
     await shot(page, "playlist-details");
-    expect(await axeSerious(page)).toEqual([]);
+    await expectNoSeriousAxe(page);
     await matchButton.click();
     await expect(page.getByText("Track matched")).toBeVisible();
     await dialog.getByRole("button", { name: TRACK_LONG, exact: true }).click();
@@ -327,7 +286,7 @@ test("audit log reflows to cards at 320px and keeps the table on desktop", async
     await expect(page.getByRole("table")).toBeHidden();
     await expectTouchTarget(page.getByLabel("Show last"));
     await shot(page, "audit");
-    expect(await axeSerious(page)).toEqual([]);
+    await expectNoSeriousAxe(page);
   } else {
     await expect(page.getByRole("table")).toBeVisible();
     await expect(page.getByRole("cell", { name: AUDIT_SUMMARY })).toBeVisible();
@@ -366,7 +325,7 @@ test("settings pages fit at 320px without horizontal scroll", async ({ page }, t
         await expect(secretInput).toHaveValue("");
         await expect(secretInput).toHaveAttribute("type", "password");
       }
-      expect(await axeSerious(page)).toEqual([]);
+      await expectNoSeriousAxe(page);
       await shot(page, path.replaceAll("/", "-").replace(/^-/, ""));
     }
   }
