@@ -1,28 +1,25 @@
-"""Plex SSO request/response schemas."""
+"""Typed auth-lifecycle responses shared by the Plex and OIDC routers."""
 
 from pydantic import BaseModel
 
 
-class PlexResourceConnection(BaseModel):
-    uri: str
-    local: bool = False
-    relay: bool = False
-    status: int = 0
+class AuthMeResponse(BaseModel):
+    """The authenticated caller as exposed to the SPA."""
+
+    plex_user_id: str
+    username: str
+    email: str | None = None
+    thumb: str | None = None
+    require_auth: bool
 
 
-class PlexResource(BaseModel):
-    name: str
-    client_identifier: str
-    connections: list[PlexResourceConnection]
-    owned: bool = False
-    product: str = ""
-    product_version: str = ""
+class StatusResponse(BaseModel):
+    """Generic success acknowledgement."""
+
+    status: str
 
 
-class PlexResourcesResponse(BaseModel):
-    servers: list[PlexResource]
+class OidcConfigResponse(BaseModel):
+    """Public OIDC probe so the login page knows whether to show SSO."""
 
-
-class PlexSetupRequest(BaseModel):
-    server_url: str
-    client_identifier: str
+    enabled: bool

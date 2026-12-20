@@ -7,7 +7,11 @@ from fastapi import APIRouter, Query
 from src.app.api.deps import CurrentUserDep
 from src.app.constants import DEFAULT_TARGET
 from src.app.core.sources.registry import SourceRegistry
-from src.app.schemas.playlists import PlaylistSearchResponse
+from src.app.schemas.playlists import (
+    PlaylistSearchResponse,
+    PlaylistSourceSummary,
+    PlaylistSummary,
+)
 from src.app.services import get_sync_target
 
 logger = logging.getLogger(__name__)
@@ -15,7 +19,7 @@ logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/playlists", tags=["playlists"])
 
 
-@router.get("/sources")
+@router.get("/sources", response_model=list[PlaylistSourceSummary])
 async def list_sources(
     _user: CurrentUserDep,
 ):
@@ -23,7 +27,7 @@ async def list_sources(
     return SourceRegistry.list_sources()
 
 
-@router.get("/")
+@router.get("/", response_model=list[PlaylistSummary])
 async def list_user_playlists(
     _user: CurrentUserDep,
     target_id: str = Query(default=DEFAULT_TARGET, description="Target platform ID"),

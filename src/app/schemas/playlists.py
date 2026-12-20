@@ -12,6 +12,23 @@ class PlaylistSearchResponse(BaseModel):
     playlists: list[dict[str, Any]]
 
 
+class PlaylistSummary(BaseModel):
+    """One target playlist (Plex and Jellyfin share this shape)."""
+
+    title: str
+    rating_key: str | None = None
+    playlist_id: str | None = None
+    summary: str = ""
+    track_count: int = 0
+
+
+class PlaylistSourceSummary(BaseModel):
+    """Registered music source metadata (id + display name)."""
+
+    id: str
+    name: str
+
+
 class TrackSource(BaseModel):
     """Source track metadata."""
 

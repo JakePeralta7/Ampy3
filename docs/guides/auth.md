@@ -93,6 +93,15 @@ Ampy3 remains single-owner. OIDC is a second way to prove the owner's identity, 
 - An OIDC owner session has an empty `plex_token`. Plex-profile endpoints that require a token fail cleanly with an error (for example `GET /api/auth/plex/resources` reports no Plex token available) rather than using claims as a Plex token.
 - Logout via `POST /api/auth/logout` is local to Ampy3: it revokes the Ampy3 session and clears its cookies without ending the issuer's own session.
 
+## API tokens
+
+Programmatic clients can use bearer API tokens on the same `/api/v1` API.
+Tokens are hashed at rest, scoped (`read`/`write`), expiring and revocable, and
+are managed only from an owner session in **Settings -> API Tokens**. They
+cannot call settings, integrations, credential tests, token management or the
+auth lifecycle (except `GET /api/auth/me`). See [API tokens](api-tokens.md) for
+the full rules.
+
 ## Sessions
 
 Sessions are stored server-side in the `user_sessions` table (created via Alembic). The cookie carries a random session ID signed with HMAC-SHA256 — actual session data (including the Plex token) lives in the database and is loaded on each request.

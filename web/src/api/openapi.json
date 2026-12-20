@@ -1,6 +1,203 @@
 {
   "components": {
     "schemas": {
+      "ApiTokenCreate": {
+        "description": "Mint request: name, optional scopes and optional expiry.",
+        "properties": {
+          "expires_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expires At"
+          },
+          "name": {
+            "maxLength": 100,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          },
+          "scopes": {
+            "anyOf": [
+              {
+                "items": {
+                  "enum": [
+                    "read",
+                    "write"
+                  ],
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Scopes"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "title": "ApiTokenCreate",
+        "type": "object"
+      },
+      "ApiTokenCreated": {
+        "description": "One-time mint response. The plaintext token is never returned again.",
+        "properties": {
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "expires_at": {
+            "format": "date-time",
+            "title": "Expires At",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "scopes": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Scopes",
+            "type": "array"
+          },
+          "token": {
+            "title": "Token",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "token",
+          "scopes",
+          "expires_at",
+          "created_at"
+        ],
+        "title": "ApiTokenCreated",
+        "type": "object"
+      },
+      "ApiTokenOut": {
+        "description": "Token metadata for list views (no secret material).",
+        "properties": {
+          "age_days": {
+            "title": "Age Days",
+            "type": "integer"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "days_until_expiry": {
+            "title": "Days Until Expiry",
+            "type": "integer"
+          },
+          "expires_at": {
+            "format": "date-time",
+            "title": "Expires At",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "last_used_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Used At"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "revoked_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Revoked At"
+          },
+          "rotation_due": {
+            "title": "Rotation Due",
+            "type": "boolean"
+          },
+          "rotation_reasons": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Rotation Reasons",
+            "type": "array"
+          },
+          "scopes": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Scopes",
+            "type": "array"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "scopes",
+          "last_used_at",
+          "expires_at",
+          "revoked_at",
+          "created_at",
+          "age_days",
+          "days_until_expiry",
+          "rotation_due",
+          "rotation_reasons"
+        ],
+        "title": "ApiTokenOut",
+        "type": "object"
+      },
+      "ApiTokenRotate": {
+        "description": "Rotation request: optional expiry for the replacement token.",
+        "properties": {
+          "expires_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expires At"
+          }
+        },
+        "title": "ApiTokenRotate",
+        "type": "object"
+      },
       "AuditLogListResponse": {
         "description": "Paginated audit log list.",
         "properties": {
@@ -117,6 +314,52 @@
           "event_type"
         ],
         "title": "AuditLogOut",
+        "type": "object"
+      },
+      "AuthMeResponse": {
+        "description": "The authenticated caller as exposed to the SPA.",
+        "properties": {
+          "email": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Email"
+          },
+          "plex_user_id": {
+            "title": "Plex User Id",
+            "type": "string"
+          },
+          "require_auth": {
+            "title": "Require Auth",
+            "type": "boolean"
+          },
+          "thumb": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Thumb"
+          },
+          "username": {
+            "title": "Username",
+            "type": "string"
+          }
+        },
+        "required": [
+          "plex_user_id",
+          "username",
+          "require_auth"
+        ],
+        "title": "AuthMeResponse",
         "type": "object"
       },
       "BulkDeleteInput": {
@@ -469,6 +712,20 @@
           }
         },
         "title": "HTTPValidationError",
+        "type": "object"
+      },
+      "HealthResponse": {
+        "description": "Liveness probe body.",
+        "properties": {
+          "status": {
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "status"
+        ],
+        "title": "HealthResponse",
         "type": "object"
       },
       "IntegrationConfigFieldOut": {
@@ -1744,6 +2001,20 @@
         "title": "NodeTypeOut",
         "type": "object"
       },
+      "OidcConfigResponse": {
+        "description": "Public OIDC probe so the login page knows whether to show SSO.",
+        "properties": {
+          "enabled": {
+            "title": "Enabled",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "enabled"
+        ],
+        "title": "OidcConfigResponse",
+        "type": "object"
+      },
       "PipelineStatusResponse": {
         "description": "Full pipeline view for a single sync execution.",
         "properties": {
@@ -1931,6 +2202,71 @@
           "playlists"
         ],
         "title": "PlaylistSearchResponse",
+        "type": "object"
+      },
+      "PlaylistSourceSummary": {
+        "description": "Registered music source metadata (id + display name).",
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name"
+        ],
+        "title": "PlaylistSourceSummary",
+        "type": "object"
+      },
+      "PlaylistSummary": {
+        "description": "One target playlist (Plex and Jellyfin share this shape).",
+        "properties": {
+          "playlist_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Playlist Id"
+          },
+          "rating_key": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rating Key"
+          },
+          "summary": {
+            "default": "",
+            "title": "Summary",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          },
+          "track_count": {
+            "default": 0,
+            "title": "Track Count",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "title"
+        ],
+        "title": "PlaylistSummary",
         "type": "object"
       },
       "PlexResource": {
@@ -2133,6 +2469,38 @@
           "detail"
         ],
         "title": "ProblemFieldError",
+        "type": "object"
+      },
+      "ReadinessChecks": {
+        "description": "Per-dependency readiness verdicts.",
+        "properties": {
+          "database": {
+            "title": "Database",
+            "type": "string"
+          }
+        },
+        "required": [
+          "database"
+        ],
+        "title": "ReadinessChecks",
+        "type": "object"
+      },
+      "ReadinessResponse": {
+        "description": "Readiness probe body (200 when ready, 503 otherwise).",
+        "properties": {
+          "checks": {
+            "$ref": "#/components/schemas/ReadinessChecks"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "status",
+          "checks"
+        ],
+        "title": "ReadinessResponse",
         "type": "object"
       },
       "ReorderInput": {
@@ -3062,6 +3430,20 @@
           "ok"
         ],
         "title": "SourceTestResponse",
+        "type": "object"
+      },
+      "StatusResponse": {
+        "description": "Generic success acknowledgement.",
+        "properties": {
+          "status": {
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "status"
+        ],
+        "title": "StatusResponse",
         "type": "object"
       },
       "SyncDiffItem": {
@@ -4093,6 +4475,38 @@
         ],
         "title": "ValidationError",
         "type": "object"
+      },
+      "VersionResponse": {
+        "description": "Running application version and its public repository URL.",
+        "properties": {
+          "repository_url": {
+            "title": "Repository Url",
+            "type": "string"
+          },
+          "version": {
+            "title": "Version",
+            "type": "string"
+          }
+        },
+        "required": [
+          "version",
+          "repository_url"
+        ],
+        "title": "VersionResponse",
+        "type": "object"
+      }
+    },
+    "securitySchemes": {
+      "bearerAuth": {
+        "description": "Ampy3 API token (amp_ prefix), sent as Authorization: Bearer.",
+        "scheme": "bearer",
+        "type": "http"
+      },
+      "cookieAuth": {
+        "description": "Browser owner session cookie (CSRF header required on writes).",
+        "in": "cookie",
+        "name": "ampy3_session",
+        "type": "apiKey"
       }
     }
   },
@@ -4111,12 +4525,19 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/StatusResponse"
+                }
               }
             },
             "description": "Successful Response"
           }
         },
+        "security": [
+          {
+            "cookieAuth": []
+          }
+        ],
         "summary": "Auth Logout",
         "tags": [
           "auth"
@@ -4131,12 +4552,22 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/AuthMeResponse"
+                }
               }
             },
             "description": "Successful Response"
           }
         },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
         "summary": "Auth Me",
         "tags": [
           "auth"
@@ -4148,13 +4579,11 @@
         "description": "Handle the provider callback, bind the single owner, create a session.",
         "operationId": "oidc_callback_api_auth_oidc_callback_get",
         "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {}
-              }
-            },
+          "307": {
             "description": "Successful Response"
+          },
+          "404": {
+            "description": "OIDC is not configured"
           }
         },
         "summary": "Oidc Callback",
@@ -4172,11 +4601,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": {
-                    "type": "boolean"
-                  },
-                  "title": "Response Oidc Config Api Auth Oidc Config Get",
-                  "type": "object"
+                  "$ref": "#/components/schemas/OidcConfigResponse"
                 }
               }
             },
@@ -4194,13 +4619,20 @@
         "description": "Begin the OIDC authorization-code flow with PKCE S256.",
         "operationId": "oidc_login_api_auth_oidc_login_get",
         "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {}
-              }
-            },
+          "302": {
             "description": "Successful Response"
+          },
+          "307": {
+            "description": "Redirect to / when authentication is disabled"
+          },
+          "404": {
+            "description": "OIDC is not configured"
+          },
+          "502": {
+            "description": "OIDC provider unavailable"
+          },
+          "503": {
+            "description": "OIDC sign-in unavailable"
           }
         },
         "summary": "Oidc Login",
@@ -4214,13 +4646,14 @@
         "description": "Handle the OAuth callback from plex.tv.",
         "operationId": "plex_callback_api_auth_plex_callback_get",
         "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {}
-              }
-            },
+          "307": {
             "description": "Successful Response"
+          },
+          "429": {
+            "description": "Callback rate limit exceeded"
+          },
+          "503": {
+            "description": "Rate limiter unavailable"
           }
         },
         "summary": "Plex Callback",
@@ -4234,13 +4667,14 @@
         "description": "Begin Plex OAuth: create a PIN and redirect the user to plex.tv.\n\nRate-limited to prevent PIN enumeration attacks: max 10 PIN requests per IP per 5 minutes.\n\nAccepts `?setup=true` query parameter to indicate this is part of initial setup.",
         "operationId": "plex_login_api_auth_plex_login_get",
         "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {}
-              }
-            },
+          "307": {
             "description": "Successful Response"
+          },
+          "429": {
+            "description": "PIN rate limit exceeded"
+          },
+          "503": {
+            "description": "Rate limiter unavailable"
           }
         },
         "summary": "Plex Login",
@@ -4265,6 +4699,11 @@
             "description": "Successful Response"
           }
         },
+        "security": [
+          {
+            "cookieAuth": []
+          }
+        ],
         "summary": "Plex Resources",
         "tags": [
           "auth"
@@ -4289,7 +4728,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/StatusResponse"
+                }
               }
             },
             "description": "Successful Response"
@@ -4305,6 +4746,11 @@
             "description": "Validation Error"
           }
         },
+        "security": [
+          {
+            "cookieAuth": []
+          }
+        ],
         "summary": "Plex Setup",
         "tags": [
           "auth"
@@ -4384,6 +4830,14 @@
             "description": "Validation Error"
           }
         },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
         "summary": "List Audit Logs",
         "tags": [
           "audit"
@@ -4442,6 +4896,14 @@
             "description": "Validation Error"
           }
         },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
         "summary": "Get Charts",
         "tags": [
           "explore"
@@ -4500,6 +4962,14 @@
             "description": "Validation Error"
           }
         },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
         "summary": "Get Home",
         "tags": [
           "explore"
@@ -4562,6 +5032,14 @@
             "description": "Validation Error"
           }
         },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
         "summary": "Get Moods",
         "tags": [
           "explore"
@@ -4633,6 +5111,14 @@
             "description": "Validation Error"
           }
         },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
         "summary": "Get Mood Playlists",
         "tags": [
           "explore"
@@ -4659,6 +5145,14 @@
             "description": "Successful Response"
           }
         },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
         "summary": "List Providers",
         "tags": [
           "explore"
@@ -4733,6 +5227,14 @@
             "description": "Validation Error"
           }
         },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
         "summary": "Search Playlists",
         "tags": [
           "explore"
@@ -4759,6 +5261,11 @@
             "description": "Successful Response"
           }
         },
+        "security": [
+          {
+            "cookieAuth": []
+          }
+        ],
         "summary": "List Integrations",
         "tags": [
           "integrations"
@@ -4806,6 +5313,11 @@
             "description": "Validation Error"
           }
         },
+        "security": [
+          {
+            "cookieAuth": []
+          }
+        ],
         "summary": "List Connections",
         "tags": [
           "integrations"
@@ -4858,6 +5370,11 @@
             "description": "Validation Error"
           }
         },
+        "security": [
+          {
+            "cookieAuth": []
+          }
+        ],
         "summary": "Disconnect Connection",
         "tags": [
           "integrations"
@@ -4934,6 +5451,11 @@
             "description": "Validation Error"
           }
         },
+        "security": [
+          {
+            "cookieAuth": []
+          }
+        ],
         "summary": "Save Connection",
         "tags": [
           "integrations"
@@ -4986,6 +5508,11 @@
             "description": "Validation Error"
           }
         },
+        "security": [
+          {
+            "cookieAuth": []
+          }
+        ],
         "summary": "Push Connection",
         "tags": [
           "integrations"
@@ -5038,6 +5565,11 @@
             "description": "Validation Error"
           }
         },
+        "security": [
+          {
+            "cookieAuth": []
+          }
+        ],
         "summary": "Retry Connection",
         "tags": [
           "integrations"
@@ -5111,6 +5643,11 @@
             "description": "Validation Error"
           }
         },
+        "security": [
+          {
+            "cookieAuth": []
+          }
+        ],
         "summary": "List Managed Tasks",
         "tags": [
           "integrations"
@@ -5173,6 +5710,11 @@
             "description": "Validation Error"
           }
         },
+        "security": [
+          {
+            "cookieAuth": []
+          }
+        ],
         "summary": "Test Connection",
         "tags": [
           "integrations"
@@ -5199,6 +5741,14 @@
             "description": "Successful Response"
           }
         },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
         "summary": "List Rules",
         "tags": [
           "match-rules"
@@ -5239,6 +5789,14 @@
             "description": "Validation Error"
           }
         },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
         "summary": "Create Rule",
         "tags": [
           "match-rules"
@@ -5261,6 +5819,14 @@
             "description": "Successful Response"
           }
         },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
         "summary": "List Nodes",
         "tags": [
           "match-rules"
@@ -5312,6 +5878,14 @@
             "description": "Validation Error"
           }
         },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
         "summary": "Reorder Rules",
         "tags": [
           "match-rules"
@@ -5334,6 +5908,14 @@
             "description": "Successful Response"
           }
         },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
         "summary": "Get Rule Template",
         "tags": [
           "match-rules"
@@ -5376,6 +5958,14 @@
             "description": "Validation Error"
           }
         },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
         "summary": "Test Rules",
         "tags": [
           "match-rules"
@@ -5419,6 +6009,14 @@
             "description": "Validation Error"
           }
         },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
         "summary": "Delete Rule",
         "tags": [
           "match-rules"
@@ -5460,6 +6058,14 @@
             "description": "Validation Error"
           }
         },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
         "summary": "Get Rule",
         "tags": [
           "match-rules"
@@ -5511,6 +6117,14 @@
             "description": "Validation Error"
           }
         },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
         "summary": "Update Rule",
         "tags": [
           "match-rules"
@@ -5564,6 +6178,14 @@
             "description": "Validation Error"
           }
         },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
         "summary": "Clone Rule",
         "tags": [
           "match-rules"
@@ -5592,7 +6214,13 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/PlaylistSummary"
+                  },
+                  "title": "Response List User Playlists Api V1 Playlists  Get",
+                  "type": "array"
+                }
               }
             },
             "description": "Successful Response"
@@ -5608,6 +6236,14 @@
             "description": "Validation Error"
           }
         },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
         "summary": "List User Playlists",
         "tags": [
           "playlists"
@@ -5663,6 +6299,14 @@
             "description": "Validation Error"
           }
         },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
         "summary": "Search Playlists",
         "tags": [
           "playlists"
@@ -5677,12 +6321,26 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/PlaylistSourceSummary"
+                  },
+                  "title": "Response List Sources Api V1 Playlists Sources Get",
+                  "type": "array"
+                }
               }
             },
             "description": "Successful Response"
           }
         },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
         "summary": "List Sources",
         "tags": [
           "playlists"
@@ -5733,6 +6391,14 @@
             "description": "Validation Error"
           }
         },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
         "summary": "List Scheduled Syncs",
         "tags": [
           "schedules"
@@ -5773,6 +6439,14 @@
             "description": "Validation Error"
           }
         },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
         "summary": "Create Scheduled Sync",
         "tags": [
           "schedules"
@@ -5815,6 +6489,14 @@
             "description": "Validation Error"
           }
         },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
         "summary": "Bulk Delete",
         "tags": [
           "schedules"
@@ -5857,6 +6539,14 @@
             "description": "Validation Error"
           }
         },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
         "summary": "Bulk Sync Now",
         "tags": [
           "schedules"
@@ -5899,6 +6589,14 @@
             "description": "Validation Error"
           }
         },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
         "summary": "Bulk Toggle Active",
         "tags": [
           "schedules"
@@ -5921,6 +6619,14 @@
             "description": "Successful Response"
           }
         },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
         "summary": "Reload Scheduler",
         "tags": [
           "schedules"
@@ -5964,6 +6670,14 @@
             "description": "Validation Error"
           }
         },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
         "summary": "Delete Scheduled Sync",
         "tags": [
           "schedules"
@@ -6005,6 +6719,14 @@
             "description": "Validation Error"
           }
         },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
         "summary": "Get Scheduled Sync",
         "tags": [
           "schedules"
@@ -6056,6 +6778,14 @@
             "description": "Validation Error"
           }
         },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
         "summary": "Update Scheduled Sync",
         "tags": [
           "schedules"
@@ -6099,6 +6829,14 @@
             "description": "Validation Error"
           }
         },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
         "summary": "Trigger Sync Now",
         "tags": [
           "schedules"
@@ -6121,6 +6859,11 @@
             "description": "Successful Response"
           }
         },
+        "security": [
+          {
+            "cookieAuth": []
+          }
+        ],
         "summary": "Get Settings",
         "tags": [
           "settings"
@@ -6161,6 +6904,11 @@
             "description": "Validation Error"
           }
         },
+        "security": [
+          {
+            "cookieAuth": []
+          }
+        ],
         "summary": "Put Settings",
         "tags": [
           "settings"
@@ -6203,6 +6951,11 @@
             "description": "Validation Error"
           }
         },
+        "security": [
+          {
+            "cookieAuth": []
+          }
+        ],
         "summary": "Rotate Secret Key",
         "tags": [
           "settings"
@@ -6293,6 +7046,14 @@
             "description": "Successful Response"
           }
         },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
         "summary": "Get Sources",
         "tags": [
           "sources"
@@ -6335,6 +7096,11 @@
             "description": "Validation Error"
           }
         },
+        "security": [
+          {
+            "cookieAuth": []
+          }
+        ],
         "summary": "Test Source",
         "tags": [
           "sources"
@@ -6377,6 +7143,14 @@
             "description": "Validation Error"
           }
         },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
         "summary": "Trigger Sync",
         "tags": [
           "syncs"
@@ -6420,6 +7194,14 @@
             "description": "Validation Error"
           }
         },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
         "summary": "Get Sync Status",
         "tags": [
           "syncs"
@@ -6470,6 +7252,14 @@
             "description": "Validation Error"
           }
         },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
         "summary": "Get Unmatched Tracks",
         "tags": [
           "syncs"
@@ -6535,6 +7325,14 @@
             "description": "Validation Error"
           }
         },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
         "summary": "Get Sync Diff",
         "tags": [
           "syncs"
@@ -6609,6 +7407,14 @@
             "description": "Validation Error"
           }
         },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
         "summary": "Get Sync History",
         "tags": [
           "syncs"
@@ -6692,6 +7498,14 @@
             "description": "Validation Error"
           }
         },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
         "summary": "Match Track",
         "tags": [
           "syncs"
@@ -6745,6 +7559,14 @@
             "description": "Validation Error"
           }
         },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
         "summary": "Get Sync Open Url",
         "tags": [
           "syncs"
@@ -6806,6 +7628,14 @@
             "description": "Validation Error"
           }
         },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
         "summary": "Get Sync Pipeline",
         "tags": [
           "syncs"
@@ -6882,6 +7712,14 @@
             "description": "Validation Error"
           }
         },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
         "summary": "Get Sync Tracks",
         "tags": [
           "syncs"
@@ -6896,12 +7734,22 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/VersionResponse"
+                }
               }
             },
             "description": "Successful Response"
           }
         },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
         "summary": "Get Version",
         "tags": [
           "system"
@@ -6928,6 +7776,14 @@
             "description": "Successful Response"
           }
         },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
         "summary": "Get Targets",
         "tags": [
           "targets"
@@ -6954,6 +7810,14 @@
             "description": "Successful Response"
           }
         },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
         "summary": "Get Configured Targets Endpoint",
         "tags": [
           "targets"
@@ -6996,9 +7860,196 @@
             "description": "Validation Error"
           }
         },
+        "security": [
+          {
+            "cookieAuth": []
+          }
+        ],
         "summary": "Test Target",
         "tags": [
           "targets"
+        ]
+      }
+    },
+    "/api/v1/tokens": {
+      "get": {
+        "description": "List the owner tokens with rotation hints (never the secret).",
+        "operationId": "list_api_tokens",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/ApiTokenOut"
+                  },
+                  "title": "Response List Api Tokens",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          }
+        ],
+        "summary": "List Api Tokens",
+        "tags": [
+          "api-tokens"
+        ]
+      },
+      "post": {
+        "description": "Mint a token; the plaintext is returned exactly once.",
+        "operationId": "create_api_token",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ApiTokenCreate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiTokenCreated"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          }
+        ],
+        "summary": "Create Api Token",
+        "tags": [
+          "api-tokens"
+        ]
+      }
+    },
+    "/api/v1/tokens/{token_id}": {
+      "delete": {
+        "description": "Revoke one owned token immediately (idempotent soft revoke).",
+        "operationId": "revoke_api_token",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "token_id",
+            "required": true,
+            "schema": {
+              "title": "Token Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          }
+        ],
+        "summary": "Revoke Api Token",
+        "tags": [
+          "api-tokens"
+        ]
+      }
+    },
+    "/api/v1/tokens/{token_id}/rotate": {
+      "post": {
+        "description": "Atomically replace a token: new plaintext once, old token revoked.",
+        "operationId": "rotate_api_token",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "token_id",
+            "required": true,
+            "schema": {
+              "title": "Token Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/ApiTokenRotate"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Body"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiTokenCreated"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          }
+        ],
+        "summary": "Rotate Api Token",
+        "tags": [
+          "api-tokens"
         ]
       }
     },
@@ -7010,7 +8061,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/HealthResponse"
+                }
               }
             },
             "description": "Successful Response"
@@ -7027,10 +8080,22 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/ReadinessResponse"
+                }
               }
             },
             "description": "Successful Response"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReadinessResponse"
+                }
+              }
+            },
+            "description": "Not ready"
           }
         },
         "summary": "Health Ready"
@@ -7044,10 +8109,22 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/ReadinessResponse"
+                }
               }
             },
             "description": "Successful Response"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReadinessResponse"
+                }
+              }
+            },
+            "description": "Not ready"
           }
         },
         "summary": "Health Ready"

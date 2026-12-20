@@ -74,6 +74,13 @@ class UnauthorizedError(AppError):
     default_message = "Unauthorized"
 
 
+class ForbiddenError(AppError):
+    """The caller is authenticated but not allowed to perform this action."""
+
+    status_code = 403
+    default_message = "Forbidden"
+
+
 class RateLimitedError(AppError):
     """The caller exceeded a rate-limit bucket."""
 

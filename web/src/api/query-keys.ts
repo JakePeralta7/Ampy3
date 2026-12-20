@@ -42,6 +42,7 @@ export const QUERY_KEYS = {
   setupStatus: ["setup-status"] as const,
   settingsProbe: ["settings-probe"] as const,
   integrations: ["integrations"] as const,
+  apiTokens: ["api-tokens"] as const,
   integrationConnections: (integrationId: string) =>
     ["integrations", integrationId, "connections"] as const,
   integrationTasks: (integrationId: string, targetId: string, state?: string | null) =>

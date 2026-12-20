@@ -14,6 +14,10 @@ Auto-generated reference for the Plex SSO and optional OIDC sign-in packages. OI
     options:
       show_source: true
 
+::: app.auth.api_tokens
+    options:
+      show_source: true
+
 ::: app.auth.dependencies
     options:
       show_source: true
