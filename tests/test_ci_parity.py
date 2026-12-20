@@ -118,8 +118,13 @@ def test_added_ci_command_is_reported_missing() -> None:
 
 
 def test_verify_command_without_ci_step_is_reported_missing() -> None:
-    verify_text = VERIFY_PATH.read_text(encoding="utf-8").replace(
-        '"uv lock --check"', '"uv lock --check --brand-new"'
-    )
+    original = VERIFY_PATH.read_text(encoding="utf-8")
+    marker = '"uv lock --check"'
+    verify_text = original.replace(marker, '"uv lock --check --brand-new"')
     ci_set = _normalized_set(_ci_commands())
-    assert _missing(_verify_commands(verify_text), ci_set) == ["uv lock --check --brand-new"]
+    # The same command may legitimately appear for several subprojects (the
+    # app and clients/python both lock independently); every occurrence is
+    # reported.
+    expected = ["uv lock --check --brand-new"] * original.count(marker)
+    assert expected
+    assert _missing(_verify_commands(verify_text), ci_set) == expected

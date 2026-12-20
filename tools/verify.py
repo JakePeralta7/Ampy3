@@ -108,6 +108,43 @@ COMMANDS: list[tuple[str, ...]] = [
         "git diff --exit-code -- requirements.lock requirements-dev.lock\n",
     ),
     (
+        "ampy3-client lockfile is current",
+        "clients/python",
+        "uv lock --check",
+    ),
+    (
+        "ampy3-client install (locked)",
+        "clients/python",
+        "uv sync --frozen --group dev",
+    ),
+    ("ampy3-client lint", "clients/python", "uv run ruff check ."),
+    ("ampy3-client format check", "clients/python", "uv run ruff format --check ."),
+    ("ampy3-client type check", "clients/python", "uv run mypy src"),
+    ("ampy3-client import layers", "clients/python", "uv run lint-imports"),
+    (
+        "ampy3-client registry check",
+        "clients/python",
+        "uv run python -m ampy3_client --check",
+    ),
+    (
+        "ampy3-client OpenAPI contract",
+        "clients/python",
+        "uv run python scripts/check_openapi_contract.py",
+    ),
+    (
+        "ampy3-client generated models are current",
+        "clients/python",
+        "uv run python scripts/generate_models.py\n"
+        "git diff --exit-code -- src/ampy3_client/models/_generated.py",
+    ),
+    ("ampy3-client test", "clients/python", "uv run pytest -q"),
+    ("ampy3-client build (no sources)", "clients/python", "uv build --no-sources"),
+    (
+        "ampy3-client wheel contents",
+        "clients/python",
+        "uv run python scripts/check_wheel.py",
+    ),
+    (
         "Build docs (strict)",
         "uv sync --frozen --extra docs\nuv run --frozen --extra docs mkdocs build --strict\n",
     ),
