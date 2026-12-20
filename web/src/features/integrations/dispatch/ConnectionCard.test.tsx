@@ -508,11 +508,19 @@ describe("ConnectionCard", () => {
       http.put(`${CONNECTIONS_PATH}/Plex`, () =>
         HttpResponse.json(
           {
+            type: "about:blank",
+            title: "Unprocessable Content",
+            status: 422,
             detail: "Invalid integration configuration: base_url: Enter a valid URL",
-            errors: {
-              base_url: "Enter a valid URL",
-              token: "Enter a token to enable this connection",
-            },
+            code: "validation_error",
+            errors: [
+              { field: "base_url", code: "invalid", detail: "Enter a valid URL" },
+              {
+                field: "token",
+                code: "invalid",
+                detail: "Enter a token to enable this connection",
+              },
+            ],
           },
           { status: 422 },
         ),

@@ -1,20 +1,7 @@
+import { errorEnvelopes } from "@ui/test/errorEnvelopes";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { resetUnauthorized, UNAUTHORIZED_EVENT, type UnauthorizedDetail } from "../lib/authEvents";
-import envelopesTable from "../test/error-envelopes.contract.json";
 import { ApiError, apiGet, apiPost, fieldErrorsOf, isUnauthorizedError } from "./client";
-
-interface ContractEnvelope {
-  type: string;
-  title: string;
-  status: number;
-  detail: string;
-  instance?: string;
-  code: string;
-  request_id?: string;
-  errors?: { field: string; code: string; detail: string }[];
-}
-
-const envelopes: Record<string, ContractEnvelope> = envelopesTable;
 
 const fetchMock = vi.fn();
 
@@ -165,15 +152,20 @@ describe("apiRequest", () => {
     expect(error.message).toBe("HTTP 400: Bad Request");
   });
 
-  it("exposes field errors from the integration service's string-keyed 422 envelope", async () => {
+  it("exposes field errors from the integration service's canonical 422 envelope", async () => {
     fetchMock.mockResolvedValue(
       jsonResponse(
         {
+          type: "about:blank",
+          title: "Unprocessable Content",
+          status: 422,
           detail: "Invalid integration configuration: base_url: Enter a valid URL",
-          errors: {
-            base_url: "Enter a valid URL",
-            token: "Required to enable the connection",
-          },
+          code: "validation_error",
+          request_id: "req-integration",
+          errors: [
+            { field: "base_url", code: "invalid", detail: "Enter a valid URL" },
+            { field: "token", code: "invalid", detail: "Required to enable the connection" },
+          ],
         },
         422,
         "Unprocessable Entity",
@@ -255,7 +247,7 @@ describe("apiRequest", () => {
     await expect(apiGet("/thing")).rejects.toThrow("HTTP 400: Bad Request");
   });
 
-  it("accepts a legacy fields map without dropping it", async () => {
+  it("ignores the legacy fields map", async () => {
     fetchMock.mockResolvedValue(
       jsonResponse(
         { detail: "invalid", fields: { token: "Required" } },
@@ -266,7 +258,8 @@ describe("apiRequest", () => {
 
     const error = await apiGet("/thing").catch((e: unknown) => e);
 
-    expect(fieldErrorsOf(error as ApiError)).toEqual({ token: "Required" });
+    expect((error as Error).message).toBe("invalid");
+    expect(fieldErrorsOf(error as ApiError)).toEqual({});
   });
 
   it("keeps a bare detail string as the message", async () => {
@@ -484,8 +477,8 @@ describe("apiRequest", () => {
       window.removeEventListener(UNAUTHORIZED_EVENT, listener);
     }
   });
-  it.each(Object.entries(envelopes))(
-    "routes the %s contract envelope through the shared parser and app policy",
+  it.each(Object.entries(errorEnvelopes))(
+    "routes the %s shared envelope through the parser and app policy",
     async (status, body) => {
       const events: UnauthorizedDetail[] = [];
       const listener = (event: Event) =>
@@ -503,8 +496,14 @@ describe("apiRequest", () => {
         expect(error.code).toBe(body.code);
         expect(error.requestId).toBe(body.request_id);
         expect(error.body).toEqual(body);
+        // Canonical-only: no legacy members, and 422 carries the errors array.
+        expect(body).not.toHaveProperty("fields");
         for (const entry of body.errors ?? []) {
           expect(error.errors).toContainEqual(expect.objectContaining(entry));
+        }
+        if (Number(status) === 422) {
+          expect(body.errors?.length).toBeGreaterThan(0);
+          expect(error.fields).toEqual({ name: ["Name is required"] });
         }
         expect(events).toEqual(Number(status) === 401 ? [{ from: "/" }] : []);
       } finally {
