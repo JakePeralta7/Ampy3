@@ -40,8 +40,8 @@ Mixing the two is the most common bug — an async session inside a Celery task 
 ```python
 from src.app.services import get_valkey_client, get_sync_target
 
-valkey     = get_valkey_client()      # returns ValkeyService.get_instance()
-target     = await get_sync_target()  # TargetService — async because construction is
+valkey = get_valkey_client()  # returns ValkeyService.get_instance()
+target = await get_sync_target()  # TargetService — async because construction is
 ```
 
 Each service subclasses [`ServiceBase`][app.services.base.ServiceBase] and exposes `get_instance()` / `reset()`. `reset()` is used in tests to drop state between cases.

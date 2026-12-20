@@ -21,8 +21,14 @@ if config.attributes.get("configure_alembic_logging") and config.config_file_nam
     fileConfig(config.config_file_name)
 
 # add your model's MetaData object here
-from src.app.db import Base
-from src.app.models import AuditLog, Config, MatchRule, PlaylistTrack, ScheduledPlaylistSync
+from src.app.db import Base  # noqa: E402
+from src.app.models import (  # noqa: E402
+    AuditLog,
+    Config,
+    MatchRule,
+    PlaylistTrack,
+    ScheduledPlaylistSync,
+)
 
 target_metadata = Base.metadata
 

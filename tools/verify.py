@@ -66,7 +66,10 @@ COMMANDS: list[tuple[str, ...]] = [
         "pip install --require-hashes -r requirements-dev.lock",
     ),
     ("Ruff check", "ruff check src/ tests/ scripts/ bump_version.py migrate.py docker/"),
-    ("Ruff format check", "ruff format --check src/ tests/ scripts/ bump_version.py migrate.py docker/"),
+    (
+        "Ruff format check",
+        "ruff format --check src/ tests/ scripts/ bump_version.py migrate.py docker/",
+    ),
     ("Verify version files agree", "python bump_version.py check"),
     ("API schema used by the UI is current", "python tools/export_openapi.py --check"),
     ("Install dependencies", "web", "pnpm install --frozen-lockfile"),
