@@ -12,6 +12,7 @@ Each domain is three layers: a **base** contract (an ABC, or for targets a compo
 from src.app.core.sources.registry import register_source
 from src.app.core.models import IPlatformSource, PlaylistMetadata
 
+
 @register_source("youtube_music")
 class YouTubeMusicSource(IPlatformSource):
     source_id = "youtube_music"
@@ -33,6 +34,7 @@ Look up registered sources at runtime:
 
 ```python
 from src.app.core.sources.registry import SourceRegistry
+
 SourceRegistry.list_sources()
 # [{'id': 'youtube_music', 'name': 'YouTube Music'}, ...]
 ```
@@ -58,6 +60,7 @@ from src.app.constants import TARGET_PLEX
 from src.app.core.targets.base import BaseTarget
 from src.app.core.targets.factory import TargetFactory, target_factory
 
+
 class PlexTarget(BaseTarget):
     target_id: ClassVar[str] = TARGET_PLEX  # must match the decorator argument
     display_name: ClassVar[str] = TARGET_PLEX
@@ -65,6 +68,7 @@ class PlexTarget(BaseTarget):
     async def search_library(self, *, title, artist, album) -> list[dict]: ...
     async def get_playlist_details(self, playlist_id: str) -> dict | None: ...
     async def create_playlist(self, name: str, item_ids: list[str]) -> str: ...
+
 
 @target_factory(TARGET_PLEX, "Plex Media Server")
 class PlexTargetFactory(TargetFactory):

@@ -23,6 +23,7 @@ The **Explore** page lets you discover playlists across all your configured sour
 from src.app.core.explore.registry import register_explore_provider
 from src.app.core.explore.base import ExploreProvider
 
+
 @register_explore_provider("youtube_music")
 class YTMusicExploreProvider(ExploreProvider):
     provider_id = "youtube_music"

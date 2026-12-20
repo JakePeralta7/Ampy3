@@ -1,9 +1,38 @@
-"""Shared utility for parsing trusted proxies configuration."""
+"""Host adapter over quoin-net request-trust primitives.
 
-import ipaddress
+Ampy3 policy is kept here, not in the package (ADR 0019):
+
+- trusted entries come from the JSON-array-or-comma-separated setting and
+  invalid entries are skipped with a warning (lenient matching);
+- forwarded headers are honoured only when ``behind_proxy`` is on and the
+  direct peer is a configured proxy;
+- the right-to-left walk keeps the first bad hop as the client boundary
+  (``InvalidHopPolicy.HOP``);
+- ``X-Forwarded-Proto`` is aligned to that same hop
+  (``SchemePolicy.ALIGNED``), so a spoofed leftmost value cannot change
+  cookie or HSTS decisions.
+
+The helpers below are the host's stable API; parsing, matching and
+resolution are quoin-net's. Configured entries stay raw (order and
+duplicates preserved) so stored settings round-trip unchanged, while the
+compiled matcher normalizes them internally.
+"""
+
 import json
 import logging
+from functools import lru_cache
 from typing import Any
+
+from quoin_net import (
+    InvalidEntryPolicy,
+    InvalidHopPolicy,
+    SchemePolicy,
+    TrustedNetworks,
+    is_trusted_peer,
+    parse_network,
+    resolve_client,
+    resolve_scheme,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -41,41 +70,20 @@ def parse_trusted_proxies(value: Any) -> list[str]:
     return _validate_cidr_items(items)
 
 
+@lru_cache(maxsize=32)
+def _compiled(entries: tuple[str, ...]) -> TrustedNetworks:
+    """Compiled matcher for one entry tuple (cached by quoin-net)."""
+    return TrustedNetworks(entries, policy=InvalidEntryPolicy.SKIP)
+
+
+def trusted_networks(entries: list[str]) -> TrustedNetworks:
+    """Return the immutable matcher for a configured entry list."""
+    return _compiled(tuple(entries))
+
+
 def is_trusted_proxy(ip: str, trusted_proxies: list[str]) -> bool:
     """Return whether *ip* falls inside one of the configured CIDR ranges."""
-    try:
-        address = ipaddress.ip_address(ip)
-    except ValueError:
-        return False
-    for cidr in trusted_proxies:
-        try:
-            if address in ipaddress.ip_network(cidr, strict=False):
-                return True
-        except ValueError:
-            continue
-    return False
-
-
-def _parse_forwarded_chain(header: str | None) -> list[str]:
-    """Split a comma-separated forwarded header into stripped entries."""
-    if not header:
-        return []
-    return [part.strip() for part in header.split(",") if part.strip()]
-
-
-def _first_untrusted_hop_index(chain: list[str], trusted_proxies: list[str]) -> int | None:
-    """Index of the first untrusted hop walking *chain* from the right.
-
-    Each trusted proxy appends the address it received the connection from,
-    so everything to the right of the first untrusted entry was appended by
-    trusted infrastructure and is believable, while entries further left may
-    have been spoofed by that untrusted client itself. Returns ``None`` when
-    every hop in the chain is trusted.
-    """
-    for index in range(len(chain) - 1, -1, -1):
-        if not is_trusted_proxy(chain[index], trusted_proxies):
-            return index
-    return None
+    return trusted_networks(trusted_proxies).trusts(ip)
 
 
 def resolve_client_ip(
@@ -97,15 +105,17 @@ def resolve_client_ip(
     """
     if not peer_ip:
         return None
-    if not behind_proxy or not is_trusted_proxy(peer_ip, trusted_proxies):
+    if not behind_proxy:
         return peer_ip
-    chain = _parse_forwarded_chain(forwarded_for)
-    if not chain:
+    trusted = trusted_networks(trusted_proxies)
+    if not is_trusted_peer(peer_ip, trusted):
         return peer_ip
-    index = _first_untrusted_hop_index(chain, trusted_proxies)
-    if index is None:
-        return chain[0]
-    return chain[index]
+    return resolve_client(
+        peer_ip,
+        forwarded_for,
+        trusted,
+        invalid_hop=InvalidHopPolicy.HOP,
+    )
 
 
 def forwarded_proto(
@@ -124,34 +134,28 @@ def forwarded_proto(
     ``forwarded_for`` is supplied, the protocol entry at the same position
     as the first untrusted hop (right-walking ``X-Forwarded-For``) is
     returned, so entries a spoofing client appended on the left are ignored.
-    Without an ``X-Forwarded-For`` chain the first protocol entry is used,
-    matching the previous single-proxy behaviour.
+    Without an ``X-Forwarded-For`` chain the first protocol entry is used.
     """
-    if not behind_proxy or not peer_ip or not is_trusted_proxy(peer_ip, trusted_proxies):
+    if not behind_proxy or not peer_ip:
         return None
-    protos = [part.strip().lower() for part in (forwarded_header or "").split(",") if part.strip()]
-    if not protos:
+    trusted = trusted_networks(trusted_proxies)
+    if not is_trusted_peer(peer_ip, trusted):
         return None
-    chain = _parse_forwarded_chain(forwarded_for)
-    if not chain:
-        return protos[0]
-    index = _first_untrusted_hop_index(chain, trusted_proxies)
-    if index is None:
-        index = 0
-    # Some proxies append X-Forwarded-For without appending a protocol
-    # entry; clamp rather than index past the end of the shorter chain.
-    return protos[min(index, len(protos) - 1)]
+    return resolve_scheme(
+        peer_ip,
+        forwarded_header,
+        trusted,
+        forwarded_for=forwarded_for,
+        scheme_policy=SchemePolicy.ALIGNED,
+    )
 
 
 def _validate_cidr_items(items: list[str]) -> list[str]:
-    """Validate a list of CIDR/IP strings."""
+    """Validate a list of CIDR/IP strings, keeping their configured text."""
     validated = []
     for item in items:
-        try:
-            # Accept both CIDR (192.168.1.0/24) and bare IPs (192.168.1.1)
-            # ip_network with strict=False accepts bare IPs as /32 or /128
-            ipaddress.ip_network(item, strict=False)
-            validated.append(item)
-        except ValueError:
+        if parse_network(item) is None:
             logger.warning("Invalid CIDR in trusted_proxies, ignoring: %s", item)
+            continue
+        validated.append(item)
     return validated

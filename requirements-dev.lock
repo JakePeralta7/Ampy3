@@ -657,9 +657,17 @@ quoin-auth==0.1.0 \
     --hash=sha256:a5df64b8cab2f962b027955147bd5ac65a1d2a15fce0de829700ec4c139018b2 \
     --hash=sha256:f4f432fa3eefcc4a5d7a4cefae4cb5742720b172e7f2a1d6bde1abecb9d9735d
     # via ampy3
-quoin-metrics==0.1.0 \
-    --hash=sha256:2a59d2a7bc9602b480a60b880edec772c3b2c3e1c2685661257048597c62ddeb \
-    --hash=sha256:b2ae76a6a7d410c651498df072aecfb8650f78b0273730bc064b97a9d59fbf8f
+quoin-backup==0.1.0 \
+    --hash=sha256:51bbc7eb52fee1fa356c797a20bc57d9dc898a5761a48a17339e3a91a5ed9d84 \
+    --hash=sha256:a0143c85b2c527651d506b630a60c5bc364586f9cc41c4930db646763c980081
+    # via ampy3
+quoin-metrics==0.1.1 \
+    --hash=sha256:12b276d7bf323c08d8738cb81499c6be38e430cc62b756d3cc820276a044254e \
+    --hash=sha256:c3716414e762d2f1267258fcfdf44ed26aee10bc193ae3b489bf37f5fdd42da4
+    # via ampy3
+quoin-net==0.1.0 \
+    --hash=sha256:4bda51b145926773c1ef76a96ab95b484d985b27cec92f504cc99e546828075e \
+    --hash=sha256:f25391e851ffd2e0cf6fec210e2b6e57d0cf3b3518886cc4badcfe09f0d7236b
     # via ampy3
 redis==8.2.0 \
     --hash=sha256:4ff649f10fae5e7e97798fb2a84e84a0a66e98310d75cad2b5a572ce0f9f15a7 \

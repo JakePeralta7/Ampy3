@@ -117,6 +117,7 @@ When `require_auth=false`, CORS is `*` — convenient for development, dangerous
 ```python
 from src.app.auth.dependencies import get_current_user
 
+
 @router.get("/me")
 async def me(user: dict = Depends(get_current_user)): ...
 ```

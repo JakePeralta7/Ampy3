@@ -20,13 +20,18 @@ from __future__ import annotations
 import json
 import logging
 import uuid
-from urllib.parse import urlsplit
 
 from quoin_metrics import MetricsMiddleware as _MetricsMiddleware
+from quoin_net import (
+    InvalidHopPolicy,
+    SchemePolicy,
+    apply_forwarded_headers,
+    origin_tuple,
+)
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from src.app.core.problems import PROBLEM_CONTENT_TYPE, problem_payload
-from src.app.core.trusted_proxies import forwarded_proto
+from src.app.core.trusted_proxies import forwarded_proto, trusted_networks
 from src.app.log_config import request_id_var
 from src.app.metrics import HTTP_METRICS
 from src.app.settings_context import (
@@ -181,6 +186,34 @@ class SettingsContextMiddleware:
             await self.app(scope, receive, send)
         finally:
             reset_settings(token)
+
+
+class TrustedProxyMiddleware:
+    """Resolve forwarded headers once, from the per-request settings.
+
+    Ampy3 policy is fixed here (ADR 0019): forwarded values are honoured
+    only when ``behind_proxy`` is on and the direct peer is a configured
+    trusted proxy; invalid hops use ``InvalidHopPolicy.HOP`` and
+    ``X-Forwarded-Proto`` aligns to the first untrusted hop. The adapter
+    rewrites ``scope["client"]`` and ``scope["scheme"]``, so downstream
+    consumers (WebSocket URL/Origin checks, HSTS) see the same resolved
+    request without uvicorn's independent proxy layer.
+    """
+
+    def __init__(self, app: ASGIApp) -> None:
+        self.app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] in ("http", "websocket"):
+            current = current_settings()
+            if current.behind_proxy:
+                apply_forwarded_headers(
+                    scope,
+                    trusted_networks(current.trusted_proxies),
+                    invalid_hop=InvalidHopPolicy.HOP,
+                    scheme_policy=SchemePolicy.ALIGNED,
+                )
+        await self.app(scope, receive, send)
 
 
 async def _send_problem(send: Send, scope: Scope, status_code: int, detail: str) -> None:
@@ -345,25 +378,3 @@ class RequestIdMiddleware:
             raise
         finally:
             request_id_var.reset(token)
-
-
-def origin_tuple(value: str) -> tuple[str, str, int] | None:
-    """Normalize an origin/URL to (scheme, host, effective port), or None."""
-    if not value:
-        return None
-    try:
-        parsed = urlsplit(value.strip())
-        port = parsed.port
-    except ValueError:
-        return None
-    scheme = parsed.scheme.lower()
-    host = (parsed.hostname or "").lower()
-    if scheme not in ("http", "https", "ws", "wss") or not host:
-        return None
-    if scheme == "ws":
-        scheme = "http"
-    elif scheme == "wss":
-        scheme = "https"
-    if port is None:
-        port = 443 if scheme == "https" else 80
-    return (scheme, host, port)

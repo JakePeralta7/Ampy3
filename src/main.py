@@ -29,6 +29,7 @@ from src.app.core.http_middleware import (
     RequestIdMiddleware,
     SecurityHeadersMiddleware,
     SettingsContextMiddleware,
+    TrustedProxyMiddleware,
 )
 from src.app.db import (
     AsyncSessionLocal,
@@ -468,6 +469,7 @@ app.add_middleware(DynamicCORSMiddleware)
 app.add_middleware(RequestBodyLimitMiddleware)
 app.add_middleware(SecurityHeadersMiddleware)
 app.add_middleware(MetricsMiddleware)
+app.add_middleware(TrustedProxyMiddleware)
 app.add_middleware(SettingsContextMiddleware)
 app.add_middleware(RequestIdMiddleware)
 

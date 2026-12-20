@@ -65,6 +65,23 @@ changes are recorded in git history and GitHub releases.
   `request_id`, `errors` array; legacy `message`/`fields`/errors-map shapes
   fall back to the HTTP status text), and the frontend error contract test
   consumes the shared `test/errorEnvelopes` table.
+- Request trust now comes from the exact-pinned `quoin-net==0.1.0`
+  package: trusted-proxy parsing/matching, right-to-left
+  `X-Forwarded-For` resolution (the first bad hop stays the client
+  boundary) and hop-aligned `X-Forwarded-Proto`. Ampy3 keeps its
+  `behind_proxy` gate, JSON-or-comma configuration with lenient
+  invalid-entry skipping, and exact Host/Origin checks; uvicorn's separate
+  `--proxy-headers` layer is no longer enabled, so one ASGI resolver owns
+  forwarded headers.
+- The PostgreSQL backup producer now uses the exact-pinned
+  `quoin-backup==0.1.0` package for pg_dump discovery, argv/environment,
+  credential redaction, staged writes/hashing and the manifest
+  envelope/JSON rendering. Ampy3 keeps its database-facts read, manifest
+  payload fields (`database`, `master_key_wrapped`, the separate-custody
+  item with `required_when`, `filesystem_state`), CLI summary and restore
+  documentation.
+- `quoin-metrics` upgraded from `0.1.0` to the exact pin `0.1.1` (relaxed
+  `prometheus-client` range; no Ampy3 behavior change).
 - Auth primitives now come from the exact-pinned `quoin-auth==0.1.0` package:
   the signed CSRF codec, cookie attribute blocks, constant-time comparison
   and the setup-token policy/state machine. Ampy3 keeps its CSRF binding
