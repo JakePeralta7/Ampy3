@@ -124,7 +124,7 @@ COMMANDS: list[tuple[str, ...]] = [
     (
         "ampy3-client registry check",
         "clients/python",
-        "uv run python -m ampy3_client.registry --check",
+        "uv run python -m ampy3_client --check",
     ),
     (
         "ampy3-client OpenAPI contract",

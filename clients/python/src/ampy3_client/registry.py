@@ -11,8 +11,8 @@ incoherent table: duplicate ids or routes, path placeholders that disagree with
 on a non-GET, an unknown API version and a retry-safe write without a
 documented reason.
 
-``python -m ampy3_client.registry --check`` prints the default table and
-validates it.
+``python -m ampy3_client --check`` prints the default table and validates
+it (the registry submodule keeps the same ``main`` for compatibility).
 """
 
 from __future__ import annotations
@@ -95,6 +95,8 @@ class Operation:
     # "auto-detect" (Page falls back to ``items`` and then a single list field).
     items_field: str | None = None
     total_field: str | None = None
+    #: Server-enforced maximum for the limit/offset ``limit`` query value.
+    page_size_cap: int | None = None
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "method", self.method.upper())
@@ -182,6 +184,11 @@ class OperationRegistry:
 
             if operation.pagination is not PaginationKind.NONE and operation.method != "GET":
                 problems.append(f"{label}: pagination on non-GET {operation.method}")
+            if operation.page_size_cap is not None:
+                if operation.page_size_cap < 1:
+                    problems.append(f"{label}: page_size_cap must be >= 1")
+                if operation.pagination is PaginationKind.NONE:
+                    problems.append(f"{label}: page_size_cap on a non-paginated operation")
 
             if (
                 operation.retry_safe
@@ -224,7 +231,7 @@ def _print_table(registry: OperationRegistry) -> None:
 def main(argv: Sequence[str] | None = None) -> int:
     """Print the default operation table; with ``--check`` also validate it."""
     parser = argparse.ArgumentParser(
-        prog="python -m ampy3_client.registry",
+        prog="python -m ampy3_client",
         description="Print the ampy3-client operation registry.",
     )
     parser.add_argument(

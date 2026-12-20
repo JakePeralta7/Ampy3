@@ -15,7 +15,7 @@ like `mcp/ampy3-mcp` will. It is **not** a uv workspace member: do not add
 - Lint/format: `uv run ruff check .` and `uv run ruff format --check .`.
 - Types: `uv run mypy src`.
 - Layering: `uv run lint-imports` (contracts live in `[tool.importlinter]`).
-- Registry: `uv run python -m ampy3_client.registry --check` prints the
+- Registry: `uv run python -m ampy3_client --check` prints the
   operation table and validates it.
 - API contract: `uv run python scripts/check_openapi_contract.py` cross-checks
   the registry against `web/src/api/openapi.json`; the registry must equal the
@@ -73,7 +73,8 @@ reverse.
 - Keep the one-version-source rule: `version` lives in `pyproject.toml`, and
   `ampy3_client.__version__` reads the installed metadata.
 - Register only operations the OpenAPI snapshot marks bearer-reachable;
-  session-only families stay out of the client.
+  non-bearer operations (health probes and session-only families) stay out of
+  the client.
 
 ## Releasing
 

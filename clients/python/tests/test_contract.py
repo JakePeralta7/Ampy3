@@ -121,4 +121,32 @@ def test_report_format_summarizes_the_surface() -> None:
     module = _load()
     text = module.format_report(module.check_contract(default_registry(), _snapshot()))
     assert "bearer-reachable snapshot operations: 44" in text
+    assert "non-bearer operations excluded by policy: 30" in text
     assert "0 failure(s)" in text
+
+
+def test_path_item_level_parameters_are_recognized() -> None:
+    module = _load()
+    snapshot = _snapshot()
+    path = "/api/v1/schedules/{sync_id}"
+    document = snapshot["paths"][path]["get"]
+    document["parameters"], snapshot["paths"][path]["parameters"] = (
+        [],
+        document["parameters"],
+    )
+    report = module.check_contract(default_registry(), snapshot)
+    assert not any("not declared in the snapshot" in failure for failure in report.failures)
+
+
+def test_a_snapshot_schema_without_a_registry_model_fails() -> None:
+    module = _load()
+    operation = replace(default_registry().get("system.version"), response_model=None)
+    report = module.check_contract(OperationRegistry([operation]), _snapshot())
+    assert any("registry has no model" in failure for failure in report.failures)
+
+
+def test_a_snapshot_request_body_without_a_registry_model_fails() -> None:
+    module = _load()
+    operation = replace(default_registry().get("match_rules.create"), request_model=None)
+    report = module.check_contract(OperationRegistry([operation]), _snapshot())
+    assert any("registry has no model" in failure for failure in report.failures)

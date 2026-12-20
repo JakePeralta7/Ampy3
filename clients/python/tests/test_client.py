@@ -33,6 +33,12 @@ def test_token_must_be_a_secret_str() -> None:
         Ampy3Client("https://ampy3.example.test", "plain-token", transport=FakeTransport())
 
 
+@pytest.mark.parametrize("token", ["", "   ", "\t\n"])
+def test_an_empty_token_is_rejected(token: str) -> None:
+    with pytest.raises(ConfigurationError, match="must not be empty"):
+        Ampy3Client("https://ampy3.example.test", SecretStr(token), transport=FakeTransport())
+
+
 def test_plain_http_needs_the_explicit_opt_in() -> None:
     with pytest.raises(ConfigurationError):
         Ampy3Client("http://127.0.0.1:8000", SecretStr(TOKEN), transport=FakeTransport())
@@ -120,9 +126,13 @@ def test_paginated_operations_declare_their_envelope_fields() -> None:
 
     registry = default_registry()
     audit = registry.get("audit.logs")
+    history = registry.get("syncs.history")
     tracks = registry.get("syncs.tracks")
     assert (audit.items_field, audit.total_field) == ("logs", "total")
     assert (tracks.items_field, tracks.total_field) == ("tracks", "total_count")
+    assert audit.page_size_cap == 500
+    assert history.page_size_cap == 1000
+    assert tracks.page_size_cap == 5000
 
 
 def _paged_registry():

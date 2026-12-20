@@ -321,7 +321,7 @@ jobs:
         run: uv run lint-imports
 
       - name: ampy3-client registry check
-        run: uv run python -m ampy3_client.registry --check
+        run: uv run python -m ampy3_client --check
 
       - name: ampy3-client OpenAPI contract
         run: uv run python scripts/check_openapi_contract.py

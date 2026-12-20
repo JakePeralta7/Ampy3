@@ -11,6 +11,7 @@ freshness check. Requires the project's dev dependencies
 from __future__ import annotations
 
 import argparse
+import ast
 import subprocess
 import sys
 from collections.abc import Sequence
@@ -84,6 +85,22 @@ def render(output: Path) -> None:
         str(output),
     )
     _ruff("format", "--isolated", "--line-length", RUFF_LINE_LENGTH, str(output))
+    _append_all(output)
+    _ruff("format", "--isolated", "--line-length", RUFF_LINE_LENGTH, str(output))
+
+
+def _model_names(source: str) -> list[str]:
+    """Every module-level class name, sorted for deterministic output."""
+    tree = ast.parse(source)
+    return sorted(node.name for node in tree.body if isinstance(node, ast.ClassDef))
+
+
+def _append_all(output: Path) -> None:
+    """Write an explicit __all__ so wildcard re-exports never leak generator imports."""
+    source = output.read_text(encoding="utf-8")
+    names = _model_names(source)
+    block = "\n\n__all__ = [\n" + "".join(f'    "{name}",\n' for name in names) + "]\n"
+    output.write_text(source.rstrip() + block, encoding="utf-8")
 
 
 def _ruff(*args: str) -> None:

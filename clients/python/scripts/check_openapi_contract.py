@@ -88,7 +88,7 @@ def check_contract(
             report.failures.append(
                 f"{operation.id}: {operation.method} {key} is not bearer-reachable in the snapshot"
             )
-        _check_path_parameters(operation, key, document, snapshot, report)
+        _check_path_parameters(operation, key, document, paths.get(key) or {}, snapshot, report)
         _check_model(
             operation.id,
             "request",
@@ -135,7 +135,7 @@ def format_report(report: ContractReport) -> str:
     )
     lines.append(
         f"bearer-reachable snapshot operations: {report.bearer_operations};"
-        f" session-only operations excluded by policy: {report.excluded_operations}"
+        f" non-bearer operations excluded by policy: {report.excluded_operations}"
     )
     lines.extend(f"failure: {failure}" for failure in report.failures)
     lines.append(f"{len(report.failures)} failure(s)")
@@ -155,11 +155,12 @@ def _check_path_parameters(
     operation: Operation,
     key: str,
     document: Mapping[str, Any],
+    path_item: Mapping[str, Any],
     snapshot: Mapping[str, Any],
     report: ContractReport,
 ) -> None:
     placeholders = path_placeholders(key)
-    declared_in_snapshot = _declared_path_parameters(document, snapshot)
+    declared_in_snapshot = _declared_path_parameters(document, path_item, snapshot)
     for name in placeholders:
         if name not in operation.path_params:
             report.failures.append(
@@ -176,9 +177,14 @@ def _check_path_parameters(
             )
 
 
-def _declared_path_parameters(document: Mapping[str, Any], snapshot: Mapping[str, Any]) -> set[str]:
+def _declared_path_parameters(
+    document: Mapping[str, Any],
+    path_item: Mapping[str, Any],
+    snapshot: Mapping[str, Any],
+) -> set[str]:
     names: set[str] = set()
-    for parameter in document.get("parameters") or ():
+    parameters = [*(path_item.get("parameters") or ()), *(document.get("parameters") or ())]
+    for parameter in parameters:
         resolved = _resolve_ref(parameter, snapshot)
         if resolved.get("in") == "path" and resolved.get("name"):
             names.add(resolved["name"])
@@ -220,6 +226,11 @@ def _check_model(
     report: ContractReport,
 ) -> None:
     if model is None:
+        if schema is not None:
+            report.failures.append(
+                f"{operation_id}: {role} schema is declared in the snapshot"
+                " but the registry has no model"
+            )
         return
     name = model.__name__
     if getattr(_generated, name, None) is not model:

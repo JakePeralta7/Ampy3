@@ -24,6 +24,36 @@ def test_every_exported_name_exists() -> None:
     assert "models" in ampy3_client.__all__
 
 
+def test_models_package_exports_only_generated_models() -> None:
+    from ampy3_client import models
+    from ampy3_client.models import _generated
+
+    for leaked in (
+        "Annotated",
+        "Any",
+        "AwareDatetime",
+        "BaseModel",
+        "ConfigDict",
+        "Field",
+        "RootModel",
+        "StrEnum",
+        "constr",
+    ):
+        assert not hasattr(models, leaked), leaked
+    assert "VersionResponse" in _generated.__all__
+    assert set(_generated.__all__) <= set(dir(_generated))
+
+
+def test_version_falls_back_when_the_distribution_is_not_installed(monkeypatch) -> None:
+    from ampy3_client import _version
+
+    def missing(name: str) -> str:
+        raise importlib.metadata.PackageNotFoundError(name)
+
+    monkeypatch.setattr(_version.importlib.metadata, "version", missing)
+    assert _version._installed_version() == _version.DEVELOPMENT_VERSION
+
+
 def test_every_registry_id_is_typed() -> None:
     assert set(typed_operation_ids()) == set(default_registry().ids())
 

@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import subprocess
+import sys
 from dataclasses import replace
+from pathlib import Path
 
 import pytest
 
@@ -10,6 +13,8 @@ from ampy3_client.errors import ConfigurationError
 from ampy3_client.operations import default_registry
 from ampy3_client.registry import OperationRegistry, PaginationKind, Scope
 from ampy3_client.registry import main as registry_main
+
+PROJECT_DIR = Path(__file__).resolve().parents[1]
 
 
 def _base():
@@ -87,6 +92,11 @@ def test_default_registry_keeps_trailing_slash_paths() -> None:
             [replace(_base(), path="/api/v1/x", path_params=("a",))],
             "does not appear in the path",
         ),
+        (
+            [replace(_base(), pagination=PaginationKind.LIMIT_OFFSET, page_size_cap=0)],
+            "page_size_cap must be >= 1",
+        ),
+        ([replace(_base(), page_size_cap=10)], "page_size_cap on a non-paginated operation"),
     ],
 )
 def test_incoherent_registries_are_rejected(operations, expected) -> None:
@@ -99,6 +109,19 @@ def test_registry_cli_check_passes(capsys) -> None:
     captured = capsys.readouterr()
     assert "registry OK: 44 operations" in captured.out
     assert "system.version" in captured.out
+
+
+def test_the_module_cli_runs_without_a_runpy_warning() -> None:
+    result = subprocess.run(
+        [sys.executable, "-m", "ampy3_client", "--check"],
+        cwd=PROJECT_DIR,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert result.returncode == 0, result.stderr
+    assert "registry OK: 44 operations" in result.stdout
+    assert "RuntimeWarning" not in result.stderr
 
 
 def test_registry_cli_check_fails_for_an_invalid_table(monkeypatch, capsys) -> None:

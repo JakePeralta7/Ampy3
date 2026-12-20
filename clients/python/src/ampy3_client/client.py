@@ -67,6 +67,8 @@ __all__ = ["Ampy3Client", "AsyncAmpy3Client"]
 def _require_token(token: SecretStr) -> SecretStr:
     if not isinstance(token, SecretStr):
         raise ConfigurationError("the bearer token must be a pydantic SecretStr")
+    if not token.get_secret_value().strip():
+        raise ConfigurationError("the bearer token must not be empty")
     return token
 
 
@@ -200,6 +202,7 @@ class Ampy3Client:
             max_rows=max_rows,
             items_field=operation.items_field,
             total_field=operation.total_field,
+            page_size_cap=operation.page_size_cap,
         )
 
     def _paginated(self, operation_id: str):
@@ -362,6 +365,7 @@ class AsyncAmpy3Client:
             max_rows=max_rows,
             items_field=operation.items_field,
             total_field=operation.total_field,
+            page_size_cap=operation.page_size_cap,
         )
 
     async def aclose(self) -> None:

@@ -59,6 +59,7 @@ class Page[T]:
         offset: int = 0,
         items_field: str | None = None,
         total_field: str | None = None,
+        probed: bool = True,
     ) -> Page[Any]:
         """Normalize one executor result.
 
@@ -69,8 +70,10 @@ class Page[T]:
 
         ``limit`` is the page size the caller asked the server for; the
         response is expected to have been requested with ``limit + 1`` rows so
-        that ``has_more`` is reliable. When ``limit`` is ``None``, ``has_more``
-        falls back to the reported total count (or ``False`` when unknown).
+        that ``has_more`` is reliable. When the probe row could not be
+        requested (``probed=False``, for a server-capped page size), a full
+        page still reports more unless the total says the listing ended. A
+        known total count also keeps a short page from ending iteration early.
         """
         items, body_total = _items(result, items_field, total_field)
         total_count = _total_count(result.headers, body_total)
@@ -79,6 +82,10 @@ class Page[T]:
             has_more = len(items) > limit
             if has_more:
                 items = items[:limit]
+            if total_count is not None:
+                has_more = has_more or offset + len(items) < total_count
+            elif not probed and len(items) >= limit:
+                has_more = True
         elif total_count is not None:
             has_more = offset + len(items) < total_count
         return cls(
@@ -98,24 +105,28 @@ def iter_all[T](
     max_rows: int = DEFAULT_MAX_ROWS,
     items_field: str | None = None,
     total_field: str | None = None,
+    page_size_cap: int | None = None,
 ) -> Iterator[T]:
     """Yield every row of a ``limit``/``offset`` listing, ``limit + 1`` per page.
 
     ``fetch(offset, request_limit)`` performs the call and returns its result.
     Iteration stops when the server reports no more rows, when a page is
-    empty, or when ``max_rows`` rows have been yielded.
+    empty, or when ``max_rows`` rows have been yielded. ``page_size_cap`` is
+    the server's maximum ``limit`` for this operation: the probe row is
+    clamped to it instead of sending an invalid ``cap + 1`` request.
     """
-    _validate(page_size, max_rows)
+    _validate(page_size, max_rows, page_size_cap)
     offset = 0
     rows = 0
     while rows < max_rows:
-        display_limit = min(page_size, max_rows - rows)
+        display_limit, request_limit = _limits(page_size, max_rows - rows, page_size_cap)
         page: Page[Any] = Page.from_result(
-            fetch(offset, display_limit + 1),
+            fetch(offset, request_limit),
             limit=display_limit,
             offset=offset,
             items_field=items_field,
             total_field=total_field,
+            probed=request_limit > display_limit,
         )
         remaining = max_rows - rows
         yield from page.items[:remaining]
@@ -132,19 +143,21 @@ async def aiter_all[T](
     max_rows: int = DEFAULT_MAX_ROWS,
     items_field: str | None = None,
     total_field: str | None = None,
+    page_size_cap: int | None = None,
 ) -> AsyncIterator[T]:
     """Async variant of :func:`iter_all` for an awaitable ``fetch``."""
-    _validate(page_size, max_rows)
+    _validate(page_size, max_rows, page_size_cap)
     offset = 0
     rows = 0
     while rows < max_rows:
-        display_limit = min(page_size, max_rows - rows)
+        display_limit, request_limit = _limits(page_size, max_rows - rows, page_size_cap)
         page: Page[Any] = Page.from_result(
-            await fetch(offset, display_limit + 1),
+            await fetch(offset, request_limit),
             limit=display_limit,
             offset=offset,
             items_field=items_field,
             total_field=total_field,
+            probed=request_limit > display_limit,
         )
         remaining = max_rows - rows
         for item in page.items[:remaining]:
@@ -155,11 +168,24 @@ async def aiter_all[T](
             return
 
 
-def _validate(page_size: int, max_rows: int) -> None:
+def _limits(page_size: int, remaining: int, cap: int | None) -> tuple[int, int]:
+    """The display size and the (possibly capped) probe request size."""
+    display_limit = min(page_size, remaining)
+    if cap is not None:
+        display_limit = min(display_limit, cap)
+    request_limit = display_limit + 1
+    if cap is not None:
+        request_limit = min(request_limit, cap)
+    return display_limit, request_limit
+
+
+def _validate(page_size: int, max_rows: int, page_size_cap: int | None = None) -> None:
     if page_size < 1:
         raise ValueError("page_size must be >= 1")
     if max_rows < 0:
         raise ValueError("max_rows must be >= 0")
+    if page_size_cap is not None and page_size_cap < 1:
+        raise ValueError("page_size_cap must be >= 1")
 
 
 def _items(

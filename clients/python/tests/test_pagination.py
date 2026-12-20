@@ -162,9 +162,50 @@ def test_explicit_envelope_metadata_selects_the_list_and_total() -> None:
     )
     assert page.items == (7,)
     assert page.total_count == 9
-    assert not page.has_more
+    # The known total (9) is larger than offset + len(items), so a short page
+    # does not end the listing.
+    assert page.has_more
 
 
 def test_a_missing_named_field_is_a_protocol_error() -> None:
     with pytest.raises(ProtocolError, match="no list field 'nope'"):
         Page.from_result(_result(LogsEnvelope(logs=[], total=0)), items_field="nope")
+
+
+def test_a_short_page_with_a_total_keeps_iterating() -> None:
+    pages = {0: ([1, 2], 5), 2: ([3, 4, 5], 5)}
+
+    def fetch(offset: int, limit: int) -> OperationResult:
+        items, total = pages[offset]
+        return _result({"items": items, "total_count": total})
+
+    assert list(iter_all(fetch, page_size=3, max_rows=10)) == [1, 2, 3, 4, 5]
+
+
+def test_iter_all_clamps_the_probe_to_the_server_cap() -> None:
+    requested: list[int] = []
+
+    def fetch(offset: int, limit: int) -> OperationResult:
+        requested.append(limit)
+        assert limit <= 2
+        items = [offset, offset + 1] if offset < 4 else [4]
+        return _result({"items": items, "total_count": 5})
+
+    assert list(iter_all(fetch, page_size=2, max_rows=10, page_size_cap=2)) == [0, 1, 2, 3, 4]
+    assert requested == [2, 2, 2]
+
+
+def test_a_capped_full_page_without_a_total_continues() -> None:
+    requested: list[int] = []
+
+    def fetch(offset: int, limit: int) -> OperationResult:
+        requested.append(limit)
+        return _result([offset, offset + 1] if offset < 4 else [4])
+
+    assert list(iter_all(fetch, page_size=2, max_rows=10, page_size_cap=2)) == [0, 1, 2, 3, 4]
+    assert requested == [2, 2, 2]
+
+
+def test_an_invalid_page_size_cap_is_rejected() -> None:
+    with pytest.raises(ValueError):
+        list(iter_all(lambda offset, limit: _result([]), page_size_cap=0))

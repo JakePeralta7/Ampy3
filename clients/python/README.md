@@ -194,16 +194,18 @@ Every registered operation is also reachable directly:
 result = client.execute("syncs.history", path_params={"sync_id": 7}, query={"limit": 10})
 ```
 
-`python -m ampy3_client.registry --check` prints the operation table.
+`python -m ampy3_client --check` prints the operation table.
 
 ## Excluded operations
 
-The client covers exactly the operations a bearer token may reach. Session-only
-families are deliberately absent: token management (`/api/v1/tokens`),
-settings/config/secrets, integrations, source and target credential tests,
-websocket tickets, and the auth lifecycle except `GET /api/auth/me` (Plex/OIDC
-login and callbacks, logout, setup). Those are browser-session operations with
-CSRF protection and are refused to bearer callers by the server.
+The client covers exactly the operations a bearer token may reach. The other
+snapshot operations are deliberately absent: the unauthenticated health probes
+(`GET /health`, `GET /health/ready`, `GET /readyz`) and the session-only
+families -- token management (`/api/v1/tokens`), settings/config/secrets,
+integrations, source and target credential tests, and the auth lifecycle except
+`GET /api/auth/me` (Plex/OIDC login and callbacks, logout, setup). The
+session-only families are browser-session operations with CSRF protection,
+refused to bearer callers by the server.
 
 ## Testing without a network
 
@@ -233,7 +235,7 @@ uv run ruff check .
 uv run ruff format --check .
 uv run mypy src
 uv run lint-imports
-uv run python -m ampy3_client.registry --check
+uv run python -m ampy3_client --check
 uv run python scripts/check_openapi_contract.py
 uv run python scripts/generate_models.py   # then commit models/_generated.py
 uv run pytest -q

@@ -3,8 +3,9 @@
 Every entry is an :class:`~ampy3_client.registry.Operation`; the executor and
 the resources read this metadata instead of branching on ids. The table covers
 exactly the operations a bearer API token may reach: operations whose OpenAPI
-security includes ``bearerAuth``. Session-only families (token management,
-settings, integrations, credential tests, the auth lifecycle besides
+security includes ``bearerAuth``. Non-bearer operations (the unauthenticated
+health probes and the session-only families: token management, settings,
+integrations, credential tests, the auth lifecycle besides
 ``GET /api/auth/me``) are deliberately absent -- see the README.
 """
 
@@ -82,6 +83,7 @@ OPERATIONS: tuple[Operation, ...] = (
         pagination=PaginationKind.LIMIT_OFFSET,
         items_field="logs",
         total_field="total",
+        page_size_cap=500,
         summary="List audit log entries (limit/offset, optional event_type).",
     ),
     # -- auth --------------------------------------------------------------
@@ -493,6 +495,7 @@ OPERATIONS: tuple[Operation, ...] = (
         response_model=ApiV1SyncsSyncIdHistoryGetResponse,
         retry_safe=True,
         pagination=PaginationKind.LIMIT_OFFSET,
+        page_size_cap=1000,
         path_params=("sync_id",),
         summary="Run history for one sync (limit/offset).",
     ),
@@ -543,6 +546,7 @@ OPERATIONS: tuple[Operation, ...] = (
         pagination=PaginationKind.LIMIT_OFFSET,
         items_field="tracks",
         total_field="total_count",
+        page_size_cap=5000,
         path_params=("sync_id",),
         summary="Track listing for a sync record (limit/offset).",
     ),

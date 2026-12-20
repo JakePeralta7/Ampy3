@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+import logging
+import traceback
 
 import pytest
 from pydantic import SecretStr
@@ -13,13 +15,14 @@ from ampy3_client.errors import (
     ProtocolError,
     ServerError,
     TransportError,
+    ValidationFailedError,
 )
-from ampy3_client.executor import SyncExecutor
+from ampy3_client.executor import AsyncExecutor, SyncExecutor
 from ampy3_client.models import SyncTriggerRequest, VersionResponse
 from ampy3_client.operations import default_registry
 from ampy3_client.registry import Operation, OperationRegistry, Scope
 from ampy3_client.retry import RetryPolicy
-from ampy3_client.testing import FakeTransport, make_problem, make_response
+from ampy3_client.testing import AsyncFakeTransport, FakeTransport, make_problem, make_response
 
 BASE_URL = "https://ampy3.example.test"
 VERSION_BODY = {
@@ -288,3 +291,137 @@ def test_retry_policy_is_bounded() -> None:
     with pytest.raises(ServerError):
         _executor(transport, retry=policy).execute("system.version")
     assert len(transport.requests) == 2
+
+
+def _token_problem(status: int, token: str):
+    return make_problem(
+        status,
+        code=f"code_{token}",
+        detail=f"detail {token}",
+        title=f"title {token}",
+        request_id=f"rid-{token}",
+        errors=[
+            {
+                "field": f"field_{token}",
+                "code": f"error_code_{token}",
+                "detail": f"error detail {token}",
+            }
+        ],
+    )
+
+
+def _assert_clean(token: str, *values: object) -> None:
+    for value in values:
+        assert token not in repr(value)
+        assert token not in str(value)
+
+
+def test_problem_redaction_covers_every_string_attribute_and_traceback() -> None:
+    token = "amp_super-secret-value"
+    transport = FakeTransport([_token_problem(422, token)])
+    with pytest.raises(ValidationFailedError) as info:
+        _executor(transport, token=SecretStr(token)).execute("system.version")
+    error = info.value
+    formatted = "".join(traceback.format_exception(error))
+    _assert_clean(
+        token,
+        error,
+        vars(error),
+        error.args,
+        error.fields,
+        [entry.field for entry in error.errors],
+        [entry.code for entry in error.errors],
+        [entry.detail for entry in error.errors],
+        formatted,
+    )
+    assert error.title is not None and "[REDACTED]" in error.title
+    assert error.detail.startswith("detail [REDACTED]")
+    assert all(
+        "[REDACTED]" in message for messages in error.fields.values() for message in messages
+    )
+
+
+def test_transport_error_redacts_the_cause_and_context_chain() -> None:
+    token = "amp_super-secret-value"
+    try:
+        try:
+            raise ValueError(f"inner failure {token}")
+        except ValueError as inner:
+            raise RuntimeError(f"outer failure {token}") from inner
+    except RuntimeError as failure:
+        failure.add_note(f"note {token}")
+        cause = failure
+    transport = FakeTransport([cause])
+    with pytest.raises(TransportError) as info:
+        _executor(transport, token=SecretStr(token), retry=RetryPolicy(max_attempts=1)).execute(
+            "system.version"
+        )
+    error = info.value
+    assert error.__cause__ is cause
+    formatted = "".join(traceback.format_exception(error))
+    _assert_clean(
+        token,
+        error,
+        vars(error),
+        cause,
+        vars(cause),
+        cause.args,
+        cause.__notes__,
+        cause.__cause__,
+        vars(cause.__cause__),
+        cause.__cause__.args,
+        cause.__context__,
+        formatted,
+    )
+
+
+def test_a_logged_traceback_never_contains_the_token(caplog) -> None:
+    token = "amp_super-secret-value"
+    transport = FakeTransport([_token_problem(500, token)])
+    logger = logging.getLogger("ampy3_client.test")
+    with caplog.at_level(logging.ERROR, logger=logger.name):
+        try:
+            _executor(transport, token=SecretStr(token)).execute("system.version")
+        except ServerError:
+            logger.exception("request failed")
+    assert token not in caplog.text
+    assert "[REDACTED]" in caplog.text
+
+
+async def test_async_problem_redaction_matches_the_sync_executor() -> None:
+    token = "amp_super-secret-value"
+    transport = AsyncFakeTransport([_token_problem(404, token)])
+    executor = AsyncExecutor(
+        transport,
+        registry=default_registry(),
+        base_url=BASE_URL,
+        token=SecretStr(token),
+    )
+    with pytest.raises(NotFoundError) as info:
+        await executor.execute("schedules.get", path_params={"sync_id": 1})
+    error = info.value
+    formatted = "".join(traceback.format_exception(error))
+    _assert_clean(token, error, vars(error), error.fields, formatted)
+
+
+def test_a_validation_cause_is_replaced_with_a_redacted_stand_in() -> None:
+    token = "amp_super-secret-value"
+    transport = FakeTransport(
+        [make_response(200, {"version": [token], "repository_url": "https://example.test"})]
+    )
+    with pytest.raises(ProtocolError) as info:
+        _executor(transport, token=SecretStr(token)).execute("system.version")
+    error = info.value
+    formatted = "".join(traceback.format_exception(error))
+    _assert_clean(token, error, vars(error), error.__cause__, vars(error.__cause__), formatted)
+    assert error.__context__ is None
+
+
+def test_executor_rejects_an_empty_token() -> None:
+    with pytest.raises(ConfigurationError, match="must not be empty"):
+        SyncExecutor(
+            FakeTransport(),
+            registry=default_registry(),
+            base_url=BASE_URL,
+            token=SecretStr("   "),
+        )

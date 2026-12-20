@@ -29,6 +29,7 @@ from ._version import __version__
 from .errors import (
     Ampy3ClientError,
     ConfigurationError,
+    ProblemError,
     ProtocolError,
     RateLimitedError,
     TransportError,
@@ -65,6 +66,7 @@ type BodyValue = BaseModel | Mapping[str, Any] | bytes | None
 type ResponseData = BaseModel | Mapping[str, Any] | list[Any] | None
 
 _REDACTED = "[REDACTED]"
+_CHAIN_ATTRIBUTES = frozenset({"args", "__cause__", "__context__", "__notes__", "__traceback__"})
 _BEARER_RE = re.compile(r"(?i)\bbearer\s+[A-Za-z0-9\-._~+/]+=*")
 _AUTH_HEADER_RE = re.compile(r"(?i)\b(proxy-authorization|authorization)\s*[:=]\s*[^\r\n]+")
 _TOKEN_PAIR_RE = re.compile(
@@ -100,6 +102,8 @@ class _ExecutorCore:
     ) -> None:
         if not isinstance(token, SecretStr):
             raise ConfigurationError("the bearer token must be a pydantic SecretStr")
+        if not token.get_secret_value().strip():
+            raise ConfigurationError("the bearer token must not be empty")
         self._registry = registry
         self._base_url = base_url
         self._token = token
@@ -187,8 +191,7 @@ class _ExecutorCore:
             retry_after=retry_after,
         )
 
-    @staticmethod
-    def _map_success(operation: Operation, response: RawResponse) -> ResponseData:
+    def _map_success(self, operation: Operation, response: RawResponse) -> ResponseData:
         if response.status_code in (204, 205):
             if response.content:
                 raise ProtocolError(
@@ -209,6 +212,7 @@ class _ExecutorCore:
         try:
             payload = json.loads(response.content)
         except (UnicodeDecodeError, ValueError) as exc:
+            self._redact_exception(exc)
             raise ProtocolError(
                 f"{operation.id} returned a body that is not valid JSON.",
                 status=response.status_code,
@@ -225,15 +229,83 @@ class _ExecutorCore:
         try:
             return operation.response_model.model_validate(payload)
         except ValidationError as exc:
-            raise ProtocolError(
+            message = (
                 f"{operation.id} response did not match"
-                f" {operation.response_model.__name__} ({exc.error_count()} error(s)).",
+                f" {operation.response_model.__name__} ({exc.error_count()} error(s))."
+            )
+            # ValidationError keeps its input inside pydantic-core and cannot be
+            # rewritten in place, so chain a redacted stand-in instead and drop
+            # the implicit context (the raise happens after the except block).
+            cause = RuntimeError(self._redact(str(exc)))
+            error = ProtocolError(
+                message,
                 status=response.status_code,
                 request_id=response.request_id,
-            ) from exc
+            )
+            error.__cause__ = cause
+            error.__suppress_context__ = True
+        raise error
 
     def _redact(self, text: str) -> str:
         return _redact(text, self._token.get_secret_value())
+
+    def _redact_exception(self, exc: BaseException | None, seen: set[int] | None = None) -> None:
+        """Redact the bearer token in place from exc and its cause/context chain.
+
+        Every string attribute (problem envelope fields, args, notes and
+        arbitrary instance attributes) is rewritten, so str, repr, vars and
+        traceback.format_exception cannot leak the token.
+        """
+        if exc is None:
+            return
+        if seen is None:
+            seen = set()
+        if id(exc) in seen:
+            return
+        seen.add(id(exc))
+        secret = self._token.get_secret_value()
+        if isinstance(exc, Ampy3ClientError):
+            exc.code = _redact(exc.code, secret)
+            exc.detail = _redact(exc.detail, secret)
+            if exc.title is not None:
+                exc.title = _redact(exc.title, secret)
+            if exc.problem_type is not None:
+                exc.problem_type = _redact(exc.problem_type, secret)
+            if exc.instance is not None:
+                exc.instance = _redact(exc.instance, secret)
+            if exc.request_id is not None:
+                exc.request_id = _redact(exc.request_id, secret)
+            exc.errors = tuple(
+                ProblemError(
+                    field=_redact(entry.field, secret),
+                    code=_redact(entry.code, secret),
+                    detail=_redact(entry.detail, secret),
+                )
+                for entry in exc.errors
+            )
+            exc.args = (exc.detail,)
+        else:
+            try:
+                exc.args = _redact_value(exc.args, secret)
+            except Exception:
+                pass
+        notes = getattr(exc, "__notes__", None)
+        if notes:
+            try:
+                exc.__notes__ = _redact_value(notes, secret)
+            except Exception:
+                pass
+        for attribute, value in list(vars(exc).items()):
+            if attribute in _CHAIN_ATTRIBUTES:
+                continue
+            redacted = _redact_value(value, secret)
+            if redacted is not value:
+                try:
+                    setattr(exc, attribute, redacted)
+                except Exception:
+                    pass
+        self._redact_exception(exc.__cause__, seen)
+        self._redact_exception(exc.__context__, seen)
 
     def _transport_error(
         self, operation: Operation, exc: Exception, request_id: str | None
@@ -303,7 +375,9 @@ class SyncExecutor(_ExecutorCore):
                 if decision.retry:
                     self._sleep(decision.delay or 0.0)
                     continue
-                raise self._transport_error(operation, exc, request_id) from exc
+                transport_error = self._transport_error(operation, exc, request_id)
+                self._redact_exception(exc)
+                raise transport_error from exc
             elapsed = self._clock() - started
             if 200 <= response.status_code < 300:
                 data = self._map_success(operation, response)
@@ -334,10 +408,7 @@ class SyncExecutor(_ExecutorCore):
             self._raise_error(error)
 
     def _raise_error(self, error: Ampy3ClientError) -> NoReturn:
-        redacted = self._redact(error.detail)
-        if redacted != error.detail:
-            error.detail = redacted
-            error.args = (redacted,)
+        self._redact_exception(error)
         raise error
 
 
@@ -399,7 +470,9 @@ class AsyncExecutor(_ExecutorCore):
                 if decision.retry:
                     await self._sleep(decision.delay or 0.0)
                     continue
-                raise self._transport_error(operation, exc, request_id) from exc
+                transport_error = self._transport_error(operation, exc, request_id)
+                self._redact_exception(exc)
+                raise transport_error from exc
             elapsed = self._clock() - started
             if 200 <= response.status_code < 300:
                 data = self._map_success(operation, response)
@@ -430,10 +503,7 @@ class AsyncExecutor(_ExecutorCore):
             self._raise_error(error)
 
     def _raise_error(self, error: Ampy3ClientError) -> NoReturn:
-        redacted = self._redact(error.detail)
-        if redacted != error.detail:
-            error.detail = redacted
-            error.args = (redacted,)
+        self._redact_exception(error)
         raise error
 
 
@@ -467,6 +537,24 @@ def _content(body: BodyValue) -> bytes | None:
     raise ConfigurationError(
         f"request body must be a BaseModel, a mapping or bytes, got {type(body).__name__}"
     )
+
+
+def _redact_value(value: Any, secret: str) -> Any:
+    """Redact every string nested in an exception attribute value."""
+    if isinstance(value, str):
+        return _redact(value, secret)
+    if isinstance(value, (bytes, bytearray)):
+        text = bytes(value).decode("utf-8", "replace")
+        return _redact(text, secret).encode("utf-8")
+    if isinstance(value, tuple):
+        return tuple(_redact_value(item, secret) for item in value)
+    if isinstance(value, list):
+        return [_redact_value(item, secret) for item in value]
+    if isinstance(value, dict):
+        return {
+            _redact_value(key, secret): _redact_value(item, secret) for key, item in value.items()
+        }
+    return value
 
 
 def _redact(text: str, secret: str) -> str:
