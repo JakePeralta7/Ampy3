@@ -661,6 +661,10 @@ quoin-metrics==0.1.1 \
     --hash=sha256:12b276d7bf323c08d8738cb81499c6be38e430cc62b756d3cc820276a044254e \
     --hash=sha256:c3716414e762d2f1267258fcfdf44ed26aee10bc193ae3b489bf37f5fdd42da4
     # via ampy3
+quoin-net==0.1.0 \
+    --hash=sha256:4bda51b145926773c1ef76a96ab95b484d985b27cec92f504cc99e546828075e \
+    --hash=sha256:f25391e851ffd2e0cf6fec210e2b6e57d0cf3b3518886cc4badcfe09f0d7236b
+    # via ampy3
 redis==8.2.0 \
     --hash=sha256:4ff649f10fae5e7e97798fb2a84e84a0a66e98310d75cad2b5a572ce0f9f15a7 \
     --hash=sha256:58b1493d83ba8f0e3ffe6bd781194ca5c01c91267ae03d29c1087b0b3c7d79c9

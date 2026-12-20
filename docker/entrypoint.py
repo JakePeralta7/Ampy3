@@ -1,8 +1,10 @@
 #!/usr/bin/env python
 """Entrypoint script for Ampy3 web service.
 
-Reads proxy configuration from the database and starts uvicorn with appropriate
---proxy-headers and --forwarded-allow-ips settings.
+Waits for PostgreSQL, checks whether first-run setup is needed and starts
+uvicorn. Forwarded headers are resolved by the application's own ASGI
+middleware from the UI-owned proxy settings (ADR 0019); uvicorn's separate
+--proxy-headers layer is deliberately not enabled.
 """
 
 import os
@@ -114,79 +116,9 @@ def wait_for_database(max_retries: int = 30, retry_delay: int = 1) -> bool:
     return False
 
 
-def get_proxy_config() -> tuple[bool, list[str]]:
-    """Read proxy configuration from database.
-
-    Returns (behind_proxy, trusted_proxies_list)
-    """
-    try:
-        database_url = build_database_url()
-
-        if not psycopg:
-            print("WARNING: psycopg not available, skipping proxy config", file=sys.stderr)
-            return False, []
-
-        # Parse connection string using urllib.parse for robustness
-        try:
-            user, password, host, port, db = parse_database_url(database_url)
-        except ValueError as e:
-            print(f"WARNING: {e}", file=sys.stderr)
-            return False, []
-
-        conn = psycopg.connect(user=user, password=password, host=host, port=port, dbname=db)
-        cursor = conn.cursor()
-
-        # Query config table for proxy settings
-        cursor.execute(
-            "SELECT value FROM config WHERE key = %s",
-            ("behind_proxy",),
-        )
-        behind_proxy_row = cursor.fetchone()
-        behind_proxy = (
-            behind_proxy_row[0].lower() in ("true", "1", "yes") if behind_proxy_row else False
-        )
-
-        cursor.execute(
-            "SELECT value FROM config WHERE key = %s",
-            ("trusted_proxies",),
-        )
-        trusted_proxies_row = cursor.fetchone()
-        trusted_proxies_str = trusted_proxies_row[0] if trusted_proxies_row else ""
-        trusted_proxies = (
-            [ip.strip() for ip in trusted_proxies_str.split(",") if ip.strip()]
-            if trusted_proxies_str
-            else []
-        )
-
-        cursor.close()
-        conn.close()
-
-        return behind_proxy, trusted_proxies
-
-    except Exception as e:
-        print(f"WARNING: Failed to read proxy config from database: {e}", file=sys.stderr)
-        return False, []
-
-
 def build_uvicorn_cmd() -> list[str]:
-    """Build uvicorn command with proxy configuration."""
+    """Build the uvicorn command (proxy headers are the app's job)."""
     cmd = ["uvicorn", "main:app", "--host", "0.0.0.0", "--port", "80"]
-
-    behind_proxy, trusted_proxies = get_proxy_config()
-
-    if behind_proxy and trusted_proxies:
-        cmd.append("--proxy-headers")
-        cmd.append(f"--forwarded-allow-ips={','.join(trusted_proxies)}")
-        print(
-            f"Proxy config: behind_proxy=true, trusted_ips={','.join(trusted_proxies)}",
-            file=sys.stderr,
-        )
-    elif behind_proxy:
-        print(
-            "WARNING: behind_proxy=true but trusted_proxies is empty"
-            " — proxy headers will NOT be trusted",
-            file=sys.stderr,
-        )
 
     # Check if initial setup is required
     setup_needed = check_setup_required()

@@ -6,10 +6,10 @@ from typing import Any
 
 from fastapi import APIRouter
 from fastapi.websockets import WebSocket
+from quoin_net import origin_allowed, origin_tuple
 
 from src.app.auth.dependencies import SESSION_COOKIE
 from src.app.auth.tokens import verify_session
-from src.app.core.http_middleware import origin_tuple
 from src.app.services.audit import log_security_event, set_audit_actor
 from src.app.services.crypto import get_session_signing_key
 from src.app.services.schedule_service import user_owns_schedule
@@ -93,23 +93,19 @@ def _origin_allowed(websocket: WebSocket) -> bool:
         return True
     if not origin:
         return True
-    origin_normalized = origin_tuple(origin)
-    if origin_normalized is None:
+    if origin_tuple(origin) is None:
         return False
 
-    candidates: set[tuple[str, str, int]] = set()
-    app_origin = origin_tuple(settings.app_url or "")
-    if app_origin is not None:
-        candidates.add(app_origin)
+    candidates: list[str] = []
+    if settings.app_url:
+        candidates.append(settings.app_url)
 
     url = getattr(websocket, "url", None)
     url_scheme = ""
     if url is not None:
         url_text = str(url)
         url_scheme = url_text.split("://", 1)[0].lower()
-        url_origin = origin_tuple(url_text)
-        if url_origin is not None:
-            candidates.add(url_origin)
+        candidates.append(url_text)
 
     try:
         host = headers.get("host")
@@ -117,11 +113,9 @@ def _origin_allowed(websocket: WebSocket) -> bool:
         host = None
     if host:
         scheme = "https" if url_scheme in ("wss", "https") else "http"
-        host_origin = origin_tuple(f"{scheme}://{host}")
-        if host_origin is not None:
-            candidates.add(host_origin)
+        candidates.append(f"{scheme}://{host}")
 
-    return origin_normalized in candidates
+    return origin_allowed(origin, candidates, allow_missing=False)
 
 
 async def _authenticate(websocket: WebSocket) -> dict[str, Any] | None:
