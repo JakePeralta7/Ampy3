@@ -29,6 +29,7 @@ dependencies = [
     "prometheus-client>=0.26.0,<1",
     "dispatch-client==1.0.0",
     "quoin-auth==0.1.0",
+    "quoin-metrics==0.1.0",
 ]
 
 [project.optional-dependencies]
