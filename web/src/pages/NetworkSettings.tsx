@@ -1,7 +1,6 @@
 import {
   Alert,
   CheckboxField,
-  ErrorSummary,
   Field,
   fieldErrorsToSummaryItems,
   SettingsSaveBar,
@@ -12,6 +11,7 @@ import { AlertCircle } from "lucide-react";
 import { useState } from "react";
 import { SettingsAlerts } from "../components/Settings/SettingsAlerts";
 import { useRegisterSettingsDraft } from "../components/Settings/SettingsDraftGuard";
+import { SettingsErrorSummary } from "../components/Settings/SettingsErrorSummary";
 import { SettingsGroupSection } from "../components/Settings/SettingsGroupSection";
 import { SettingsPageLayout } from "../components/Settings/SettingsPageLayout";
 import { isSettingsConditionActive, NETWORK_GROUPS } from "../components/Settings/settingsGroups";
@@ -104,7 +104,7 @@ export function NetworkSettingsPage() {
 
   return (
     <SettingsPageLayout title="Network" subtitle="Reverse proxy configuration">
-      <ErrorSummary errors={summaryErrors} documentTitle="Network" className="mb-6" />
+      <SettingsErrorSummary errors={summaryErrors} documentTitle="Network" className="mb-6" />
       <SettingsAlerts error={error} success={success} />
       <RestartNotice keys={restartRequired} className="mb-6" />
 
@@ -124,7 +124,7 @@ export function NetworkSettingsPage() {
             <SettingsGroupSection
               group={trustedProxiesGroup}
               stateInput={groupState(trustedProxiesGroup)}
-              headingLevel={4}
+              headingLevel={3}
             >
               <div className="space-y-4">
                 <Field

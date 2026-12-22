@@ -12,11 +12,18 @@ only the presentation and interaction surface is shared.
   The desktop sidebar is the primary navigation; below `md` a section selector
   (`SettingsNavSelect`) provides the same nine destinations. There is no second
   Settings navigation level (no tab bar inside a page).
-- Every Settings page renders `Settings > <page>` breadcrumbs.
+- Every Settings page renders `Settings > <page>` breadcrumbs, including the
+  nested rule editor at `/settings/matching/:ruleId` (`Settings > Match rules > <rule>`).
+- Headings are `h2` under the page `h1` (group disclosures and section cards);
+  only a group nested inside another group (the trusted-proxies group) drops
+  to `h3`.
 - The **save unit is the page**: Save writes the page's form and Discard resets
   exactly that unit. There is no cross-page draft, so a separate "Discard all"
   lives in the leave guard shown when navigating away with unsaved changes
-  (including a typed or cleared write-only secret).
+  (including a typed or cleared write-only secret). Sources and Targets inline
+  drafts (auth headers, target API keys, timeouts) register with the same guard
+  and expose Discard: Sources per page, Targets per connection card (each card
+  is its own save unit).
 
 ## Shared primitives
 
@@ -31,7 +38,16 @@ only the presentation and interaction surface is shared.
   full-width buttons on small screens.
 - `SettingsNavSelect` - the mobile section selector.
 - `fieldErrorsToSummaryItems` - field-keyed errors to `ErrorSummary` items with
-  links to the matching control.
+  links to the matching control. `SettingsErrorSummary` wraps it: activating an
+  item also expands a group the user had manually collapsed, since the shared
+  disclosure deliberately lets a manual choice win over `forceOpen`.
+
+## Known deviations
+
+- Connection cards use `SettingsSaveBar sticky={false}`. Connections renders
+  one save unit per connection card (several per integration), so a stack of
+  sticky bars would cover the page; the bar stays with its card instead.
+  Revisit if Connections ever shows a single card.
 
 ## Metadata source (temporary exception)
 

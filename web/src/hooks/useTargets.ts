@@ -30,6 +30,8 @@ export interface UseTargetsReturn {
   testingById: Record<string, boolean>;
   testResultById: Record<string, "pass" | "fail" | null>;
   setField: (key: string, val: string) => void;
+  /** Drop one target card's draft (including a typed secret) back to the baseline. */
+  discard: (targetId: string) => void;
   testConnection: (targetId: string) => Promise<void>;
   save: (targetId: string) => Promise<void>;
   lastUpdated: Date | null;
@@ -139,6 +141,21 @@ export function useTargets(): UseTargetsReturn {
     [targetForKey],
   );
 
+  const discard = useCallback((targetId: string) => {
+    const target = targetsRef.current.find((t) => t.id === targetId);
+    if (!target) return;
+    const previous = originalRef.current;
+    setValues((prev) => {
+      const next = { ...prev };
+      for (const field of target.config_fields) {
+        next[field.key] = previous[field.key] ?? "";
+      }
+      valuesRef.current = next;
+      return next;
+    });
+    setTestResultById((prev) => ({ ...prev, [targetId]: null }));
+  }, []);
+
   const testConnection = useCallback(async (targetId: string) => {
     setTestingById((prev) => ({ ...prev, [targetId]: true }));
     setTestResultById((prev) => ({ ...prev, [targetId]: null }));
@@ -211,6 +228,7 @@ export function useTargets(): UseTargetsReturn {
     testingById,
     testResultById,
     setField,
+    discard,
     testConnection,
     save,
     lastUpdated: dataUpdatedAt ? new Date(dataUpdatedAt) : null,

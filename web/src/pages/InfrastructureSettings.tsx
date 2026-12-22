@@ -3,7 +3,6 @@ import {
   Badge,
   Card,
   CheckboxField,
-  ErrorSummary,
   Field,
   fieldErrorsToSummaryItems,
   Input,
@@ -15,6 +14,7 @@ import { useState } from "react";
 import type { SettingsUpdate } from "../api/settings";
 import { SettingsAlerts } from "../components/Settings/SettingsAlerts";
 import { useRegisterSettingsDraft } from "../components/Settings/SettingsDraftGuard";
+import { SettingsErrorSummary } from "../components/Settings/SettingsErrorSummary";
 import { SettingsGroupSection } from "../components/Settings/SettingsGroupSection";
 import { SettingsPageLayout } from "../components/Settings/SettingsPageLayout";
 import {
@@ -297,7 +297,11 @@ export function InfrastructureSettingsPage() {
       subtitle="Configure caching, retention, timeouts, logging, concurrency, and limits"
       maxWidth="md"
     >
-      <ErrorSummary errors={summaryErrors} documentTitle="Infrastructure" className="mb-6" />
+      <SettingsErrorSummary
+        errors={summaryErrors}
+        documentTitle="Infrastructure"
+        className="mb-6"
+      />
       <SettingsAlerts error={error} success={success} />
       <RestartNotice keys={restartRequired} className="mb-6" />
 

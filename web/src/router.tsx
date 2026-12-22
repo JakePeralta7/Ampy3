@@ -1,5 +1,5 @@
 import { QueryClientProvider } from "@tanstack/react-query";
-import { FirstRunShell, PageLayout } from "@ui";
+import { FirstRunShell } from "@ui";
 import { ReactRouterUiProvider } from "@ui/adapters/react-router";
 import { SlidersHorizontal } from "lucide-react";
 import { lazy, Suspense } from "react";
@@ -10,6 +10,7 @@ import { ProtectedRoute } from "./components/auth/ProtectedRoute";
 import { ExploreLayout } from "./components/Explore/ExploreLayout";
 import { Ampy3AppLayout } from "./components/layout/Ampy3AppLayout";
 import { SettingsLayout } from "./components/Settings/SettingsLayout";
+import { SettingsPageLayout } from "./components/Settings/SettingsPageLayout";
 import { Ampy3Icon } from "./components/ui/Ampy3Icon";
 import { AuthProvider } from "./contexts/AuthContext";
 import { ApiTokensSettingsPage } from "./pages/ApiTokensSettings";
@@ -75,7 +76,7 @@ function UnifiedSetupLoadingFallback() {
 
 /**
  * Route-level loading fallback for the lazy RuleProgram chunk: the real
- * page shell (same PageLayout header the page itself renders) with a
+ * page shell (same SettingsPageLayout header the page itself renders) with a
  * bordered placeholder occupying the canvas/program area. Everything
  * outside the lazy route — app sidebar/header, SettingsLayout — renders
  * immediately; only the program area shows this placeholder until the
@@ -83,8 +84,9 @@ function UnifiedSetupLoadingFallback() {
  */
 function RuleProgramLoadingFallback() {
   return (
-    <PageLayout
+    <SettingsPageLayout
       title="Match rule"
+      breadcrumbLabel="Match rules / Rule editor"
       icon={<SlidersHorizontal size={28} className="text-fg-muted" />}
       subtitle="Rule program canvas"
     >
@@ -94,7 +96,7 @@ function RuleProgramLoadingFallback() {
           <span className="invisible">Updated</span>
         </div>
       </div>
-    </PageLayout>
+    </SettingsPageLayout>
   );
 }
 

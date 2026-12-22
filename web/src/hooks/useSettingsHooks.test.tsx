@@ -135,6 +135,22 @@ describe("settings hooks (TanStack)", () => {
     expect(toastSuccess).toHaveBeenCalledWith("YouTube Music settings saved");
   });
 
+  it("useSources discard drops a typed auth draft and timeout edit", async () => {
+    const { result } = renderHook(() => useSources(), { wrapper: freshWrapper() });
+    await waitFor(() => expect(result.current.loading).toBe(false));
+    await waitFor(() => expect(result.current.values.yt_dlp_timeout).toBe("60"));
+
+    act(() => result.current.setField("ytmusic_auth", "headers-json"));
+    act(() => result.current.setField("yt_dlp_timeout", "45"));
+    expect(result.current.hasChanges).toBe(true);
+
+    act(() => result.current.discard());
+
+    expect(result.current.values.ytmusic_auth).toBe("");
+    expect(result.current.values.yt_dlp_timeout).toBe("60");
+    expect(result.current.hasChanges).toBe(false);
+  });
+
   it("useTargets loads metadata + values and save invalidates the settings query", async () => {
     const { result } = renderHook(() => useTargets(), { wrapper: freshWrapper() });
     await waitFor(() => expect(result.current.targets).toHaveLength(1));
@@ -150,6 +166,19 @@ describe("settings hooks (TanStack)", () => {
     expect(updateSettings).toHaveBeenCalledWith({ plex_host: "http://other:32400" });
     await waitFor(() => expect(getSettings.mock.calls.length).toBeGreaterThan(settingsCallsBefore));
     expect(toastSuccess).toHaveBeenCalledWith("Plex settings saved");
+  });
+
+  it("useTargets discard resets one card's typed secret and edits", async () => {
+    const { result } = renderHook(() => useTargets(), { wrapper: freshWrapper() });
+    await waitFor(() => expect(result.current.values.plex_host).toBe("http://plex:32400"));
+
+    act(() => result.current.setField("plex_host", "http://other:32400"));
+    act(() => result.current.setField("plex_token", "typed-secret"));
+
+    act(() => result.current.discard("Plex"));
+
+    expect(result.current.values.plex_host).toBe("http://plex:32400");
+    expect(result.current.values.plex_token).toBe("");
   });
 
   it("useTargets surfaces a settings load failure inline (no toast)", async () => {

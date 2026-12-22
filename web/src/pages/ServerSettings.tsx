@@ -75,7 +75,7 @@ export function ServerSettingsPage() {
 
       <form onSubmit={handleSubmit} className="space-y-6" noValidate>
         <Card>
-          <h3 className="mb-4 text-section-title text-fg">Application</h3>
+          <h2 className="mb-4 text-section-title text-fg">Application</h2>
 
           <div className="space-y-4">
             <Field
@@ -113,7 +113,7 @@ export function ServerSettingsPage() {
         </Card>
 
         <Card>
-          <h3 className="mb-4 text-section-title text-fg">Database</h3>
+          <h2 className="mb-4 text-section-title text-fg">Database</h2>
           <p className="rounded bg-bg-muted p-3 text-sm text-fg-muted">
             ℹ️ Database connection is configured at deployment time via environment variables
             (DATABASE_USERNAME, DATABASE_PASSWORD) and cannot be changed in the UI.

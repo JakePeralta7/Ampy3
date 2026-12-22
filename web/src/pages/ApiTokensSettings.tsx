@@ -145,7 +145,7 @@ export function ApiTokensSettingsPage() {
       )}
 
       <Card className="mb-6">
-        <h3 className="mb-1 text-section-title text-fg">Create a token</h3>
+        <h2 className="mb-1 text-section-title text-fg">Create a token</h2>
         <p className="mb-4 text-xs text-fg-muted">
           Tokens act as the owner. Read tokens may call safe methods; write tokens may also change
           data. Token management itself always requires this browser session.
@@ -190,7 +190,7 @@ export function ApiTokensSettingsPage() {
       <Card>
         <div className="mb-4 flex items-center justify-between gap-3">
           <div>
-            <h3 className="text-section-title text-fg">Existing tokens</h3>
+            <h2 className="text-section-title text-fg">Existing tokens</h2>
             <p className="mt-1 text-xs text-fg-muted">
               Revoked and expired tokens stay listed for audit but can no longer authenticate.
             </p>

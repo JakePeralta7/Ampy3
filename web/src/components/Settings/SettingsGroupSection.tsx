@@ -10,6 +10,7 @@ interface SettingsGroupSectionProps {
   group: SettingsGroupMeta;
   stateInput?: SettingsGroupStateInput;
   badges?: ReactNode;
+  /** Heading level for the group title; defaults to 2 (page h1, group h2). */
   headingLevel?: 2 | 3 | 4;
   children: ReactNode;
 }
@@ -24,7 +25,7 @@ export function SettingsGroupSection({
   group,
   stateInput,
   badges,
-  headingLevel = 3,
+  headingLevel = 2,
   children,
 }: SettingsGroupSectionProps) {
   const state = settingsGroupState(group, stateInput);

@@ -184,6 +184,9 @@ describe("RuleProgramPage poll errors", () => {
 
     renderPage();
     expect(await screen.findByTestId("rule-name")).toHaveTextContent("Server Rule");
+    const breadcrumb = screen.getByRole("navigation", { name: "Breadcrumb" });
+    expect(breadcrumb).toHaveTextContent("Settings");
+    expect(breadcrumb).toHaveTextContent("Match rules / Server Rule");
 
     // Dirty the rule, then make polls fail transiently.
     fireEvent.click(screen.getByRole("button", { name: /edit name/i }));

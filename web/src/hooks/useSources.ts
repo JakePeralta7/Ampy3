@@ -29,6 +29,8 @@ export interface UseSourcesReturn {
   testResult: "pass" | "fail" | null;
   hasChanges: boolean;
   setField: (key: string, val: string) => void;
+  /** Drop the whole draft (typed auth headers and timeout edits) back to the baseline. */
+  discard: () => void;
   testAuth: () => Promise<void>;
   save: () => Promise<void>;
   lastUpdated: Date | null;
@@ -97,6 +99,13 @@ export function useSources(): UseSourcesReturn {
     if (key === "ytmusic_auth") setTestResult(null);
   }, []);
 
+  const discard = useCallback(() => {
+    const previous = originalRef.current;
+    valuesRef.current = previous;
+    setValues(previous);
+    setTestResult(null);
+  }, []);
+
   const testAuth = useCallback(async () => {
     setTesting(true);
     setTestResult(null);
@@ -154,6 +163,7 @@ export function useSources(): UseSourcesReturn {
     testResult,
     hasChanges,
     setField,
+    discard,
     testAuth,
     save,
     lastUpdated: dataUpdatedAt ? new Date(dataUpdatedAt) : null,

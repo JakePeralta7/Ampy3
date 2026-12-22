@@ -5,7 +5,6 @@ import {
   Card,
   CheckboxField,
   ConfirmDialog,
-  ErrorSummary,
   Field,
   fieldErrorsToSummaryItems,
   Input,
@@ -16,6 +15,7 @@ import { useEffect, useRef, useState } from "react";
 import { type SettingsUpdate, settingsAPI } from "../api/settings";
 import { SettingsAlerts } from "../components/Settings/SettingsAlerts";
 import { useRegisterSettingsDraft } from "../components/Settings/SettingsDraftGuard";
+import { SettingsErrorSummary } from "../components/Settings/SettingsErrorSummary";
 import { SettingsGroupSection } from "../components/Settings/SettingsGroupSection";
 import { SettingsPageLayout } from "../components/Settings/SettingsPageLayout";
 import {
@@ -301,7 +301,7 @@ export function SecuritySettingsPage() {
       icon={<Lock className="h-6 w-6 text-accent-600" />}
       maxWidth="md"
     >
-      <ErrorSummary errors={summaryErrors} documentTitle="Security" className="mb-6" />
+      <SettingsErrorSummary errors={summaryErrors} documentTitle="Security" className="mb-6" />
       <SettingsAlerts error={error} success={success} />
       <RestartNotice keys={restartRequired} className="mb-6" />
 
@@ -336,7 +336,7 @@ export function SecuritySettingsPage() {
 
       <form onSubmit={handleSubmit} className="space-y-6" noValidate>
         <Card>
-          <h3 className="mb-4 text-section-title text-fg">Secret Key</h3>
+          <h2 className="mb-4 text-section-title text-fg">Secret Key</h2>
           <div className="flex items-center gap-3">
             {settings?.secret_key_set ? (
               <>

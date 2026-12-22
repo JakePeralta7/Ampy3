@@ -1,6 +1,6 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { expectNoSeriousAxeViolations } from "@ui/test/axe";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { useSettingsForm } from "../hooks/useSettingsForm";
 import { InfrastructureSettingsPage } from "./InfrastructureSettings";
@@ -92,6 +92,10 @@ describe("InfrastructureSettings", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     setupForm();
+  });
+
+  afterEach(() => {
+    window.history.replaceState(null, "", "/");
   });
 
   it("renders editable logging, worker concurrency, DB pool, and bulk limit controls", () => {
@@ -272,6 +276,54 @@ describe("InfrastructureSettings", () => {
       "href",
       "#celery-log-level",
     );
+  });
+
+  it("uses h2 for top-level group headings", () => {
+    render(<InfrastructureSettingsPage />);
+
+    for (const name of [
+      "Retention",
+      "Caching & limits",
+      "Advanced: Timeouts & sessions",
+      "Logging",
+      "Worker & Database",
+    ]) {
+      expect(screen.getByRole("heading", { name, level: 2 })).toBeInTheDocument();
+    }
+  });
+
+  it("starts advanced groups collapsed and expands the group named by the hash", async () => {
+    render(<InfrastructureSettingsPage />);
+    const panel = document.getElementById("timeouts-sessions-panel") as HTMLElement;
+    const toggle = screen.getByRole("button", { name: "Advanced: Timeouts & sessions" });
+    expect(toggle).toHaveAttribute("aria-expanded", "false");
+    expect(panel).toHaveAttribute("hidden");
+
+    act(() => {
+      window.history.replaceState(null, "", "#timeouts-sessions");
+      window.dispatchEvent(new HashChangeEvent("hashchange"));
+    });
+
+    await waitFor(() => expect(toggle).toHaveAttribute("aria-expanded", "true"));
+    expect(panel).not.toHaveAttribute("hidden");
+  });
+
+  it("expands a manually collapsed group when its summary error link is activated", () => {
+    setupForm({ fieldErrors: { audit_log_retention_days: "Server validation message" } });
+    render(<InfrastructureSettingsPage />);
+
+    const toggle = screen.getByRole("button", { name: "Retention" });
+    const panel = document.getElementById("retention-panel") as HTMLElement;
+    expect(toggle).toHaveAttribute("aria-expanded", "true");
+    fireEvent.click(toggle);
+    expect(toggle).toHaveAttribute("aria-expanded", "false");
+    expect(panel).toHaveAttribute("hidden");
+
+    fireEvent.click(screen.getByRole("link", { name: "Server validation message" }));
+
+    expect(toggle).toHaveAttribute("aria-expanded", "true");
+    expect(panel).not.toHaveAttribute("hidden");
+    expect(screen.getByLabelText("Audit Log Retention (days)")).toHaveFocus();
   });
 
   it("clears a stale local validation error when its numeric field changes", async () => {

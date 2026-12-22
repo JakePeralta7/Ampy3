@@ -1,9 +1,10 @@
-import { Button, ConfirmDialog, LoadingSpinner, PageLayout, UpdateTimestamp } from "@ui";
+import { Button, ConfirmDialog, LoadingSpinner, UpdateTimestamp } from "@ui";
 import { AlertCircle, SlidersHorizontal } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import { toast } from "sonner";
 import type { MatchRule, MatchRuleCanvas } from "../api/rules";
+import { SettingsPageLayout } from "../components/Settings/SettingsPageLayout";
 import { canvasToYaml } from "../features/rules/canvasToYaml";
 import { ProgramCanvas } from "../features/rules/ProgramCanvas";
 import { useUnsavedChangesGuard } from "../features/rules/useUnsavedChangesGuard";
@@ -221,8 +222,9 @@ export function RuleProgramPage() {
 
   if (!rule) {
     return (
-      <PageLayout
+      <SettingsPageLayout
         title="Match rule"
+        breadcrumbLabel="Match rules / Rule editor"
         icon={<SlidersHorizontal size={28} className="text-fg-muted" />}
         subtitle="Rule program canvas"
       >
@@ -245,13 +247,14 @@ export function RuleProgramPage() {
             </div>
           </div>
         </div>
-      </PageLayout>
+      </SettingsPageLayout>
     );
   }
 
   return (
-    <PageLayout
+    <SettingsPageLayout
       title={rule.name}
+      breadcrumbLabel={`Match rules / ${rule.name}`}
       icon={<SlidersHorizontal size={28} className="text-fg-muted" />}
       subtitle="Rule program canvas"
     >
@@ -299,6 +302,6 @@ export function RuleProgramPage() {
         onConfirm={handleConfirmDiscard}
         onCancel={unsavedGuard.cancelDiscard}
       />
-    </PageLayout>
+    </SettingsPageLayout>
   );
 }

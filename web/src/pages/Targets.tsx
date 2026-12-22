@@ -1,5 +1,6 @@
 import { Button, Card, FormField, Skeleton, StatusBadge } from "@ui";
 import { CheckCircle, Plug, Save, Server, XCircle } from "lucide-react";
+import { useRegisterSettingsDraft } from "../components/Settings/SettingsDraftGuard";
 import { SettingsPageLayout } from "../components/Settings/SettingsPageLayout";
 import { ErrorBanner } from "../components/ui/ErrorBanner";
 import { useTargets } from "../hooks/useTargets";
@@ -24,6 +25,7 @@ function TargetSection({
   values,
   onFieldChange,
   onTest,
+  onDiscard,
   onSubmit,
   testing,
   testingResult,
@@ -44,6 +46,7 @@ function TargetSection({
   values: Record<string, string>;
   onFieldChange: (key: string, val: string) => void;
   onTest: () => void;
+  onDiscard: () => void;
   onSubmit: () => void;
   testing: boolean;
   testingResult: "pass" | "fail" | null;
@@ -51,6 +54,11 @@ function TargetSection({
   hasChanges: boolean;
 }) {
   const submitDisabled = testingResult !== "pass" || saving || !hasChanges;
+
+  // Each card is its own save unit, so each registers its own draft: a typed
+  // write-only secret or edited value is guarded on navigation and discardable
+  // without touching the other targets.
+  useRegisterSettingsDraft(`target-${targetId}`, `${title} settings`, hasChanges, onDiscard);
 
   return (
     <Card className="p-6 space-y-4">
@@ -96,6 +104,9 @@ function TargetSection({
 
         <div className="flex-1" />
 
+        <Button variant="secondary" onClick={onDiscard} disabled={!hasChanges || saving}>
+          Discard
+        </Button>
         <Button onClick={onSubmit} disabled={submitDisabled} icon={<Save size={14} />}>
           {saving ? "Saving..." : "Submit"}
         </Button>
@@ -115,6 +126,7 @@ export function TargetsPage() {
     testingById,
     testResultById,
     setField,
+    discard,
     testConnection,
     save,
     error,
@@ -157,6 +169,7 @@ export function TargetsPage() {
               values={values}
               onFieldChange={setField}
               onTest={() => testConnection(target.id)}
+              onDiscard={() => discard(target.id)}
               onSubmit={() => save(target.id)}
               testing={Boolean(testingById?.[target.id])}
               testingResult={testResultById?.[target.id] ?? null}

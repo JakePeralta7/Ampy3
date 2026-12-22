@@ -1,5 +1,6 @@
 import { Button, Card, FormField, Skeleton, StatusBadge } from "@ui";
 import { CheckCircle, Info, Plug, Radio, Save, XCircle } from "lucide-react";
+import { useRegisterSettingsDraft } from "../components/Settings/SettingsDraftGuard";
 import { SettingsPageLayout } from "../components/Settings/SettingsPageLayout";
 import { ErrorBanner } from "../components/ui/ErrorBanner";
 import { DeezerIcon, YouTubeMusicIcon } from "../components/ui/SourceIcon";
@@ -11,6 +12,7 @@ function YouTubeMusicSection({
   values,
   onFieldChange,
   onTest,
+  onDiscard,
   onSubmit,
   testing,
   testResult,
@@ -21,6 +23,7 @@ function YouTubeMusicSection({
   values: Record<string, string>;
   onFieldChange: (key: string, val: string) => void;
   onTest: () => void;
+  onDiscard: () => void;
   onSubmit: () => void;
   testing: boolean;
   testResult: "pass" | "fail" | null;
@@ -91,6 +94,9 @@ function YouTubeMusicSection({
 
         <div className="flex-1" />
 
+        <Button variant="secondary" onClick={onDiscard} disabled={!hasChanges || saving}>
+          Discard
+        </Button>
         <Button onClick={onSubmit} disabled={!hasChanges || saving} icon={<Save size={14} />}>
           {saving ? "Saving..." : "Save"}
         </Button>
@@ -130,11 +136,16 @@ export function SourcesPage() {
     testResult,
     hasChanges,
     setField,
+    discard,
     testAuth,
     save,
     error,
     refresh,
   } = useSources();
+
+  // The page is one save unit: a typed auth header or timeout edit is guarded
+  // and discardable like the other Settings pages.
+  useRegisterSettingsDraft("sources", "Source settings", hasChanges, discard);
 
   if (loading) {
     return (
@@ -158,6 +169,7 @@ export function SourcesPage() {
           values={values}
           onFieldChange={setField}
           onTest={testAuth}
+          onDiscard={discard}
           onSubmit={save}
           testing={testing}
           testResult={testResult}

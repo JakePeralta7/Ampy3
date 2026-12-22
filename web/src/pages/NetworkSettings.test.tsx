@@ -78,7 +78,9 @@ describe("NetworkSettings", () => {
         stored = {
           ...stored,
           ...(received as Partial<AppSettings>),
-          restart_required: ["behind_proxy", "trusted_proxies"],
+          // behind_proxy/trusted_proxies are runtime keys: the real backend
+          // reports no restart for them (RESTART_REQUIRED_KEYS excludes both).
+          restart_required: [],
         };
         return HttpResponse.json(stored);
       }),
@@ -95,6 +97,7 @@ describe("NetworkSettings", () => {
     fireEvent.click(screen.getByLabelText(/behind a reverse proxy/i));
     const proxiesToggle = screen.getByRole("button", { name: /trusted proxies/i });
     expect(proxiesToggle).toHaveAttribute("aria-expanded", "true");
+    expect(screen.getByRole("heading", { name: "Trusted proxies", level: 3 })).toBeInTheDocument();
 
     fireEvent.change(screen.getByLabelText(/trusted proxy ip ranges/i), {
       target: { value: "10.0.0.0/8\n\n192.168.0.0/16" },
@@ -106,10 +109,7 @@ describe("NetworkSettings", () => {
       behind_proxy: true,
       trusted_proxies: ["10.0.0.0/8", "192.168.0.0/16"],
     });
-    const notice = (await screen.findByText("Restart required to apply changes")).closest(
-      '[role="status"]',
-    ) as HTMLElement;
-    expect(notice).toHaveTextContent("behind_proxy");
+    expect(screen.queryByText("Restart required to apply changes")).not.toBeInTheDocument();
   });
 
   it("summarises problem+json field errors and links them to the matching control", async () => {
