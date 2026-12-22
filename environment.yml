@@ -1,0 +1,13 @@
+# Read the Docs build environment (see .readthedocs.yaml).
+# RTD config v2 has no direct CPython 3.15 tool yet, so Python and the docs
+# dependencies come from conda-forge via Miniforge. Keep the Python pin in
+# sync with pyproject.toml (requires-python); CI verifies it.
+name: ampy3-docs
+channels:
+  - conda-forge
+dependencies:
+  - python=3.15
+  - pip
+  - pip:
+      # Editable install from the repository root (RTD's working directory).
+      - -e .[docs]

@@ -75,13 +75,20 @@ jobs:
           docker = Path("Dockerfile").read_text()
           dev_compose = Path("docker-compose.dev.yml").read_text()
           rtd = Path(".readthedocs.yaml").read_text()
+          conda_env = Path("environment.yml").read_text()
           ci = Path(".github/workflows/ci.yml").read_text()
           node_match = re.search(r'NODE_VERSION:\s*"([^"]+)"', ci)
           assert node_match, "CI NODE_VERSION not found"
           node_version = node_match.group(1)
 
           assert f"FROM python:{python_version}-slim" in docker, "Dockerfile Python version drift"
-          assert f'python: "{python_version}"' in rtd, "Read the Docs Python version drift"
+          rtd_python = re.search(r'python:\s*"([^"]+)"', rtd)
+          assert rtd_python, "Read the Docs Python tool not found"
+          assert rtd_python.group(1).startswith("miniforge3-"), (
+              "Read the Docs must use a pinned Miniforge tool"
+          )
+          assert "environment: environment.yml" in rtd, "Read the Docs conda environment drift"
+          assert f"python={python_version}" in conda_env, "Read the Docs Python version drift"
           assert f'PYTHON_VERSION: "{python_version}"' in ci, "CI Python version drift"
           assert f'target-version = "py{python_version.replace(".", "")}"' in pyproject_text, (
               "Ruff target version drift"

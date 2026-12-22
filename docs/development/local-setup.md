@@ -5,7 +5,7 @@ This page walks through running Ampy3 end-to-end on your laptop, without Docker,
 ## Prerequisites
 
 - **uv** (the version pinned in CI) — creates `.venv` and installs the locked dependencies from `uv.lock`; no separate virtualenv or unpinned install step
-- **Python** 3.15 (the version pinned in `pyproject.toml`, CI and the Docker image)
+- **Python** 3.15 (the version pinned in `pyproject.toml`, CI and the Docker image; Read the Docs builds the docs with it via the Conda environment in `environment.yml`)
 - **Node.js** 26 and **pnpm** 12.21.0 (the version pinned in `web/package.json`)
 - **Postgres** 18 reachable from your laptop (or run it in Docker: `docker run -d --name ampy3-pg -p 5432:5432 -e POSTGRES_USER=ampy3 -e POSTGRES_PASSWORD=ampy3 -e POSTGRES_DB=ampy3 postgres:18-alpine`)
 - **Valkey** (or Redis) reachable from your laptop: `docker run -d --name ampy3-valkey -p 6379:6379 valkey/valkey:latest`

@@ -102,6 +102,22 @@ def test_ci_drift_guard_covers_node_version():
     assert "Dev overlay Node version drift" in ci_text
 
 
+def test_ci_drift_guard_covers_readthedocs_python():
+    # RTD config v2 cannot request CPython 3.15 directly: the build uses a
+    # pinned Miniforge tool and environment.yml pins the same Python version
+    # as pyproject.toml. The CI toolchain script checks both, so guard the
+    # files themselves too.
+    rtd = yaml.safe_load((REPO_ROOT / ".readthedocs.yaml").read_text())
+    tool = rtd["build"]["tools"]["python"]
+    assert tool.startswith("miniforge3-"), f"RTD must pin Miniforge, got {tool}"
+    assert "python" not in rtd, "RTD must not combine conda with python.install"
+    env = yaml.safe_load((REPO_ROOT / rtd["conda"]["environment"]).read_text())
+    python_version = tomllib.loads(
+        (REPO_ROOT / "pyproject.toml").read_text()
+    )["project"]["requires-python"].removeprefix(">=")
+    assert f"python={python_version}" in env["dependencies"]
+
+
 def test_compose_worker_healthcheck_pings_celery():
     compose = yaml.safe_load((REPO_ROOT / "compose.yaml").read_text())
     healthcheck = compose["services"]["worker"]["healthcheck"]
