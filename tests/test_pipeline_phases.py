@@ -294,8 +294,11 @@ class TestMatchPhase:
 
     def test_successful_match_persists_target(self, monkeypatch):
         fake_db = _FakeDB()
-        row = _make_track(0, "Song 1", "src1", source_artist="Artist")
-        fake_db.by_entity[PlaylistTrack] = [row]
+        rows = [
+            _make_track(0, "Song 1", "src1", source_artist="Artist"),
+            _make_track(1, "Song 2", "src2", source_artist="Artist"),
+        ]
+        fake_db.by_entity[PlaylistTrack] = rows
         ctx = _FakeCtx(sync_id=1, target_id="jellyfin", db=fake_db)
 
         rules_mock = MagicMock(return_value=[object()])
@@ -303,12 +306,12 @@ class TestMatchPhase:
         monkeypatch.setattr(phases, "MatchEngine", lambda target: _FakeEngine())
         monkeypatch.setattr(match_persist, "run_async", lambda coro: asyncio.run(coro))
 
-        result = MatchPhase().execute(ctx, {"track_items": ["src1"]})
+        # Two track items: rules must be loaded once per phase, not per track.
+        result = MatchPhase().execute(ctx, {"track_items": ["src1", "src2"]})
 
         assert result.success
-        # Rules are loaded once per phase, not once per track.
         assert rules_mock.call_count == 1
-        assert result.data == {"matched": 1, "failed": 0}
+        assert result.data == {"matched": 2, "failed": 0}
         assert any(type(call).__name__ == "Insert" for call in fake_db.calls)
         # The confidence travels with the match into the stored row.
         insert_sql = _compiled_insert(fake_db)

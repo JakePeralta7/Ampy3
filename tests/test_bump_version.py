@@ -98,16 +98,21 @@ def test_bump_rejects_invalid_version(version_tree):
 def test_failed_write_rolls_back_everything(version_tree, monkeypatch):
     """Partial-write safety: a failure at any write leaves no split versions."""
     real_write = bump_version.atomic_write
-    for fail_at in (1, 2):
+
+    def flaky_writer(fail_at):
+        """Build a write stub that fails on the ``fail_at``-th call."""
         calls = {"count": 0}
 
-        def flaky_write(path, text, _fail_at=fail_at):
+        def flaky_write(path, text):
             calls["count"] += 1
-            if calls["count"] == _fail_at:
+            if calls["count"] == fail_at:
                 raise OSError("simulated disk failure")
             return real_write(path, text)
 
-        monkeypatch.setattr(bump_version, "atomic_write", flaky_write)
+        return flaky_write
+
+    for fail_at in (1, 2):
+        monkeypatch.setattr(bump_version, "atomic_write", flaky_writer(fail_at))
 
         with pytest.raises(OSError, match="simulated disk failure"):
             bump_version.bump("2.0.0")
