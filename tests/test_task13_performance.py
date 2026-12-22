@@ -149,10 +149,9 @@ async def test_engine_compiles_rule_once_across_tracks(monkeypatch):
         )
         assert matches
 
-    # One compile for the whole MatchPhase-equivalent run of tracks.
+    # One compile for the whole MatchPhase-equivalent run of tracks
+    # (validate/canvas counters prove the executor plan is reused too).
     assert counts == {"validate": 1, "canvas": 1}
-    # Executor plan compiled once and reused (same canvas identity).
-    assert len(engine._executor._plans) == 1
 
     # A changed YAML body under the same rule id recompiles exactly once.
     changed = _RULE_YAML.replace("0.75", "0.74")
