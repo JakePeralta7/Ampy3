@@ -112,6 +112,34 @@ describe("NetworkSettings", () => {
     expect(screen.queryByText("Restart required to apply changes")).not.toBeInTheDocument();
   });
 
+  it("renders inside the centered md Settings column shared by the other Settings pages", async () => {
+    const { container } = renderNetwork();
+    await screen.findByLabelText(/behind a reverse proxy/i);
+    const heading = screen.getByRole("heading", { name: "Network", level: 1 });
+
+    // Regression guard: Network used to fall back to PageLayout's default lg
+    // (max-w-7xl), pinning the header and form to the left while every other
+    // Settings page used the centered md column.
+    expect(container.querySelector(".max-w-7xl")).toBeNull();
+    const headerColumn = heading.closest(".max-w-3xl");
+    const form = container.querySelector("form");
+    const contentColumn = form?.closest(".max-w-3xl");
+    expect(headerColumn).toHaveClass("mx-auto");
+    expect(contentColumn).toHaveClass("mx-auto");
+    expect(headerColumn).not.toBe(contentColumn);
+    // The form fills the shared column instead of a narrower max-w-2xl box.
+    expect(form).not.toHaveClass("max-w-2xl");
+  });
+
+  it("keeps the loading skeleton in the same centered md column", () => {
+    server.use(http.get("/api/v1/settings/", () => new Promise<never>(() => {})));
+    const { container } = renderNetwork();
+
+    expect(container.querySelector(".max-w-7xl")).toBeNull();
+    expect(container.querySelectorAll(".max-w-3xl.mx-auto")).toHaveLength(2);
+    expect(container.querySelector(".max-w-2xl")).toBeNull();
+  });
+
   it("summarises problem+json field errors and links them to the matching control", async () => {
     server.use(
       http.put("/api/v1/settings/", () =>

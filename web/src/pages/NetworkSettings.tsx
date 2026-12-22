@@ -72,8 +72,8 @@ export function NetworkSettingsPage() {
 
   if (loading || !values) {
     return (
-      <SettingsPageLayout title="Network" subtitle="Reverse proxy configuration">
-        <div className="max-w-2xl space-y-4">
+      <SettingsPageLayout title="Network" subtitle="Reverse proxy configuration" maxWidth="md">
+        <div className="space-y-4">
           <Skeleton className="h-12 w-64" />
           <Skeleton className="h-32" />
           <Skeleton className="h-24" />
@@ -103,12 +103,12 @@ export function NetworkSettingsPage() {
   const [reverseProxyGroup, trustedProxiesGroup] = NETWORK_GROUPS;
 
   return (
-    <SettingsPageLayout title="Network" subtitle="Reverse proxy configuration">
+    <SettingsPageLayout title="Network" subtitle="Reverse proxy configuration" maxWidth="md">
       <SettingsErrorSummary errors={summaryErrors} documentTitle="Network" className="mb-6" />
       <SettingsAlerts error={error} success={success} />
       <RestartNotice keys={restartRequired} className="mb-6" />
 
-      <form onSubmit={handleSubmit} className="max-w-2xl space-y-6 pb-20" noValidate>
+      <form onSubmit={handleSubmit} className="space-y-6 pb-20" noValidate>
         <SettingsGroupSection group={reverseProxyGroup} stateInput={groupState(reverseProxyGroup)}>
           <div className="space-y-4">
             <div className="space-y-2">
