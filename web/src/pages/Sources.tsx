@@ -1,5 +1,6 @@
-import { Button, Card, FormField, PageLayout, Skeleton, StatusBadge } from "@ui";
+import { Button, Card, FormField, Skeleton, StatusBadge } from "@ui";
 import { CheckCircle, Info, Plug, Radio, Save, XCircle } from "lucide-react";
+import { SettingsPageLayout } from "../components/Settings/SettingsPageLayout";
 import { ErrorBanner } from "../components/ui/ErrorBanner";
 import { DeezerIcon, YouTubeMusicIcon } from "../components/ui/SourceIcon";
 import { useSources } from "../hooks/useSources";
@@ -144,7 +145,7 @@ export function SourcesPage() {
   }
 
   return (
-    <PageLayout
+    <SettingsPageLayout
       title="Sources"
       subtitle="Configure music sources"
       icon={<Radio size={28} className="text-fg-muted" />}
@@ -165,6 +166,6 @@ export function SourcesPage() {
         />
         <DeezerSection />
       </div>
-    </PageLayout>
+    </SettingsPageLayout>
   );
 }

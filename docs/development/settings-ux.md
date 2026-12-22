@@ -1,0 +1,62 @@
+# Settings UX contract (ADR 0025)
+
+The Settings surfaces follow the ecosystem Settings UX contract
+(`S1-S12` in the master hub's `docs/pattern-unification/settings-ux-contract.md`,
+accepted as ADR 0025). Each app keeps its own store, API and secret handling;
+only the presentation and interaction surface is shared.
+
+## Structure
+
+- Nine route-backed destinations under `/settings` (Sources, Targets, Match Rules,
+  Network, Infrastructure, Security, API Tokens, Server, Connections).
+  The desktop sidebar is the primary navigation; below `md` a section selector
+  (`SettingsNavSelect`) provides the same nine destinations. There is no second
+  Settings navigation level (no tab bar inside a page).
+- Every Settings page renders `Settings > <page>` breadcrumbs.
+- The **save unit is the page**: Save writes the page's form and Discard resets
+  exactly that unit. There is no cross-page draft, so a separate "Discard all"
+  lives in the leave guard shown when navigating away with unsaved changes
+  (including a typed or cleared write-only secret).
+
+## Shared primitives
+
+`@jakeperalta7/ui-components` 2.2.0 supplies:
+
+- `SettingsGroup` - accessible disclosure card used for Infrastructure groups,
+  the conditional SSO group on Security and the conditional trusted-proxies
+  group on Network. Advanced groups start collapsed (`Advanced: <title>`), a
+  group's header summarises unsaved/error/restart/secret state, and a hash target
+  or an attention state requests expansion. A manual collapse is remembered.
+- `SettingsSaveBar` - sticky page action bar with dirty summary and Discard;
+  full-width buttons on small screens.
+- `SettingsNavSelect` - the mobile section selector.
+- `fieldErrorsToSummaryItems` - field-keyed errors to `ErrorSummary` items with
+  links to the matching control.
+
+## Metadata source (temporary exception)
+
+Ampy3 has no backend settings-field registry: `GET /v1/settings/` returns one flat
+`SettingsOut` document and each page picks its fields. Group titles, advanced
+flags and conditional notes therefore live in the app-local map
+`web/src/components/Settings/settingsGroups.ts`.
+
+This is a **documented temporary exception** to ADR 0025 S2/S11, not the target
+state. Revisit trigger: when the backend exposes additive group/advanced/
+`visible_when` metadata, move the map to the API and delete the local one.
+Until then the map carries a TODO and is covered by
+`settingsGroups.test.ts`.
+
+## Secrets
+
+Settings secrets stay write-only and are drafted with the form: the OIDC client
+secret keeps the stored value when blank, replaces it when non-empty, and clears
+it with an explicit checkbox (sent as JSON `null`). The stored value is never
+rendered, and only the configured/not-set flag is exposed. The secret key
+rotation on Security is an explicit immediate action, separate from the draft,
+and its dialog says so.
+
+## Verification
+
+Settings tests cover save/discard scope, the error summary and focus, group
+expand/collapse and conditional/hash expansion, the mobile selector, the leave
+guard and secret keep/replace/clear, plus axe assertions on the form pages.

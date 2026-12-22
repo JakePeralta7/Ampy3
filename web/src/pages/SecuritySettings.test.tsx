@@ -1,4 +1,5 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { expectNoSeriousAxeViolations } from "@ui/test/axe";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { settingsAPI } from "../api/settings";
@@ -150,7 +151,7 @@ describe("SecuritySettings", () => {
     });
 
     it("omits oidc_client_secret when the field is left blank (keep stored secret)", async () => {
-      setupForm({ settings: { oidc_client_secret_set: true } });
+      setupForm({ settings: { oidc_client_secret_set: true }, isDirty: true });
       render(<SecuritySettingsPage />);
 
       submitForm();
@@ -211,6 +212,7 @@ describe("SecuritySettings", () => {
 
     it("validates required OIDC fields and renders an accessible focused error summary", async () => {
       setupForm({
+        isDirty: true,
         values: { ...BASE_VALUES, oidc_enabled: true },
       });
       render(<SecuritySettingsPage />);
@@ -233,6 +235,7 @@ describe("SecuritySettings", () => {
 
     it("clears stale local validation errors when the field is edited", async () => {
       setupForm({
+        isDirty: true,
         values: {
           ...BASE_VALUES,
           oidc_enabled: true,
@@ -289,11 +292,11 @@ describe("SecuritySettings", () => {
       expect(clearFieldErrorMock).toHaveBeenCalledWith("oidc_client_secret");
     });
 
-    it("enables Reset when dirty and discards local secret/validation state", async () => {
+    it("enables Discard when dirty and discards local secret/validation state", async () => {
       setupForm({ settings: { oidc_client_secret_set: true }, isDirty: false });
       render(<SecuritySettingsPage />);
 
-      const resetButton = screen.getByRole("button", { name: "Reset" });
+      const resetButton = screen.getByRole("button", { name: "Discard" });
       expect(resetButton).toBeDisabled();
 
       const secretInput = screen.getByLabelText("Client Secret") as HTMLInputElement;
@@ -310,7 +313,7 @@ describe("SecuritySettings", () => {
       expect(resetButton).toBeDisabled();
     });
 
-    it("shows Reset enabled and clears local validation errors when reset is clicked", async () => {
+    it("shows Discard enabled and clears local validation errors when discard is clicked", async () => {
       setupForm({
         values: { ...BASE_VALUES, oidc_enabled: true },
         isDirty: true,
@@ -319,7 +322,7 @@ describe("SecuritySettings", () => {
       submitForm();
       expect(await screen.findByText("Please fix the following problems")).toBeInTheDocument();
 
-      fireEvent.click(screen.getByRole("button", { name: "Reset" }));
+      fireEvent.click(screen.getByRole("button", { name: "Discard" }));
       expect(resetMock).toHaveBeenCalledTimes(1);
       await waitFor(() =>
         expect(screen.queryByText("Please fix the following problems")).not.toBeInTheDocument(),
@@ -328,5 +331,13 @@ describe("SecuritySettings", () => {
         screen.queryByText("Issuer URL is required when SSO is enabled"),
       ).not.toBeInTheDocument();
     });
+  });
+});
+
+describe("SecuritySettings accessibility", () => {
+  it("has no serious axe violations", async () => {
+    setupForm();
+    const { container } = render(<SecuritySettingsPage />);
+    await expectNoSeriousAxeViolations(container);
   });
 });

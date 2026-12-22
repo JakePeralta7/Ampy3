@@ -1,8 +1,8 @@
-import { Button, Card, ConfirmDialog, Switch } from "@ui";
+import { Button, Card, ConfirmDialog, SettingsSaveBar, Switch } from "@ui";
 import { RefreshCw } from "lucide-react";
 import type { IntegrationConnection, IntegrationOut } from "../../../api/integrations";
 import { SettingsAlerts } from "../../../components/Settings/SettingsAlerts";
-import { SettingsFormActions } from "../../../components/Settings/SettingsFormActions";
+import { useRegisterSettingsDraft } from "../../../components/Settings/SettingsDraftGuard";
 import { ConnectionCardHeader } from "./ConnectionCardHeader";
 import { ConnectionFields } from "./ConnectionFields";
 import { ConnectionOperations } from "./ConnectionOperations";
@@ -33,6 +33,13 @@ export function ConnectionCard({ integration, connection, onReload }: Connection
     draft,
     onReload,
   });
+
+  useRegisterSettingsDraft(
+    `connection:${integration.id}:${connection.target_id}`,
+    `${integration.display_name} connection`,
+    draft.dirty,
+    draft.resetDraft,
+  );
 
   const canOperate = connection.configured && connection.enabled && connection.token_set;
   const hasCapability = (capability: string) => integration.capabilities.includes(capability);
@@ -125,11 +132,12 @@ export function ConnectionCard({ integration, connection, onReload }: Connection
           onDisconnect={() => actions.setConfirmDisconnectOpen(true)}
         />
 
-        <SettingsFormActions
-          loading={actions.saving}
-          saveLabel="Save Changes"
+        <SettingsSaveBar
           dirty={draft.dirty}
-          onReset={draft.resetDraft}
+          saving={actions.saving}
+          onDiscard={draft.resetDraft}
+          sticky={false}
+          summary={draft.dirty ? "Unsaved connection changes" : "No unsaved changes"}
         />
       </form>
 

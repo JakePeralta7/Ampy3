@@ -4,7 +4,6 @@ import type { ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { createQueryClient } from "../api/query-client";
 import { type AppSettings, settingsAPI, type TargetInfo } from "../api/settings";
-import { useNetworkSettings } from "./useNetworkSettings";
 import { useSources } from "./useSources";
 import { useConfiguredTargets, useTargets } from "./useTargets";
 
@@ -159,37 +158,6 @@ describe("settings hooks (TanStack)", () => {
 
     await waitFor(() => expect(result.current.error).toBe("boom"));
     expect(toastError).not.toHaveBeenCalled();
-  });
-
-  it("useNetworkSettings toasts a load failure once and seeds on success", async () => {
-    getSettings.mockRejectedValueOnce(new Error("boom"));
-    const { result } = renderHook(() => useNetworkSettings(), { wrapper: freshWrapper() });
-
-    await waitFor(() => expect(toastError).toHaveBeenCalledTimes(1));
-    expect(toastError).toHaveBeenCalledWith("Failed to load network settings: boom");
-    expect(result.current.loading).toBe(false);
-
-    getSettings.mockResolvedValue(
-      makeSettings({ behind_proxy: true, trusted_proxies: ["10.0.0.0/8"] }),
-    );
-    const second = renderHook(() => useNetworkSettings(), { wrapper: freshWrapper() });
-    await waitFor(() => expect(second.result.current.values.behind_proxy).toBe(true));
-    expect(second.result.current.values.trusted_proxies).toEqual(["10.0.0.0/8"]);
-  });
-
-  it("useNetworkSettings save posts values and toasts the restart copy", async () => {
-    const { result } = renderHook(() => useNetworkSettings(), { wrapper: freshWrapper() });
-    await waitFor(() => expect(result.current.loading).toBe(false));
-
-    act(() => result.current.setField("behind_proxy", true));
-    await act(async () => {
-      await result.current.save();
-    });
-
-    expect(updateSettings).toHaveBeenCalledWith(expect.objectContaining({ behind_proxy: true }));
-    expect(toastSuccess).toHaveBeenCalledWith(
-      "Network settings saved. Restart required for changes to take effect.",
-    );
   });
 
   it("useConfiguredTargets returns targets and falls back to empty on failure", async () => {

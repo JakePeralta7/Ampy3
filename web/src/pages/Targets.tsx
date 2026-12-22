@@ -1,5 +1,6 @@
-import { Button, Card, FormField, PageLayout, Skeleton, StatusBadge } from "@ui";
+import { Button, Card, FormField, Skeleton, StatusBadge } from "@ui";
 import { CheckCircle, Plug, Save, Server, XCircle } from "lucide-react";
+import { SettingsPageLayout } from "../components/Settings/SettingsPageLayout";
 import { ErrorBanner } from "../components/ui/ErrorBanner";
 import { useTargets } from "../hooks/useTargets";
 import { ICONS } from "../lib/icons";
@@ -129,7 +130,7 @@ export function TargetsPage() {
   }
 
   return (
-    <PageLayout
+    <SettingsPageLayout
       title="Targets"
       subtitle="Configure media servers"
       icon={<Server size={28} className="text-fg-muted" />}
@@ -169,6 +170,6 @@ export function TargetsPage() {
           );
         })}
       </div>
-    </PageLayout>
+    </SettingsPageLayout>
   );
 }

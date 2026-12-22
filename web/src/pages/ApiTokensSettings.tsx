@@ -8,12 +8,12 @@ import {
   ErrorSummary,
   Field,
   Input,
-  PageLayout,
   SelectField,
 } from "@ui";
 import { KeyRound, Loader, Plus, RotateCcw, Trash2 } from "lucide-react";
 import { useState } from "react";
 import type { ApiToken } from "../api/tokens";
+import { SettingsPageLayout } from "../components/Settings/SettingsPageLayout";
 import {
   useApiTokens,
   useCreateApiToken,
@@ -114,7 +114,7 @@ export function ApiTokensSettingsPage() {
   };
 
   return (
-    <PageLayout
+    <SettingsPageLayout
       title="API Tokens"
       subtitle="Programmatic access to the Ampy3 API"
       icon={<KeyRound className="h-6 w-6 text-accent-600" />}
@@ -284,6 +284,6 @@ export function ApiTokensSettingsPage() {
         variant={pending?.action === "revoke" ? "danger" : "primary"}
         loading={rotate.isPending || revoke.isPending}
       />
-    </PageLayout>
+    </SettingsPageLayout>
   );
 }

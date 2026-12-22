@@ -1,4 +1,5 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { expectNoSeriousAxeViolations } from "@ui/test/axe";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { useSettingsForm } from "../hooks/useSettingsForm";
@@ -52,6 +53,7 @@ describe("ServerSettings", () => {
   });
 
   it("keeps app_url and plex_client_id editable and submits only those keys", async () => {
+    setupForm({ isDirty: true });
     render(<ServerSettingsPage />);
 
     expect(screen.getByLabelText("App URL")).toHaveValue("https://ampy3.example.test");
@@ -82,14 +84,22 @@ describe("ServerSettings", () => {
   it("disables Reset when clean and invokes reset when dirty", () => {
     setupForm({ isDirty: false });
     const { unmount } = render(<ServerSettingsPage />);
-    expect(screen.getByRole("button", { name: "Reset" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Discard" })).toBeDisabled();
     unmount();
 
     setupForm({ isDirty: true });
     render(<ServerSettingsPage />);
-    const resetButton = screen.getByRole("button", { name: "Reset" });
+    const resetButton = screen.getByRole("button", { name: "Discard" });
     expect(resetButton).toBeEnabled();
     fireEvent.click(resetButton);
     expect(resetMock).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("ServerSettings accessibility", () => {
+  it("has no serious axe violations", async () => {
+    setupForm();
+    const { container } = render(<ServerSettingsPage />);
+    await expectNoSeriousAxeViolations(container);
   });
 });

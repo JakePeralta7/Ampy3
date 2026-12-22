@@ -64,7 +64,7 @@ describe("settings forms (real hook + MSW)", () => {
     document.title = "";
   });
 
-  it("tracks dirty state, resets to the loaded baseline, and disables Reset when clean", async () => {
+  it("tracks dirty state, resets to the loaded baseline, and disables Discard when clean", async () => {
     let stored: AppSettings = { ...BASE_SETTINGS };
     server.use(
       http.get("/api/v1/settings/", () => HttpResponse.json(stored)),
@@ -81,7 +81,7 @@ describe("settings forms (real hook + MSW)", () => {
     renderWithQuery(<ServerSettingsPage />);
 
     const appUrl = await screen.findByLabelText("App URL");
-    const reset = screen.getByRole("button", { name: "Reset" });
+    const reset = screen.getByRole("button", { name: "Discard" });
     expect(appUrl).toHaveValue("https://ampy3.example.test");
     expect(reset).toBeDisabled();
 
@@ -214,7 +214,7 @@ describe("settings forms (real hook + MSW)", () => {
 
     fireEvent.change(logLevel, { target: { value: "debug" } });
     fireEvent.change(concurrency, { target: { value: "3" } });
-    expect(screen.getByRole("button", { name: "Reset" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Discard" })).toBeEnabled();
     fireEvent.click(screen.getByRole("button", { name: /save changes/i }));
 
     await waitFor(() => expect(receivedBody).not.toBeNull());

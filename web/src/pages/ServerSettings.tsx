@@ -1,8 +1,8 @@
-import { Card, ErrorSummary, Field, Input, PageLayout } from "@ui";
+import { Card, ErrorSummary, Field, fieldErrorsToSummaryItems, Input, SettingsSaveBar } from "@ui";
 import { Database, Loader } from "lucide-react";
 import { SettingsAlerts } from "../components/Settings/SettingsAlerts";
-import { SettingsFormActions } from "../components/Settings/SettingsFormActions";
-import { settingsErrorSummaryItems } from "../components/Settings/settingsErrors";
+import { useRegisterSettingsDraft } from "../components/Settings/SettingsDraftGuard";
+import { SettingsPageLayout } from "../components/Settings/SettingsPageLayout";
 import { RestartNotice } from "../features/settings/RestartNotice";
 import { useSettingsForm } from "../hooks/useSettingsForm";
 
@@ -35,6 +35,8 @@ export function ServerSettingsPage() {
     saveErrorMessage: "Failed to save server settings",
   });
 
+  useRegisterSettingsDraft("server", "Server settings", isDirty, reset);
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
@@ -52,13 +54,16 @@ export function ServerSettingsPage() {
     );
   }
 
-  const summaryErrors = settingsErrorSummaryItems(fieldErrors, SERVER_FIELD_IDS);
+  const summaryErrors = fieldErrorsToSummaryItems(fieldErrors, {
+    order: ["app_url", "plex_client_id"],
+    fieldIdByName: SERVER_FIELD_IDS,
+  });
   if (summaryErrors.length === 0 && error) {
     summaryErrors.push({ message: error });
   }
 
   return (
-    <PageLayout
+    <SettingsPageLayout
       title="Server Settings"
       subtitle="Application and database configuration"
       icon={<Database className="h-6 w-6 text-accent-600" />}
@@ -115,15 +120,13 @@ export function ServerSettingsPage() {
           </p>
         </Card>
 
-        <div className="pt-4">
-          <SettingsFormActions
-            loading={saving}
-            saveLabel="Save Changes"
-            dirty={isDirty}
-            onReset={() => reset()}
-          />
-        </div>
+        <SettingsSaveBar
+          dirty={isDirty}
+          saving={saving}
+          onDiscard={() => reset()}
+          summary={isDirty ? "Unsaved server changes" : "No unsaved changes"}
+        />
       </form>
-    </PageLayout>
+    </SettingsPageLayout>
   );
 }

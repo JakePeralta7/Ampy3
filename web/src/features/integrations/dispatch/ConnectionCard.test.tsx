@@ -250,7 +250,7 @@ describe("ConnectionCard", () => {
       target: { value: "0" },
     });
 
-    expect(screen.getByRole("button", { name: "Reset" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Discard" })).toBeEnabled();
     await saveChanges();
     await waitFor(() => expect(bodies).toHaveLength(1));
     expect(bodies[0].config).toMatchObject({
@@ -480,7 +480,7 @@ describe("ConnectionCard", () => {
     expect(screen.getByText(/Run Test connection to load statuses/i)).toBeInTheDocument();
   });
 
-  it("clears draft test results and status options on Reset after a test", async () => {
+  it("clears draft test results and status options on Discard after a test", async () => {
     server.use(
       http.post(`${CONNECTIONS_PATH}/Plex/test`, () => HttpResponse.json(makeTestResponse())),
     );
@@ -493,7 +493,7 @@ describe("ConnectionCard", () => {
     expect(await screen.findByText(/Connection test succeeded/i)).toBeInTheDocument();
     expect(await screen.findByRole("option", { name: "Manual (manual)" })).toBeInTheDocument();
 
-    const reset = screen.getByRole("button", { name: "Reset" });
+    const reset = screen.getByRole("button", { name: "Discard" });
     expect(reset).toBeEnabled();
     fireEvent.click(reset);
 

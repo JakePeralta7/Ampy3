@@ -29,7 +29,7 @@ Docker Compose forwards database connection variables (`DATABASE_HOST`, `DATABAS
 
 ## Quick reference: UI-owned runtime settings
 
-All settings below live in the PostgreSQL `config` table and are edited in the Settings UI (secrets are write-only: stored encrypted, never returned to the browser).
+All settings below live in the PostgreSQL `config` table and are edited in the Settings UI (secrets are write-only: stored encrypted, never returned to the browser). Each Settings page saves and discards its own form; leaving a page with unsaved changes (including a typed secret) asks for confirmation. See [Settings UX contract](../development/settings-ux.md).
 
 | Settings page | Settings (defaults) | Notes |
 |---------------|---------------------|-------|

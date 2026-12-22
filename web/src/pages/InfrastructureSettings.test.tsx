@@ -1,4 +1,5 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { expectNoSeriousAxeViolations } from "@ui/test/axe";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { useSettingsForm } from "../hooks/useSettingsForm";
@@ -114,6 +115,7 @@ describe("InfrastructureSettings", () => {
 
   it("saves only changed restart-bound keys and omits unchanged logging/worker/DB fields", async () => {
     setupForm({
+      isDirty: true,
       values: {
         ...BASE_VALUES,
         sync_run_retention_days: 90,
@@ -147,6 +149,7 @@ describe("InfrastructureSettings", () => {
 
   it("sends changed logging, concurrency, and DB timeout controls", async () => {
     setupForm({
+      isDirty: true,
       values: {
         ...BASE_VALUES,
         celery_log_level: "debug",
@@ -214,6 +217,7 @@ describe("InfrastructureSettings", () => {
 
   it("validates numeric ranges and renders a focused error summary with matching inline errors", async () => {
     setupForm({
+      isDirty: true,
       values: {
         ...BASE_VALUES,
         retention_batch_size: 0,
@@ -272,6 +276,7 @@ describe("InfrastructureSettings", () => {
 
   it("clears a stale local validation error when its numeric field changes", async () => {
     setupForm({
+      isDirty: true,
       values: { ...BASE_VALUES, retention_batch_size: 0 },
     });
     render(<InfrastructureSettingsPage />);
@@ -293,14 +298,22 @@ describe("InfrastructureSettings", () => {
   it("disables Reset when clean and invokes reset when dirty", () => {
     setupForm({ isDirty: false });
     const { unmount } = render(<InfrastructureSettingsPage />);
-    expect(screen.getByRole("button", { name: "Reset" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Discard" })).toBeDisabled();
     unmount();
 
     setupForm({ isDirty: true });
     render(<InfrastructureSettingsPage />);
-    const resetButton = screen.getByRole("button", { name: "Reset" });
+    const resetButton = screen.getByRole("button", { name: "Discard" });
     expect(resetButton).toBeEnabled();
     fireEvent.click(resetButton);
     expect(resetMock).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("InfrastructureSettings accessibility", () => {
+  it("has no serious axe violations", async () => {
+    setupForm();
+    const { container } = render(<InfrastructureSettingsPage />);
+    await expectNoSeriousAxeViolations(container);
   });
 });

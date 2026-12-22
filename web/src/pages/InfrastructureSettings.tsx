@@ -5,17 +5,25 @@ import {
   CheckboxField,
   ErrorSummary,
   Field,
+  fieldErrorsToSummaryItems,
   Input,
-  PageLayout,
   Select,
+  SettingsSaveBar,
 } from "@ui";
 import { AlertCircle, Loader } from "lucide-react";
 import { useState } from "react";
 import type { SettingsUpdate } from "../api/settings";
 import { SettingsAlerts } from "../components/Settings/SettingsAlerts";
-import { SettingsFormActions } from "../components/Settings/SettingsFormActions";
-import { settingsErrorSummaryItems } from "../components/Settings/settingsErrors";
+import { useRegisterSettingsDraft } from "../components/Settings/SettingsDraftGuard";
+import { SettingsGroupSection } from "../components/Settings/SettingsGroupSection";
+import { SettingsPageLayout } from "../components/Settings/SettingsPageLayout";
+import {
+  INFRASTRUCTURE_FIELD_ORDER,
+  INFRASTRUCTURE_GROUPS,
+  isSettingsConditionActive,
+} from "../components/Settings/settingsGroups";
 import { RestartNotice } from "../features/settings/RestartNotice";
+import { useHashTarget } from "../hooks/useHashTarget";
 import { useSettingsForm } from "../hooks/useSettingsForm";
 import { parsePositiveInt } from "../lib/numbers";
 
@@ -121,6 +129,7 @@ export function InfrastructureSettingsPage() {
     error,
     fieldErrors = {},
     isDirty = false,
+    dirtyFields = [],
     restartRequired = [],
     success,
     setField,
@@ -148,6 +157,7 @@ export function InfrastructureSettingsPage() {
     saveErrorMessage: "Failed to save infrastructure settings",
   });
   const [fieldErrorsLocal, setFieldErrorsLocal] = useState<Partial<Record<FormField, string>>>({});
+  const hashTarget = useHashTarget();
 
   const handleNumberChange = (field: NumericField, raw: string) => {
     const parsed = raw === "" ? "" : Number.parseInt(raw, 10);
@@ -159,6 +169,8 @@ export function InfrastructureSettingsPage() {
     reset();
     setFieldErrorsLocal({});
   };
+
+  useRegisterSettingsDraft("infrastructure", "Infrastructure settings", isDirty, handleReset);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -261,13 +273,26 @@ export function InfrastructureSettingsPage() {
   for (const [key, value] of Object.entries(fieldErrorsLocal)) {
     if (value) mergedErrors[key] = value;
   }
-  const summaryErrors = settingsErrorSummaryItems(mergedErrors, INFRA_FIELD_IDS);
+  const summaryErrors = fieldErrorsToSummaryItems(mergedErrors, {
+    order: INFRASTRUCTURE_FIELD_ORDER,
+    fieldIdByName: INFRA_FIELD_IDS,
+  });
   if (summaryErrors.length === 0 && error) {
     summaryErrors.push({ message: error });
   }
 
+  const groupState = (group: (typeof INFRASTRUCTURE_GROUPS)[number]) => ({
+    dirtyFields,
+    errors: mergedErrors,
+    restartRequired,
+    hashTarget,
+    conditionActive: isSettingsConditionActive(group, values),
+  });
+  const [retentionGroup, cachingGroup, timeoutsGroup, loggingGroup, workerGroup] =
+    INFRASTRUCTURE_GROUPS;
+
   return (
-    <PageLayout
+    <SettingsPageLayout
       title="Infrastructure"
       subtitle="Configure caching, retention, timeouts, logging, concurrency, and limits"
       maxWidth="md"
@@ -276,19 +301,12 @@ export function InfrastructureSettingsPage() {
       <SettingsAlerts error={error} success={success} />
       <RestartNotice keys={restartRequired} className="mb-6" />
 
-      <form onSubmit={handleSubmit} className="space-y-6" noValidate>
-        <Card>
-          <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
-            <div>
-              <h3 className="text-section-title text-fg">Retention</h3>
-              <p className="mt-1 text-xs text-fg-muted">
-                Daily cleanup of old sync runs and audit history. The API/scheduler process applies
-                these values immediately; Celery workers read them at startup.
-              </p>
-            </div>
-            <Badge variant="warning">Worker restart required</Badge>
-          </div>
-
+      <form onSubmit={handleSubmit} className="space-y-6 pb-20" noValidate>
+        <SettingsGroupSection
+          group={retentionGroup}
+          stateInput={groupState(retentionGroup)}
+          badges={<Badge variant="warning">Worker restart required</Badge>}
+        >
           <div className="space-y-4">
             <fieldset disabled={saving}>
               <CheckboxField
@@ -363,11 +381,9 @@ export function InfrastructureSettingsPage() {
               the new values; the API process applies them without a restart.
             </p>
           </div>
-        </Card>
+        </SettingsGroupSection>
 
-        <Card>
-          <h3 className="mb-4 text-section-title text-fg">Caching, Timeouts &amp; Limits</h3>
-
+        <SettingsGroupSection group={cachingGroup} stateInput={groupState(cachingGroup)}>
           <div className="space-y-6">
             <Field
               id="source-playlist-cache-ttl"
@@ -403,6 +419,27 @@ export function InfrastructureSettingsPage() {
               />
             </Field>
 
+            <Field
+              id="max-bulk-operations"
+              label="Bulk Operation Limit"
+              hint="Maximum number of schedule IDs accepted per bulk action (1–1000). Applies immediately."
+              error={errorFor("max_bulk_operations")}
+            >
+              <Input
+                id="max-bulk-operations"
+                type="number"
+                min="1"
+                max="1000"
+                value={String(values.max_bulk_operations ?? "")}
+                onChange={(e) => handleNumberChange("max_bulk_operations", e.target.value)}
+                disabled={saving}
+              />
+            </Field>
+          </div>
+        </SettingsGroupSection>
+
+        <SettingsGroupSection group={timeoutsGroup} stateInput={groupState(timeoutsGroup)}>
+          <div className="space-y-6">
             <Field
               id="yt-dlp-timeout"
               label="YT-DLP Timeout"
@@ -453,38 +490,14 @@ export function InfrastructureSettingsPage() {
                 disabled={saving}
               />
             </Field>
-
-            <Field
-              id="max-bulk-operations"
-              label="Bulk Operation Limit"
-              hint="Maximum number of schedule IDs accepted per bulk action (1–1000). Applies immediately."
-              error={errorFor("max_bulk_operations")}
-            >
-              <Input
-                id="max-bulk-operations"
-                type="number"
-                min="1"
-                max="1000"
-                value={String(values.max_bulk_operations ?? "")}
-                onChange={(e) => handleNumberChange("max_bulk_operations", e.target.value)}
-                disabled={saving}
-              />
-            </Field>
           </div>
-        </Card>
+        </SettingsGroupSection>
 
-        <Card>
-          <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
-            <div>
-              <h3 className="text-section-title text-fg">Logging</h3>
-              <p className="mt-1 text-xs text-fg-muted">
-                Startup logging for the API and Celery worker. Values are persisted immediately and
-                applied after the API and Celery worker processes restart.
-              </p>
-            </div>
-            <Badge variant="warning">API and worker restart required</Badge>
-          </div>
-
+        <SettingsGroupSection
+          group={loggingGroup}
+          stateInput={groupState(loggingGroup)}
+          badges={<Badge variant="warning">API and worker restart required</Badge>}
+        >
           <div className="space-y-6">
             <Field
               id="celery-log-level"
@@ -526,21 +539,13 @@ export function InfrastructureSettingsPage() {
               </Select>
             </Field>
           </div>
-        </Card>
+        </SettingsGroupSection>
 
-        <Card>
-          <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
-            <div>
-              <h3 className="text-section-title text-fg">Worker &amp; Database</h3>
-              <p className="mt-1 text-xs text-fg-muted">
-                Worker concurrency and SQLAlchemy pool/statement timeouts are persisted immediately
-                and applied when the affected process restarts: worker concurrency on the Celery
-                worker, pool/statement timeouts on both the API and Celery worker.
-              </p>
-            </div>
-            <Badge variant="warning">Restart required</Badge>
-          </div>
-
+        <SettingsGroupSection
+          group={workerGroup}
+          stateInput={groupState(workerGroup)}
+          badges={<Badge variant="warning">Restart required</Badge>}
+        >
           <div className="space-y-6">
             <Field
               id="celery-worker-concurrency"
@@ -590,7 +595,7 @@ export function InfrastructureSettingsPage() {
               />
             </Field>
           </div>
-        </Card>
+        </SettingsGroupSection>
 
         <Card>
           <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
@@ -616,15 +621,13 @@ export function InfrastructureSettingsPage() {
           </div>
         </Card>
 
-        <div className="border-t border-border pt-4">
-          <SettingsFormActions
-            loading={saving}
-            saveLabel="Save Changes"
-            dirty={isDirty}
-            onReset={handleReset}
-          />
-        </div>
+        <SettingsSaveBar
+          dirty={isDirty}
+          saving={saving}
+          onDiscard={handleReset}
+          summary={isDirty ? "Unsaved infrastructure changes" : "No unsaved changes"}
+        />
       </form>
-    </PageLayout>
+    </SettingsPageLayout>
   );
 }

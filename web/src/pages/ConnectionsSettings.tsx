@@ -1,6 +1,7 @@
-import { Card, PageLayout, Skeleton } from "@ui";
+import { Card, Skeleton } from "@ui";
 import { Plug } from "lucide-react";
 import type { IntegrationOut } from "../api/integrations";
+import { SettingsPageLayout } from "../components/Settings/SettingsPageLayout";
 import { ErrorBanner } from "../components/ui/ErrorBanner";
 import { ConnectionCard } from "../features/integrations/dispatch/ConnectionCard";
 import { useIntegrationConnections, useIntegrations } from "../hooks/useIntegrations";
@@ -63,7 +64,7 @@ export function ConnectionsSettingsPage() {
 
   if (isLoading) {
     return (
-      <PageLayout
+      <SettingsPageLayout
         title="Connections"
         subtitle="Connect Ampy3 to external apps"
         icon={<Plug size={28} className="text-fg-muted" />}
@@ -72,12 +73,12 @@ export function ConnectionsSettingsPage() {
           <Skeleton className="h-8 w-48" />
           <Skeleton className="h-64" />
         </div>
-      </PageLayout>
+      </SettingsPageLayout>
     );
   }
 
   return (
-    <PageLayout
+    <SettingsPageLayout
       title="Connections"
       subtitle="Connect Ampy3 to external apps"
       icon={<Plug size={28} className="text-fg-muted" />}
@@ -101,6 +102,6 @@ export function ConnectionsSettingsPage() {
           <IntegrationSection key={integration.id} integration={integration} />
         ))}
       </div>
-    </PageLayout>
+    </SettingsPageLayout>
   );
 }

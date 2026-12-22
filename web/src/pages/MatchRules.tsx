@@ -1,8 +1,9 @@
-import { Button, ConfirmDialog, PageLayout } from "@ui";
+import { Button, ConfirmDialog } from "@ui";
 import { Beaker, Plus, SlidersHorizontal } from "lucide-react";
 import { useCallback, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { type MatchRule, matchRulesAPI } from "../api/rules";
+import { SettingsPageLayout } from "../components/Settings/SettingsPageLayout";
 import { ErrorBanner } from "../components/ui/ErrorBanner";
 import { RuleList } from "../features/rules/RuleList";
 import { TestPanel } from "../features/rules/TestPanel";
@@ -118,7 +119,7 @@ export function MatchRulesPage() {
   );
 
   return (
-    <PageLayout
+    <SettingsPageLayout
       title="Match Rules"
       icon={<SlidersHorizontal size={28} className="text-fg-muted" />}
       subtitle={`Configure matching rules • ${rules.length} rule${rules.length !== 1 ? "s" : ""}`}
@@ -164,6 +165,6 @@ export function MatchRulesPage() {
         onConfirm={confirmDeleteRule}
         onCancel={() => setDeleteConfirmRuleId(null)}
       />
-    </PageLayout>
+    </SettingsPageLayout>
   );
 }

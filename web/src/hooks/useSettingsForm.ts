@@ -45,24 +45,6 @@ function valuesEqual(a: SettingsFormValue | undefined, b: SettingsFormValue | un
   return false;
 }
 
-function recordsEqual<K extends string>(
-  a: Record<K, SettingsFormValue>,
-  b: Record<K, SettingsFormValue>,
-): boolean {
-  const keys = new Set<string>([...Object.keys(a), ...Object.keys(b)]);
-  for (const key of keys) {
-    if (
-      !valuesEqual(
-        a[key as K] as SettingsFormValue | undefined,
-        b[key as K] as SettingsFormValue | undefined,
-      )
-    ) {
-      return false;
-    }
-  }
-  return true;
-}
-
 export interface UseSettingsFormOptions<K extends string> {
   pick: (settings: AppSettings) => Record<K, SettingsFormValue>;
   saveErrorMessage?: string;
@@ -78,6 +60,8 @@ export interface UseSettingsFormReturn<K extends string> {
   fieldErrors: Partial<Record<K, string>> & Record<string, string>;
   /** True when current values differ from the loaded/saved baseline. */
   isDirty: boolean;
+  /** Keys whose current value differs from the loaded/saved baseline. */
+  dirtyFields: K[];
   /** Keys reported by the last save response as requiring a restart. */
   restartRequired: string[];
   success: boolean;
@@ -167,10 +151,12 @@ export function useSettingsForm<K extends string>({
     setSuccess(false);
   }, [baseline]);
 
-  const isDirty = useMemo(() => {
-    if (!values || !baseline) return false;
-    return !recordsEqual(values, baseline);
+  const dirtyFields = useMemo(() => {
+    if (!values || !baseline) return [] as K[];
+    return (Object.keys(values) as K[]).filter((key) => !valuesEqual(values[key], baseline[key]));
   }, [values, baseline]);
+
+  const isDirty = dirtyFields.length > 0;
 
   const save = useCallback(
     async (build: (values: Record<K, SettingsFormValue>) => SettingsUpdate) => {
@@ -198,6 +184,10 @@ export function useSettingsForm<K extends string>({
         return false;
       } finally {
         setSaving(false);
+        // The mutation variables can carry a typed settings secret; drop the
+        // settled mutation state so the plaintext is not retained in the
+        // TanStack mutation cache (mcp-gateway EAB-125 L4 lesson).
+        updateSettings.reset();
       }
     },
     [flashSuccess, queryClient, saveErrorMessage, updateSettings, values],
@@ -223,6 +213,7 @@ export function useSettingsForm<K extends string>({
     error: actionError ?? (loadErrorSuppressed ? null : loadError),
     fieldErrors: fieldErrors as Partial<Record<K, string>> & Record<string, string>,
     isDirty,
+    dirtyFields,
     restartRequired,
     success,
     setField,

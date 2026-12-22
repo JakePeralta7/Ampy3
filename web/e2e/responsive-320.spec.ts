@@ -312,12 +312,22 @@ test("settings pages fit at 320px without horizontal scroll", async ({ page }, t
     ["/settings/infrastructure", "Infrastructure"],
     ["/settings/security", "Security"],
     ["/settings/server", "Server Settings"],
+    ["/settings/network", "Network"],
   ];
   for (const [path, heading] of pages) {
     await page.goto(path);
     await expect(page.getByRole("heading", { name: heading, level: 1 })).toBeVisible();
     await expectNoHorizontalScroll(page);
     if (is320) {
+      // One Settings navigation level: the section selector is the narrow
+      // viewport affordance; the desktop sidebar is not shown.
+      await expect(page.getByLabel("Settings section")).toBeVisible();
+      await expect(page.getByRole("navigation", { name: "Breadcrumb" })).toBeVisible();
+      if (path === "/settings/network") {
+        await page.getByLabel(/behind a reverse proxy/i).check();
+        await expect(page.getByLabel(/trusted proxy ip ranges/i)).toBeVisible();
+        await expectNoHorizontalScroll(page);
+      }
       // The OIDC secret input is write-only: configured state shows a badge,
       // never a rendered secret value or mask placeholder.
       if (path === "/settings/security") {

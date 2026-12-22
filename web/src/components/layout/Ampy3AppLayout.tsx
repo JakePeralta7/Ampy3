@@ -11,20 +11,12 @@ import { ThemedToaster } from "@ui/adapters/themed-sonner";
 import {
   Cog,
   Compass,
-  Globe,
-  KeyRound,
   LayoutDashboard,
-  Lock,
   Monitor,
   Moon,
   Music2,
-  Plug,
-  Radio,
   RefreshCw,
   ScrollText,
-  Server,
-  Settings,
-  SlidersHorizontal,
   Sun,
 } from "lucide-react";
 import { Outlet, useLocation, useNavigate } from "react-router-dom";
@@ -36,6 +28,7 @@ import {
 import { useVersion } from "../../hooks/useVersion";
 import { ICONS } from "../../lib/icons";
 import { isSafeHttpUrl, safeImageUrl } from "../../lib/urls";
+import { SETTINGS_SECTIONS } from "../Settings/settingsSections";
 import { Ampy3Icon } from "../ui/Ampy3Icon";
 import { DeezerIcon, YouTubeMusicIcon } from "../ui/SourceIcon";
 
@@ -56,17 +49,7 @@ const NAV_ITEMS: NavItem[] = [
     path: "/settings",
     label: "Settings",
     icon: Cog,
-    sub: [
-      { path: "/settings/sources", label: "Sources", icon: Radio },
-      { path: "/settings/targets", label: "Targets", icon: Server },
-      { path: "/settings/matching", label: "Match Rules", icon: SlidersHorizontal },
-      { path: "/settings/network", label: "Network", icon: Globe },
-      { path: "/settings/infrastructure", label: "Infrastructure", icon: Settings },
-      { path: "/settings/security", label: "Security", icon: Lock },
-      { path: "/settings/tokens", label: "API Tokens", icon: KeyRound },
-      { path: "/settings/server", label: "Server", icon: Server },
-      { path: "/settings/connections", label: "Connections", icon: Plug },
-    ],
+    sub: SETTINGS_SECTIONS.map(({ path, label, icon }) => ({ path, label, icon })),
   },
 ];
 
