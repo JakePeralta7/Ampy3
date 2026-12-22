@@ -56,8 +56,11 @@ def _versions(tree: Path) -> dict[str, str]:
     return {name: bump_version.read_current(name) for name in bump_version.VERSION_PATHS}
 
 
-def test_check_passes_when_all_locations_agree(version_tree):
+def test_check_passes_when_all_locations_agree(version_tree, capsys):
     bump_version.check()  # no SystemExit
+    out = capsys.readouterr().out
+    assert "Canonical version: 1.2.3" in out
+    assert out.count("OK") == 3
 
 
 def test_check_fails_when_a_location_is_tampered(version_tree):
@@ -92,37 +95,30 @@ def test_bump_rejects_invalid_version(version_tree):
     assert set(_versions(version_tree).values()) == {"1.2.3"}
 
 
-def test_failed_second_write_rolls_back_the_first(version_tree, monkeypatch):
-    """Partial-write safety: a failure mid-bump leaves no split versions."""
+def test_failed_write_rolls_back_everything(version_tree, monkeypatch):
+    """Partial-write safety: a failure at any write leaves no split versions."""
     real_write = bump_version.atomic_write
-    calls = {"count": 0}
 
-    def flaky_write(path, text):
-        calls["count"] += 1
-        if calls["count"] == 2:
-            raise OSError("simulated disk failure")
-        return real_write(path, text)
+    def flaky_writer(fail_at):
+        """Build a write stub that fails on the ``fail_at``-th call."""
+        calls = {"count": 0}
 
-    monkeypatch.setattr(bump_version, "atomic_write", flaky_write)
+        def flaky_write(path, text):
+            calls["count"] += 1
+            if calls["count"] == fail_at:
+                raise OSError("simulated disk failure")
+            return real_write(path, text)
 
-    with pytest.raises(OSError, match="simulated disk failure"):
-        bump_version.bump("2.0.0")
+        return flaky_write
 
-    # The first file was written, then rolled back; nothing moved.
-    assert set(_versions(version_tree).values()) == {"1.2.3"}
-    assert bump_version.read_current("pyproject.toml") == "1.2.3"
-    # No temp-file residue from the atomic writes.
-    assert not list(version_tree.rglob("*.tmp"))
+    for fail_at in (1, 2):
+        monkeypatch.setattr(bump_version, "atomic_write", flaky_writer(fail_at))
 
+        with pytest.raises(OSError, match="simulated disk failure"):
+            bump_version.bump("2.0.0")
 
-def test_failed_first_write_leaves_everything_untouched(version_tree, monkeypatch):
-    def always_fail(path, text):
-        raise OSError("simulated disk failure")
-
-    monkeypatch.setattr(bump_version, "atomic_write", always_fail)
-
-    with pytest.raises(OSError, match="simulated disk failure"):
-        bump_version.bump("2.0.0")
-
-    assert set(_versions(version_tree).values()) == {"1.2.3"}
-    assert not list(version_tree.rglob("*.tmp"))
+        # Any already-written file was rolled back; nothing moved.
+        assert set(_versions(version_tree).values()) == {"1.2.3"}, fail_at
+        assert bump_version.read_current("pyproject.toml") == "1.2.3"
+        # No temp-file residue from the atomic writes.
+        assert not list(version_tree.rglob("*.tmp"))
