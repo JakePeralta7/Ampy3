@@ -134,7 +134,9 @@ DISPATCH_INTEGRATION=1 DISPATCH_TEST_URL=... DISPATCH_TEST_TOKEN=... uv run --no
 
 ![Adding a sync schedule](screenshots/sync-create.png)
 
-![Explore](screenshots/explore.png)
+![Explore — YouTube Music](screenshots/explore.png)
+
+![Explore — Deezer](screenshots/explore-deezer.png)
 
 ![Audit log](screenshots/audit.png)
 
