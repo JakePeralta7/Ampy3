@@ -138,11 +138,25 @@ DISPATCH_INTEGRATION=1 DISPATCH_TEST_URL=... DISPATCH_TEST_TOKEN=... uv run --no
 
 ![Audit log](screenshots/audit.png)
 
-![Settings — Config](screenshots/settings.png)
+![Settings — Sources](screenshots/settings.png)
 
 ![Settings — Targets](screenshots/settings-targets.png)
 
 ![Settings — Match rules](screenshots/settings-matching.png)
+
+![Settings — Network](screenshots/settings-network.png)
+
+![Settings — Infrastructure](screenshots/settings-infrastructure.png)
+
+![Settings — Security](screenshots/settings-security.png)
+
+![Settings — Server](screenshots/settings-server.png)
+
+![Settings — Connections](screenshots/settings-connections.png)
+
+![Settings — API tokens](screenshots/settings-tokens.png)
+
+![Settings on mobile](screenshots/mobile-settings-network.png)
 
 On first launch Ampy3 walks you through selecting your Plex server. Other pages (Dashboard, Syncs, Explore, Audit Log, Settings) unlock once a target server is configured.
 

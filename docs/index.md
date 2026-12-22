@@ -67,9 +67,16 @@ Ampy3 turns YouTube Music playlists into first-class playlists in your self-host
 ![Adding a sync schedule](assets/screenshots/sync-create.png)
 ![Explore](assets/screenshots/explore.png)
 ![Audit log](assets/screenshots/audit.png)
-![Settings — Config](assets/screenshots/settings.png)
+![Settings — Sources](assets/screenshots/settings.png)
 ![Settings — Targets](assets/screenshots/settings-targets.png)
 ![Settings — Match rules](assets/screenshots/settings-matching.png)
+![Settings — Network](assets/screenshots/settings-network.png)
+![Settings — Infrastructure](assets/screenshots/settings-infrastructure.png)
+![Settings — Security](assets/screenshots/settings-security.png)
+![Settings — Server](assets/screenshots/settings-server.png)
+![Settings — Connections](assets/screenshots/settings-connections.png)
+![Settings — API tokens](assets/screenshots/settings-tokens.png)
+![Settings on mobile](assets/screenshots/mobile-settings-network.png)
 
 On first launch Ampy3 walks you through selecting your Plex or Jellyfin server. Other pages (Dashboard, Syncs, Explore, Audit Log, Settings) unlock once a target server is configured.
 

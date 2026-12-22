@@ -137,6 +137,8 @@ When Ampy3 is served through a reverse proxy, every request reaches the app from
 
 **Proxy settings are managed in the web UI**: **Settings → Network**. They apply without a container restart.
 
+![Settings — Network](../assets/screenshots/settings-network.png)
+
 To enable proxy header reading:
 
 1. Go to **Settings → Network** in the web UI
