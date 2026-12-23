@@ -38,7 +38,7 @@ RUN pip install --no-cache-dir --require-hashes --prefer-binary \
     --only-binary=cryptography --prefix=/install -r requirements.lock
 
 
-# --- Base production image (shared by web + worker) ---
+# --- Base production image (shared by the single app image) ---
 FROM python:3.15-slim@sha256:b70a7fb3e60ceaf202ec9643be7d05cfddd334840ec58c54cda64242d743e41d AS base
 
 RUN apt-get update && \
@@ -71,14 +71,10 @@ ENV APP_ENV=production
 
 USER appuser
 
-# --- Web image (API + SPA) ---
+# --- Single app image (API + SPA; the worker runs it with a Compose
+# entrypoint/command override) ---
 FROM base AS web
 
 COPY --from=web-builder /app/web/dist /app/web/dist
 EXPOSE 80
 ENTRYPOINT ["python", "/app/docker/entrypoint.py"]
-
-# --- Worker image (no frontend) ---
-FROM base AS worker
-ENTRYPOINT ["/app/docker/worker-entrypoint.sh"]
-CMD ["celery", "-A", "app.worker.app", "worker"]

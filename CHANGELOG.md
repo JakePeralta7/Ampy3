@@ -60,6 +60,14 @@ changes are recorded in git history and GitHub releases.
 
 ### Changed
 
+- Consolidated `web` and `worker` onto one app image
+  (`ghcr.io/jakeperalta7/ampy3-web`). The `worker` Compose service now runs
+  that same image with an explicit `entrypoint`/`command` override instead of
+  a separately built worker image. Operators with a customized Compose file
+  must point `worker` at the `ampy3-web` image (or use this repo's
+  `compose.yaml`) and set `entrypoint: ["/app/docker/worker-entrypoint.sh"]`
+  plus `command: ["celery", "-A", "app.worker.app", "worker"]`, then run
+  `docker compose pull && docker compose up -d`.
 - Shared web UI: `@jakeperalta7/ui-components` pinned exactly at `2.0.0`.
   The error parser is canonical-only (`title`, string `detail`, `code`,
   `request_id`, `errors` array; legacy `message`/`fields`/errors-map shapes
@@ -164,6 +172,8 @@ changes are recorded in git history and GitHub releases.
 
 ### Removed
 
+- The `ghcr.io/jakeperalta7/ampy3-worker` image and the Dockerfile `worker`
+  build target (no compatibility alias).
 - The `web/ui-components` Git submodule: the shared frontend UI is now the
   exact-pinned `@jakeperalta7/ui-components` npm dependency (the `web/icons`
   submodule remains).

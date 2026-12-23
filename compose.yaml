@@ -1,5 +1,13 @@
 name: ampy3
 
+# One app image for both services. The worker runs the same image as web and
+# only overrides the entrypoint/command below, so there is a single manifest,
+# tag set and SBOM to publish.
+x-ampy3-image: &ampy3-image ghcr.io/jakeperalta7/ampy3-web:${AMPY3_IMAGE_TAG:-latest}
+x-ampy3-build: &ampy3-build
+  context: .
+  target: web
+
 services:
   postgres:
     # Pinned to a multi-arch manifest digest so an upstream tag move cannot
@@ -23,10 +31,8 @@ services:
       start_period: 10s
 
   web:
-    image: ghcr.io/jakeperalta7/ampy3-web:${AMPY3_IMAGE_TAG:-latest}
-    build:
-      context: .
-      target: web
+    image: *ampy3-image
+    build: *ampy3-build
     ports:
       - ${APP_BIND:-127.0.0.1}:${APP_PORT:-8000}:80
     restart: unless-stopped
@@ -64,26 +70,28 @@ services:
       - CELERY_RESULT_BACKEND=${CELERY_RESULT_BACKEND:-redis://valkey:6379/1}
 
   worker:
-    image: ghcr.io/jakeperalta7/ampy3-worker:${AMPY3_IMAGE_TAG:-latest}
-    build:
-      context: .
-      target: worker
-    entrypoint: ["docker/worker-entrypoint.sh"]
+    image: *ampy3-image
+    build: *ampy3-build
+    # Same image as web; only the process differs. The explicit command means
+    # the worker does not rely on worker-entrypoint.sh's fallback CMD.
+    entrypoint: ["/app/docker/worker-entrypoint.sh"]
+    command: ["celery", "-A", "app.worker.app", "worker"]
     restart: unless-stopped
     # Entrypoint-aware probe: while the instance is unconfigured, the
     # entrypoint waits for setup to complete before exec'ing Celery, so
-    # PID 1 is bash rather than celery. That wait can last indefinitely on
-    # first boot, so reporting unhealthy then would flap every fresh
-    # install (and `docker compose up --wait` consumers with it). The probe
-    # therefore succeeds until Celery has actually started, then requires a
-    # `celery inspect ping` pong. start_period covers slow first boots.
+    # PID 1 is still the entrypoint script (bash) rather than celery. That
+    # wait can last indefinitely on first boot, so reporting unhealthy then
+    # would flap every fresh install (and `docker compose up --wait`
+    # consumers with it). The probe therefore succeeds while PID 1 is the
+    # entrypoint, then requires a `celery inspect ping` pong once Celery has
+    # replaced it. start_period covers slow first boots.
     healthcheck:
       test:
         - CMD-SHELL
         - >-
-          if grep -aq celery /proc/1/cmdline; then
-          celery -A app.worker.app inspect ping --timeout=10 | grep -q pong;
-          else exit 0; fi
+          if grep -aq worker-entrypoint.sh /proc/1/cmdline; then
+          exit 0; fi;
+          celery -A app.worker.app inspect ping --timeout=10 | grep -q pong
       interval: 30s
       timeout: 15s
       retries: 3

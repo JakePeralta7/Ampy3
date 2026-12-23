@@ -18,9 +18,23 @@ flowchart LR
 | Service | Image | Role |
 |---------|-------|------|
 | `web` | `ghcr.io/jakeperalta7/ampy3-web:TAG` | FastAPI + Uvicorn + APScheduler |
-| `worker` | `ghcr.io/jakeperalta7/ampy3-worker:TAG` | Celery worker that runs sync tasks |
+| `worker` | `ghcr.io/jakeperalta7/ampy3-web:TAG` | Celery worker that runs sync tasks (same image, different entrypoint/command) |
 | `postgres` | `postgres:18-alpine` (digest-pinned in Compose) | Async + sync DB engine |
 | `valkey` | `valkey/valkey` (digest-pinned in Compose) | Celery broker + result backend |
+
+Both app services run the same image. `worker` only overrides the container
+process in Compose:
+
+```yaml
+entrypoint: ["/app/docker/worker-entrypoint.sh"]
+command: ["celery", "-A", "app.worker.app", "worker"]
+```
+
+There is no separate worker image or Dockerfile `worker` target. The image
+contains both entrypoints, the frontend bundle, ffmpeg/curl/psql and runs as
+the non-root `appuser`. Outside Compose, the default process is the web API;
+to run a worker container use
+`docker run --entrypoint /app/docker/worker-entrypoint.sh <image> celery -A app.worker.app worker`.
 
 ## Healthchecks
 
@@ -89,7 +103,7 @@ See [Configuration](../getting-started/configuration.md) for the full env-var re
 ```bash
 git pull
 docker compose pull                # pull base images (postgres, valkey)
-docker compose up --build -d       # rebuild web/worker if code changed
+docker compose up --build -d       # rebuild the app image if code changed
 ```
 
 Migrations run automatically at API startup via `init_db()` in `src/app/db.py`. If a migration fails, the API exits non‑zero and `docker compose ps` will show `web` as unhealthy — check `docker compose logs web`.

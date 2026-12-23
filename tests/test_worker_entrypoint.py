@@ -6,6 +6,7 @@ import subprocess
 from pathlib import Path
 
 import pytest
+import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -21,9 +22,17 @@ def test_worker_entrypoint_is_valid_bash():
     assert result.returncode == 0, result.stderr.decode(errors="replace")
 
 
-def test_worker_image_installs_psql_client():
+def test_app_image_installs_psql_client():
     dockerfile = (ROOT / "Dockerfile").read_text(encoding="utf-8")
     assert "postgresql-client" in dockerfile
+
+
+def test_dockerfile_has_a_single_runtime_target():
+    dockerfile = (ROOT / "Dockerfile").read_text(encoding="utf-8")
+    assert " AS web" in dockerfile
+    assert " AS worker" not in dockerfile
+    assert dockerfile.count("ENTRYPOINT") == 1
+    assert dockerfile.count("CMD ") == 0
 
 
 def test_worker_entrypoint_distinguishes_unavailable_from_unconfigured():
@@ -32,18 +41,22 @@ def test_worker_entrypoint_distinguishes_unavailable_from_unconfigured():
     assert 'client.exists("app:configured")' in script
 
 
-def test_worker_entrypoint_does_not_duplicate_the_image_command():
-    """`docker run <image>` passes CMD to the entrypoint as arguments.
+def test_worker_entrypoint_does_not_duplicate_the_compose_command():
+    """The worker runs the single app image with an explicit compose command.
 
-    The entrypoint used to append them to its own celery invocation, producing
-    ``celery -A app.worker.app worker celery -A app.worker.app worker``. Celery
-    rejects the trailing ``-A`` ("No such option: -A") and the container exits
-    2. A compose ``entrypoint:`` override clears CMD, which hid the bug.
+    Compose overrides the entrypoint and passes the Celery command as
+    arguments. The entrypoint used to append them to its own celery
+    invocation, producing ``celery -A app.worker.app worker celery -A
+    app.worker.app worker``; Celery rejects the trailing ``-A`` ("No such
+    option: -A") and the container exits 2. Every exit path must pass the
+    arguments it received to the one start_worker helper instead.
     """
-    dockerfile = (ROOT / "Dockerfile").read_text(encoding="utf-8")
     script = (ROOT / "docker" / "worker-entrypoint.sh").read_text(encoding="utf-8")
+    compose = yaml.safe_load((ROOT / "compose.yaml").read_text(encoding="utf-8"))
+    worker = compose["services"]["worker"]
 
-    assert 'CMD ["celery", "-A", "app.worker.app", "worker"]' in dockerfile
+    assert worker["entrypoint"] == ["/app/docker/worker-entrypoint.sh"]
+    assert worker["command"] == ["celery", "-A", "app.worker.app", "worker"]
     # Exactly one celery invocation: the fallback inside start_worker. Every
     # exit path must pass the arguments it received to that helper instead of
     # appending them to its own command.

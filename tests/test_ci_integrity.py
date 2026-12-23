@@ -17,6 +17,17 @@ import yaml
 REPO_ROOT = Path(__file__).resolve().parents[1]
 
 
+class _ComposeLoader(yaml.SafeLoader):
+    """SafeLoader that understands Compose's merge tags (``!reset``)."""
+
+
+def _ignore_merge_tag(loader: yaml.SafeLoader, node: yaml.Node) -> None:
+    return None
+
+
+_ComposeLoader.add_constructor("!reset", _ignore_merge_tag)
+
+
 def _ci() -> dict:
     return yaml.safe_load((REPO_ROOT / ".github" / "workflows" / "ci.yml").read_text())
 
@@ -112,10 +123,38 @@ def test_ci_drift_guard_covers_readthedocs_python():
     assert tool.startswith("miniforge3-"), f"RTD must pin Miniforge, got {tool}"
     assert "python" not in rtd, "RTD must not combine conda with python.install"
     env = yaml.safe_load((REPO_ROOT / rtd["conda"]["environment"]).read_text())
-    python_version = tomllib.loads(
-        (REPO_ROOT / "pyproject.toml").read_text()
-    )["project"]["requires-python"].removeprefix(">=")
+    python_version = tomllib.loads((REPO_ROOT / "pyproject.toml").read_text())["project"][
+        "requires-python"
+    ].removeprefix(">=")
     assert f"python={python_version}" in env["dependencies"]
+
+
+def test_compose_web_and_worker_share_one_image():
+    compose_text = (REPO_ROOT / "compose.yaml").read_text()
+    compose = yaml.safe_load(compose_text)
+    web = compose["services"]["web"]
+    worker = compose["services"]["worker"]
+    assert web["image"] == worker["image"]
+    assert web["build"]["target"] == worker["build"]["target"] == "web"
+    assert "ampy3-worker" not in compose_text
+
+
+def test_release_publishes_one_app_image():
+    release = yaml.safe_load((REPO_ROOT / ".github" / "workflows" / "release.yml").read_text())
+    steps = release["jobs"]["build-and-push"]["steps"]
+    metadata = [step for step in steps if step.get("uses", "").startswith("docker/metadata-action")]
+    pushes = [step for step in steps if step.get("uses", "").startswith("docker/build-push-action")]
+    assert len(metadata) == 1
+    assert metadata[0]["with"]["images"].endswith("/ampy3-web")
+    assert len(pushes) == 1
+    assert pushes[0]["with"]["target"] == "web"
+
+
+def test_dev_overlay_builds_both_services_from_base():
+    overlay = yaml.load((REPO_ROOT / "docker-compose.dev.yml").read_text(), Loader=_ComposeLoader)
+    for service in ("web", "worker"):
+        assert overlay["services"][service]["build"]["target"] == "base"
+        assert overlay["services"][service]["image"] == "ampy3-web-dev"
 
 
 def test_compose_worker_healthcheck_pings_celery():
@@ -130,6 +169,7 @@ def test_compose_worker_healthcheck_pings_celery():
     # alone cannot provide this: it expires while the wait can still be
     # ongoing, after which a bare ping would report unhealthy.
     assert "/proc/1/cmdline" in test_cmd
+    assert "grep -aq worker-entrypoint.sh /proc/1/cmdline" in test_cmd
     assert "exit 0" in test_cmd
     assert healthcheck["start_period"] in ("120s", "180s", "300s")
 

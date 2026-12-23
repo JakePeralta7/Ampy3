@@ -33,6 +33,10 @@ services:
         condition: service_healthy
 
   worker:
+    build:
+      context: .
+      target: base
+    image: ampy3-web-dev
     environment:
       - APP_ENV=development
 
