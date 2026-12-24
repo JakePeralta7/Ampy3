@@ -328,7 +328,7 @@ class SyncRun(CreatedAtMixin, Base):
         # Latest-run-per-target lookups (history stats, pipeline status,
         # retention guard) order by (created_at DESC, id DESC) within
         # (sync_id, target_id); this index serves them without a sort and
-        # without loading the sync's whole run history (migration 008).
+        # without loading the sync's whole run history.
         Index(
             "ix_sync_runs_sync_target_created",
             "sync_id",
@@ -416,8 +416,8 @@ class SyncRunTrackTarget(Base):
     rule_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
     # Confidence of the winning strategy (0..1), snapshotted alongside the
     # match so history/diff views have score parity with the live
-    # ``playlist_track_targets`` rows (migration 006).  Nullable: older
-    # rows and MBID-exact matches have no score.
+    # ``playlist_track_targets`` rows.  Nullable: older rows and
+    # MBID-exact matches have no score.
     match_score: Mapped[float | None] = mapped_column(Float, nullable=True)
 
     sync_run_track: Mapped[SyncRunTrack] = relationship(back_populates="targets")

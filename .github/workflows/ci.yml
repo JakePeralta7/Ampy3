@@ -242,10 +242,11 @@ jobs:
           pip install --no-deps -e .
 
       - name: Migration tests against PostgreSQL
-        # Covers alembic upgrade head from the populated baseline-era
-        # schema (002 dedupe survivors, 003-005, schema == ORM metadata),
-        # fresh-database boot, unmanaged tables, deleted-revision recovery
-        # and the bulk-toggle expire regression — all against real PG.
+        # Covers the single 001 baseline: fresh-database boot, unmanaged
+        # current-schema tables, legacy pre-0.1.0 stamp recovery/restamp,
+        # concurrent advisory-lock serialisation, lock release on failure,
+        # schema == ORM metadata, deleted-revision recovery and the
+        # bulk-toggle expire regression — all against real PG.
         # Also runs the PG-gated Celery E2E (real pipeline phases).
         run: >-
           python -m pytest -q --tb=short

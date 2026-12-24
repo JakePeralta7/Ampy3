@@ -70,7 +70,7 @@ Both services log one JSON object per line (unless Log Format is `console`), so 
 
 ```json
 {"timestamp": "2026-09-10T12:00:00.000Z", "level": "INFO", "logger": "src.app.worker.tasks",
- "service": "ampy3", "version": "0.1.35",
+ "service": "ampy3", "version": "0.1.0",
  "message": "Target sync completed: sync_id=17 target=Plex matched=82 failed=3 (12.41s)",
  "task_id": "b2f4…", "task_name": "src.app.worker.tasks.sync_target_task",
  "sync_id": "17", "target_id": "Plex", "exc_info": null}

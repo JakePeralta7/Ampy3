@@ -122,7 +122,7 @@ uv run --frozen python migrate.py autogen    # Generate migration from model cha
 uv run --frozen python migrate.py status     # Show current revision
 ```
 
-Alembic migrations run automatically at API startup via `src/app/db.py:init_db()`: fresh databases are created from ORM metadata and stamped at head; existing (alembic-managed) databases run `upgrade`. Never run `create_all` against an existing database.
+Alembic migrations run automatically at API startup via `src/app/db.py:init_db()`: fresh databases are created from ORM metadata and stamped at head; existing (alembic-managed) databases run `upgrade`. The 0.1.0 first public release collapsed migration history to the single no-op baseline `001_orm_schema_baseline`; a database stamped at a removed pre-0.1.0 revision is restamped to that baseline automatically by `init_db()` (data preserved) and upgraded to head. Never run `create_all` against an existing database.
 
 ## Key architecture notes
 

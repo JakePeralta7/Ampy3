@@ -8,6 +8,8 @@ changes are recorded in git history and GitHub releases.
 
 ## [Unreleased]
 
+## [0.1.0] - 2026-12-24
+
 ### Added
 
 - Health endpoints: `readyz` alias, readiness bounded to 2 seconds, liveness
@@ -60,6 +62,13 @@ changes are recorded in git history and GitHub releases.
 
 ### Changed
 
+- First public release, version `0.1.0` (earlier `0.1.x` tags and releases
+  were retired).
+- Alembic migration history collapsed to the single no-op
+  `001_orm_schema_baseline` baseline: fresh databases are created from current
+  ORM metadata and stamped at head, and existing databases stamped at removed
+  pre-0.1.0 revisions are restamped to the baseline automatically by `init_db`
+  and upgraded to head with data preserved.
 - The published single app image is now `ghcr.io/jakeperalta7/ampy3`
   (replacing `ghcr.io/jakeperalta7/ampy3-web`); operators pulling the app
   image directly should update the image reference. Both the `web` and

@@ -13,7 +13,7 @@ SQL statements, upstream fetches) rather than asserting wall-clock speed:
 * YT cache keys (limit + session tag + auth snapshot once) and
   per-key singleflight;
 * TargetService fingerprint self-check and worker check TTL;
-* retention sweep safety rails (sqlite) and migration 008 guard.
+* retention sweep safety rails (sqlite).
 """
 
 from __future__ import annotations
@@ -24,12 +24,11 @@ from types import SimpleNamespace
 import httpx
 import pytest
 import yaml
-from sqlalchemy import create_engine, inspect, select, text
+from sqlalchemy import create_engine, select, text
 from sqlalchemy.dialects import postgresql
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
 import src.app.models  # noqa: F401
-from alembic import command
 from src.app.core.models import TrackMetadata
 from src.app.core.search_cache import (
     TargetSearchCache,
@@ -956,57 +955,6 @@ def test_retention_sweep_keeps_latest_and_active_runs():
         remaining_audit = session.execute(text("SELECT summary FROM audit_log")).scalars().all()
         assert remaining_audit == ["new"]
     engine.dispose()
-
-
-# ── Migration 008 ─────────────────────────────────────────────────
-
-
-def test_008_latest_index_guard_sqlite(tmp_path, monkeypatch):
-    url = f"sqlite:///{(tmp_path / 'm008.db').as_posix()}"
-    engine = create_engine(url)
-    try:
-        with engine.begin() as conn:
-            conn.execute(
-                text(
-                    "CREATE TABLE sync_runs ("
-                    "id INTEGER PRIMARY KEY, sync_id INTEGER NOT NULL, "
-                    "target_id VARCHAR(50) NOT NULL, "
-                    "created_at DATETIME NOT NULL)"
-                )
-            )
-            conn.execute(text("CREATE TABLE alembic_version (version_num VARCHAR(32) NOT NULL)"))
-            conn.execute(
-                text("INSERT INTO alembic_version (version_num) VALUES ('007_source_isrc')")
-            )
-    finally:
-        engine.dispose()
-
-    monkeypatch.setattr("src.app.settings.settings", SimpleNamespace(sync_database_url=url))
-    from pathlib import Path
-
-    from alembic.config import Config
-
-    root = Path(__file__).resolve().parents[1]
-    cfg = Config(str(root / "alembic" / "alembic.ini"))
-    cfg.set_main_option("script_location", str(root / "alembic"))
-    cfg.set_main_option("sqlalchemy.url", url)
-
-    def index_names() -> set[str]:
-        eng = create_engine(url)
-        try:
-            with eng.connect() as conn:
-                return {idx["name"] for idx in inspect(conn).get_indexes("sync_runs")}
-        finally:
-            eng.dispose()
-
-    command.upgrade(cfg, "head")
-    assert "ix_sync_runs_sync_target_created" in index_names()
-
-    command.downgrade(cfg, "007_source_isrc")
-    assert "ix_sync_runs_sync_target_created" not in index_names()
-
-    command.upgrade(cfg, "head")
-    assert "ix_sync_runs_sync_target_created" in index_names()
 
 
 # ── Paginated tracks: no delete-orphan side effect (real DB) ─────

@@ -3,8 +3,9 @@
 Exercises ``scripts/migration_lint.py`` on tmp_path revision fixtures (mutation
 proof: naked contract ops fail, inspector existence-guarded drops pass,
 guarded plain indexes still fail, registry/waiver misuse fails) and checks
-the repository's real ``alembic/versions`` tree passes untouched, with
-shipped hits dispositioned only through ``alembic/migration_lint_exemptions.toml``.
+the repository's real ``alembic/versions`` tree passes untouched. The real
+exemption registry is empty after the 0.1.0 baseline collapse; fixture
+registries exercise exemption disposition and stale-entry detection.
 """
 
 from __future__ import annotations
@@ -686,9 +687,9 @@ def upgrade() -> None:
 
 
 def test_existence_guarded_create_index_still_fails_mig009(tmp_path: Path) -> None:
-    # The 008 shape: existence guard prevents failure when the index/table
-    # is absent, but creation still blocks writes when it runs, so MIG009
-    # applies and shipped revisions need a registry entry instead.
+    # An existence guard prevents failure when the index/table is absent,
+    # but creation still blocks writes when it runs, so MIG009 applies and
+    # shipped revisions need a registry entry or a concurrent index instead.
     issues = _lint_fixture(
         tmp_path,
         """
@@ -827,17 +828,9 @@ def upgrade() -> None:
     assert lint_directory(versions, exemptions_path=custom) == []
 
 
-def test_real_registry_covers_only_expected_shipped_revisions() -> None:
+def test_real_registry_is_empty_after_baseline_collapse() -> None:
     data = tomllib.loads(_REAL_EXEMPTIONS.read_text(encoding="utf-8"))
-    entries = {(entry["file"], entry["rule"]) for entry in data["exemptions"]}
-    assert entries == {
-        ("002_sync_row_uniqueness.py", "MIG009"),
-        ("004_drop_mbid_columns.py", "MIG001"),
-        ("008_sync_run_latest_index.py", "MIG009"),
-    }
-    assert all(
-        isinstance(entry["reason"], str) and entry["reason"].strip() for entry in data["exemptions"]
-    )
+    assert data.get("exemptions", []) == []
 
 
 def test_non_column_container_from_get_table_names_still_fails(tmp_path: Path) -> None:

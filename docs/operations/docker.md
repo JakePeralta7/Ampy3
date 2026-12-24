@@ -88,7 +88,7 @@ The Compose file reads from the shell environment so you can override per-launch
 APP_PORT=9000 \
 DATABASE_USERNAME=ampy3 \
 DATABASE_PASSWORD=secure_password \
-AMPY3_IMAGE_TAG=0.1.35 \
+AMPY3_IMAGE_TAG=0.1.0 \
     docker compose up --build -d
 ```
 

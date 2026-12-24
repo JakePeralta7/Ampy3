@@ -4,7 +4,7 @@ All notable changes to `ampy3-client` are documented here. The format follows
 Keep a Changelog and the project uses SemVer, with the client major tracking
 the Ampy3 API path major.
 
-## [0.1.0] - 2026-12-20
+## [0.1.0] - 2026-12-24
 
 ### Added
 

@@ -57,9 +57,7 @@ def _patch_state(monkeypatch, *, stamped, app_tables, known=None):
     monkeypatch.setattr(
         dbmod,
         "_known_revisions",
-        lambda cfg: (
-            known or {"001_orm_schema_baseline", "002_sync_row_uniqueness", "003_match_confidence"}
-        ),
+        lambda cfg: known or {"001_orm_schema_baseline"},
     )
 
 
@@ -207,4 +205,4 @@ def test_alembic_has_orm_baseline_revision():
         path.name for path in versions_dir.glob("*.py") if path.name != "__init__.py"
     )
 
-    assert "001_orm_schema_baseline.py" in revisions
+    assert revisions == ["001_orm_schema_baseline.py"]

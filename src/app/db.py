@@ -351,8 +351,9 @@ def _alembic_config() -> Config:
 
 # The ORM-baseline revision: restamping to it and replaying every later
 # migration is the recovery path for databases stamped at revisions that no
-# longer exist in ``alembic/versions/`` (pre-0.1.32 stamps) and for databases
-# that carry application tables but were never stamped at all.
+# longer exist in ``alembic/versions/`` (stamps from removed pre-0.1.0
+# revisions) and for databases that carry application tables but were never
+# stamped at all.
 BASELINE_REVISION = "001_orm_schema_baseline"
 
 

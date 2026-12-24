@@ -14,14 +14,10 @@ committed OpenAPI snapshot; everything else is hand-written.
 
 Python 3.14 or newer is required.
 
-Distribution is tag-gated and operator-approved: `ampy3-client` is set up for
-PyPI Trusted Publishing, but it is a pre-release until an
-`ampy3-client-v<version>` tag runs that workflow with operator approval.
-Nothing is claimed to be live on PyPI before then; build and consume the local
-wheel (`uv build --no-sources` in this directory) until the release is
-published.
+`ampy3-client` is published to PyPI via Trusted Publishing from
+`ampy3-client-v<version>` tags, with `0.1.0` as the initial release.
 
-Once the release is published, install the exact pin:
+Install the exact pin:
 
 ```console
 uv add ampy3-client==0.1.0
@@ -219,10 +215,10 @@ from ampy3_client import Ampy3Client
 from pydantic import SecretStr
 
 transport = FakeTransport(
-    [make_response(200, {"version": "0.1.35", "repository_url": "https://example.test"})]
+    [make_response(200, {"version": "0.1.0", "repository_url": "https://example.test"})]
 )
 client = Ampy3Client("https://ampy3.example.test", SecretStr("amp_test"), transport=transport)
-assert client.system.version().data.version == "0.1.35"
+assert client.system.version().data.version == "0.1.0"
 ```
 
 ## Development

@@ -1,10 +1,13 @@
 """Deleted Alembic revision recovery (Task 6 fix for the Task 2 probe).
 
-Pre-0.1.32 databases can carry ``alembic_version = '002_sync_run_execution_id'``
-(that revision file was deleted in cfbe6b5, along with 003-008). ``init_db``
-must detect the unknown revision, log loudly, restamp to
-``001_orm_schema_baseline`` and upgrade to head instead of failing revision
-resolution.
+Databases created before the 0.1.0 baseline collapse can carry an
+``alembic_version`` row naming a revision that no longer exists in
+``alembic/versions/`` — for example ``002_sync_run_execution_id`` (that
+revision file was deleted in cfbe6b5, along with 003-008) or any of the
+historical 002-010 revisions removed when 0.1.0 collapsed history into the
+single no-op ``001_orm_schema_baseline``. ``init_db`` must detect the unknown
+revision, log loudly, restamp to ``001_orm_schema_baseline`` and upgrade to
+head instead of failing revision resolution, preserving existing data.
 
 Two facts shape the harness:
 
@@ -12,18 +15,16 @@ Two facts shape the harness:
   revision (it resolves current heads before stamping), so the restamp is a
   direct ``alembic_version`` row rewrite — covered locally on SQLite by
   ``test_restamp_to_baseline_rewrites_unknown_row``.
-* Migration 002 creates a unique constraint and a partial index, which
-  SQLite's ALTER implementation cannot do at all. The full boot therefore
-  runs against PostgreSQL when ``AMPY3_TEST_DATABASE_URL`` is configured
-  (the CI migration job) and skips with that reason otherwise. The schema
-  it starts from is *baseline-era* (current tables mutated back: MBIDs
-  restored, ``match_score`` and the 002 constraints/indexes dropped), not
-  current metadata — stamping current metadata at the deleted revision
-  would fail inside the migration SQL and mask an incomplete fix. The head
+* The full boot runs under ``init_db``'s PostgreSQL advisory lock, so the
+  end-to-end test runs against PostgreSQL when ``AMPY3_TEST_DATABASE_URL`` is
+  configured (the CI migration job) and skips with that reason otherwise. The
+  schema it starts from is the current ORM schema (no historical schema
+  mutation is needed: the collapsed baseline is a no-op), and the head
   revision is derived dynamically via ScriptDirectory.
 """
 
 import os
+from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -38,7 +39,6 @@ from src.app import db as dbmod
 from src.app.db import Base
 
 DELETED_REVISION = "002_sync_run_execution_id"
-MBID_COLUMNS = ("source_mbid", "source_artist_mbid", "source_album_mbid")
 
 
 def _repo_root() -> Path:
@@ -81,17 +81,20 @@ def _reset_engine(engine) -> None:
         conn.execute(text("DROP TABLE IF EXISTS alembic_version CASCADE"))
 
 
-def _create_baseline_era_schema(engine) -> None:
-    """Create current tables, then mutate the migrated ones back to baseline."""
+def _seed_current_schema_with_deleted_stamp(engine) -> None:
+    """Current ORM schema stamped at the deleted revision, with a data row."""
     Base.metadata.create_all(engine)
-    mbid_ddl = ", ".join(f"ADD COLUMN {col} VARCHAR(36)" for col in MBID_COLUMNS)
     with engine.begin() as conn:
-        conn.execute(text("DROP INDEX IF EXISTS ix_playlist_tracks_sync_item"))
-        conn.execute(text("DROP INDEX IF EXISTS uq_sync_run_active_execution"))
-        conn.execute(text("ALTER TABLE playlist_tracks DROP CONSTRAINT uq_playlist_track_position"))
-        conn.execute(text("ALTER TABLE playlist_track_targets DROP COLUMN match_score"))
-        conn.execute(text(f"ALTER TABLE playlist_tracks {mbid_ddl}"))
-        conn.execute(text(f"ALTER TABLE sync_run_tracks {mbid_ddl}"))
+        conn.execute(
+            text(
+                """
+                INSERT INTO user_sessions
+                    (id, plex_user_id, username, plex_token, expires_at)
+                VALUES ('sess1', 'user1', 'User One', 'token', :exp)
+                """
+            ),
+            {"exp": datetime(2099, 1, 1, tzinfo=UTC)},
+        )
         conn.execute(text("CREATE TABLE alembic_version (version_num VARCHAR(32) NOT NULL)"))
         conn.execute(
             text("INSERT INTO alembic_version (version_num) VALUES (:rev)"),
@@ -133,8 +136,8 @@ async def test_restamp_to_baseline_rewrites_unknown_row(tmp_path, monkeypatch):
     _pg_urls() is None,
     reason=(
         "AMPY3_TEST_DATABASE_URL not set: full deleted-revision boot needs "
-        "PostgreSQL (migration 002 cannot ALTER constraints on SQLite); "
-        "runs in the CI migration job"
+        "PostgreSQL for init_db's migration advisory lock; runs in the CI "
+        "migration job"
     ),
 )
 async def test_init_db_boots_from_deleted_revision_stamp(monkeypatch):
@@ -144,7 +147,7 @@ async def test_init_db_boots_from_deleted_revision_stamp(monkeypatch):
     engine = create_engine(sync_url)
     try:
         _reset_engine(engine)
-        _create_baseline_era_schema(engine)
+        _seed_current_schema_with_deleted_stamp(engine)
     finally:
         engine.dispose()
 
@@ -167,12 +170,17 @@ async def test_init_db_boots_from_deleted_revision_stamp(monkeypatch):
     try:
         with engine.connect() as conn:
             rows = conn.execute(text("SELECT version_num FROM alembic_version")).fetchall()
+            username = conn.execute(
+                text("SELECT username FROM user_sessions WHERE id = 'sess1'")
+            ).scalar_one()
         assert [row[0] for row in rows] == [head]
+        assert head == dbmod.BASELINE_REVISION
 
-        # The 002-005 legs actually ran on the baseline-era schema.
-        assert "match_score" in _column_names(engine, "playlist_track_targets")  # 003
-        mbids = set(MBID_COLUMNS)
-        assert not (mbids & _column_names(engine, "playlist_tracks"))  # 004
-        assert not (mbids & _column_names(engine, "sync_run_tracks"))  # 005
+        # Schema is unchanged (current ORM columns) and the seeded data survived.
+        for table_name, table in Base.metadata.tables.items():
+            assert _column_names(engine, table_name) == {column.name for column in table.columns}, (
+                table_name
+            )
+        assert username == "User One"
     finally:
         engine.dispose()
