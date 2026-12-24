@@ -143,6 +143,26 @@ def test_bump_writes_five_files_and_never_splits_mcp(version_tree, monkeypatch):
     assert len(set(written)) == 5
 
 
+def test_bump_keeps_mcp_dockerfile_test_pin_expectation_dynamic(version_tree, monkeypatch):
+    """The real mcp Dockerfile test must pass after a shared version bump."""
+    test_path = REPO_ROOT / "mcp" / "ampy3-mcp" / "tests" / "test_dockerfile.py"
+    spec = importlib.util.spec_from_file_location("mcp_test_dockerfile", test_path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+
+    bump_version.bump("2.0.0")
+    dockerfile = version_tree / "mcp" / "ampy3-mcp" / "Dockerfile"
+    dockerfile.write_text(
+        "# uv export --frozen --no-dev --no-emit-project\n"
+        "# uv pip install --target=/install -r requirements.txt\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(module, "DOCKERFILE", dockerfile)
+    monkeypatch.setattr(module, "PYPROJECT", bump_version.VERSION_PATHS[MCP_PYPROJECT])
+
+    module.test_dependencies_come_from_the_locked_pypi_export()
+
+
 def test_bump_to_current_version_is_a_noop(version_tree):
     bump_version.bump("1.2.3")
     assert set(_versions(version_tree).values()) == {"1.2.3"}

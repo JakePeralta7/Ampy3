@@ -19,7 +19,8 @@ AMPY3_URL=https://ampy3.example.test AMPY3_API_TOKEN=amp_test_example uv run pyt
 The server speaks MCP over stdio only: stdout carries the protocol, logs go to
 stderr. There is no HTTP port.
 
-`ampy3-client` is pinned exactly (`0.1.0`) and resolved from PyPI.
+`ampy3-client` is pinned exactly to the shared release version and resolved
+from PyPI.
 
 ## Configuration
 
@@ -187,8 +188,9 @@ explicit reason.
 ## Docker and release (operator-gated)
 
 `Dockerfile` is digest-pinned (same `python:3.15-slim` digest as the Ampy3
-image), resolves `ampy3-client==0.1.0` from PyPI via `uv.lock`, and runs as a
-non-root user with a stdio entrypoint. Build from the repository root:
+image), resolves the exact `ampy3-client` pin (matching the shared release
+version) from PyPI via `uv.lock`, and runs as a non-root user with a stdio
+entrypoint. Build from the repository root:
 
 ```console
 docker build -f mcp/ampy3-mcp/Dockerfile -t ampy3-mcp:dev .
@@ -199,7 +201,8 @@ docker build -f mcp/ampy3-mcp/Dockerfile -t ampy3-mcp:dev .
 is operator-gated (the `ghcr-ampy3-mcp` environment). It verifies the shared
 versions agree, waits for `ampy3-client==<version>` to appear on PyPI before
 building (the client publish is separately approved), and publishes
-`ghcr.io/jakeperalta7/ampy3-mcp` with `0.1.0`, `latest` and `sha-*` tags. A
+`ghcr.io/jakeperalta7/ampy3-mcp` with the shared version, `latest` and
+`sha-*` tags. A
 digest-pinned mcp-gateway catalog entry can only be added after a real
 published digest exists (ADR 0005); the hub's `ghcr` edge from `ampy3` to
 `mcp-gateway` in `repos.yaml` likewise waits for that digest. Adding such an

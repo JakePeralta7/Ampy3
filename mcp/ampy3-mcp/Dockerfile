@@ -1,8 +1,8 @@
 # syntax=docker/dockerfile:1
 # Build from the Ampy3 repository root:
 #   docker build -f mcp/ampy3-mcp/Dockerfile -t ampy3-mcp:dev .
-# Dependencies, including ampy3-client==0.1.0, resolve from PyPI through the
-# committed uv.lock export; the build context needs only mcp/ampy3-mcp.
+# Dependencies, including the exact shared ampy3-client pin, resolve from PyPI
+# through the committed uv.lock export; the build context needs only mcp/ampy3-mcp.
 
 FROM python:3.15-slim@sha256:b70a7fb3e60ceaf202ec9643be7d05cfddd334840ec58c54cda64242d743e41d AS builder
 WORKDIR /app

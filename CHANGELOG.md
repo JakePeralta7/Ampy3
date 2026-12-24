@@ -18,7 +18,8 @@ changes are recorded in git history and GitHub releases.
   `publish-ampy3-mcp.yml` (GHCR, which waits for that exact client version on
   PyPI before building its image). The legacy `ampy3-client-v*` and
   `ampy3-mcp-v*` tag prefixes are retired for future releases; existing tags
-  are untouched.
+  are untouched. Because `v0.1.0` already exists, the next unified release
+  must use a bumped version (for example `0.1.1` or `0.2.0`).
 
 ### Changed
 

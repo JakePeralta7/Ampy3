@@ -30,8 +30,9 @@ jobs:
     name: Build & push ampy3-mcp image
     needs: ci
     runs-on: ubuntu-latest
-    # 45 minutes leaves room for the environment approval, the up-to-10-minute
-    # ampy3-client PyPI readiness wait below and the Buildx build/push.
+    # 45 minutes leaves room for the environment approval, the up-to-15-minute
+    # worst-case ampy3-client PyPI readiness wait below and the Buildx
+    # build/push.
     timeout-minutes: 45
     environment: ghcr-ampy3-mcp
     permissions:
@@ -60,7 +61,8 @@ jobs:
 
       # The Docker build installs the exact ampy3-client pin from PyPI; the
       # client release publish is a separate protected job, so wait up to
-      # ~10 minutes for that exact version to appear before building.
+      # ~15 minutes worst case (20 attempts x curl timeout + 30s sleep) for
+      # that exact version to appear before building.
       - name: Wait for ampy3-client on PyPI
         env:
           CLIENT_VERSION: ${{ steps.version.outputs.version }}

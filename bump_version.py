@@ -12,11 +12,15 @@ truth; a bump rewrites every location to match it:
     mcp/ampy3-mcp/pyproject.toml                [project] version (ampy3-mcp)
     mcp/ampy3-mcp/pyproject.toml                "ampy3-client==<version>" pin
 
-After bumping, refresh the locks and exports (this script never runs uv or
-git):
+After bumping, refresh the locks, exports and generated OpenAPI snapshot (this
+script never runs uv, git or other tools):
 
     uv lock                                     # root, clients/python, mcp/ampy3-mcp
+    python tools/export_openapi.py              # refresh web/src/api/openapi.json info.version
     regenerate requirements.lock and requirements-dev.lock exports at the root
+    pnpm run gen:api                            # in web/, only if generated types change
+
+The bumped version must be higher than every existing release tag.
 
 Usage:
     python bump_version.py 0.2.0     # Set an explicit version (X.Y.Z)
@@ -228,7 +232,9 @@ def bump(raw: str) -> None:
     print("Done.")
     print(
         "Next: run `uv lock` in the root, clients/python and mcp/ampy3-mcp, "
-        "then regenerate the root requirements.lock/requirements-dev.lock exports."
+        "regenerate the root requirements.lock/requirements-dev.lock exports, "
+        "and run `python tools/export_openapi.py` to refresh "
+        "web/src/api/openapi.json."
     )
 
 
