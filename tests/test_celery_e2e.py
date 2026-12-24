@@ -22,16 +22,16 @@ from sqlalchemy import create_engine, select, text
 from sqlalchemy.engine import make_url
 from sqlalchemy.orm import sessionmaker
 
-from src.app.core.models import PlaylistMetadata, TrackMetadata
-from src.app.db import Base
-from src.app.models import (
+from app.core.models import PlaylistMetadata, TrackMetadata
+from app.db import Base
+from app.models import (
     PlaylistTrack,
     PlaylistTrackTarget,
     ScheduledPlaylistSync,
     SyncRun,
     UserSession,
 )
-from src.app.worker import phases, tasks
+from app.worker import phases, tasks
 
 TEST_DB_NAME = "ampy3_e2e_test"
 SYNC_URL = os.environ.get("AMPY3_TEST_DATABASE_URL", "")
@@ -69,9 +69,9 @@ def e2e_factory(monkeypatch):
     def _log_event_sync(**kwargs):
         recorded["audit"].append(kwargs)
 
-    monkeypatch.setattr("src.app.db.SessionLocal", factory)
-    monkeypatch.setattr("src.app.worker.session.SessionLocal", factory)
-    monkeypatch.setattr("src.app.services.config_fingerprint.SessionLocal", factory)
+    monkeypatch.setattr("app.db.SessionLocal", factory)
+    monkeypatch.setattr("app.worker.session.SessionLocal", factory)
+    monkeypatch.setattr("app.services.config_fingerprint.SessionLocal", factory)
     monkeypatch.setattr(tasks, "_refresh_config_if_changed", lambda: None)
     monkeypatch.setattr(tasks, "log_event_sync", _log_event_sync)
     monkeypatch.setattr(
@@ -171,10 +171,10 @@ def fake_io(monkeypatch):
     monkeypatch.setattr(phases, "get_active_rules_sync", lambda: [object()])
     monkeypatch.setattr(phases, "MatchEngine", _FakeEngine)
     monkeypatch.setattr(
-        "src.app.services.get_sync_target",
+        "app.services.get_sync_target",
         AsyncMock(return_value=_FakeTarget()),
     )
-    monkeypatch.setattr("src.app.worker.playlist_sync.PlaylistSync", _FakePlaylistSync)
+    monkeypatch.setattr("app.worker.playlist_sync.PlaylistSync", _FakePlaylistSync)
     return _FakePlaylistSync
 
 

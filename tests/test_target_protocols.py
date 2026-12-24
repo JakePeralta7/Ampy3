@@ -13,21 +13,21 @@ from typing import get_protocol_members
 
 import pytest
 
-from src.app.core.targets.base import (
+from app.core.targets.base import (
     BaseTarget,
     LibrarySearcher,
     Lifecycle,
     PlaylistLookup,
     PlaylistWriter,
 )
-from src.app.core.targets.jellyfin import JellyfinTarget
-from src.app.core.targets.jellyfin.search import JellyfinSearchManager
-from src.app.core.targets.plex import PlexTarget
-from src.app.core.targets.plex.search import PlexSearchManager
-from src.app.core.targets.search import SearchBackend
+from app.core.targets.jellyfin import JellyfinTarget
+from app.core.targets.jellyfin.search import JellyfinSearchManager
+from app.core.targets.plex import PlexTarget
+from app.core.targets.plex.search import PlexSearchManager
+from app.core.targets.search import SearchBackend
 
 ROOT = Path(__file__).resolve().parents[1]
-TARGETS = ROOT / "src" / "app" / "core" / "targets"
+TARGETS = ROOT / "app" / "core" / "targets"
 
 
 def _target_sources() -> list[Path]:

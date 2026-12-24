@@ -53,7 +53,7 @@ jobs:
       # Shared release version: app, ampy3-client, ampy3-mcp and the mcp
       # client pin must all agree before anything is built.
       - name: Verify shared versions agree
-        run: python bump_version.py check
+        run: python tools/bump_version.py check
 
       # Tag `v<version>` must equal clients/python's shared version.
       - name: Verify tag matches client version

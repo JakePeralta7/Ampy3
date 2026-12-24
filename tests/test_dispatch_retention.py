@@ -6,12 +6,12 @@ from datetime import UTC, datetime, timedelta
 
 from sqlalchemy import select
 
-from src.app.models import (
+from app.models import (
     DispatchArtistTask,
     DispatchTrackPointer,
     IntegrationConnection,
 )
-from src.app.services import crypto, integration_service
+from app.services import crypto, integration_service
 
 NOW = datetime(2026, 12, 18, 12, 0, tzinfo=UTC)
 OLD = NOW - timedelta(days=400)

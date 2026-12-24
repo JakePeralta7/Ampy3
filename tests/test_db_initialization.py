@@ -1,7 +1,7 @@
 from pathlib import Path
 
-import src.app.db as dbmod
-from src.app import db
+import app.db as dbmod
+from app import db
 
 
 class FakeConnection:
@@ -72,7 +72,7 @@ def _record_commands(monkeypatch, events):
     monkeypatch.setattr(
         db.command, "upgrade", lambda config, revision: events.append(("upgrade", revision))
     )
-    monkeypatch.setattr("src.app.match_rules.loader.seed_default_rules", _seed_rules)
+    monkeypatch.setattr("app.match_rules.loader.seed_default_rules", _seed_rules)
 
 
 async def test_init_db_bootstraps_and_stamps_a_fresh_database(monkeypatch):
@@ -189,7 +189,7 @@ def test_ensure_session_factory_caches_the_module_factory():
 def test_ensure_session_factory_builds_from_app_settings():
     from types import SimpleNamespace
 
-    from src.app.settings import Settings
+    from app.settings import Settings
 
     settings_obj = Settings()
     app = SimpleNamespace(state=SimpleNamespace(settings=settings_obj))

@@ -18,9 +18,9 @@ import quoin_backup
 from quoin_backup import DatabaseFacts, ManifestEnvelope, SeparateCustodyItem
 from sqlalchemy import create_engine, text
 
-from src.app import __version__
-from src.app import backup as backup_mod
-from src.app.backup import create_backup
+from app import __version__
+from app import backup as backup_mod
+from app.backup import create_backup
 
 ROOT = Path(__file__).resolve().parents[1]
 NOW = datetime(2026, 12, 15, 1, 2, 3, 456789, tzinfo=UTC)

@@ -19,19 +19,19 @@ from pathlib import Path
 
 import pytest
 
-from src.app.core.registry import TypeRegistry, bind_id
+from app.core.registry import TypeRegistry, bind_id
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 
 _CHECK = """
-import src.app.core.explore
-import src.app.core.nodes
-import src.app.core.sources
-import src.app.core.targets
-from src.app.core.explore.registry import ExploreRegistry
-from src.app.core.nodes.registry import NodeRegistry
-from src.app.core.sources.registry import SourceRegistry
-from src.app.core.targets.registry import TargetRegistry
+import app.core.explore
+import app.core.nodes
+import app.core.sources
+import app.core.targets
+from app.core.explore.registry import ExploreRegistry
+from app.core.nodes.registry import NodeRegistry
+from app.core.sources.registry import SourceRegistry
+from app.core.targets.registry import TargetRegistry
 
 registries = (TargetRegistry, SourceRegistry, ExploreRegistry, NodeRegistry)
 for registry in registries:
@@ -48,7 +48,7 @@ def _registry_ids() -> dict[str, list[str]]:
     # job sets the same pair in CI.
     env = {
         **os.environ,
-        "PYTHONPATH": "src",
+        "PYTHONPATH": ".",
         "DATABASE_USERNAME": os.environ.get("DATABASE_USERNAME", "test"),
         "DATABASE_PASSWORD": os.environ.get("DATABASE_PASSWORD", "test"),
     }
@@ -84,7 +84,7 @@ def test_registries_do_not_share_storage():
 
 
 def test_registry_ids_match_platform_constants():
-    from src.app.constants import (
+    from app.constants import (
         SOURCE_DEEZER,
         SOURCE_YOUTUBE_MUSIC,
         TARGET_JELLYFIN,
@@ -143,7 +143,7 @@ def test_get_on_empty_registry_says_none():
 def test_registering_same_class_twice_is_silent(caplog):
     registry = _registry()
 
-    with caplog.at_level(logging.WARNING, logger="src.app.core.registry"):
+    with caplog.at_level(logging.WARNING, logger="app.core.registry"):
         registry.register("a", _Adapter)
         registry.register("a", _Adapter)
 
@@ -153,7 +153,7 @@ def test_registering_same_class_twice_is_silent(caplog):
 def test_registering_a_different_class_warns(caplog):
     registry = _registry("target")
 
-    with caplog.at_level(logging.WARNING, logger="src.app.core.registry"):
+    with caplog.at_level(logging.WARNING, logger="app.core.registry"):
         registry.register("a", _Adapter)
         registry.register("a", _OtherAdapter)
 
@@ -188,7 +188,7 @@ def test_clear_empties_the_registry():
 
 
 def test_target_registry_clear_also_clears_factories():
-    from src.app.core.targets.registry import TargetRegistry
+    from app.core.targets.registry import TargetRegistry
 
     class _Reg(TargetRegistry):
         _factories = {}

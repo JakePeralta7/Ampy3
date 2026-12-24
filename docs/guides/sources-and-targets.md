@@ -1,6 +1,6 @@
 # Sources and targets
 
-Ampy3 is **pluggable at both ends** — any source that can produce a list of tracks can be wired in, and any media server that exposes a "playlist" concept can be a target. Both registries live in `src/app/core/` and share [`TypeRegistry`][app.core.registry.TypeRegistry] — an id-keyed dictionary with per-subclass storage, so the four plugin domains (sources, targets, Explore providers, match-rule nodes) cannot leak into each other.
+Ampy3 is **pluggable at both ends** — any source that can produce a list of tracks can be wired in, and any media server that exposes a "playlist" concept can be a target. Both registries live in `app/core/` and share [`TypeRegistry`][app.core.registry.TypeRegistry] — an id-keyed dictionary with per-subclass storage, so the four plugin domains (sources, targets, Explore providers, match-rule nodes) cannot leak into each other.
 
 Each domain is three layers: a **base** contract (an ABC, or for targets a composition of capability protocols), a **registry** mapping id to adapter class, and **modules** — one module or package per adapter that registers itself at import time.
 
@@ -9,8 +9,8 @@ Each domain is three layers: a **base** contract (an ABC, or for targets a compo
 [`SourceRegistry`][app.core.sources.registry.SourceRegistry] is a class-level dictionary. Sources self-register with the [`@register_source`][app.core.sources.registry.register_source] decorator:
 
 ```python
-from src.app.core.sources.registry import register_source
-from src.app.core.models import IPlatformSource, PlaylistMetadata
+from app.core.sources.registry import register_source
+from app.core.models import IPlatformSource, PlaylistMetadata
 
 
 @register_source("youtube_music")
@@ -33,7 +33,7 @@ class YouTubeMusicSource(IPlatformSource):
 Look up registered sources at runtime:
 
 ```python
-from src.app.core.sources.registry import SourceRegistry
+from app.core.sources.registry import SourceRegistry
 
 SourceRegistry.list_sources()
 # [{'id': 'youtube_music', 'name': 'YouTube Music'}, ...]
@@ -49,16 +49,16 @@ SourceRegistry.list_sources()
 
 The new source automatically appears in the **Add sync** dropdown.
 
-Fetching is **cached inside the platform's shared client** (`src/app/core/clients/`) — the same Valkey entries used by the Explore provider. Do the upstream call in `_fetch_playlist` through the shared client (e.g. `get_ytmusic_client().get_playlist(...)`), so syncs and Explore reuse one cache.
+Fetching is **cached inside the platform's shared client** (`app/core/clients/`) — the same Valkey entries used by the Explore provider. Do the upstream call in `_fetch_playlist` through the shared client (e.g. `get_ytmusic_client().get_playlist(...)`), so syncs and Explore reuse one cache.
 
 ## Target registry
 
 [`TargetRegistry`][app.core.targets.registry.TargetRegistry] follows the same pattern but additionally accepts an **async factory** that builds a fully-initialised target from DB config. Factories subclass `TargetFactory`, which owns config loading, decryption, and validation; `@target_factory` registers the target class and its factory in one step. The bundled Plex target, from `app/core/targets/plex/__init__.py`:
 
 ```python
-from src.app.constants import TARGET_PLEX
-from src.app.core.targets.base import BaseTarget
-from src.app.core.targets.factory import TargetFactory, target_factory
+from app.constants import TARGET_PLEX
+from app.core.targets.base import BaseTarget
+from app.core.targets.factory import TargetFactory, target_factory
 
 
 class PlexTarget(BaseTarget):
@@ -89,7 +89,7 @@ class PlexTargetFactory(TargetFactory):
 | `Jellyfin` | [`app.core.targets.jellyfin`][app.core.targets.jellyfin] | Uses Jellyfin's REST API. Registered the same way with `TARGET_JELLYFIN`. |
 
 !!! note "Case-sensitive target IDs"
-    Both target IDs are **PascalCase** — `Plex` and `Jellyfin`, defined in `src/app/constants.py` as `TARGET_PLEX` and `TARGET_JELLYFIN`. The matching constants are case-sensitive.
+    Both target IDs are **PascalCase** — `Plex` and `Jellyfin`, defined in `app/constants.py` as `TARGET_PLEX` and `TARGET_JELLYFIN`. The matching constants are case-sensitive.
 
 ### Adding a new target
 

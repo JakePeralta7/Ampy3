@@ -1,0 +1,44 @@
+# Independent build context for mcp/ampy3-mcp/Dockerfile. Keep README.md and
+# LICENSE: the dependency layer copies them from this context.
+.git
+.gitignore
+.gitattributes
+.dockerignore
+
+# Development and IDE
+.vscode
+.idea
+*.swp
+*.swo
+*~
+.DS_Store
+
+# Python artifacts
+__pycache__
+*.py[cod]
+*$py.class
+*.egg-info
+*.egg
+.Python
+.pytest_cache
+.ruff_cache
+.mypy_cache
+.venv
+venv
+env
+dist
+build
+.coverage
+.cache
+
+# Environment files (never bake secrets into the image)
+.env
+.env.*
+!.env.example
+
+# Tests are not shipped in the project image layer
+tests
+test_*.py
+
+# OS
+Thumbs.db

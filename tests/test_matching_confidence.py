@@ -11,7 +11,7 @@ an exact match — YouTube video lengths routinely differ from album masters.
 
 import pytest
 
-from src.app.core.matching.legacy import (
+from app.core.matching.legacy import (
     _artist_similarity,
     _best_match,
     _match_titles,

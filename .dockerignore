@@ -1,13 +1,21 @@
-# Git and version control
+# Root-context build for the single app image (root Dockerfile; web + worker
+# share it). Keep it strict: the build context is the whole repo.
 .git
 .gitignore
 .gitattributes
+.dockerignore
 web/icons/.git
 
-# Documentation
-README.md
-LICENSE
+# Docs and media (not needed by the app image)
 *.md
+LICENSE
+docs
+screenshots
+site
+
+# Independent subprojects built from their own contexts
+clients
+mcp
 
 # Development and IDE
 .vscode
@@ -16,6 +24,7 @@ LICENSE
 *.swo
 *~
 .DS_Store
+.superpowers
 
 # Python artifacts
 __pycache__
@@ -26,12 +35,25 @@ __pycache__
 .Python
 .pytest_cache
 .ruff_cache
+.mypy_cache
+.import_linter_cache
 .venv
 venv
 env
 dist
 build
 .coverage
+.cache
+.hypothesis
+
+# Runtime data and secret material
+.env
+.env.local
+.env.*.local
+data
+secrets
+exports
+backups
 
 # JavaScript/Node artifacts
 node_modules
@@ -39,21 +61,19 @@ npm-debug.log
 yarn-error.log
 .npm
 .next
-
-# Environment files
-.env
-.env.local
-.env.*.local
+web/dist
+web/coverage
+web/test-results
+web/playwright-report
+*.tsbuildinfo
 
 # Test files
 tests
 test_*.py
 
 # OS
-.DS_Store
 Thumbs.db
 
-# Docker files (if multi-stage build)
+# Docker files (metadata, not needed inside the build)
 Dockerfile
-compose.yaml
-.dockerignore
+compose*.yaml

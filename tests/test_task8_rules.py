@@ -9,12 +9,12 @@ from types import SimpleNamespace
 import pytest
 import yaml
 
-from src.app.core.clients.deezer import DeezerAPIError
-from src.app.core.matching.legacy import _best_match, _match_titles
-from src.app.core.models import TrackMetadata
-from src.app.core.services.matcher import MatchEngine, NodeGraphExecutor
-from src.app.core.sources.deezer import DeezerSource
-from src.app.match_rules import ValidationError, validate_rule_yaml
+from app.core.clients.deezer import DeezerAPIError
+from app.core.matching.legacy import _best_match, _match_titles
+from app.core.models import TrackMetadata
+from app.core.services.matcher import MatchEngine, NodeGraphExecutor
+from app.core.sources.deezer import DeezerSource
+from app.match_rules import ValidationError, validate_rule_yaml
 
 GOOD_MATCH = {
     "type": "match_fuzzy",
@@ -534,10 +534,10 @@ class _FailingDeezerClient:
 
 
 def _deezer_provider(monkeypatch):  # noqa: ANN001
-    from src.app.core.explore.providers.deezer import DeezerExploreProvider
+    from app.core.explore.providers.deezer import DeezerExploreProvider
 
     monkeypatch.setattr(
-        "src.app.core.explore.providers.deezer.get_deezer_client",
+        "app.core.explore.providers.deezer.get_deezer_client",
         lambda: _FailingDeezerClient(),
     )
     return DeezerExploreProvider()
@@ -553,7 +553,7 @@ async def test_deezer_explore_degrades_on_api_error(monkeypatch):
 
 async def test_deezer_source_wraps_api_error(monkeypatch):
     monkeypatch.setattr(
-        "src.app.core.sources.deezer.get_deezer_client",
+        "app.core.sources.deezer.get_deezer_client",
         lambda: _FailingDeezerClient(),
     )
     with pytest.raises(RuntimeError) as exc:
@@ -601,7 +601,7 @@ class _DurationClient:
 
 
 async def test_plex_pre_selection_uses_duration():
-    from src.app.core.targets.plex.search import PlexSearchManager
+    from app.core.targets.plex.search import PlexSearchManager
 
     manager = PlexSearchManager(_DurationClient())
     # Containment title (not exact, so the duration bypass for exact

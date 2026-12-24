@@ -18,26 +18,26 @@ from pydantic import SecretStr
 from sqlalchemy import delete, select
 from starlette.requests import Request
 
-from src import main
-from src.app.api import integrations as integrations_api
-from src.app.auth import oidc, oidc_router
-from src.app.auth import plex as plex_auth_module
-from src.app.auth import router as auth_router
-from src.app.auth.dependencies import CurrentUser
-from src.app.auth.oidc import OIDC_STATE_COOKIE
-from src.app.core.integrations.dispatch import client_factory
-from src.app.core.integrations.dispatch.audit_plugin import Ampy3CorrelationPlugin
-from src.app.core.integrations.dispatch.grouping import (
+from app import main
+from app.api import integrations as integrations_api
+from app.auth import oidc, oidc_router
+from app.auth import plex as plex_auth_module
+from app.auth import router as auth_router
+from app.auth.dependencies import CurrentUser
+from app.auth.oidc import OIDC_STATE_COOKIE
+from app.core.integrations.dispatch import client_factory
+from app.core.integrations.dispatch.audit_plugin import Ampy3CorrelationPlugin
+from app.core.integrations.dispatch.grouping import (
     TrackEntry,
     group_unmatched_tracks,
     make_artist_key,
 )
-from src.app.core.integrations.dispatch.managed_block import (
+from app.core.integrations.dispatch.managed_block import (
     build_initial_description,
     build_managed_content,
     syncs_view_link,
 )
-from src.app.models import (
+from app.models import (
     DispatchArtistTask,
     DispatchDelivery,
     DispatchTrackPointer,
@@ -47,10 +47,10 @@ from src.app.models import (
     ScheduledPlaylistSync,
     SyncRun,
 )
-from src.app.schemas.integrations import IntegrationConnectionUpdate
-from src.app.services import crypto as crypto_module
-from src.app.services import integration_service
-from src.app.settings import settings
+from app.schemas.integrations import IntegrationConnectionUpdate
+from app.services import crypto as crypto_module
+from app.services import integration_service
+from app.settings import settings
 
 # Public IP literal keeps fake-transport tests offline under the URL guard.
 BASE_URL = "https://93.184.216.34"
@@ -415,7 +415,7 @@ async def file_db(tmp_path):
     from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
     from sqlalchemy.orm import sessionmaker
 
-    from src.app.db import Base
+    from app.db import Base
 
     path = tmp_path / "conflicts.db"
     async_engine = create_async_engine(f"sqlite+aiosqlite:///{path.as_posix()}")
@@ -941,7 +941,7 @@ async def test_push_unmatched_now_enqueues_one_delivery_and_reconciles_counts(
         )
         db.add_all([changed_task, done_task])
         db.flush()
-        from src.app.core.integrations.dispatch.grouping import compute_track_key
+        from app.core.integrations.dispatch.grouping import compute_track_key
 
         changed_track_key = compute_track_key(
             source="deezer",

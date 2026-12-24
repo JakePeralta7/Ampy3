@@ -66,8 +66,9 @@ WORKDIR /app
 # Copy installed dependencies from builder (without the package source)
 COPY --from=builder /install /usr/local
 # Copy source code and alembic directly from host (avoids builder cache issues)
-COPY src/ ./src
+COPY app/ ./app
 COPY alembic/ ./alembic
+COPY alembic.ini ./alembic.ini
 COPY docker/ ./docker
 COPY migrate.py ./migrate.py
 COPY pyproject.toml ./
@@ -79,7 +80,7 @@ RUN chmod +x /app/docker/entrypoint.py /app/docker/worker-entrypoint.sh
 RUN pip install --no-cache-dir --no-deps -e .
 
 ENV PYTHONUNBUFFERED=1
-ENV PYTHONPATH=/app/src
+ENV PYTHONPATH=/app
 ENV APP_ENV=production
 
 USER appuser

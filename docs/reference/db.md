@@ -1,6 +1,6 @@
 # Database reference
 
-Auto-generated reference for `src/app/db.py` — the dual SQLAlchemy engine setup and migration bootstrap.
+Auto-generated reference for `app/db.py` — the dual SQLAlchemy engine setup and migration bootstrap.
 
 ::: app.db
     options:

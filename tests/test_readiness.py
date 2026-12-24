@@ -7,9 +7,9 @@ import time
 
 from fastapi.testclient import TestClient
 
-from src import main
-from src.app import db as db_module
-from src.app.readiness import (
+from app import db as db_module
+from app import main
+from app.readiness import (
     NOT_CONFIGURED,
     OK,
     READY_TIMEOUT_SECONDS,

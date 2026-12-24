@@ -44,8 +44,11 @@ coverage.xml
 .hypothesis/
 .pytest_cache/
 
-# Ruff
+# Python tool caches
+.pytest_cache/
 .ruff_cache/
+.mypy_cache/
+.import_linter_cache/
 
 # IDEs
 .vscode/
@@ -69,11 +72,15 @@ yarn-error.log
 package-lock.json
 test-results/
 playwright-report/
+web/coverage/
 
 # Environment
 .env
 .env.local
 .env.*.local
+.env.*
+!.env.example
+!**/.env.example
 
 # OS
 .DS_Store
@@ -84,6 +91,13 @@ dist/
 build/
 site/
 .next/
+
+# Runtime data and local tooling
+data/
+backups/
+exports/
+secrets/
+.superpowers/
 
 # Misc
 *.log

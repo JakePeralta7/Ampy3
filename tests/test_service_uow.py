@@ -24,23 +24,23 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 from sqlalchemy.pool import StaticPool
 
-from src.app.db import AsyncSessionLocal, Base, SessionLocal
-from src.app.models import (
+from app.db import AsyncSessionLocal, Base, SessionLocal
+from app.models import (
     AuditLog,
     ScheduledPlaylistSync,
     ScheduleTarget,
     SyncRun,
     UserSession,
 )
-from src.app.services import schedule_service
-from src.app.services.audit import log_event_sync
-from src.app.services.scheduler import _create_failed_run_sync
-from src.app.services.uow import (
+from app.services import schedule_service
+from app.services.audit import log_event_sync
+from app.services.scheduler import _create_failed_run_sync
+from app.services.uow import (
     ServiceUOWError,
     active_service_session,
     service_uow,
 )
-from src.app.worker.session import pipeline_uow
+from app.worker.session import pipeline_uow
 
 _CREATE_KW = {
     "user_id": "u",
@@ -86,14 +86,14 @@ def scheduler_spies(monkeypatch):
         calls["revoke"].append(sync_id)
 
     monkeypatch.setattr(
-        "src.app.services.scheduler.SchedulerService.reload_schedules",
+        "app.services.scheduler.SchedulerService.reload_schedules",
         staticmethod(_reload),
     )
     monkeypatch.setattr(
-        "src.app.services.scheduler.SchedulerService.trigger_sync_now",
+        "app.services.scheduler.SchedulerService.trigger_sync_now",
         staticmethod(_trigger),
     )
-    monkeypatch.setattr("src.app.services.sync_tasks.revoke_schedule_tasks", _revoke)
+    monkeypatch.setattr("app.services.sync_tasks.revoke_schedule_tasks", _revoke)
     return calls
 
 
@@ -343,7 +343,7 @@ async def test_flush_only_helpers_outside_uow_raise_loudly():
 async def test_service_uow_owned_session_commits_and_rolls_back(uow_factory, monkeypatch):
     # No injected session: the boundary opens (and closes) its own session
     # from the module-global factory, resolved at entry.
-    monkeypatch.setattr("src.app.services.uow.AsyncSessionLocal", uow_factory)
+    monkeypatch.setattr("app.services.uow.AsyncSessionLocal", uow_factory)
     async with service_uow() as db:
         db.add(
             ScheduledPlaylistSync(
@@ -416,7 +416,7 @@ class TestSyncServiceUOWParticipation:
         self, sync_db_factory, monkeypatch
     ):
         # Standalone log_event_sync resolves worker.session.SessionLocal.
-        monkeypatch.setattr("src.app.worker.session.SessionLocal", sync_db_factory)
+        monkeypatch.setattr("app.worker.session.SessionLocal", sync_db_factory)
         with (
             pytest.raises(RuntimeError, match="outer boom"),
             pipeline_uow(sync_db_factory) as db,
@@ -446,7 +446,7 @@ class TestSyncServiceUOWParticipation:
         assert _audit_count(sync_db_factory) == 0
 
     def test_log_event_sync_joined_commits_with_outer_success(self, sync_db_factory, monkeypatch):
-        monkeypatch.setattr("src.app.worker.session.SessionLocal", sync_db_factory)
+        monkeypatch.setattr("app.worker.session.SessionLocal", sync_db_factory)
         with pipeline_uow(sync_db_factory):
             log_event_sync(
                 event_type="track.matched",
@@ -458,7 +458,7 @@ class TestSyncServiceUOWParticipation:
         assert _audit_count(sync_db_factory) == 1
 
     def test_log_event_sync_standalone_opens_its_own_boundary(self, sync_db_factory, monkeypatch):
-        monkeypatch.setattr("src.app.worker.session.SessionLocal", sync_db_factory)
+        monkeypatch.setattr("app.worker.session.SessionLocal", sync_db_factory)
         log_event_sync(
             event_type="sync.completed",
             resource_type="playlist",

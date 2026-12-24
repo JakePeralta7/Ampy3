@@ -16,14 +16,14 @@ from unittest.mock import AsyncMock
 import pytest
 from cryptography.fernet import InvalidToken
 
-from src.app import startup
-from src.app import worker as worker_pkg
-from src.app.constants import ENV_ONLY_CONFIG_KEYS
-from src.app.services import crypto as crypto_mod
-from src.app.services import settings_service as svc_module
-from src.app.services.settings_service import SettingsService
-from src.app.settings import Settings, settings
-from src.app.startup import enforce_startup_gate, validate_worker_startup
+from app import startup
+from app import worker as worker_pkg
+from app.constants import ENV_ONLY_CONFIG_KEYS
+from app.services import crypto as crypto_mod
+from app.services import settings_service as svc_module
+from app.services.settings_service import SettingsService
+from app.settings import Settings, settings
+from app.startup import enforce_startup_gate, validate_worker_startup
 
 ROOT = Path(__file__).resolve().parents[1]
 MASTER = "m" * 32
@@ -40,7 +40,7 @@ def _settings(**kwargs) -> Settings:
 
 def _bind_crypto(monkeypatch, s: Settings) -> None:
     """Point the crypto module at a fresh Settings instance (test isolation)."""
-    monkeypatch.setattr("src.app.settings.settings", s)
+    monkeypatch.setattr("app.settings.settings", s)
     monkeypatch.setattr(crypto_mod, "_MULTIFERNET", None)
     monkeypatch.setattr(crypto_mod, "_SESSION_KEY", None)
 
@@ -95,7 +95,7 @@ def test_legacy_plaintext_boot_warns_and_keeps_working(monkeypatch, caplog):
     _bind_crypto(monkeypatch, s)
     token = crypto_mod.encrypt_token_with_key("plex-plain", MASTER)
 
-    with caplog.at_level(logging.WARNING, logger="src.app.services.crypto"):
+    with caplog.at_level(logging.WARNING, logger="app.services.crypto"):
         s.load_overrides({"secret_key": MASTER, "plex_token": token})
     assert "secret_key stored unwrapped" in caplog.text
     assert s.secret_key == MASTER
@@ -105,7 +105,7 @@ def test_legacy_plaintext_boot_warns_and_keeps_working(monkeypatch, caplog):
     # The warning fires once per settings load while the value stays
     # unwrapped, so a legacy boot is never silent about the plaintext master.
     caplog.clear()
-    with caplog.at_level(logging.WARNING, logger="src.app.services.crypto"):
+    with caplog.at_level(logging.WARNING, logger="app.services.crypto"):
         s.load_overrides({"secret_key": MASTER})
     assert caplog.text.count("secret_key stored unwrapped") == 1
 
@@ -235,9 +235,9 @@ async def test_setup_stores_wrapped_master_key(monkeypatch):
     _bind_global_settings(monkeypatch, secret_key="", wrap_key=WRAP)
     # secret-exists check, then one row lookup per stored key.
     fake = _QueueSession([_FakeResult(scalar=None)] * 3)
-    monkeypatch.setattr("src.app.db.AsyncSessionLocal", lambda: fake)
+    monkeypatch.setattr("app.db.AsyncSessionLocal", lambda: fake)
     monkeypatch.setattr(svc_module, "_align_local_stub", AsyncMock())
-    monkeypatch.setattr("src.app.services.get_valkey_client", lambda: _FakeValkey())
+    monkeypatch.setattr("app.services.get_valkey_client", lambda: _FakeValkey())
 
     success, _message = await SettingsService().setup_initial_config(MASTER, False)
 
@@ -270,7 +270,7 @@ async def test_rotation_rewraps_and_reencrypts_config_and_sessions(monkeypatch):
             _FakeResult(scalar=secret_row),
         ]
     )
-    monkeypatch.setattr("src.app.db.AsyncSessionLocal", lambda: fake)
+    monkeypatch.setattr("app.db.AsyncSessionLocal", lambda: fake)
 
     success, message, new_key = await SettingsService().rotate_secret_key(NEW_MASTER)
 
@@ -309,7 +309,7 @@ async def test_rotation_aborts_on_undecryptable_session_token(monkeypatch):
             _FakeResult(scalar=secret_row),
         ]
     )
-    monkeypatch.setattr("src.app.db.AsyncSessionLocal", lambda: fake)
+    monkeypatch.setattr("app.db.AsyncSessionLocal", lambda: fake)
     original_plex = plex_row.value
 
     success, message, new_key = await SettingsService().rotate_secret_key(NEW_MASTER)
@@ -340,7 +340,7 @@ async def test_update_settings_rewraps_legacy_on_next_write_without_churn(monkey
             _FakeResult(rows=overrides_rows),
         ]
     )
-    monkeypatch.setattr("src.app.db.AsyncSessionLocal", lambda: fake1)
+    monkeypatch.setattr("app.db.AsyncSessionLocal", lambda: fake1)
     await SettingsService().update_settings({"plex_host": "plex.example"})
 
     assert secret_row.value.startswith("wrapped:v1:")
@@ -357,7 +357,7 @@ async def test_update_settings_rewraps_legacy_on_next_write_without_churn(monkey
             _FakeResult(rows=overrides_rows),
         ]
     )
-    monkeypatch.setattr("src.app.db.AsyncSessionLocal", lambda: fake2)
+    monkeypatch.setattr("app.db.AsyncSessionLocal", lambda: fake2)
     await SettingsService().update_settings({"plex_host": "plex.example"})
 
     assert secret_row.value == wrapped_once
@@ -368,10 +368,10 @@ async def test_update_settings_rewraps_legacy_on_next_write_without_churn(monkey
 
 
 def test_worker_reload_on_fingerprint_change(monkeypatch):
-    from src.app import startup as startup_mod
-    from src.app.services import ytauth
-    from src.app.services.target import TargetService
-    from src.app.worker import tasks
+    from app import startup as startup_mod
+    from app.services import ytauth
+    from app.services.target import TargetService
+    from app.worker import tasks
 
     events: list[str] = []
     _bind_global_settings(monkeypatch, secret_key=MASTER, wrap_key=WRAP)
@@ -417,7 +417,7 @@ def test_worker_reload_on_fingerprint_change(monkeypatch):
 
 
 def test_match_track_task_refreshes_config(monkeypatch):
-    from src.app.worker import tasks
+    from app.worker import tasks
 
     events: list[str] = []
 
@@ -478,10 +478,10 @@ def _patch_parent_fetch(monkeypatch, tasks, fetch_source):
 def test_parent_fetch_refreshes_config_before_decrypting_source_auth(monkeypatch):
     """Rotation regression: the parent fetch decrypts ytmusic_auth in-process
     before dispatching children, so it must reload settings/crypto first."""
-    from src.app import startup as startup_mod
-    from src.app.services import ytauth
-    from src.app.services.target import TargetService
-    from src.app.worker import tasks
+    from app import startup as startup_mod
+    from app.services import ytauth
+    from app.services.target import TargetService
+    from app.worker import tasks
 
     events: list[str] = []
     _bind_global_settings(monkeypatch, secret_key=MASTER, wrap_key=WRAP)
@@ -521,9 +521,9 @@ def test_parent_fetch_refreshes_config_before_decrypting_source_auth(monkeypatch
 
 
 def test_parent_fetch_noop_when_fingerprint_unchanged(monkeypatch):
-    from src.app import startup as startup_mod
-    from src.app.services.target import TargetService
-    from src.app.worker import tasks
+    from app import startup as startup_mod
+    from app.services.target import TargetService
+    from app.worker import tasks
 
     events: list[str] = []
     _bind_global_settings(monkeypatch, secret_key=MASTER, wrap_key=WRAP)

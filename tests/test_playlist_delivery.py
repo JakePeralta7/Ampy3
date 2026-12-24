@@ -8,15 +8,15 @@ from types import SimpleNamespace
 
 import pytest
 
-from src.app.core.targets.jellyfin.playlist import JellyfinPlaylistManager
-from src.app.core.targets.plex.playlist import PlexPlaylistManager
-from src.app.services.sync_service import (
+from app.core.targets.jellyfin.playlist import JellyfinPlaylistManager
+from app.core.targets.plex.playlist import PlexPlaylistManager
+from app.services.sync_service import (
     SyncNotFoundError,
     SyncService,
     SyncTargetUnavailableError,
     SyncValidationError,
 )
-from src.app.worker.playlist_sync import PlaylistSync
+from app.worker.playlist_sync import PlaylistSync
 
 # ── PlaylistSync: recover and update ──────────────────────────
 
@@ -275,7 +275,7 @@ class _Session:
 
 def _patch_session(monkeypatch, record) -> None:  # noqa: ANN001
     monkeypatch.setattr(
-        "src.app.db.AsyncSessionLocal",
+        "app.db.AsyncSessionLocal",
         lambda: _Session([record]),
     )
 
@@ -300,7 +300,7 @@ async def test_open_url_is_422_for_an_unknown_target(monkeypatch):
     async def _unknown(target_id: str):
         raise KeyError(f"Unknown target '{target_id}'")
 
-    monkeypatch.setattr("src.app.services.sync_service.get_sync_target", _unknown)
+    monkeypatch.setattr("app.services.sync_service.get_sync_target", _unknown)
 
     with pytest.raises(SyncValidationError):
         await SyncService().get_sync_open_url(1, "owner", "Plex")
@@ -316,7 +316,7 @@ async def test_open_url_is_502_when_the_target_fails(monkeypatch):
     async def _target(target_id: str):  # noqa: ANN202
         return _BrokenTarget()
 
-    monkeypatch.setattr("src.app.services.sync_service.get_sync_target", _target)
+    monkeypatch.setattr("app.services.sync_service.get_sync_target", _target)
 
     with pytest.raises(SyncTargetUnavailableError):
         await SyncService().get_sync_open_url(1, "owner", "Plex")
@@ -332,7 +332,7 @@ async def test_open_url_returns_the_target_url(monkeypatch):
     async def _target(target_id: str):  # noqa: ANN202
         return _Target()
 
-    monkeypatch.setattr("src.app.services.sync_service.get_sync_target", _target)
+    monkeypatch.setattr("app.services.sync_service.get_sync_target", _target)
 
     response = await SyncService().get_sync_open_url(1, "owner", "Plex")
 

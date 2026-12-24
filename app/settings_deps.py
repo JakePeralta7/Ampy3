@@ -1,0 +1,18 @@
+"""FastAPI dependency for the app-owned settings snapshot (EAB-43)."""
+
+from fastapi import Request
+
+from app.settings import SettingsSnapshot
+from app.settings_context import app_settings
+
+
+def get_settings(request: Request) -> SettingsSnapshot:
+    """Return the settings view owned by the serving app.
+
+    Handlers resolve settings from ``app.state`` instead of importing the
+    process singleton, so tests can substitute via ``dependency_overrides``
+    and every consumer sees one versioned view. Bare apps and requests that
+    arrive before the lifespan ran have no ``app.state.settings`` yet: fall
+    back to the process view instead of raising 500.
+    """
+    return app_settings(request.app)

@@ -13,9 +13,9 @@ from datetime import timedelta
 import pytest
 from dispatch_client.testing import FakeTransport, make_response
 
-from src.app.core.integrations.dispatch.config import DispatchConnectionConfig
-from src.app.core.integrations.dispatch.grouping import group_unmatched_tracks
-from src.app.core.integrations.dispatch.reconcile import (
+from app.core.integrations.dispatch.config import DispatchConnectionConfig
+from app.core.integrations.dispatch.grouping import group_unmatched_tracks
+from app.core.integrations.dispatch.reconcile import (
     RECONCILE_ENGINE_LINE_BUDGET,
     ArtistTaskReconciler,
     OwnerResolver,
@@ -31,7 +31,7 @@ from src.app.core.integrations.dispatch.reconcile import (
     TaskState,
     TrackPointerRecord,
 )
-from src.app.core.integrations.dispatch.subtasks import REASON_OPERATOR_OWNED
+from app.core.integrations.dispatch.subtasks import REASON_OPERATOR_OWNED
 from tests.test_dispatch_reconcile import (
     APP_URL,
     BASE_URL,

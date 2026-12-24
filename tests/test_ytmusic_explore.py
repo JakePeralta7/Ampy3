@@ -1,7 +1,7 @@
 """YouTube Music Explore provider: playlist-only feeds, rails and charts."""
 
-from src.app.core.explore.models import ChartsBundle, ExploreItemType
-from src.app.core.explore.providers.ytmusic import (
+from app.core.explore.models import ChartsBundle, ExploreItemType
+from app.core.explore.providers.ytmusic import (
     MOOD_RAIL_COUNT,
     SECTION_SIZE,
     YTMusicExploreProvider,
@@ -58,7 +58,7 @@ class FakeYTMusicClient:
 
 
 def _provider(monkeypatch, client) -> YTMusicExploreProvider:
-    monkeypatch.setattr("src.app.core.explore.providers.ytmusic.get_ytmusic_client", lambda: client)
+    monkeypatch.setattr("app.core.explore.providers.ytmusic.get_ytmusic_client", lambda: client)
     return YTMusicExploreProvider()
 
 

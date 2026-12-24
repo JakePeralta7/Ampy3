@@ -23,8 +23,8 @@ TARGET = ROOT / "web" / "src" / "features" / "rules" / "nodeTypes.snapshot.json"
 
 def build_snapshot() -> dict[str, Any]:
     """Return the registry-derived snapshot payload."""
-    import src.app.core.nodes  # noqa: F401  (populates the registry)
-    from src.app.core.nodes.registry import NodeRegistry
+    import app.core.nodes  # noqa: F401  (populates the registry)
+    from app.core.nodes.registry import NodeRegistry
 
     nodes: dict[str, Any] = {}
     for node_type, caps in NodeRegistry.capability_map().items():

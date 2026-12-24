@@ -4,11 +4,11 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from src.app.api import sources as sources_api
-from src.app.api.sources import get_sources
-from src.app.auth.dependencies import CurrentUser
-from src.app.schemas.sources import SourceTestRequest
-from src.app.services.ytauth import (
+from app.api import sources as sources_api
+from app.api.sources import get_sources
+from app.auth.dependencies import CurrentUser
+from app.schemas.sources import SourceTestRequest
+from app.services.ytauth import (
     get_ytmusic_auth,
     invalidate_ytmusic_auth_cache,
     validate_ytmusic_auth,
@@ -23,7 +23,7 @@ def _no_rate_limit(monkeypatch):
 
 async def test_get_sources_lists_sources(monkeypatch) -> None:
     monkeypatch.setattr(
-        "src.app.api.sources.SourceRegistry.list_sources",
+        "app.api.sources.SourceRegistry.list_sources",
         staticmethod(
             lambda: [
                 {"id": "deezer", "name": "Deezer"},
@@ -31,8 +31,8 @@ async def test_get_sources_lists_sources(monkeypatch) -> None:
             ]
         ),
     )
-    monkeypatch.setattr("src.app.services.ytauth._load_ytmusic_auth_sync", lambda: None)
-    monkeypatch.setattr("src.app.settings.settings.ytmusic_auth", "")
+    monkeypatch.setattr("app.services.ytauth._load_ytmusic_auth_sync", lambda: None)
+    monkeypatch.setattr("app.settings.settings.ytmusic_auth", "")
     invalidate_ytmusic_auth_cache()
 
     sources = await get_sources(_user=CurrentUser(plex_user_id="user"))
@@ -50,11 +50,11 @@ async def test_get_sources_lists_sources(monkeypatch) -> None:
 
 async def test_get_sources_reports_ytmusic_auth_set(monkeypatch) -> None:
     monkeypatch.setattr(
-        "src.app.api.sources.SourceRegistry.list_sources",
+        "app.api.sources.SourceRegistry.list_sources",
         staticmethod(lambda: [{"id": "youtube_music", "name": "YouTube Music"}]),
     )
     monkeypatch.setattr(
-        "src.app.services.ytauth._load_ytmusic_auth_sync",
+        "app.services.ytauth._load_ytmusic_auth_sync",
         lambda: {"Authorization": "SAPISIDHASH x", "Cookie": "y"},
     )
     invalidate_ytmusic_auth_cache()
@@ -82,7 +82,7 @@ async def test_test_source_unknown_fails() -> None:
 
 
 async def test_test_source_ytmusic_success(monkeypatch) -> None:
-    monkeypatch.setattr("src.app.api.sources.validate_ytmusic_auth", lambda raw: None)
+    monkeypatch.setattr("app.api.sources.validate_ytmusic_auth", lambda raw: None)
     result = await sources_api.test_source(
         SourceTestRequest(source_id="youtube_music", auth='{"cookies": {}}'),
         _user=CurrentUser(plex_user_id="user"),
@@ -94,7 +94,7 @@ async def test_test_source_ytmusic_failure(monkeypatch) -> None:
     def _fail(raw):
         raise ValueError("The provided credentials do not authenticate to a YouTube Music account.")
 
-    monkeypatch.setattr("src.app.api.sources.validate_ytmusic_auth", _fail)
+    monkeypatch.setattr("app.api.sources.validate_ytmusic_auth", _fail)
     result = await sources_api.test_source(
         SourceTestRequest(source_id="youtube_music", auth="garbage"),
         _user=CurrentUser(plex_user_id="user"),
@@ -112,9 +112,9 @@ async def test_test_source_ytmusic_uses_stored_auth_when_empty_body(monkeypatch)
     def _validate(raw):
         captured["raw"] = raw
 
-    monkeypatch.setattr("src.app.api.sources.validate_ytmusic_auth", _validate)
+    monkeypatch.setattr("app.api.sources.validate_ytmusic_auth", _validate)
     monkeypatch.setattr(
-        "src.app.services.ytauth._load_ytmusic_auth_sync",
+        "app.services.ytauth._load_ytmusic_auth_sync",
         lambda: {"Authorization": "SAPISIDHASH stored", "Cookie": "stored"},
     )
     invalidate_ytmusic_auth_cache()
@@ -126,8 +126,8 @@ async def test_test_source_ytmusic_uses_stored_auth_when_empty_body(monkeypatch)
 
 
 async def test_test_source_ytmusic_fails_when_no_stored_auth(monkeypatch) -> None:
-    monkeypatch.setattr("src.app.services.ytauth._load_ytmusic_auth_sync", lambda: None)
-    monkeypatch.setattr("src.app.settings.settings.ytmusic_auth", "")
+    monkeypatch.setattr("app.services.ytauth._load_ytmusic_auth_sync", lambda: None)
+    monkeypatch.setattr("app.settings.settings.ytmusic_auth", "")
     invalidate_ytmusic_auth_cache()
     result = await sources_api.test_source(
         SourceTestRequest(source_id="youtube_music"), _user=CurrentUser(plex_user_id="user")
@@ -137,40 +137,40 @@ async def test_test_source_ytmusic_fails_when_no_stored_auth(monkeypatch) -> Non
 
 
 async def test_get_ytmusic_auth_returns_none_when_unset(monkeypatch) -> None:
-    monkeypatch.setattr("src.app.services.ytauth._load_ytmusic_auth_sync", lambda: None)
+    monkeypatch.setattr("app.services.ytauth._load_ytmusic_auth_sync", lambda: None)
     invalidate_ytmusic_auth_cache()
     assert await get_ytmusic_auth() is None
 
 
 async def test_get_ytmusic_auth_returns_none_when_invalid_json(monkeypatch) -> None:
-    monkeypatch.setattr("src.app.services.ytauth._load_ytmusic_auth_sync", lambda: None)
-    monkeypatch.setattr("src.app.settings.settings.ytmusic_auth", "not-json")
+    monkeypatch.setattr("app.services.ytauth._load_ytmusic_auth_sync", lambda: None)
+    monkeypatch.setattr("app.settings.settings.ytmusic_auth", "not-json")
     invalidate_ytmusic_auth_cache()
     assert await get_ytmusic_auth() is None
 
 
 async def test_get_ytmusic_auth_returns_none_when_not_object(monkeypatch) -> None:
-    monkeypatch.setattr("src.app.services.ytauth._load_ytmusic_auth_sync", lambda: None)
-    monkeypatch.setattr("src.app.settings.settings.ytmusic_auth", '["list"]')
+    monkeypatch.setattr("app.services.ytauth._load_ytmusic_auth_sync", lambda: None)
+    monkeypatch.setattr("app.settings.settings.ytmusic_auth", '["list"]')
     invalidate_ytmusic_auth_cache()
     assert await get_ytmusic_auth() is None
 
 
 async def test_get_ytmusic_auth_uses_db_over_env(monkeypatch) -> None:
     monkeypatch.setattr(
-        "src.app.services.ytauth._load_ytmusic_auth_sync",
+        "app.services.ytauth._load_ytmusic_auth_sync",
         lambda: {"Authorization": "SAPISIDHASH db", "Cookie": "db"},
     )
-    monkeypatch.setattr("src.app.settings.settings.ytmusic_auth", '{"Authorization": "env"}')
+    monkeypatch.setattr("app.settings.settings.ytmusic_auth", '{"Authorization": "env"}')
     invalidate_ytmusic_auth_cache()
     auth = await get_ytmusic_auth()
     assert auth == {"Authorization": "SAPISIDHASH db", "Cookie": "db"}
 
 
 async def test_get_ytmusic_auth_falls_back_to_env_when_no_row(monkeypatch) -> None:
-    monkeypatch.setattr("src.app.services.ytauth._stored_ytmusic_auth", lambda: "")
+    monkeypatch.setattr("app.services.ytauth._stored_ytmusic_auth", lambda: "")
     monkeypatch.setattr(
-        "src.app.settings.settings.ytmusic_auth", '{"Authorization": "SAPISIDHASH env"}'
+        "app.settings.settings.ytmusic_auth", '{"Authorization": "SAPISIDHASH env"}'
     )
     invalidate_ytmusic_auth_cache()
     auth = await get_ytmusic_auth()
@@ -179,7 +179,7 @@ async def test_get_ytmusic_auth_falls_back_to_env_when_no_row(monkeypatch) -> No
 
 async def test_get_ytmusic_auth_keeps_flat_headers(monkeypatch) -> None:
     monkeypatch.setattr(
-        "src.app.services.ytauth._load_ytmusic_auth_sync",
+        "app.services.ytauth._load_ytmusic_auth_sync",
         lambda: {"Authorization": "SAPISIDHASH x", "Cookie": "y"},
     )
     invalidate_ytmusic_auth_cache()
@@ -188,7 +188,7 @@ async def test_get_ytmusic_auth_keeps_flat_headers(monkeypatch) -> None:
 
 async def test_get_ytmusic_auth_unwraps_nested_headers(monkeypatch) -> None:
     monkeypatch.setattr(
-        "src.app.services.ytauth._load_ytmusic_auth_sync",
+        "app.services.ytauth._load_ytmusic_auth_sync",
         lambda: {"Authorization": "SAPISIDHASH x"},
     )
     invalidate_ytmusic_auth_cache()

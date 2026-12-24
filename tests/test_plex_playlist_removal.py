@@ -5,7 +5,7 @@ that had to drop one track erased all of them. Plex addresses entries by
 ``playlistItemID``, which is what we now delete.
 """
 
-from src.app.core.targets.plex.playlist import PlexPlaylistManager
+from app.core.targets.plex.playlist import PlexPlaylistManager
 
 ITEMS_XML = (
     '<MediaContainer size="2" leafCount="2">'

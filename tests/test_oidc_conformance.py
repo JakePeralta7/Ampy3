@@ -1,6 +1,6 @@
 """Conformance matrix for the Authlib-backed OIDC implementation.
 
-Pins the semantics of ``src.app.auth.oidc.validate_id_token`` (algorithm
+Pins the semantics of ``app.auth.oidc.validate_id_token`` (algorithm
 allowlist, aud/azp rules, exp/nbf/iat leeway boundaries, claim-type handling,
 issuer normalization, sub/nonce rules) and the Authlib-driven request
 mechanics (discovery, token exchange, JWKS, userinfo) through the
@@ -23,7 +23,7 @@ import pytest
 from joserfc import jwt as jose_jwt
 from joserfc.jwk import OctKey, RSAKey
 
-from src.app.auth import oidc
+from app.auth import oidc
 
 ISSUER = "https://id.example.test"
 CLIENT_ID = "ampy3-web"

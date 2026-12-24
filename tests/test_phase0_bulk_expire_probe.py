@@ -1,7 +1,7 @@
 """Bulk schedule actions under production session settings (Task 6 fix).
 
 Production ``AsyncSessionLocal`` uses ``expire_on_commit=True``
-(``src/app/db.py``), unlike the ``expire_on_commit=False`` factory in
+(``app/db.py``), unlike the ``expire_on_commit=False`` factory in
 ``tests/test_schedule_service.py``. Before the fix, the objects returned by
 ``schedule_service.bulk_toggle_active`` were expired at commit, so the
 audit-summary dereference in ``api/schedules.py``
@@ -29,12 +29,12 @@ import pytest
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
-from src.app.api import schedules as schedules_api
-from src.app.auth.dependencies import CurrentUser
-from src.app.db import AsyncSessionLocal, Base
-from src.app.models import ScheduledPlaylistSync, ScheduleTarget, UserSession
-from src.app.schemas.schedules import BulkDeleteInput, BulkToggleActiveInput
-from src.app.services import schedule_service
+from app.api import schedules as schedules_api
+from app.auth.dependencies import CurrentUser
+from app.db import AsyncSessionLocal, Base
+from app.models import ScheduledPlaylistSync, ScheduleTarget, UserSession
+from app.schemas.schedules import BulkDeleteInput, BulkToggleActiveInput
+from app.services import schedule_service
 
 
 @pytest.fixture
@@ -64,7 +64,7 @@ def _no_scheduler_or_broker(monkeypatch):
         return None
 
     monkeypatch.setattr(schedule_service, "reload_scheduler", _reload)
-    monkeypatch.setattr("src.app.services.sync_tasks.revoke_schedule_tasks", _revoke)
+    monkeypatch.setattr("app.services.sync_tasks.revoke_schedule_tasks", _revoke)
 
 
 @pytest.fixture

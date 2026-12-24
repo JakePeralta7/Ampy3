@@ -11,7 +11,7 @@ import tomllib
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
-SRC = REPO_ROOT / "src"
+SRC = REPO_ROOT / "app"
 PIN = "quoin-auth==0.1.0"
 
 
@@ -34,7 +34,7 @@ def test_lockfiles_carry_the_pinned_version():
 
 
 def test_csrf_module_uses_the_package_codec():
-    source = _source("app/auth/csrf.py")
+    source = _source("auth/csrf.py")
     assert "CsrfCodec(" in source
     assert "constant_time_equals(" in source
     assert "cookie_args(" in source
@@ -43,13 +43,13 @@ def test_csrf_module_uses_the_package_codec():
 
 
 def test_tokens_module_uses_the_package_compare():
-    source = _source("app/auth/tokens.py")
+    source = _source("auth/tokens.py")
     assert "constant_time_equals(" in source
     assert "hmac.compare_digest" not in source
 
 
 def test_startup_uses_the_package_setup_policy():
-    source = _source("app/startup.py")
+    source = _source("startup.py")
     assert "SetupTokenPolicy(" in source
     assert "_SETUP_TOKEN_POLICY.mint(" in source
     assert "_SETUP_TOKEN_POLICY.verify(" in source

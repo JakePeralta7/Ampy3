@@ -5,26 +5,31 @@ Ampy3 is a fairly conventional FastAPI + Celery stack, but a few opinionated cho
 ## Repo layout
 
 ```
-src/                       # Python backend (FastAPI + Celery)
+app/                       # Python backend (FastAPI + Celery)
   main.py                  # App entrypoint, lifespan, SPA serving
-  app/
-    api/                   # Route handlers + response presenters, registered via register_routers
-    services/              # Service layer with lazy singletons
-    core/                  # Domain code: clients, sources, targets, matching, nodes, explore
-    auth/                  # Plex SSO, optional OIDC sign-in, session middleware
-    worker/                # Celery tasks, SyncPipeline, phases
-    db.py                  # SQLAlchemy engines (async + sync)
-    settings.py            # Pydantic BaseSettings — env-var config
-    models.py              # ORM models (SQLAlchemy 2.0)
-    schemas/               # Pydantic request/response schemas
+  api/                     # Route handlers + response presenters, registered via register_routers
+  services/                # Service layer with lazy singletons
+  core/                    # Domain code: clients, sources, targets, matching, nodes, explore
+  auth/                    # Plex SSO, optional OIDC sign-in, session middleware
+  worker/                  # Celery tasks, SyncPipeline, phases
+  match_rules/             # YAML rule schema, parser, loader, defaults
+  db.py                    # SQLAlchemy engines (async + sync)
+  settings.py              # Pydantic BaseSettings - env-var config
+  models.py                # ORM models (SQLAlchemy 2.0)
+  schemas/                 # Pydantic request/response schemas
 alembic/                   # Database migrations
+alembic.ini                # Alembic config (URL overridden at runtime)
 web/                       # React SPA (Vite + Tailwind + Biome)
+clients/python/            # Published ampy3-client (src/ampy3_client + py.typed)
+mcp/ampy3-mcp/             # Published ampy3-mcp (src/ampy3_mcp + py.typed)
+docs/                      # MkDocs site
 tests/                     # Pytest
+tools/ scripts/ docker/    # CI gates/generators, utilities, entrypoints
 ```
 
 ## Dual database engines
 
-`src/app/db.py` creates **two** SQLAlchemy engines from URLs built in `src/app/settings.py` (host/port/database hardcoded; credentials from the `DATABASE_USERNAME`/`DATABASE_PASSWORD` env vars, quote-encoded via `URL.create` so reserved characters in passwords cannot corrupt the URL):
+`app/db.py` creates **two** SQLAlchemy engines from URLs built in `app/settings.py` (host/port/database hardcoded; credentials from the `DATABASE_USERNAME`/`DATABASE_PASSWORD` env vars, quote-encoded via `URL.create` so reserved characters in passwords cannot corrupt the URL):
 
 | Engine | Driver | Used by | Session factory |
 |--------|--------|---------|-----------------|
@@ -35,10 +40,10 @@ Mixing the two is the most common bug — an async session inside a Celery task 
 
 ## ServiceContainer (lazy singletons)
 
-`src/app/services/__init__.py` provides a small dependency-injection layer. Instead of creating clients at import time, you call factories:
+`app/services/__init__.py` provides a small dependency-injection layer. Instead of creating clients at import time, you call factories:
 
 ```python
-from src.app.services import get_valkey_client, get_sync_target
+from app.services import get_valkey_client, get_sync_target
 
 valkey = get_valkey_client()  # returns ValkeyService.get_instance()
 target = await get_sync_target()  # TargetService — async because construction is
@@ -48,7 +53,7 @@ Each service subclasses [`ServiceBase`][app.services.base.ServiceBase] and expos
 
 ## Shared source clients (`core/clients/`)
 
-The sync sources and the Explore providers hit the **same** upstream platforms (YouTube Music, Deezer). To avoid duplicating network calls, `src/app/core/clients/` holds one client class per platform:
+The sync sources and the Explore providers hit the **same** upstream platforms (YouTube Music, Deezer). To avoid duplicating network calls, `app/core/clients/` holds one client class per platform:
 
 - `YouTubeMusicClient` — wraps the synchronous `ytmusicapi` SDK behind an async interface. Calls are serialised through one `asyncio.to_thread` under a lock (the SDK is not thread-safe); the lock rebinds to the current running loop because Celery workers use `asyncio.run()` — a fresh event loop per task.
 - `DeezerClient` — wraps `httpx` against `api.deezer.com`.
@@ -58,7 +63,7 @@ Both sync sources and Explore providers obtain these via `get_ytmusic_client()` 
 
 ## Lifespan
 
-`src/main.py` defines an async `@asynccontextmanager` lifespan that runs on startup/shutdown:
+`app/main.py` defines an async `@asynccontextmanager` lifespan that runs on startup/shutdown:
 
 1. Fails closed on a configured instance (a `secret_key` config row exists) when no usable stored master key (≥32 chars) is available — in any `APP_ENV`; a fresh, unconfigured instance boots only into the setup wizard (every `/api/*` route except the setup POST is denied until setup completes). The legacy `SECRET_KEY` env var is ignored (setup-owned, never auto-imported).
 2. Calls `init_db()` — creates schema or runs Alembic upgrades (see [Migrations](#migrations))
@@ -80,7 +85,7 @@ This means you can deploy Ampy3 behind a single reverse proxy — no separate st
 
 ## CORS
 
-CORS is handled by a dynamic middleware (`src/app/core/cors.py`) that is registered at import time but reads the current `require_auth` and `app_url` settings from the settings object on every request. This avoids the "Cannot add middleware after an application has started" error while still honouring runtime changes to the DB-backed settings.
+CORS is handled by a dynamic middleware (`app/core/cors.py`) that is registered at import time but reads the current `require_auth` and `app_url` settings from the settings object on every request. This avoids the "Cannot add middleware after an application has started" error while still honouring runtime changes to the DB-backed settings.
 
 - When `require_auth=true`: only the configured `app_url` origin (Settings → Server) is allowed (with credentials)
 - When `require_auth=false`: `*` is allowed (without credentials)
@@ -90,7 +95,7 @@ The React frontend proxies `/api` to the backend during development (`pnpm run d
 
 ## Migrations
 
-Alembic is configured in `alembic/alembic.ini` — but the `sqlalchemy.url` placeholder is overridden at runtime from `settings.sync_database_url` (the psycopg URL built from `DATABASE_USERNAME`/`DATABASE_PASSWORD`; `alembic/env.py` sets it explicitly). **Do not edit the ini's URL.**
+Alembic is configured in `alembic.ini` — but the `sqlalchemy.url` placeholder is overridden at runtime from `settings.sync_database_url` (the psycopg URL built from `DATABASE_USERNAME`/`DATABASE_PASSWORD`; `alembic/env.py` sets it explicitly). **Do not edit the ini's URL.**
 
 The 0.1.0 first public release collapsed the historical migration chain into the single no-op baseline `001_orm_schema_baseline` (`down_revision = None`); fresh databases are created from the current ORM metadata and stamped at head. Databases stamped at a removed pre-0.1.0 revision (for example `002_sync_run_execution_id` or any of the historical 002–010 revisions) are detected as unknown, logged at ERROR, restamped to `001_orm_schema_baseline`, and upgraded to head with data preserved. Application tables without a version stamp are stamped at the baseline and upgraded instead of being silently stamped at head.
 
@@ -100,7 +105,7 @@ The bootstrap logic in `init_db()`:
 2. If application tables exist without a version stamp → `alembic stamp 001_orm_schema_baseline` + `alembic upgrade head`
 3. If it **is** Alembic-managed → restamp to `001_orm_schema_baseline` when any stamp names an unknown/deleted revision, then `alembic upgrade head`
 
-Every path that can migrate the schema — `init_db()` (API startup and `python migrate.py bootstrap`) and `python migrate.py upgrade` — serialises its baseline-stamp + upgrade + recovery decision with a PostgreSQL session-level advisory lock on a dedicated connection: `MIGRATION_ADVISORY_LOCK_KEY = -0x416D70334C4F434B` (the ASCII bytes of `Amp3LOCK` as a signed 64-bit integer, negated). The key is negative because the only other advisory lock in Ampy3, the per-sync stat lock in `src/app/worker/phases.py`, passes `hash(sync_id) & 0x7FFFFFFFFFFFFFFF` and is therefore always non-negative, so the two lock spaces cannot collide. The lock is released in `finally` on success and failure (connection loss also ends the session lock server-side), so concurrent web/worker/`migrate.py` starters wait for the first migrator and then proceed at head. The Celery worker runs the same locked `upgrade_to_head()` at startup only for a configured instance (`src/app/worker/app.py`); fresh/unreadable states keep the existing safety valve (web owns fresh bootstrap, and the worker entrypoint waits for the configured database before starting Celery in compose).
+Every path that can migrate the schema — `init_db()` (API startup and `python migrate.py bootstrap`) and `python migrate.py upgrade` — serialises its baseline-stamp + upgrade + recovery decision with a PostgreSQL session-level advisory lock on a dedicated connection: `MIGRATION_ADVISORY_LOCK_KEY = -0x416D70334C4F434B` (the ASCII bytes of `Amp3LOCK` as a signed 64-bit integer, negated). The key is negative because the only other advisory lock in Ampy3, the per-sync stat lock in `app/worker/phases.py`, passes `hash(sync_id) & 0x7FFFFFFFFFFFFFFF` and is therefore always non-negative, so the two lock spaces cannot collide. The lock is released in `finally` on success and failure (connection loss also ends the session lock server-side), so concurrent web/worker/`migrate.py` starters wait for the first migrator and then proceed at head. The Celery worker runs the same locked `upgrade_to_head()` at startup only for a configured instance (`app/worker/app.py`); fresh/unreadable states keep the existing safety valve (web owns fresh bootstrap, and the worker entrypoint waits for the configured database before starting Celery in compose).
 
 Revision history must stay linear with a single head; `tests/test_migration_heads.py` asserts `ScriptDirectory.get_heads()` has exactly one entry and verifies the guard fails on a temporary two-head fixture.
 
@@ -143,3 +148,4 @@ Match rules are a tiny DAG stored in the `MatchRule` table. The DAG is a dict-of
 - [Sync pipeline](../guides/sync-pipeline.md)
 - [Sources and targets](../guides/sources-and-targets.md)
 - [Reference → Services](../reference/services.md) — lazy singletons in detail
+- [Implementation notes and gotchas](implementation-notes.md) — settings/secrets, worker, CSRF and tooling details

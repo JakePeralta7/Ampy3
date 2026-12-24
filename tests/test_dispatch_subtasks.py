@@ -4,13 +4,13 @@ from __future__ import annotations
 
 import pytest
 
-from src.app.core.integrations.dispatch.managed_block import (
+from app.core.integrations.dispatch.managed_block import (
     canonical_link,
     document_node,
     inline_text,
     paragraph_node,
 )
-from src.app.core.integrations.dispatch.subtasks import (
+from app.core.integrations.dispatch.subtasks import (
     REASON_BELOW_PERSISTENCE,
     REASON_CAP_REACHED,
     REASON_EXISTS,

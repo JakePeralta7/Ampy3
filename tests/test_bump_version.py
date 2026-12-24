@@ -20,7 +20,7 @@ MCP_PIN = "mcp/ampy3-mcp/pyproject.toml (ampy3-client pin)"
 
 def _load_module():
     spec = importlib.util.spec_from_file_location(
-        "bump_version_under_test", REPO_ROOT / "bump_version.py"
+        "bump_version_under_test", REPO_ROOT / "tools" / "bump_version.py"
     )
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
@@ -36,10 +36,8 @@ def version_tree(tmp_path, monkeypatch):
     (tmp_path / "pyproject.toml").write_text(
         '[project]\nname = "ampy3"\nversion = "1.2.3"\n', encoding="utf-8"
     )
-    (tmp_path / "src" / "app").mkdir(parents=True)
-    (tmp_path / "src" / "app" / "__init__.py").write_text(
-        '__version__ = "1.2.3"\n', encoding="utf-8"
-    )
+    (tmp_path / "app").mkdir(parents=True)
+    (tmp_path / "app" / "__init__.py").write_text('__version__ = "1.2.3"\n', encoding="utf-8")
     (tmp_path / "web").mkdir()
     (tmp_path / "web" / "package.json").write_text(
         '{\n  "name": "ampy3-web",\n  "version": "1.2.3"\n}\n', encoding="utf-8"
@@ -62,7 +60,7 @@ def version_tree(tmp_path, monkeypatch):
         "VERSION_PATHS",
         {
             "pyproject.toml": tmp_path / "pyproject.toml",
-            "__init__.py": tmp_path / "src" / "app" / "__init__.py",
+            "__init__.py": tmp_path / "app" / "__init__.py",
             "package.json": tmp_path / "web" / "package.json",
             MCP_PYPROJECT: mcp_pyproject,
             MCP_PIN: mcp_pyproject,

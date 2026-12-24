@@ -14,7 +14,7 @@ snapshot, RFC 9457 problem responses, a session cookie with signed
 double-submit CSRF, a single owner identity (`owner_plex_user_id`) and
 Alembic migrations. It had no programmatic credential: browser sessions were
 the only way in, and CSRF is checked before session authentication in
-`src/main.py`. Several powerful routes sit outside `/api/v1` (`/api/auth/*`) or
+`app/main.py`. Several powerful routes sit outside `/api/v1` (`/api/auth/*`) or
 handle stored or transient credentials (`/api/v1/settings`,
 `/api/v1/integrations`, `/api/v1/sources/test`, `/api/v1/targets/test`).
 

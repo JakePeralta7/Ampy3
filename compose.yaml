@@ -57,7 +57,7 @@ services:
       # rest), forwarded from the host environment when set.
       - AMPY3_SECRET_WRAP_KEY=${AMPY3_SECRET_WRAP_KEY:-}
       # Bootstrap/deployment-only env vars (see ENV_ONLY_CONFIG_KEYS in
-      # src/app/constants.py and docs/getting-started/configuration.md).
+      # app/constants.py and docs/getting-started/configuration.md).
       # Forwarded from the host environment, defaulting to the Settings
       # defaults; changing them requires recreating the containers.
       # Runtime settings (OIDC, retention, auth mode, proxy, timeouts,
@@ -111,7 +111,7 @@ services:
       # stored master key after rotations.
       - AMPY3_SECRET_WRAP_KEY=${AMPY3_SECRET_WRAP_KEY:-}
       # Bootstrap env only (see the web environment above and
-      # ENV_ONLY_CONFIG_KEYS in src/app/constants.py). Logging, worker
+      # ENV_ONLY_CONFIG_KEYS in app/constants.py). Logging, worker
       # concurrency, and DB pool timeouts are UI-owned config-table settings
       # applied when the worker starts; they are not env configuration.
       - APP_ENV=${APP_ENV:-production}

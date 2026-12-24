@@ -190,10 +190,11 @@ explicit reason.
 `Dockerfile` is digest-pinned (same `python:3.15-slim` digest as the Ampy3
 image), resolves the exact `ampy3-client` pin (matching the shared release
 version) from PyPI via `uv.lock`, and runs as a non-root user with a stdio
-entrypoint. Build from the repository root:
+entrypoint. Build from the `mcp/ampy3-mcp` project directory (independent
+build context; `.dockerignore` keeps caches and tests out):
 
 ```console
-docker build -f mcp/ampy3-mcp/Dockerfile -t ampy3-mcp:dev .
+docker build -t ampy3-mcp:dev mcp/ampy3-mcp
 ```
 
 `.github/workflows/publish-ampy3-mcp.yml` uses the shared Ampy3 release tag

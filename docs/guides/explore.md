@@ -20,8 +20,8 @@ The **Explore** page lets you discover playlists across all your configured sour
 [`ExploreRegistry`][app.core.explore.registry.ExploreRegistry] works exactly like `SourceRegistry` — same decorator pattern:
 
 ```python
-from src.app.core.explore.registry import register_explore_provider
-from src.app.core.explore.base import ExploreProvider
+from app.core.explore.registry import register_explore_provider
+from app.core.explore.base import ExploreProvider
 
 
 @register_explore_provider("youtube_music")

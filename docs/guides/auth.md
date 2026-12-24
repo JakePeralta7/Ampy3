@@ -124,7 +124,7 @@ When `require_auth=false`, CORS is `*` — convenient for development, dangerous
 `get_current_user` (`app.auth.dependencies`) is the FastAPI dependency that protects every route. Routes that need authentication declare:
 
 ```python
-from src.app.auth.dependencies import get_current_user
+from app.auth.dependencies import get_current_user
 
 
 @router.get("/me")

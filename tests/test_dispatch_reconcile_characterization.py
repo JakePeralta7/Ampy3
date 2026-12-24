@@ -15,8 +15,8 @@ from datetime import UTC, datetime, timedelta
 
 from dispatch_client.testing import FakeTransport, make_response
 
-from src.app.core.integrations.dispatch.grouping import compute_track_key
-from src.app.core.integrations.dispatch.reconcile import (
+from app.core.integrations.dispatch.grouping import compute_track_key
+from app.core.integrations.dispatch.reconcile import (
     ArtistTaskRecord,
     PointerState,
     ReconcileReport,

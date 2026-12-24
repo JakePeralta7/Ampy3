@@ -131,9 +131,7 @@ def test_entrypoint_honours_database_host_port_name_env(monkeypatch):
 
 
 def test_api_persists_configured_flag_before_publishing():
-    main_source = (ROOT / "src" / "main.py").read_text(encoding="utf-8")
-    service_source = (ROOT / "src" / "app" / "services" / "settings_service.py").read_text(
-        encoding="utf-8"
-    )
+    main_source = (ROOT / "app" / "main.py").read_text(encoding="utf-8")
+    service_source = (ROOT / "app" / "services" / "settings_service.py").read_text(encoding="utf-8")
     assert 'await valkey.set("app:configured", "1")' in main_source
     assert 'await valkey.set("app:configured", "1")' in service_source

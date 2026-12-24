@@ -31,16 +31,16 @@ from sqlalchemy import create_engine, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 from sqlalchemy.orm import sessionmaker
 
-from src import main
-from src.app import db as db_module
-from src.app.api import integrations as integrations_api
-from src.app.auth.dependencies import CurrentUser
-from src.app.core.errors import ValidationFailedError
-from src.app.core.integrations.dispatch import client_factory
-from src.app.core.integrations.dispatch.audit_plugin import Ampy3CorrelationPlugin
-from src.app.core.integrations.dispatch.config import DispatchConnectionConfig
-from src.app.db import Base
-from src.app.models import (
+from app import db as db_module
+from app import main
+from app.api import integrations as integrations_api
+from app.auth.dependencies import CurrentUser
+from app.core.errors import ValidationFailedError
+from app.core.integrations.dispatch import client_factory
+from app.core.integrations.dispatch.audit_plugin import Ampy3CorrelationPlugin
+from app.core.integrations.dispatch.config import DispatchConnectionConfig
+from app.db import Base
+from app.models import (
     DispatchArtistTask,
     DispatchDelivery,
     IntegrationConnection,
@@ -48,12 +48,12 @@ from src.app.models import (
     ScheduledPlaylistSync,
     SyncRun,
 )
-from src.app.schemas.integrations import (
+from app.schemas.integrations import (
     IntegrationConnectionTestRequest,
     IntegrationConnectionUpdate,
 )
-from src.app.services import crypto, get_sync_service, integration_service
-from src.app.settings import settings
+from app.services import crypto, get_sync_service, integration_service
+from app.settings import settings
 
 # Public IP literals keep offline fake-transport tests independent of DNS while
 # still satisfying the dispatch-client URL guard.
@@ -879,11 +879,11 @@ async def test_async_tls_verification_cannot_be_disabled() -> None:
 
 
 def _install_fake_sync_io(monkeypatch):
-    import src.app.worker.playlist_sync as playlist_sync_module
-    from src.app.core.models import PlaylistMetadata, TrackMetadata
-    from src.app.worker import phases as phases_module
-    from src.app.worker import tasks as worker_tasks
-    from src.app.worker.phases import FinalizePhase
+    import app.worker.playlist_sync as playlist_sync_module
+    from app.core.models import PlaylistMetadata, TrackMetadata
+    from app.worker import phases as phases_module
+    from app.worker import tasks as worker_tasks
+    from app.worker.phases import FinalizePhase
 
     class FakeSource:
         source_id = "deezer"
@@ -928,7 +928,7 @@ def _install_fake_sync_io(monkeypatch):
 
     monkeypatch.setattr(phases_module.SourceRegistry, "get", lambda _source_id: FakeSource)
     monkeypatch.setattr(phases_module, "get_active_rules_sync", lambda: [])
-    monkeypatch.setattr("src.app.services.get_sync_target", fake_get_sync_target)
+    monkeypatch.setattr("app.services.get_sync_target", fake_get_sync_target)
     monkeypatch.setattr(playlist_sync_module, "PlaylistSync", FakePlaylistSync)
     monkeypatch.setattr(FinalizePhase, "_update_stats", lambda self, db, ctx: None)
     monkeypatch.setattr(worker_tasks, "_refresh_config_if_changed", lambda: None)
@@ -940,8 +940,8 @@ def _install_fake_sync_io(monkeypatch):
 
 
 def _run_fake_sync_pipeline(monkeypatch, sync_factory, *, sync_id: int, user_id: str):
-    import src.app.db as app_db_module
-    import src.app.worker.session as worker_session
+    import app.db as app_db_module
+    import app.worker.session as worker_session
 
     worker_tasks = _install_fake_sync_io(monkeypatch)
     monkeypatch.setattr(app_db_module, "SessionLocal", sync_factory)
@@ -1132,7 +1132,7 @@ async def test_token_never_in_get_responses_validation_errors_or_openapi(
     connections = await integrations_api.list_connections(
         "dispatch", db=session, _user=CurrentUser(plex_user_id=USER, username="operator")
     )
-    from src.app.api.presenters.integrations import connection_out
+    from app.api.presenters.integrations import connection_out
 
     dumped_get = json.dumps(
         {

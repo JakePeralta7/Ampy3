@@ -2,7 +2,7 @@ import asyncio
 
 import pytest
 
-from src.app.services import sync_tasks
+from app.services import sync_tasks
 
 
 class FakeValkey:
@@ -108,7 +108,7 @@ async def test_async_reverse_lookup_uses_the_async_client(monkeypatch, fake_valk
 
 
 def test_revoke_terminates_tracked_tasks(fake_valkey, monkeypatch):
-    import src.app.worker.app as worker_app
+    import app.worker.app as worker_app
 
     fake_valkey.sets["ampy3:sync-tasks:7"] = {"t1", "t2"}
     revoked = []

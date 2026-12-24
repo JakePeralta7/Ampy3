@@ -48,15 +48,14 @@ def test_stdio_only_entrypoint() -> None:
     assert "USER app" in text
 
 
-def test_build_context_is_the_repository_root_without_a_path_dependency() -> None:
+def test_build_context_is_the_project_directory_without_a_path_dependency() -> None:
     text = DOCKERFILE.read_text(encoding="utf-8")
     assert "clients/python" not in text
     assert "tool.uv.sources" not in text
-    assert (
-        "COPY mcp/ampy3-mcp/pyproject.toml mcp/ampy3-mcp/uv.lock "
-        "mcp/ampy3-mcp/README.md mcp/ampy3-mcp/LICENSE ./" in text
-    )
-    assert "COPY mcp/ampy3-mcp/src ./src" in text
+    assert "COPY pyproject.toml uv.lock README.md LICENSE ./" in text
+    assert "COPY src ./src" in text
+    assert "COPY mcp/" not in text
+    assert (DOCKERFILE.parent / ".dockerignore").is_file()
 
 
 def test_dependencies_come_from_the_locked_pypi_export() -> None:

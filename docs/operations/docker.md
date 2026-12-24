@@ -30,11 +30,15 @@ entrypoint: ["/app/docker/worker-entrypoint.sh"]
 command: ["celery", "-A", "app.worker.app", "worker"]
 ```
 
-There is no separate worker image or Dockerfile `worker` target. The image
-contains both entrypoints, the frontend bundle, ffmpeg/curl/psql and runs as
-the non-root `appuser`. Outside Compose, the default process is the web API;
-to run a worker container use
+There is no separate worker image or Dockerfile `worker` target. The root
+`Dockerfile` (single root-context app image, pattern 1 in ADR 0029) contains
+both entrypoints, the frontend bundle, ffmpeg/curl/psql and runs as the
+non-root `appuser`. The dev overlay (`compose.dev.yaml`) bind-mounts `app/`,
+`alembic/`, `alembic.ini` and `migrate.py`. Outside Compose, the default
+process is the web API; to run a worker container use
 `docker run --entrypoint /app/docker/worker-entrypoint.sh <image> celery -A app.worker.app worker`.
+The `ampy3-mcp` image is independent: its Dockerfile and `.dockerignore` live
+under `mcp/ampy3-mcp/` and build from that project context.
 
 ## Healthchecks
 
@@ -62,8 +66,12 @@ There is **no cookie volume mount** — YouTube Music authentication is pasted i
 ## Common commands
 
 ```bash
-# Bring the stack up
-docker compose up --build -d
+# Bring the stack up (base Compose is the production entrypoint; there is no
+# auto-loaded override file, so explicit -f compose.yaml is optional)
+docker compose -f compose.yaml up --build -d
+
+# Dev overlay: hot-reload backend + Vite on :5173, sets APP_ENV=development
+docker compose -f compose.yaml -f compose.dev.yaml up
 
 # Tail logs from a single service
 docker compose logs -f web
@@ -109,7 +117,7 @@ docker compose pull                # pull base images (postgres, valkey)
 docker compose up --build -d       # rebuild the app image if code changed
 ```
 
-Migrations run automatically at API startup via `init_db()` in `src/app/db.py`. If a migration fails, the API exits non‑zero and `docker compose ps` will show `web` as unhealthy — check `docker compose logs web`.
+Migrations run automatically at API startup via `init_db()` in `app/db.py`. If a migration fails, the API exits non‑zero and `docker compose ps` will show `web` as unhealthy — check `docker compose logs web`.
 
 !!! warning "Upgrading from PostgreSQL 18 (or earlier)"
     `docker compose pull` and `docker compose up` are not a drop-in database major upgrade: the PostgreSQL 19 entrypoint refuses an existing PostgreSQL 18 data volume. Take a `pg_dumpall` backup and back up `postgres_data`, then restore into a fresh PG19 volume or run `pg_upgrade`; see [Backup & restore](backup-restore.md#major-postgresql-upgrades).

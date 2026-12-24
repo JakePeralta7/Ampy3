@@ -44,9 +44,9 @@ def test_configured_secret_is_redacted_verbatim() -> None:
 
 
 def test_quoted_secret_is_redacted_but_a_path_is_kept() -> None:
-    text = redact("failed for 'api_token_value' while reading 'src/main.py'")
+    text = redact("failed for 'api_token_value' while reading 'app/main.py'")
     assert "api_token_value" not in text
-    assert "'src/main.py'" in text
+    assert "'app/main.py'" in text
 
 
 def test_safe_message_accepts_exceptions_and_strings() -> None:

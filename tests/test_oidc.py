@@ -21,11 +21,11 @@ import pytest
 from joserfc import jwt as jose_jwt
 from joserfc.jwk import OctKey, RSAKey
 
-from src.app.auth import oidc
-from src.app.constants import ENV_ONLY_CONFIG_KEYS
-from src.app.services import crypto as crypto_mod
-from src.app.settings import Settings
-from src.app.settings import settings as process_settings
+from app.auth import oidc
+from app.constants import ENV_ONLY_CONFIG_KEYS
+from app.services import crypto as crypto_mod
+from app.settings import Settings
+from app.settings import settings as process_settings
 
 ISSUER = "https://issuer.example.test"
 CLIENT_ID = "ampy3-web"
@@ -250,7 +250,7 @@ class TestOidcSettings:
         assert not (set(OIDC_KEYS) & ENV_ONLY_CONFIG_KEYS)
 
     def test_db_overrides_set_oidc_keys(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        from src.app.services import crypto as crypto_mod
+        from app.services import crypto as crypto_mod
 
         master = "k" * 32
         monkeypatch.setattr(process_settings, "secret_key", master)
@@ -287,8 +287,8 @@ class TestOidcSettings:
             crypto_mod.reset_crypto_caches()
 
     def test_oidc_keys_are_user_editable_settings(self) -> None:
-        from src.app.constants import sensitive_config_keys
-        from src.app.services.settings_service import user_config_keys
+        from app.constants import sensitive_config_keys
+        from app.services.settings_service import user_config_keys
 
         editable = set(user_config_keys())
         assert set(OIDC_KEYS) <= editable

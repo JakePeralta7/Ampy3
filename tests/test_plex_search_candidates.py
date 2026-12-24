@@ -6,7 +6,7 @@ the best title score missed 0.75, so a containment title (0.85 * 0.85 = 0.72)
 never reached the rule that would have scored it 0.91 with artist support.
 """
 
-from src.app.core.targets.plex.search import PlexSearchManager
+from app.core.targets.plex.search import PlexSearchManager
 
 SEARCH_XML = (
     '<MediaContainer size="1">'

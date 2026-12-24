@@ -1,6 +1,6 @@
 # CLI
 
-Ampy3 ships with two command-line tools: `migrate.py` manages database schema migrations (and is what runs automatically at API startup), and `python -m src.app.backup` is the backup producer (see [Backup & restore](../operations/backup-restore.md)).
+Ampy3 ships with two command-line tools: `migrate.py` manages database schema migrations (and is what runs automatically at API startup), and `python -m app.backup` is the backup producer (see [Backup & restore](../operations/backup-restore.md)).
 
 ## Commands
 
@@ -10,7 +10,7 @@ Ampy3 ships with two command-line tools: `migrate.py` manages database schema mi
 | `python migrate.py upgrade` | Apply pending Alembic migrations. |
 | `python migrate.py status` | Print the current Alembic revision + recent history. |
 | `python migrate.py autogen` | Interactively generate a new Alembic migration from ORM changes. |
-| `python -m src.app.backup` | Write a `pg_dump -Fc` dump of the configured database plus a JSON manifest to the output directory (`--output-dir` / `AMPY3_BACKUP_DIR`; `pg_dump` via `--pg-dump-bin` / `AMPY3_PG_DUMP_BIN`). |
+| `python -m app.backup` | Write a `pg_dump -Fc` dump of the configured database plus a JSON manifest to the output directory (`--output-dir` / `AMPY3_BACKUP_DIR`; `pg_dump` via `--pg-dump-bin` / `AMPY3_PG_DUMP_BIN`). |
 
 ## Examples
 
@@ -29,7 +29,7 @@ python migrate.py autogen   # follow the prompts
 ```
 
 !!! note "API startup does this for you"
-    [`init_db()`][app.db.init_db] in [`src/app/db.py`][app.db] runs the same logic at FastAPI startup. You only need to call `migrate.py` manually in CI or during explicit maintenance.
+    [`init_db()`][app.db.init_db] in [`app/db.py`][app.db] runs the same logic at FastAPI startup. You only need to call `migrate.py` manually in CI or during explicit maintenance.
 
 There is no `downgrade` command — for rolling back a release, follow the [downgrade runbook](../operations/backup-restore.md) (stop `web` → `alembic downgrade` → deploy the old code).
 
@@ -37,4 +37,4 @@ There is no `downgrade` command — for rolling back a release, follow the [down
 
 - [Operations → Backup & restore](../operations/backup-restore.md)
 - [Architecture → Migrations](../development/architecture.md#migrations)
-- [`src/app/db.py`](https://github.com/JakePeralta7/Ampy3/blob/main/src/app/db.py)
+- [`app/db.py`](https://github.com/JakePeralta7/Ampy3/blob/main/app/db.py)

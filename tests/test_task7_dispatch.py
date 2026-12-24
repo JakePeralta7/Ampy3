@@ -17,9 +17,9 @@ import pytest
 from sqlalchemy import create_engine, func, select
 from sqlalchemy.orm import Session
 
-import src.app.models  # noqa: F401
-from src.app.db import Base
-from src.app.models import (
+import app.models  # noqa: F401
+from app.db import Base
+from app.models import (
     PlaylistTrack,
     PlaylistTrackTarget,
     ScheduledPlaylistSync,
@@ -28,7 +28,7 @@ from src.app.models import (
     SyncRunTrackTarget,
     UserSession,
 )
-from src.app.worker import tasks as worker_tasks
+from app.worker import tasks as worker_tasks
 
 SKIP_REASON = (
     "AMPY3_TEST_DATABASE_URL not set: PostgreSQL constraint tests run in the CI migration job"
@@ -146,8 +146,8 @@ class _ClaimStore:
 
 
 def test_spawn_retry_after_mid_loop_broker_failure_does_not_duplicate(monkeypatch):
-    from src.app.services import scheduler as scheduler_module
-    from src.app.worker import pipeline as pipeline_module
+    from app.services import scheduler as scheduler_module
+    from app.worker import pipeline as pipeline_module
 
     store = _ClaimStore()
     monkeypatch.setattr(pipeline_module, "claim_target_run", store.claim)
@@ -223,7 +223,7 @@ class _MiniFakeValkey:
         self.store: dict[str, str] = {}
 
     def eval(self, script, numkeys, *args):
-        from src.app.services.scheduler import _ACQUIRE_LOCK_SCRIPT, _CHILD_FINISHED_SCRIPT
+        from app.services.scheduler import _ACQUIRE_LOCK_SCRIPT, _CHILD_FINISHED_SCRIPT
 
         keys = list(args[:numkeys])
         argv = list(args[numkeys:])
@@ -258,8 +258,8 @@ def test_fast_first_child_and_broker_refusal_keep_lock_until_all_slots_retire(mo
     retry spawns 2 and 3. The lock must survive until all three upfront
     slots retire — and retire exactly once each.
     """
-    from src.app.services import scheduler as scheduler_module
-    from src.app.worker import pipeline as pipeline_module
+    from app.services import scheduler as scheduler_module
+    from app.worker import pipeline as pipeline_module
 
     fake = _MiniFakeValkey()
 
@@ -345,7 +345,7 @@ def test_crash_after_broker_accept_before_delay_return_does_not_duplicate(monkey
     (BaseException — no rollback/cleanup can run, as in a real kill) before
     ``.delay()`` returns. Redelivery must see Plex as dispatched.
     """
-    from src.app.worker import pipeline as pipeline_module
+    from app.worker import pipeline as pipeline_module
 
     store = _ClaimStore()
     monkeypatch.setattr(pipeline_module, "claim_target_run", store.claim)
@@ -397,7 +397,7 @@ def test_crash_after_broker_accept_before_delay_return_does_not_duplicate(monkey
 
 def test_fail_unspawned_runs_compensates_exactly_once(monkeypatch):
     """Permanent failure: pending + never-claimed fail once; dispatched keep slots."""
-    from src.app.worker import pipeline as pipeline_module
+    from app.worker import pipeline as pipeline_module
 
     store = _ClaimStore()
     monkeypatch.setattr(pipeline_module, "claim_target_run", store.claim)
@@ -428,8 +428,8 @@ def test_fail_unspawned_runs_compensates_exactly_once(monkeypatch):
 
 def test_permanent_parent_failure_decrements_once_per_unspawned_slot(monkeypatch):
     """Wiring: permanent branch compensates each unspawned slot exactly once."""
-    from src.app.services import scheduler as scheduler_module
-    from src.app.worker import pipeline as pipeline_module
+    from app.services import scheduler as scheduler_module
+    from app.worker import pipeline as pipeline_module
 
     _patch_parent(
         monkeypatch,
@@ -491,8 +491,8 @@ def test_retry_fetch_permanent_failure_keeps_lock_until_dispatched_child_finishe
     Plex's slot to its child, and keep lock+counter intact until the
     child finishes.
     """
-    from src.app.services import scheduler as scheduler_module
-    from src.app.worker import pipeline as pipeline_module
+    from app.services import scheduler as scheduler_module
+    from app.worker import pipeline as pipeline_module
 
     fake = _MiniFakeValkey()
 
@@ -580,8 +580,8 @@ def test_permanent_failure_helper_raising_preserves_original_and_spawned_state(m
     spawned_targets is assigned BEFORE the helper runs (from DB-dispatched
     state), so the helper failure still leaves the postrun lock-safe.
     """
-    from src.app.services import scheduler as scheduler_module
-    from src.app.worker import pipeline as pipeline_module
+    from app.services import scheduler as scheduler_module
+    from app.worker import pipeline as pipeline_module
 
     _patch_parent(
         monkeypatch,
@@ -633,8 +633,8 @@ def test_permanent_failure_helper_raising_preserves_original_and_spawned_state(m
 
 def test_early_parent_exits_derive_spawned_from_db(monkeypatch):
     """Empty/DROPPED/VALIDATION retry exits keep the lock under a live child."""
-    from src.app.worker import pipeline as pipeline_module
-    from src.app.worker.errors import SyncScheduleMissingError, SyncValidationError
+    from app.worker import pipeline as pipeline_module
+    from app.worker.errors import SyncScheduleMissingError, SyncValidationError
 
     _patch_parent(
         monkeypatch,
@@ -685,7 +685,7 @@ def test_early_parent_exits_derive_spawned_from_db(monkeypatch):
 
 def test_db_dispatched_check_fails_safe_on_lookup_error(monkeypatch):
     """A DB lookup failure assumes dispatched (keeps the lock) rather than releasing."""
-    from src.app.worker import pipeline as pipeline_module
+    from app.worker import pipeline as pipeline_module
 
     def boom(*a, **k):
         raise RuntimeError("db down")
@@ -711,7 +711,7 @@ def test_worker_lost_retry_is_bounded_per_task():
 
 
 def test_dispatch_mints_stable_execution_id_when_omitted(monkeypatch):
-    from src.app.services import scheduler as scheduler_module
+    from app.services import scheduler as scheduler_module
 
     captured = {}
 
@@ -743,7 +743,7 @@ def _parent_outcome():
 
 
 def _patch_parent(monkeypatch, fetch_result):
-    from src.app.worker import pipeline as pipeline_module
+    from app.worker import pipeline as pipeline_module
 
     monkeypatch.setattr(worker_tasks, "_refresh_config_if_changed", lambda: None)
     monkeypatch.setattr(worker_tasks, "register_sync_task", lambda *a: None)
@@ -804,7 +804,7 @@ def test_spawned_flag_reset_before_config_refresh(monkeypatch):
 
 
 async def test_register_sync_task_async_writes_revocation_set(monkeypatch):
-    from src.app.services import sync_tasks
+    from app.services import sync_tasks
 
     class FakeAsyncValkey:
         def __init__(self):
@@ -840,9 +840,9 @@ async def test_register_sync_task_async_writes_revocation_set(monkeypatch):
 
 
 def test_fetch_phase_drops_deleted_schedule_before_fetch(monkeypatch):
-    from src.app.worker import phases as phases_module
-    from src.app.worker.errors import SyncScheduleMissingError
-    from src.app.worker.phases import FetchPhase
+    from app.worker import phases as phases_module
+    from app.worker.errors import SyncScheduleMissingError
+    from app.worker.phases import FetchPhase
 
     fetched = []
 
@@ -894,7 +894,7 @@ def _run_row(run_id, target_id, status, execution_id="exec-1"):
 
 
 async def _status_for_runs(monkeypatch, runs):
-    from src.app.services import sync_task_status
+    from app.services import sync_task_status
 
     dispatched = {
         "task_id": "parent-1",
@@ -961,7 +961,7 @@ async def test_dispatched_parent_without_children_is_not_ready(monkeypatch):
 
 
 def test_second_finalize_snapshot_is_idempotent_postgres():
-    from src.app.worker.phases import FinalizePhase
+    from app.worker.phases import FinalizePhase
 
     engine = _pg_engine()
     try:
@@ -1014,7 +1014,7 @@ def test_second_finalize_snapshot_is_idempotent_postgres():
 
 
 def test_record_failed_run_scopes_to_execution_postgres(monkeypatch):
-    from src.app.worker.context import SyncContext
+    from app.worker.context import SyncContext
 
     engine = _pg_engine()
     try:
@@ -1054,7 +1054,7 @@ def test_record_failed_run_scopes_to_execution_postgres(monkeypatch):
 
 
 def test_claim_target_run_dedupes_postgres():
-    from src.app.worker.pipeline import claim_target_run, fail_pending_runs, mark_run_dispatched
+    from app.worker.pipeline import claim_target_run, fail_pending_runs, mark_run_dispatched
 
     engine = _pg_engine()
     try:
@@ -1105,7 +1105,7 @@ def test_claim_target_run_dedupes_postgres():
 
 
 def test_rollback_and_fail_unspawned_exactly_once_postgres():
-    from src.app.worker.pipeline import (
+    from app.worker.pipeline import (
         claim_target_run,
         fail_unspawned_target_runs,
         mark_run_dispatched,
@@ -1178,7 +1178,7 @@ def test_rollback_and_fail_unspawned_exactly_once_postgres():
 
 
 def test_has_dispatched_and_fail_pending_for_execution_postgres():
-    from src.app.worker.pipeline import (
+    from app.worker.pipeline import (
         claim_target_run,
         fail_pending_runs_for_execution,
         has_dispatched_child,

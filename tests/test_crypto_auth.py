@@ -6,21 +6,21 @@ import pytest
 from sqlalchemy.dialects import postgresql
 from sqlalchemy.dialects.postgresql import Insert as PgInsert
 
-from src.app.auth.tokens import (
+from app.auth.tokens import (
     SESSION_ID_BYTES,
     _sign,
     create_session,
     create_session_id,
     verify_session_id,
 )
-from src.app.services.crypto import (
+from app.services.crypto import (
     DecryptionError,
     decrypt_token,
     encrypt_token,
     get_session_signing_key,
     rotate_token,
 )
-from src.app.settings import settings as process_settings
+from app.settings import settings as process_settings
 
 
 class TestCrypto:
@@ -52,7 +52,7 @@ class TestCrypto:
         encrypted = encrypt_token(token)
 
         # Simulate key rotation: wipe the cached MultiFernet and derive a different key
-        import src.app.services.crypto as crypto_mod
+        import app.services.crypto as crypto_mod
 
         monkeypatch.setattr(crypto_mod, "_MULTIFERNET", None)
         monkeypatch.setattr(crypto_mod, "_derive_key", lambda p, secret_key=None: b"x" * 32)
@@ -76,7 +76,7 @@ class TestCrypto:
 
     def test_session_signing_key_derivation(self, monkeypatch):
         """Session signing key is derived consistently."""
-        import src.app.services.crypto as crypto_mod
+        import app.services.crypto as crypto_mod
 
         monkeypatch.setattr(process_settings, "secret_key", "k" * 32)
         monkeypatch.setattr(crypto_mod, "_SESSION_KEY", None)
@@ -132,7 +132,7 @@ async def _seed_user_session(
 ):
     from datetime import UTC, datetime
 
-    from src.app.models import ScheduledPlaylistSync, UserSession
+    from app.models import ScheduledPlaylistSync, UserSession
 
     stored_token = token if token in ("", "not-a-fernet-token") else encrypt_token(token)
     async with factory() as db:
@@ -176,7 +176,7 @@ class TestSessionCRUD:
 
     async def test_create_session_persists_and_verifies(self, session_factory):
         """create_session persists the session; verify_session decrypts it."""
-        from src.app.auth.tokens import verify_session
+        from app.auth.tokens import verify_session
 
         cookie = await create_session(
             user_data={
@@ -198,7 +198,7 @@ class TestSessionCRUD:
         """A second create_session for the same user updates the one row."""
         from sqlalchemy import select
 
-        from src.app.models import UserSession
+        from app.models import UserSession
 
         user_data = {"plex_user_id": "user-1", "username": "alice", "email": None, "thumb": None}
         first = await create_session(user_data=user_data, plex_token="tok-1", secret=CRUD_SECRET)
@@ -220,8 +220,8 @@ class TestSessionCRUD:
 
         from sqlalchemy import select
 
-        from src.app.auth.tokens import verify_session
-        from src.app.models import UserSession
+        from app.auth.tokens import verify_session
+        from app.models import UserSession
 
         await _seed_user_session(
             session_factory,
@@ -240,7 +240,7 @@ class TestSessionCRUD:
         """Decrypt failure is a rejection (None), not a 500 or a fallthrough."""
         from datetime import UTC, datetime, timedelta
 
-        from src.app.auth.tokens import verify_session
+        from app.auth.tokens import verify_session
 
         await _seed_user_session(
             session_factory,
@@ -257,8 +257,8 @@ class TestSessionCRUD:
 
         from sqlalchemy import select
 
-        from src.app.auth.tokens import destroy_session, verify_session
-        from src.app.models import UserSession
+        from app.auth.tokens import destroy_session, verify_session
+        from app.models import UserSession
 
         await _seed_user_session(
             session_factory,
@@ -281,8 +281,8 @@ class TestSessionCRUD:
 
         from sqlalchemy import select
 
-        from src.app.auth.tokens import destroy_session, verify_session
-        from src.app.models import ScheduledPlaylistSync, UserSession
+        from app.auth.tokens import destroy_session, verify_session
+        from app.models import ScheduledPlaylistSync, UserSession
 
         await _seed_user_session(
             session_factory,
@@ -315,8 +315,8 @@ class TestSessionCRUD:
         """Purge deletes expired schedule-free rows, revokes owners, keeps active."""
         from datetime import UTC, datetime, timedelta
 
-        from src.app.auth.tokens import purge_expired_sessions
-        from src.app.models import UserSession
+        from app.auth.tokens import purge_expired_sessions
+        from app.models import UserSession
 
         past = datetime.now(UTC) - timedelta(hours=1)
         future = datetime.now(UTC) + timedelta(hours=24)
@@ -359,7 +359,7 @@ class TestCreateSessionUpsert:
             "thumb": "https://example.com/avatar",
         }
 
-        with patch("src.app.auth.tokens.AsyncSessionLocal", return_value=mock_db_context):
+        with patch("app.auth.tokens.AsyncSessionLocal", return_value=mock_db_context):
             cookie = await create_session(
                 user_data=user_data, plex_token="plain-token", secret=secret
             )

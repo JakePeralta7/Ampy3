@@ -1,7 +1,7 @@
 # Known false positives (generic-api-key rule matches env-var *names* and log
 # text, not credential material). Verified by inspection:
-# - src/app/services/crypto.py / settings.py: the literal name
-#   "AMPY3_SECRET_WRAP_KEY" in a log line and a pydantic AliasChoices entry.
+# - historical src/app/services/crypto.py / settings.py (now app/): the literal
+#   name "AMPY3_SECRET_WRAP_KEY" in a log line and a pydantic AliasChoices entry.
 # - .github/workflows/ci.yml (historical commits): empty SECRET_KEY env
 #   placeholders forwarded to containers.
 3d3b85ef327d815b41107442a598cf1952ed0fb3:src/app/services/crypto.py:generic-api-key:159

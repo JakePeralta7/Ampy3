@@ -2,7 +2,7 @@
 
 import pytest
 
-from src.app.settings import Settings
+from app.settings import Settings
 
 
 def test_secret_key_empty_by_default() -> None:

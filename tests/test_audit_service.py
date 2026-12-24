@@ -1,6 +1,6 @@
 """Audit log listing must stay scoped to the caller."""
 
-from src.app.services import audit as audit_service
+from app.services import audit as audit_service
 
 
 class _Result:

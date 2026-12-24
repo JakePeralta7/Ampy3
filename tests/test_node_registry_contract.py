@@ -12,19 +12,19 @@ from pathlib import Path
 
 import pytest
 
-import src.app.core.nodes  # noqa: F401  (populates the registry)
-from scripts.export_node_capabilities import build_snapshot
-from src.app.core.nodes.registry import NodeRegistry, get_registered_types
-from src.app.match_rules import ValidationError, validate_rule_yaml
-from src.app.services.match_rules import (
+import app.core.nodes  # noqa: F401  (populates the registry)
+from app.core.nodes.registry import NodeRegistry, get_registered_types
+from app.match_rules import ValidationError, validate_rule_yaml
+from app.services.match_rules import (
     build_starter_rule_yaml,
     list_node_types,
     validate_savable_rule,
 )
+from scripts.export_node_capabilities import build_snapshot
 
 ROOT = Path(__file__).resolve().parents[1]
 SNAPSHOT = ROOT / "web" / "src" / "features" / "rules" / "nodeTypes.snapshot.json"
-DEFAULTS = ROOT / "src" / "app" / "match_rules" / "defaults"
+DEFAULTS = ROOT / "app" / "match_rules" / "defaults"
 
 
 def test_frontend_snapshot_matches_the_backend_registry():
@@ -38,7 +38,7 @@ def test_frontend_snapshot_matches_the_backend_registry():
 
 
 def test_schema_tables_are_derived_from_the_registry():
-    from src.app.match_rules import schema
+    from app.match_rules import schema
 
     capabilities = NodeRegistry.capability_map()
 
@@ -61,7 +61,7 @@ def test_schema_tables_are_derived_from_the_registry():
 def test_match_rules_fallback_tables_match_the_registry():
     """The tables used before core.nodes loads must not drift from the registry."""
     code = (
-        "import json; from src.app.match_rules import schema; "
+        "import json; from app.match_rules import schema; "
         "print(json.dumps({"
         "'config_models': sorted(schema.NODE_CONFIG_MODELS), "
         "'in_handles': {k: sorted(v) for k, v in schema.NODE_IN_HANDLES.items()}, "

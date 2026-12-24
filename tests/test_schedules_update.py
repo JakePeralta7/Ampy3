@@ -5,9 +5,9 @@ from datetime import UTC, datetime
 import pytest
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
-from src.app.db import Base
-from src.app.models import ScheduledPlaylistSync, ScheduleTarget
-from src.app.services.schedule_service import replace_schedule_targets
+from app.db import Base
+from app.models import ScheduledPlaylistSync, ScheduleTarget
+from app.services.schedule_service import replace_schedule_targets
 
 
 async def _make_session() -> AsyncSession:

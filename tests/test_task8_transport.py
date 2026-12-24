@@ -8,17 +8,17 @@ from types import SimpleNamespace
 import httpx
 import pytest
 
-from src.app.core.errors import (
+from app.core.errors import (
     TargetNotConfiguredError,
     UnknownTargetError,
     UpstreamUnavailableError,
 )
-from src.app.core.targets.jellyfin.client import JellyfinClient
-from src.app.core.targets.jellyfin.playlist import JellyfinPlaylistManager
-from src.app.core.targets.jellyfin.search import JellyfinSearchManager
-from src.app.core.targets.plex.playlist import PlexPlaylistManager
-from src.app.core.targets.plex.search import PlexSearchManager
-from src.app.core.targets.retry import (
+from app.core.targets.jellyfin.client import JellyfinClient
+from app.core.targets.jellyfin.playlist import JellyfinPlaylistManager
+from app.core.targets.jellyfin.search import JellyfinSearchManager
+from app.core.targets.plex.playlist import PlexPlaylistManager
+from app.core.targets.plex.search import PlexSearchManager
+from app.core.targets.retry import (
     call_with_retry,
     is_explicit_transient_http_error,
     is_transient_http_error,
@@ -293,7 +293,7 @@ class _FakeAsyncSession:
 
 
 def _patch_config_rows(monkeypatch, rows) -> None:  # noqa: ANN001
-    monkeypatch.setattr("src.app.db.AsyncSessionLocal", lambda: _FakeAsyncSession(rows))
+    monkeypatch.setattr("app.db.AsyncSessionLocal", lambda: _FakeAsyncSession(rows))
 
 
 def _row(key: str, value: str):
@@ -302,7 +302,7 @@ def _row(key: str, value: str):
 
 async def test_factory_create_missing_config_is_not_configured_not_keyerror(monkeypatch):
     _patch_config_rows(monkeypatch, [])
-    from src.app.core.targets.plex import PlexTargetFactory
+    from app.core.targets.plex import PlexTargetFactory
 
     with pytest.raises(TargetNotConfiguredError):
         await PlexTargetFactory.create()
@@ -313,7 +313,7 @@ async def test_factory_decrypt_failure_maps_to_not_configured(monkeypatch):
         monkeypatch,
         [_row("plex_host", "http://plex.test"), _row("plex_token", "not-encrypted")],
     )
-    from src.app.core.targets.plex import PlexTargetFactory
+    from app.core.targets.plex import PlexTargetFactory
 
     with pytest.raises(TargetNotConfiguredError, match="cannot be decrypted"):
         await PlexTargetFactory.create()
@@ -324,7 +324,7 @@ async def test_test_target_connection_decrypt_failure_returns_false_not_500(monk
         monkeypatch,
         [_row("plex_host", "http://plex.test"), _row("plex_token", "not-encrypted")],
     )
-    from src.app.services.target import TargetService
+    from app.services.target import TargetService
 
     ok, error = await TargetService.test_target_connection("Plex", {})
     assert ok is False
@@ -333,7 +333,7 @@ async def test_test_target_connection_decrypt_failure_returns_false_not_500(monk
 
 async def test_test_target_connection_unknown_target(monkeypatch):
     _patch_config_rows(monkeypatch, [])
-    from src.app.services.target import TargetService
+    from app.services.target import TargetService
 
     ok, error = await TargetService.test_target_connection("Nope", {})
     assert ok is False
@@ -342,8 +342,8 @@ async def test_test_target_connection_unknown_target(monkeypatch):
 
 async def test_get_sync_target_unknown_is_422_and_unconfigured_is_409(monkeypatch):
     _patch_config_rows(monkeypatch, [])
-    from src.app.services import get_sync_target
-    from src.app.services.target import TargetService
+    from app.services import get_sync_target
+    from app.services.target import TargetService
 
     TargetService._instances.pop("Plex", None)
     try:

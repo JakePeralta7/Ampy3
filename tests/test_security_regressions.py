@@ -2,7 +2,7 @@
 
 import pytest
 
-from src.app.core.urls import InvalidServerUrlError, validate_server_url
+from app.core.urls import InvalidServerUrlError, validate_server_url
 
 
 class TestValidateServerUrl:
@@ -38,7 +38,7 @@ class TestValidateServerUrl:
 
 
 async def test_identity_probe_allows_custom_hostname_when_server_matches(monkeypatch):
-    from src.app.auth import router as auth_router
+    from app.auth import router as auth_router
 
     async def fake_fetch(url, access_token):
         assert url == "https://plex.mydomain.com"
@@ -53,7 +53,7 @@ async def test_identity_probe_allows_custom_hostname_when_server_matches(monkeyp
 
 
 async def test_identity_probe_rejects_mismatched_server(monkeypatch):
-    from src.app.auth import router as auth_router
+    from app.auth import router as auth_router
 
     async def fake_fetch(url, access_token):
         return ("M2", None)  # a different Plex server answers at this URL
@@ -67,7 +67,7 @@ async def test_identity_probe_rejects_mismatched_server(monkeypatch):
 
 
 async def test_identity_probe_rejects_unreachable_server(monkeypatch):
-    from src.app.auth import router as auth_router
+    from app.auth import router as auth_router
 
     async def fake_fetch(url, access_token):
         return (None, "Server unreachable")
@@ -81,8 +81,8 @@ async def test_identity_probe_rejects_unreachable_server(monkeypatch):
 
 
 async def test_fetch_machine_identifier_parses_identity_response(monkeypatch):
-    from src.app.auth import plex as plex_auth_module
-    from src.app.auth import router as auth_router
+    from app.auth import plex as plex_auth_module
+    from app.auth import router as auth_router
 
     class FakeResp:
         status_code = 200
@@ -122,7 +122,7 @@ async def test_fetch_machine_identifier_parses_identity_response(monkeypatch):
 
 
 def test_dispatch_lock_blocks_overlap_and_fails_closed(monkeypatch):
-    from src.app.services import scheduler as scheduler_service
+    from app.services import scheduler as scheduler_service
 
     class FakeValkey:
         def __init__(self, result):
@@ -159,7 +159,7 @@ def test_dispatch_lock_blocks_overlap_and_fails_closed(monkeypatch):
 
 
 def test_audit_actor_contextvar():
-    from src.app.services.audit import get_audit_actor, set_audit_actor
+    from app.services.audit import get_audit_actor, set_audit_actor
 
     set_audit_actor({"plex_user_id": "user-123", "username": "alice"})
     assert get_audit_actor() == "user-123"
@@ -172,6 +172,6 @@ def test_audit_actor_contextvar():
 
 
 def test_audit_log_model_has_actor_column():
-    from src.app.models import AuditLog
+    from app.models import AuditLog
 
     assert hasattr(AuditLog, "actor_user_id")

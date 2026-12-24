@@ -33,9 +33,9 @@ from alembic.script import ScriptDirectory
 from sqlalchemy import create_engine, inspect, text
 from sqlalchemy.ext.asyncio import create_async_engine
 
-import src.app.models  # noqa: F401
-from src.app import db as dbmod
-from src.app.db import Base
+import app.models  # noqa: F401
+from app import db as dbmod
+from app.db import Base
 
 BASELINE = "001_orm_schema_baseline"
 LEGACY_REVISION = "010_api_tokens"
@@ -50,7 +50,7 @@ def _repo_root() -> Path:
 
 def _alembic_config_for(url: str) -> Config:
     repo_root = _repo_root()
-    cfg = Config(str(repo_root / "alembic" / "alembic.ini"))
+    cfg = Config(str(repo_root / "alembic.ini"))
     cfg.set_main_option("script_location", str(repo_root / "alembic"))
     cfg.set_main_option("sqlalchemy.url", url)
     return cfg
@@ -133,8 +133,8 @@ def _patch_init_db_for_pg(monkeypatch, sync_url: str, async_engine) -> None:
     fake_settings = SimpleNamespace(require_auth=True, sync_database_url=sync_url)
     monkeypatch.setattr(dbmod, "_alembic_config", lambda: _alembic_config_for(sync_url))
     monkeypatch.setattr(dbmod, "async_engine", async_engine)
-    monkeypatch.setattr("src.app.settings.settings", fake_settings)
-    monkeypatch.setattr("src.app.match_rules.loader.seed_default_rules", _seed_rules)
+    monkeypatch.setattr("app.settings.settings", fake_settings)
+    monkeypatch.setattr("app.match_rules.loader.seed_default_rules", _seed_rules)
 
 
 async def _init_db_against_pg(monkeypatch, sync_url: str) -> None:

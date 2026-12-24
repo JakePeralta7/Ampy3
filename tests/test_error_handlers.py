@@ -8,15 +8,15 @@ from fastapi import FastAPI, HTTPException
 from fastapi.testclient import TestClient
 from pydantic import BaseModel
 
-from src.app.api.error_handlers import register_exception_handlers
-from src.app.core.errors import (
+from app.api.error_handlers import register_exception_handlers
+from app.core.errors import (
     ConflictError,
     NotFoundError,
     UpstreamUnavailableError,
     ValidationFailedError,
 )
-from src.app.core.http_middleware import RequestIdMiddleware
-from src.app.schemas.problems import ProblemDetails
+from app.core.http_middleware import RequestIdMiddleware
+from app.schemas.problems import ProblemDetails
 
 # Backend-only fixture: the frontend contract test consumes the shared
 # @jakeperalta7/ui-components/test/errorEnvelopes table instead, so this JSON

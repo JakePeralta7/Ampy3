@@ -9,11 +9,11 @@ The supported way to take a backup is the in-repo producer, which runs `pg_dump 
 ```bash
 # From a checkout (needs a pg_dump with major >= the server major on PATH,
 # or AMPY3_PG_DUMP_BIN pointing at one):
-python -m src.app.backup --output-dir /path/to/backups
+python -m app.backup --output-dir /path/to/backups
 
 # In the app image (mount the output directory; --entrypoint overrides the
 # web entrypoint, exactly as for the Alembic downgrade runbook below):
-docker compose run --rm --no-deps -v "$PWD/backups:/backups" --entrypoint python web -m src.app.backup --output-dir /backups
+docker compose run --rm --no-deps -v "$PWD/backups:/backups" --entrypoint python web -m app.backup --output-dir /backups
 ```
 
 Configuration, in precedence order:
@@ -22,7 +22,7 @@ Configuration, in precedence order:
 |---------|-----|-------------|---------|
 | Output directory | `--output-dir` | `AMPY3_BACKUP_DIR` | `<cwd>/data/backups` |
 | `pg_dump` binary | `--pg-dump-bin` | `AMPY3_PG_DUMP_BIN` | `pg_dump` on `PATH` |
-| Database connection | — | `DATABASE_HOST` / `DATABASE_PORT` / `DATABASE_NAME` / `DATABASE_USERNAME` / `DATABASE_PASSWORD` | `src/app/settings.py` |
+| Database connection | — | `DATABASE_HOST` / `DATABASE_PORT` / `DATABASE_NAME` / `DATABASE_USERNAME` / `DATABASE_PASSWORD` | `app/settings.py` |
 
 The database password is passed to `pg_dump` via the `PGPASSWORD` environment variable — never on the command line, in the manifest, or in logs.
 
@@ -118,7 +118,7 @@ python migrate.py bootstrap
 python migrate.py autogen
 ```
 
-`bootstrap` is what runs automatically at API startup via [`init_db()`][app.db.init_db] — see [`src/app/db.py`][app.db] for the exact behaviour. In a fresh DB it creates the schema from the ORM models and stamps it at head. In an existing DB it runs `upgrade()`. Both `init_db()` and `migrate.py upgrade` take the PostgreSQL session-level migration advisory lock (`MIGRATION_ADVISORY_LOCK_KEY = -0x416D70334C4F434B`, a fixed negative key disjoint from the non-negative per-sync worker lock), so concurrent starters wait instead of racing Alembic and the lock is released on success or failure. Revision history must remain single-headed (`tests/test_migration_heads.py`).
+`bootstrap` is what runs automatically at API startup via [`init_db()`][app.db.init_db] — see [`app/db.py`][app.db] for the exact behaviour. In a fresh DB it creates the schema from the ORM models and stamps it at head. In an existing DB it runs `upgrade()`. Both `init_db()` and `migrate.py upgrade` take the PostgreSQL session-level migration advisory lock (`MIGRATION_ADVISORY_LOCK_KEY = -0x416D70334C4F434B`, a fixed negative key disjoint from the non-negative per-sync worker lock), so concurrent starters wait instead of racing Alembic and the lock is released on success or failure. Revision history must remain single-headed (`tests/test_migration_heads.py`).
 
 New revisions must also pass the expand/contract migration lint (`scripts/migration_lint.py`, exercised service-free by `tests/test_migration_expand_contract.py` under `pytest`): destructive or write-blocking DDL in `upgrade()` is contract-stage only, and indexes on pre-existing tables must be built with `postgresql_concurrently=True` inside an autocommit block. The `alembic/migration_lint_exemptions.toml` registry is empty after the 0.1.0 baseline collapse (the historical 002–010 revisions were removed); accepted hits in future shipped revisions are recorded there with a stated reason. See the expand/contract migration lint section of the [architecture documentation](../development/architecture.md).
 
@@ -126,7 +126,7 @@ New revisions must also pass the expand/contract migration lint (`scripts/migrat
     `migrate.py` has no `downgrade` command, and the web service upgrades the schema to head on every startup — so never run old code against a schema it doesn't understand, and never downgrade while `web` is running (startup would immediately re-upgrade). To roll back:
 
     1. Stop the app: `docker compose stop web worker`
-    2. Downgrade one step (or to the release you are rolling back to) with Alembic in a one-off web container. The web image's entrypoint (`docker/entrypoint.py`) ignores its arguments and starts Uvicorn, so a plain `docker compose run … web python -m alembic …` would boot the server instead of running Alembic — override the entrypoint: `docker compose run --rm --no-deps --entrypoint python web -m alembic -c alembic/alembic.ini downgrade -1`. This resolves in-image because the image's `WORKDIR` is `/app` with `alembic/` copied in, `PYTHONPATH=/app/src` is set, and Docker Compose forwards `DATABASE_USERNAME`/`DATABASE_PASSWORD` (plus the `AMPY3_*` vars) to the web service; Alembic takes its URL from `settings.sync_database_url` at runtime.
+    2. Downgrade one step (or to the release you are rolling back to) with Alembic in a one-off web container. The web image's entrypoint (`docker/entrypoint.py`) ignores its arguments and starts Uvicorn, so a plain `docker compose run … web python -m alembic …` would boot the server instead of running Alembic — override the entrypoint: `docker compose run --rm --no-deps --entrypoint python web -m alembic -c alembic.ini downgrade -1`. This resolves in-image because the image's `WORKDIR` is `/app` with `alembic/` and `alembic.ini` copied in, `PYTHONPATH=/app` is set, and Docker Compose forwards `DATABASE_USERNAME`/`DATABASE_PASSWORD` (plus the `AMPY3_*` vars) to the web service; Alembic takes its URL from `settings.sync_database_url` at runtime.
     3. Deploy the old code/images (`AMPY3_IMAGE_TAG=<previous-release> docker compose up -d --build` or checkout the previous tag) and start the stack.
     4. Verify `python migrate.py status` shows the expected revision and `/health/ready` is green.
 
@@ -160,7 +160,7 @@ The regular backup producer above is also usable before a major-version migratio
 
 | Data | Where | Backup method |
 |------|-------|---------------|
-| Sync state, match rules, schedules, audit log, sessions, owner token | Postgres | Backup producer (`python -m src.app.backup`) above |
+| Sync state, match rules, schedules, audit log, sessions, owner token | Postgres | Backup producer (`python -m app.backup`) above |
 | YouTube Music auth | Postgres `Config` table (`ytmusic_auth`) | Covered by the dump |
 | Plex SSO owner token | Postgres `Config` table | Covered by the dump — *but rotating your Plex password invalidates it* |
 | Wrap key (`AMPY3_SECRET_WRAP_KEY`) | Deployment environment | **Separate custody** — backed up independently of the dump, never inside it |
@@ -172,4 +172,4 @@ The regular backup producer above is also usable before a major-version migratio
 - [Docker](docker.md) — service topology
 - [Monitoring](monitoring.md) — verify your backups with the audit log query
 - [`migrate.py`](https://github.com/JakePeralta7/Ampy3/blob/main/migrate.py) — migration CLI source
-- [`src/app/backup.py`](https://github.com/JakePeralta7/Ampy3/blob/main/src/app/backup.py) — backup producer source
+- [`app/backup.py`](https://github.com/JakePeralta7/Ampy3/blob/main/app/backup.py) — backup producer source

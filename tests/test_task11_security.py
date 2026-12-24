@@ -14,34 +14,34 @@ from fastapi.testclient import TestClient
 from pydantic import ValidationError
 from starlette.requests import Request
 
-from src import main
-from src.app.api import settings as settings_api
-from src.app.api import targets as targets_api
-from src.app.api import websocket as ws_api
-from src.app.auth import router as auth_router
-from src.app.auth.csrf import (
+from app import main
+from app.api import settings as settings_api
+from app.api import targets as targets_api
+from app.api import websocket as ws_api
+from app.auth import router as auth_router
+from app.auth.csrf import (
     CSRF_COOKIE,
     CSRF_HEADER,
     LOCAL_BINDING,
     mint_csrf_token,
     verify_csrf_token,
 )
-from src.app.auth.dependencies import CurrentUser
-from src.app.core.http_middleware import (
+from app.auth.dependencies import CurrentUser
+from app.core.http_middleware import (
     CSP_REPORT_ONLY,
     MAX_REQUEST_BODY_BYTES,
     RequestBodyLimitMiddleware,
     SecurityHeadersMiddleware,
 )
-from src.app.schemas.match_rules import MatchRuleCreate, ReorderInput, TestRequest, TrackTestInput
-from src.app.schemas.sources import SourceTestRequest
-from src.app.schemas.syncs import MatchTrackInput
-from src.app.schemas.targets import TargetTestRequest
-from src.app.services import audit as audit_service
-from src.app.services import rate_limit as rate_limit_module
-from src.app.services.settings_service import SettingsService
-from src.app.services.websocket_manager import WebSocketConnectionManager
-from src.app.settings import settings
+from app.schemas.match_rules import MatchRuleCreate, ReorderInput, TestRequest, TrackTestInput
+from app.schemas.sources import SourceTestRequest
+from app.schemas.syncs import MatchTrackInput
+from app.schemas.targets import TargetTestRequest
+from app.services import audit as audit_service
+from app.services import rate_limit as rate_limit_module
+from app.services.settings_service import SettingsService
+from app.services.websocket_manager import WebSocketConnectionManager
+from app.settings import settings
 from tests.test_csrf import _Request as CsrfRequest
 
 
@@ -262,7 +262,7 @@ async def test_pin_binding_is_hmac_not_bare_sha256(signed_env):
     import hashlib
     import hmac
 
-    from src.app.services.crypto import get_pin_binding_key
+    from app.services.crypto import get_pin_binding_key
 
     material = b"client-id:123:ABCD"
     digest = auth_router._pin_binding_digest("client-id", 123, "ABCD")
@@ -278,7 +278,7 @@ async def test_pin_binding_fails_closed_without_secret(monkeypatch):
 
 async def test_multifernet_fails_closed_without_secret(monkeypatch):
     """Token encryption must not derive a Fernet key from an empty secret."""
-    from src.app.services import crypto
+    from app.services import crypto
 
     monkeypatch.setattr(settings, "secret_key", "")
     monkeypatch.setattr(crypto, "_MULTIFERNET", None)
@@ -542,13 +542,13 @@ async def test_rotate_secret_key_closes_sockets_and_sets_fresh_csrf(signed_env, 
 )
 def test_settings_update_app_url_validation(bad):
     with pytest.raises(ValidationError):
-        from src.app.schemas.settings import SettingsUpdate
+        from app.schemas.settings import SettingsUpdate
 
         SettingsUpdate(app_url=bad)
 
 
 def test_settings_update_app_url_origin_normalized():
-    from src.app.schemas.settings import SettingsUpdate
+    from app.schemas.settings import SettingsUpdate
 
     assert SettingsUpdate(app_url="https://Example.COM:8443/app/").app_url == (
         "https://example.com:8443"
@@ -601,11 +601,11 @@ class _FakeConfigSession:
 
 
 async def test_update_settings_invalid_app_url_fails_before_commit(monkeypatch):
-    from src.app.core.errors import BadRequestError
-    from src.app.services import settings_service as svc_module
+    from app.core.errors import BadRequestError
+    from app.services import settings_service as svc_module
 
     fake = _FakeConfigSession([])
-    monkeypatch.setattr("src.app.db.AsyncSessionLocal", lambda: fake)
+    monkeypatch.setattr("app.db.AsyncSessionLocal", lambda: fake)
 
     with pytest.raises(BadRequestError):
         await SettingsService().update_settings({"app_url": "not-a-url"})
@@ -616,14 +616,14 @@ async def test_update_settings_invalid_app_url_fails_before_commit(monkeypatch):
 
 
 async def test_update_settings_normalizes_app_url_before_commit(monkeypatch):
-    from src.app.services import settings_service as svc_module
+    from app.services import settings_service as svc_module
 
     rows = [
         SimpleNamespace(key="app_url", value="https://example.com:8443"),
         SimpleNamespace(key="secret_key", value="k" * 32),
     ]
     fake = _FakeConfigSession([_FakeResult(scalar=None), _FakeResult(rows=rows)])
-    monkeypatch.setattr("src.app.db.AsyncSessionLocal", lambda: fake)
+    monkeypatch.setattr("app.db.AsyncSessionLocal", lambda: fake)
     monkeypatch.setattr(svc_module, "_align_local_stub", AsyncMock())
     monkeypatch.setattr(settings, "app_url", "http://localhost:8000")
     # load_overrides applies the fake secret row to the live settings;
@@ -642,7 +642,7 @@ async def test_update_settings_normalizes_app_url_before_commit(monkeypatch):
 
 
 def test_settings_update_bounds():
-    from src.app.schemas.settings import SettingsUpdate
+    from app.schemas.settings import SettingsUpdate
 
     with pytest.raises(ValidationError):
         SettingsUpdate(plex_token="x" * 4097)
@@ -690,7 +690,7 @@ def test_match_rule_bounds():
 def test_reorder_route_body_bound():
     import inspect
 
-    from src.app.api.match_rules import reorder_rules
+    from app.api.match_rules import reorder_rules
 
     param = inspect.signature(reorder_rules).parameters["body"]
     metadata = param.annotation.__metadata__  # Annotated[..., Body(...)]
@@ -713,7 +713,7 @@ class _FakeValkey:
 
 
 async def test_rate_limit_raises_429_when_exceeded(monkeypatch):
-    from src.app.core.errors import RateLimitedError
+    from app.core.errors import RateLimitedError
 
     monkeypatch.setattr(
         rate_limit_module.ValkeyService,
@@ -728,7 +728,7 @@ async def test_rate_limit_raises_429_when_exceeded(monkeypatch):
 
 
 async def test_rate_limit_fail_closed_on_outage(monkeypatch):
-    from src.app.core.errors import ServiceUnavailableError
+    from app.core.errors import ServiceUnavailableError
 
     monkeypatch.setattr(
         rate_limit_module.ValkeyService,
@@ -751,7 +751,7 @@ async def test_setup_rate_limit_blocks_before_token_check(monkeypatch):
         async def is_configured(self, *, session=None):
             return False
 
-    from src.app.core.errors import RateLimitedError
+    from app.core.errors import RateLimitedError
 
     monkeypatch.setattr(settings_api, "get_settings_service", lambda: _StubService())
     limiter = AsyncMock(side_effect=RateLimitedError("slow down"))

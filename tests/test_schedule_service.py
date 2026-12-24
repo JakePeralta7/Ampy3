@@ -11,9 +11,9 @@ import pytest
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from src.app.core.errors import BadRequestError, ConflictError, NotFoundError
-from src.app.models import ScheduledPlaylistSync, ScheduleTarget
-from src.app.services import schedule_service
+from app.core.errors import BadRequestError, ConflictError, NotFoundError
+from app.models import ScheduledPlaylistSync, ScheduleTarget
+from app.services import schedule_service
 
 # The `session` fixture comes from tests/conftest.py (hoisted pattern).
 
@@ -29,11 +29,11 @@ def _no_scheduler(monkeypatch):
         return SimpleNamespace(id=f"task-{sync.id}")
 
     monkeypatch.setattr(
-        "src.app.services.scheduler.SchedulerService.reload_schedules",
+        "app.services.scheduler.SchedulerService.reload_schedules",
         staticmethod(_reload),
     )
     monkeypatch.setattr(
-        "src.app.services.scheduler.SchedulerService.trigger_sync_now",
+        "app.services.scheduler.SchedulerService.trigger_sync_now",
         staticmethod(_trigger),
     )
 
@@ -193,7 +193,7 @@ async def test_bulk_sync_now_skips_rows_already_running(session, monkeypatch):
         return None if sync.id == first else SimpleNamespace(id=f"task-{sync.id}")
 
     monkeypatch.setattr(
-        "src.app.services.scheduler.SchedulerService.trigger_sync_now",
+        "app.services.scheduler.SchedulerService.trigger_sync_now",
         staticmethod(_trigger),
     )
 
@@ -213,7 +213,7 @@ async def test_trigger_now_raises_conflict_when_a_run_is_in_flight(session, monk
         return None
 
     monkeypatch.setattr(
-        "src.app.services.scheduler.SchedulerService.trigger_sync_now",
+        "app.services.scheduler.SchedulerService.trigger_sync_now",
         staticmethod(_trigger),
     )
 

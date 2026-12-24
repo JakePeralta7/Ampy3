@@ -22,7 +22,7 @@ The environment is **not** a live configuration source for ANY UI-owned runtime 
 | `CELERY_BROKER_URL` | No | Celery broker URL. Bootstrap; restart required. |
 | `CELERY_RESULT_BACKEND` | No | Celery result backend URL. Bootstrap; restart required. |
 | `VALKEY_HOST` / `VALKEY_PORT` | No | Valkey host/port for the worker container (Compose defaults `valkey:6379`). |
-| `AMPY3_BACKUP_DIR` | No | Output directory for the backup producer (`python -m src.app.backup`); `--output-dir` overrides it. Defaults to `<cwd>/data/backups`. See [Backup & restore](../operations/backup-restore.md). |
+| `AMPY3_BACKUP_DIR` | No | Output directory for the backup producer (`python -m app.backup`); `--output-dir` overrides it. Defaults to `<cwd>/data/backups`. See [Backup & restore](../operations/backup-restore.md). |
 | `AMPY3_PG_DUMP_BIN` | No | `pg_dump` binary for the backup producer (major must be >= the server major); `--pg-dump-bin` overrides it. Defaults to `pg_dump` on `PATH`. |
 
 Docker Compose forwards database connection variables (`DATABASE_HOST`, `DATABASE_PORT`, `DATABASE_NAME`, `DATABASE_USERNAME`, `DATABASE_PASSWORD`), `APP_ENV`, `DEBUG`, `AMPY3_SECRET_WRAP_KEY`, `CELERY_BROKER_URL`, and `CELERY_RESULT_BACKEND` from the host environment to both `web` and `worker`, defaulting to the `Settings` defaults when unset (`worker` also receives `VALKEY_HOST`/`VALKEY_PORT`). `APP_BIND`/`APP_PORT` are consumed by Compose itself, and the backup CLI variables are read from the environment of the backup command. Runtime settings — including logging level/format, worker concurrency, DB pool/statement timeouts, retention, OIDC, app URL, auth/proxy/timeouts/caches, and target/source credentials — are **not** forwarded: configure them in the Settings UI. `SECRET_KEY` is not forwarded or read: the master key is setup-owned (`secret_key` row created by the setup wizard and rotated from **Settings → Security**). Legacy runtime environment variables left in an old host environment are imported at most once when no stored value exists and then ignored — see [Legacy environment import](#legacy-environment-import).
@@ -58,7 +58,7 @@ Startup logs a warning naming the deprecated variables (never their values). Onc
 
 ## Section: Database
 
-There is no DSN env var. `src/app/settings.py` builds both database URLs from `DATABASE_HOST` (default `postgres`), `DATABASE_PORT` (default `5432`), `DATABASE_NAME` (default `ampy3`), `DATABASE_USERNAME`, and `DATABASE_PASSWORD` using SQLAlchemy's `URL.create`, so passwords containing `@`, `:`, `/`, or `#` are percent-encoded correctly. `DATABASE_USERNAME` and `DATABASE_PASSWORD` are required in every environment — there is no default DSN. Two SQLAlchemy engines are created from the built URLs:
+There is no DSN env var. `app/settings.py` builds both database URLs from `DATABASE_HOST` (default `postgres`), `DATABASE_PORT` (default `5432`), `DATABASE_NAME` (default `ampy3`), `DATABASE_USERNAME`, and `DATABASE_PASSWORD` using SQLAlchemy's `URL.create`, so passwords containing `@`, `:`, `/`, or `#` are percent-encoded correctly. `DATABASE_USERNAME` and `DATABASE_PASSWORD` are required in every environment — there is no default DSN. Two SQLAlchemy engines are created from the built URLs:
 
 - **Async** (`asyncpg`) — used by FastAPI request handlers
 - **Sync** (`psycopg` v3) — used by Celery workers
@@ -68,7 +68,7 @@ The DB pool timeout and per-connection statement timeout are UI-owned startup-bo
 When running locally (no Docker), set `DATABASE_HOST=127.0.0.1` plus `DATABASE_USERNAME`/`DATABASE_PASSWORD` to your local Postgres credentials (or run Postgres in Docker, as in [Local setup](../development/local-setup.md)).
 
 !!! danger "Don't mix session factories"
-    FastAPI routes get an `AsyncSession` via the `get_async_session()` dependency in [`src/app/db.py`][app.db]. Celery tasks get a `Session` via [`session_scope`][app.worker.session.session_scope]. Using an async session inside a Celery task will deadlock; using a sync session inside an async route will block the event loop.
+    FastAPI routes get an `AsyncSession` via the `get_async_session()` dependency in [`app/db.py`][app.db]. Celery tasks get a `Session` via [`session_scope`][app.worker.session.session_scope]. Using an async session inside a Celery task will deadlock; using a sync session inside an async route will block the event loop.
 
 ## Section: Celery / Valkey
 
@@ -129,7 +129,7 @@ DEBUG=false
 
 ### Security headers
 
-Responses carry `Content-Security-Policy-Report-Only`, `X-Content-Type-Options: nosniff`, and `Referrer-Policy: no-referrer` (plus HSTS on HTTPS/production). The CSP is deliberately **Report-Only**: it describes the intended enforcement policy but blocks nothing yet (and, with no report endpoint configured, violations currently surface only in the browser console). Enforcement is a pending one-flag follow-up — renaming the header to `Content-Security-Policy` in `src/app/core/http_middleware.py` — once Report-Only violations from real deployments have been reviewed. See [Monitoring](../operations/monitoring.md#security-headers).
+Responses carry `Content-Security-Policy-Report-Only`, `X-Content-Type-Options: nosniff`, and `Referrer-Policy: no-referrer` (plus HSTS on HTTPS/production). The CSP is deliberately **Report-Only**: it describes the intended enforcement policy but blocks nothing yet (and, with no report endpoint configured, violations currently surface only in the browser console). Enforcement is a pending one-flag follow-up — renaming the header to `Content-Security-Policy` in `app/core/http_middleware.py` — once Report-Only violations from real deployments have been reviewed. See [Monitoring](../operations/monitoring.md#security-headers).
 
 ## Section: Reverse proxy
 

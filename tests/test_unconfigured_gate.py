@@ -13,20 +13,19 @@ from pydantic import ValidationError
 from sqlalchemy import Delete
 from sqlalchemy.exc import IntegrityError
 
-from src import main
-from src.app import db as db_module
-from src.app import startup
-from src.app.api import settings as settings_api
-from src.app.api.websocket import _authenticate
-from src.app.auth import router as auth_router
-from src.app.auth.csrf import CSRF_COOKIE, CSRF_HEADER, csrf_token_matches
-from src.app.auth.dependencies import get_current_user
-from src.app.auth.tokens import _sign, verify_session_id
-from src.app.core.errors import BadRequestError, UnauthorizedError
-from src.app.services import crypto as crypto_mod
-from src.app.services import settings_service as svc_module
-from src.app.services.settings_service import SettingsService
-from src.app.settings import Settings, settings
+from app import db as db_module
+from app import main, startup
+from app.api import settings as settings_api
+from app.api.websocket import _authenticate
+from app.auth import router as auth_router
+from app.auth.csrf import CSRF_COOKIE, CSRF_HEADER, csrf_token_matches
+from app.auth.dependencies import get_current_user
+from app.auth.tokens import _sign, verify_session_id
+from app.core.errors import BadRequestError, UnauthorizedError
+from app.services import crypto as crypto_mod
+from app.services import settings_service as svc_module
+from app.services.settings_service import SettingsService
+from app.settings import Settings, settings
 
 
 @pytest.fixture(autouse=True)
@@ -334,7 +333,7 @@ def test_setup_token_can_be_recovered_after_exhaustion_only_via_reset():
 def test_failed_setup_token_attempts_logged_with_counts_only(caplog):
     token = startup.get_or_create_setup_token()
     candidate = "wrong-candidate-DO-NOT-LOG"
-    with caplog.at_level(logging.WARNING, logger="src.app.startup"):
+    with caplog.at_level(logging.WARNING, logger="app.startup"):
         for _ in range(startup.SETUP_TOKEN_MAX_FAILURES - 1):
             assert startup.verify_setup_token(candidate) is False
         assert startup.verify_setup_token(candidate) is False  # budget-th failure
@@ -421,9 +420,9 @@ def _endpoint_request(headers=None):
 
 
 def _patch_setup_service(monkeypatch, fake_session):
-    monkeypatch.setattr("src.app.db.AsyncSessionLocal", lambda: fake_session)
+    monkeypatch.setattr("app.db.AsyncSessionLocal", lambda: fake_session)
     monkeypatch.setattr(svc_module, "_align_local_stub", AsyncMock())
-    monkeypatch.setattr("src.app.services.get_valkey_client", lambda: _FakeValkey())
+    monkeypatch.setattr("app.services.get_valkey_client", lambda: _FakeValkey())
     # Task 11: the setup endpoint rate-limits token attempts via Valkey
     # and audits completion; keep the gate tests hermetic.
     monkeypatch.setattr(settings_api, "check_rate_limit", AsyncMock())
@@ -639,7 +638,7 @@ async def test_update_settings_transition_to_auth_revokes_stub(monkeypatch):
         SimpleNamespace(key="secret_key", value="k" * 32),
     ]
     fake = _FakeConfigSession([_FakeResult(scalar=None), _FakeResult(rows=rows)])
-    monkeypatch.setattr("src.app.db.AsyncSessionLocal", lambda: fake)
+    monkeypatch.setattr("app.db.AsyncSessionLocal", lambda: fake)
     align = AsyncMock()
     monkeypatch.setattr(svc_module, "_align_local_stub", align)
 

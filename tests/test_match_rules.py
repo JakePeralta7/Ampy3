@@ -6,12 +6,12 @@ import httpx
 import pytest
 from fastapi import HTTPException
 
-from src.app.api import match_rules as match_rules_api
-from src.app.core.models import TrackMetadata
-from src.app.core.services.matcher import NodeGraphExecutor
-from src.app.match_rules import ValidationError, canvas_to_yaml, validate_rule_yaml, yaml_to_canvas
-from src.app.schemas.match_rules import MatchRuleCreate, MatchRuleUpdate
-from src.app.services.match_rules import MatchRuleService
+from app.api import match_rules as match_rules_api
+from app.core.models import TrackMetadata
+from app.core.services.matcher import NodeGraphExecutor
+from app.match_rules import ValidationError, canvas_to_yaml, validate_rule_yaml, yaml_to_canvas
+from app.schemas.match_rules import MatchRuleCreate, MatchRuleUpdate
+from app.services.match_rules import MatchRuleService
 
 VALID_YAML = """\
 name: Test Rule
@@ -134,7 +134,7 @@ async def test_node_graph_executor_emits_track_source_metadata():
 
 
 async def test_match_engine_reraises_infrastructure_errors():
-    from src.app.core.services import matcher
+    from app.core.services import matcher
 
     class _Executor:
         async def execute(self, canvas, track):
@@ -150,8 +150,8 @@ async def test_match_engine_reraises_infrastructure_errors():
 
 async def test_match_engine_raises_config_error_for_broken_rule():
     """Invalid persisted config is a non-retryable failure with rule identity."""
-    from src.app.core.errors import RuleConfigError
-    from src.app.core.services import matcher
+    from app.core.errors import RuleConfigError
+    from app.core.services import matcher
 
     class _Executor:
         async def execute(self, canvas, track):
@@ -177,7 +177,7 @@ async def test_match_engine_raises_config_error_for_broken_rule():
 
 def test_static_rule_routes_are_registered_before_the_id_route():
     """FastAPI matches in declaration order: /nodes must not hit /{rule_id}."""
-    from src.app.api import match_rules as api
+    from app.api import match_rules as api
 
     paths = [route.path for route in api.router.routes]
 
@@ -212,14 +212,14 @@ class _FakeSession:
 
 async def test_create_rule_rejects_invalid_yaml_before_touching_db(monkeypatch):
     """Invalid YAML must be rejected before opening a database session."""
-    from src.app.core.errors import ValidationFailedError
+    from app.core.errors import ValidationFailedError
 
     service = MatchRuleService()
 
     def fail_if_db_used():
         pytest.fail("Invalid YAML must be rejected before opening a database session")
 
-    monkeypatch.setattr("src.app.db.AsyncSessionLocal", fail_if_db_used)
+    monkeypatch.setattr("app.db.AsyncSessionLocal", fail_if_db_used)
 
     with pytest.raises(ValidationFailedError) as exc:
         await service.create_rule("Broken", "nodes: {}")
@@ -231,7 +231,7 @@ async def test_create_rule_rejects_invalid_yaml_before_touching_db(monkeypatch):
 
 async def test_update_default_rule_rejects_yaml_change(monkeypatch):
     """Default rules are immutable — only is_active can be toggled."""
-    from src.app.core.errors import ConflictError
+    from app.core.errors import ConflictError
 
     service = MatchRuleService()
     rule = SimpleNamespace(id=1, name="Default", is_default=True, is_active=True)
@@ -239,7 +239,7 @@ async def test_update_default_rule_rejects_yaml_change(monkeypatch):
     def fake_session():
         return _FakeSession([rule])
 
-    monkeypatch.setattr("src.app.db.AsyncSessionLocal", fake_session)
+    monkeypatch.setattr("app.db.AsyncSessionLocal", fake_session)
 
     with pytest.raises(ConflictError) as exc:
         await service.update_rule(1, yaml_content=VALID_YAML)
@@ -251,9 +251,9 @@ async def test_clone_generated_name_truncates_to_fit_column(session, monkeypatch
     """A 100-char source name clones to a ≤100-char generated name (String(100))."""
     from unittest.mock import AsyncMock
 
-    from src.app.models import MatchRule
+    from app.models import MatchRule
 
-    monkeypatch.setattr("src.app.services.match_rules.log_event", AsyncMock())
+    monkeypatch.setattr("app.services.match_rules.log_event", AsyncMock())
 
     source = MatchRule(name="x" * 100, priority=0, yaml_content=VALID_YAML)
     session.add(source)

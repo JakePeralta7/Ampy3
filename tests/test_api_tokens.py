@@ -12,11 +12,11 @@ import pytest
 from fastapi.responses import Response
 from sqlalchemy import select
 
-from src import main
-from src.app.auth import api_tokens as token_auth
-from src.app.auth.api_tokens import TokenPrincipal
-from src.app.auth.dependencies import CurrentUser
-from src.app.core.api_tokens import (
+from app import main
+from app.auth import api_tokens as token_auth
+from app.auth.api_tokens import TokenPrincipal
+from app.auth.dependencies import CurrentUser
+from app.core.api_tokens import (
     TOKEN_PREFIX,
     bearer_plaintext,
     generate_token,
@@ -26,10 +26,10 @@ from src.app.core.api_tokens import (
     normalize_scopes,
     scopes_allow_method,
 )
-from src.app.core.errors import ForbiddenError, NotFoundError, ValidationFailedError
-from src.app.models import ApiToken, Config
-from src.app.services import api_tokens as token_service
-from src.app.settings import settings
+from app.core.errors import ForbiddenError, NotFoundError, ValidationFailedError
+from app.models import ApiToken, Config
+from app.services import api_tokens as token_service
+from app.settings import settings
 
 OWNER = "owner-1"
 
@@ -566,7 +566,7 @@ async def _owner_user(session_id="sess-1", owner=OWNER, method="session"):
 
 
 async def test_require_owner_session_rejects_auth_off(session, monkeypatch):
-    from src.app.api.tokens import require_owner_session
+    from app.api.tokens import require_owner_session
 
     monkeypatch.setattr(settings, "require_auth", False)
     with pytest.raises(ForbiddenError):
@@ -574,7 +574,7 @@ async def test_require_owner_session_rejects_auth_off(session, monkeypatch):
 
 
 async def test_require_owner_session_rejects_token_and_non_owner(session, monkeypatch):
-    from src.app.api.tokens import require_owner_session
+    from app.api.tokens import require_owner_session
 
     monkeypatch.setattr(settings, "require_auth", True)
     await _seed_owner(session)
@@ -587,7 +587,7 @@ async def test_require_owner_session_rejects_token_and_non_owner(session, monkey
 
 
 async def test_require_owner_session_accepts_the_owner(session, monkeypatch):
-    from src.app.api.tokens import require_owner_session
+    from app.api.tokens import require_owner_session
 
     monkeypatch.setattr(settings, "require_auth", True)
     await _seed_owner(session)
@@ -596,7 +596,7 @@ async def test_require_owner_session_accepts_the_owner(session, monkeypatch):
 
 
 async def test_token_endpoints_mint_list_rotate_and_revoke(session, monkeypatch):
-    from src.app.api import tokens as tokens_api
+    from app.api import tokens as tokens_api
 
     monkeypatch.setattr(tokens_api, "log_event", AsyncMock())
     user = await _owner_user()
@@ -625,7 +625,7 @@ async def test_token_endpoints_mint_list_rotate_and_revoke(session, monkeypatch)
 
 
 async def test_token_endpoints_never_log_the_plaintext(session, monkeypatch):
-    from src.app.api import tokens as tokens_api
+    from app.api import tokens as tokens_api
 
     monkeypatch.setattr(tokens_api, "log_event", AsyncMock())
     user = await _owner_user()

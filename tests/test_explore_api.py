@@ -3,9 +3,9 @@
 import pytest
 from fastapi import HTTPException
 
-from src.app.api import explore as explore_api
-from src.app.auth.dependencies import CurrentUser
-from src.app.core.explore.models import (
+from app.api import explore as explore_api
+from app.auth.dependencies import CurrentUser
+from app.core.explore.models import (
     ChartsBundle,
     ExploreHome,
     ExploreItem,
@@ -17,7 +17,7 @@ from src.app.core.explore.models import (
 
 async def test_list_providers_returns_auth_required(monkeypatch) -> None:
     monkeypatch.setattr(
-        "src.app.api.explore.ExploreRegistry.list_providers",
+        "app.api.explore.ExploreRegistry.list_providers",
         staticmethod(
             lambda: [
                 {
@@ -83,7 +83,7 @@ class _FakeProvider:
 
 def _register_fake_provider(monkeypatch, provider_cls=_FakeProvider) -> None:
     monkeypatch.setattr(
-        "src.app.api.explore.ExploreRegistry.get", staticmethod(lambda _id: provider_cls)
+        "app.api.explore.ExploreRegistry.get", staticmethod(lambda _id: provider_cls)
     )
 
 
@@ -156,7 +156,7 @@ async def test_unknown_explore_provider_is_404(monkeypatch) -> None:
     def unknown(_id):
         raise KeyError(_id)
 
-    monkeypatch.setattr("src.app.api.explore.ExploreRegistry.get", staticmethod(unknown))
+    monkeypatch.setattr("app.api.explore.ExploreRegistry.get", staticmethod(unknown))
 
     with pytest.raises(HTTPException) as exc:
         await explore_api.get_home(

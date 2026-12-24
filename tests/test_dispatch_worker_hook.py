@@ -9,15 +9,15 @@ from types import SimpleNamespace
 import pytest
 from sqlalchemy import select
 
-from src.app.models import (
+from app.models import (
     DispatchDelivery,
     IntegrationConnection,
     PlaylistTrack,
     ScheduledPlaylistSync,
     SyncRun,
 )
-from src.app.services import crypto, integration_service
-from src.app.worker import tasks as worker_tasks
+from app.services import crypto, integration_service
+from app.worker import tasks as worker_tasks
 
 NOW = datetime(2026, 12, 18, 12, 0, tzinfo=UTC)
 TOKEN = "hook-secret-token-value"
@@ -166,9 +166,9 @@ def test_sync_target_task_swallows_hook_exception_and_never_changes_result(
 
 
 def test_worker_tasks_does_not_import_dispatch_adapter() -> None:
-    source = (
-        Path(__file__).resolve().parents[1] / "src" / "app" / "worker" / "tasks.py"
-    ).read_text(encoding="utf-8")
+    source = (Path(__file__).resolve().parents[1] / "app" / "worker" / "tasks.py").read_text(
+        encoding="utf-8"
+    )
     assert "core.integrations.dispatch" not in source
     assert "import dispatch_client" not in source
 
@@ -297,7 +297,7 @@ def test_worker_bootstrap_registers_dispatch_tasks_from_celery_entrypoint() -> N
 
     root = Path(__file__).resolve().parents[1]
     env = dict(os.environ)
-    env["PYTHONPATH"] = os.pathsep.join([str(root / "src"), str(root)])
+    env["PYTHONPATH"] = str(root)
     env.setdefault("DATABASE_USERNAME", "ampy3-test")
     env.setdefault("DATABASE_PASSWORD", "ampy3-test-password")
     env.setdefault("APP_ENV", "development")
@@ -319,7 +319,7 @@ def test_worker_bootstrap_registers_dispatch_tasks_from_celery_entrypoint() -> N
 
 
 def test_dispatch_reconcile_task_calls_service_in_sync_worker(monkeypatch) -> None:
-    from src.app.worker import integration_tasks
+    from app.worker import integration_tasks
 
     calls: list[int] = []
     monkeypatch.setattr(integration_tasks, "_refresh_integration_config", lambda: None)
@@ -334,7 +334,7 @@ def test_dispatch_reconcile_task_calls_service_in_sync_worker(monkeypatch) -> No
 
 
 def test_dispatch_integration_sweep_task_runs_sweep_and_retention(monkeypatch) -> None:
-    from src.app.worker import integration_tasks
+    from app.worker import integration_tasks
 
     monkeypatch.setattr(integration_tasks, "_refresh_integration_config", lambda: None)
     monkeypatch.setattr(
@@ -360,13 +360,13 @@ async def test_daily_dispatch_sweep_job_is_registered_and_enqueues(monkeypatch) 
 
     from apscheduler import ConflictPolicy
 
-    from src.app.services import schedule_service
-    from src.app.services import scheduler as scheduler_module
-    from src.app.services.scheduler import (
+    from app.services import schedule_service
+    from app.services import scheduler as scheduler_module
+    from app.services.scheduler import (
         SchedulerService,
         _dispatch_integration_sweep,
     )
-    from src.app.worker import integration_tasks
+    from app.worker import integration_tasks
 
     spec = SchedulerService._dispatch_integration_sweep_spec()
     assert spec["id"] == scheduler_module._DISPATCH_INTEGRATION_SWEEP_SCHEDULE_ID
@@ -405,8 +405,8 @@ async def test_daily_dispatch_sweep_job_is_registered_and_enqueues(monkeypatch) 
 
 
 def test_enqueue_dispatch_integration_sweep_swallows_broker_failure(monkeypatch) -> None:
-    from src.app.services import schedule_service
-    from src.app.worker import integration_tasks
+    from app.services import schedule_service
+    from app.worker import integration_tasks
 
     def failing_delay():
         raise RuntimeError("broker down")

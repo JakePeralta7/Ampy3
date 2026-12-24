@@ -1,5 +1,5 @@
-from src.app.core.models import TrackMetadata
-from src.app.core.sources.deezer import DeezerSource
+from app.core.models import TrackMetadata
+from app.core.sources.deezer import DeezerSource
 
 
 def test_deezer_parser_keeps_source_metadata_mapping():

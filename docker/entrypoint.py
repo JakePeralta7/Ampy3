@@ -118,7 +118,7 @@ def wait_for_database(max_retries: int = 30, retry_delay: int = 1) -> bool:
 
 def build_uvicorn_cmd() -> list[str]:
     """Build the uvicorn command (proxy headers are the app's job)."""
-    cmd = ["uvicorn", "main:app", "--host", "0.0.0.0", "--port", "80"]
+    cmd = ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "80"]
 
     # Check if initial setup is required
     setup_needed = check_setup_required()

@@ -6,10 +6,10 @@ from types import SimpleNamespace
 
 import pytest
 
-from src.app.services.settings_service import SettingsService, get_settings_service
-from src.app.settings import Settings, SettingsSnapshot, settings_snapshot
-from src.app.settings import settings as process_settings
-from src.app.settings_deps import get_settings
+from app.services.settings_service import SettingsService, get_settings_service
+from app.settings import Settings, SettingsSnapshot, settings_snapshot
+from app.settings import settings as process_settings
+from app.settings_deps import get_settings
 
 
 def test_service_defaults_to_the_process_singleton():
@@ -108,13 +108,13 @@ def test_snapshot_refresh_re_captures_the_override_revision() -> None:
 
 
 def test_current_settings_defaults_to_the_process_view() -> None:
-    from src.app.settings_context import current_settings
+    from app.settings_context import current_settings
 
     assert current_settings().database_host == process_settings.database_host
 
 
 def test_settings_scope_isolates_and_restores() -> None:
-    from src.app.settings_context import current_settings, settings_scope, settings_source
+    from app.settings_context import current_settings, settings_scope, settings_source
 
     fresh = Settings()
     fresh.yt_dlp_timeout = 4321
@@ -125,7 +125,7 @@ def test_settings_scope_isolates_and_restores() -> None:
 
 
 def test_nested_settings_scopes_restore_the_outer_view() -> None:
-    from src.app.settings_context import current_settings, settings_scope
+    from app.settings_context import current_settings, settings_scope
 
     outer = Settings()
     outer.yt_dlp_timeout = 10
@@ -140,7 +140,7 @@ def test_nested_settings_scopes_restore_the_outer_view() -> None:
 async def test_settings_scope_is_task_local() -> None:
     import asyncio
 
-    from src.app.settings_context import current_settings, settings_scope
+    from app.settings_context import current_settings, settings_scope
 
     fresh = Settings()
     fresh.yt_dlp_timeout = 111
@@ -162,8 +162,8 @@ def test_request_middleware_binds_the_app_settings() -> None:
     from fastapi import FastAPI
     from fastapi.testclient import TestClient
 
-    from src.app.core.http_middleware import SettingsContextMiddleware
-    from src.app.settings_context import current_settings
+    from app.core.http_middleware import SettingsContextMiddleware
+    from app.settings_context import current_settings
 
     app = FastAPI()
     app.add_middleware(SettingsContextMiddleware)
@@ -181,8 +181,8 @@ def test_request_middleware_binds_the_app_settings() -> None:
 
 
 def test_celery_tasks_run_inside_a_settings_scope(monkeypatch) -> None:
-    from src.app import settings_context
-    from src.app.worker.app import SettingsScopedTask, celery_app
+    from app import settings_context
+    from app.worker.app import SettingsScopedTask, celery_app
 
     assert issubclass(celery_app.Task, SettingsScopedTask)
 
@@ -220,7 +220,7 @@ def test_celery_tasks_run_inside_a_settings_scope(monkeypatch) -> None:
 
 
 def test_settings_service_defaults_to_the_scoped_source() -> None:
-    from src.app.settings_context import settings_scope
+    from app.settings_context import settings_scope
 
     fresh = Settings()
     with settings_scope(fresh):
@@ -228,11 +228,11 @@ def test_settings_service_defaults_to_the_scoped_source() -> None:
 
 
 def test_settings_source_follows_a_replaced_process_settings(monkeypatch) -> None:
-    from src.app.settings_context import current_settings, settings_source
+    from app.settings_context import current_settings, settings_source
 
     fresh = Settings()
     fresh.yt_dlp_timeout = 5555
-    monkeypatch.setattr("src.app.settings.settings", fresh)
+    monkeypatch.setattr("app.settings.settings", fresh)
 
     assert settings_source() is fresh
     assert current_settings().yt_dlp_timeout == 5555

@@ -3,7 +3,7 @@
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
-from src.app.worker import recovery
+from app.worker import recovery
 
 
 class _FakeSession:
@@ -47,7 +47,7 @@ def test_reap_cutoff_exceeds_the_hard_time_limit():
 
     cutoff = recovery._stale_cutoff(now, grace_seconds=60)
 
-    from src.app.worker.app import celery_app
+    from app.worker.app import celery_app
 
     limit = int(celery_app.conf.task_time_limit or 3600)
     assert cutoff == now - timedelta(seconds=limit + 60)

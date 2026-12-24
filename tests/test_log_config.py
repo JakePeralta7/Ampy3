@@ -1,4 +1,4 @@
-"""Unit tests for the shared logging configuration (src/app/log_config.py).
+"""Unit tests for the shared logging configuration (app/log_config.py).
 
 The JSON vocabulary assertions follow the fleet-shared field set
 (T65d): RFC 3339 UTC ``timestamp``, ``level``, ``logger``,
@@ -20,8 +20,8 @@ from typing import Any
 
 import pytest
 
-from src.app import __version__
-from src.app.log_config import (
+from app import __version__
+from app.log_config import (
     CONSOLE_FORMAT,
     SERVICE,
     JsonFormatter,
@@ -48,7 +48,7 @@ BOOTSTRAP_TEMPLATE = (
     "(valid until setup completes, the attempt budget is exhausted, "
     "or the process restarts; keep it secret)"
 )
-BOOTSTRAP_LOGGER = "src.app.startup"
+BOOTSTRAP_LOGGER = "app.startup"
 
 
 def _root() -> logging.Logger:
@@ -400,7 +400,7 @@ def test_redact_text_quoted_and_url_patterns():
 
 def test_setup_token_exemption_is_scoped_to_the_bootstrap_emission():
     # Scoped exemption: ONLY the real bootstrap emission (logger
-    # src.app.startup + the exact get_or_create_setup_token template,
+    # app.startup + the exact get_or_create_setup_token template,
     # the single call site in app/startup.py) survives redaction,
     # because the operator retrieves the per-boot setup token by grepping
     # the logs and the token dies once setup completes.

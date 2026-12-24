@@ -3,8 +3,8 @@
 import pytest
 from fastapi.testclient import TestClient
 
-from src import main
-from src.app.auth.csrf import (
+from app import main
+from app.auth.csrf import (
     CSRF_COOKIE,
     CSRF_HEADER,
     LOCAL_BINDING,
@@ -16,7 +16,7 @@ from src.app.auth.csrf import (
     set_csrf_cookie,
     verify_csrf_token,
 )
-from src.app.settings import settings
+from app.settings import settings
 
 
 class _Request:

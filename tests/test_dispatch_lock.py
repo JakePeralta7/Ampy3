@@ -5,14 +5,14 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from src.app.services import scheduler as scheduler_service
-from src.app.services.scheduler import (
+from app.services import scheduler as scheduler_service
+from app.services.scheduler import (
     _ACQUIRE_LOCK_SCRIPT,
     _CHILD_FINISHED_SCRIPT,
     _RELEASE_LOCK_SCRIPT,
 )
-from src.app.services.sync_service import SyncConflictError
-from src.app.worker import tasks as worker_tasks
+from app.services.sync_service import SyncConflictError
+from app.worker import tasks as worker_tasks
 
 
 class FakeValkey:
@@ -313,7 +313,7 @@ def test_dispatch_sync_task_forwards_the_full_kwarg_set(monkeypatch):
 
 
 async def test_api_trigger_refuses_when_a_run_is_in_flight(monkeypatch):
-    from src.app.services import sync_service as sync_service_module
+    from app.services import sync_service as sync_service_module
 
     monkeypatch.setattr(
         sync_service_module,
@@ -355,7 +355,7 @@ async def test_api_trigger_refuses_when_a_run_is_in_flight(monkeypatch):
         async def rollback(self):
             pass
 
-    monkeypatch.setattr("src.app.db.AsyncSessionLocal", lambda: _Session())
+    monkeypatch.setattr("app.db.AsyncSessionLocal", lambda: _Session())
 
     body = SimpleNamespace(
         schedule_id=5,
@@ -561,7 +561,7 @@ def test_postrun_parent_db_backstop_keeps_lock_under_dispatched_child(monkeypatc
     re-derivation in the postrun is the backstop for exits that never got
     to set it from an earlier attempt's dispatch.
     """
-    from src.app.worker import pipeline as pipeline_module
+    from app.worker import pipeline as pipeline_module
 
     released = []
     monkeypatch.setattr(

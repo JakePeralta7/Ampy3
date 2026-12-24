@@ -13,21 +13,21 @@ from dispatch_client.testing import FakeTransport, make_response
 from pydantic import SecretStr
 from sqlalchemy import event, select
 
-from src.app.core.integrations.dispatch import client_factory
-from src.app.core.integrations.dispatch.audit_plugin import (
+from app.core.integrations.dispatch import client_factory
+from app.core.integrations.dispatch.audit_plugin import (
     Ampy3CorrelationPlugin,
     is_valid_traceparent,
 )
-from src.app.core.integrations.dispatch.grouping import (
+from app.core.integrations.dispatch.grouping import (
     GroupedTrack,
     compute_track_key,
     make_artist_key,
 )
-from src.app.core.integrations.dispatch.managed_block import (
+from app.core.integrations.dispatch.managed_block import (
     build_initial_description,
     build_managed_content,
 )
-from src.app.models import (
+from app.models import (
     DispatchArtistTask,
     DispatchDelivery,
     DispatchTrackPointer,
@@ -36,8 +36,8 @@ from src.app.models import (
     ScheduledPlaylistSync,
     SyncRun,
 )
-from src.app.services import crypto, integration_service
-from src.app.settings import settings
+from app.services import crypto, integration_service
+from app.settings import settings
 
 # Public IP literal keeps fake-transport tests offline under the URL guard.
 BASE_URL = "https://93.184.216.34"
@@ -1652,7 +1652,7 @@ def test_circuit_open_keeps_later_backoff_or_retry_after_countdown(
 async def test_unrelated_save_preserves_active_circuit_state(
     session, monkeypatch, circuit_state
 ) -> None:
-    from src.app.schemas.integrations import IntegrationConnectionUpdate
+    from app.schemas.integrations import IntegrationConnectionUpdate
 
     async def fake_log_event(*args, **kwargs):
         return None
@@ -1696,7 +1696,7 @@ async def test_unrelated_save_preserves_active_circuit_state(
 
 
 async def test_explicit_enable_or_disable_resets_circuit(session, monkeypatch) -> None:
-    from src.app.schemas.integrations import IntegrationConnectionUpdate
+    from app.schemas.integrations import IntegrationConnectionUpdate
 
     async def fake_log_event(*args, **kwargs):
         return None
@@ -1749,7 +1749,7 @@ async def test_explicit_enable_or_disable_resets_circuit(session, monkeypatch) -
 async def test_token_clear_clears_stale_credential_error_and_token_replace_requeues_pending(
     session, monkeypatch
 ) -> None:
-    from src.app.schemas.integrations import IntegrationConnectionUpdate
+    from app.schemas.integrations import IntegrationConnectionUpdate
 
     async def fake_log_event(*args, **kwargs):
         return None
@@ -2054,9 +2054,9 @@ def test_disabled_or_tokenless_connection_retires_without_outbound(
 
 
 async def test_retry_connection_resets_payload_scoped_dead_delivery(session, monkeypatch) -> None:
-    from src.app.api import integrations as integrations_api
-    from src.app.auth.dependencies import CurrentUser
-    from src.app.schemas.integrations import IntegrationConnectionUpdate
+    from app.api import integrations as integrations_api
+    from app.auth.dependencies import CurrentUser
+    from app.schemas.integrations import IntegrationConnectionUpdate
 
     user = CurrentUser(plex_user_id=USER, username="operator")
     queued: list[int] = []
@@ -2126,7 +2126,7 @@ async def test_retry_connection_resets_payload_scoped_dead_delivery(session, mon
 
 
 async def test_token_update_resets_credential_rejected_circuit(session, monkeypatch) -> None:
-    from src.app.schemas.integrations import IntegrationConnectionUpdate
+    from app.schemas.integrations import IntegrationConnectionUpdate
 
     user_id = USER
     queued: list[int] = []
@@ -2191,8 +2191,8 @@ async def test_token_update_resets_credential_rejected_circuit(session, monkeypa
 
 
 async def test_manual_push_route_enqueues_after_commit(session, monkeypatch) -> None:
-    from src.app.api import integrations as integrations_api
-    from src.app.auth.dependencies import CurrentUser
+    from app.api import integrations as integrations_api
+    from app.auth.dependencies import CurrentUser
 
     user = CurrentUser(plex_user_id=USER, username="operator")
     queued: list[int] = []
@@ -2286,7 +2286,7 @@ async def test_disconnect_preserves_suppressed_pointer_and_retires_open_delivery
 
 
 async def test_project_change_retires_pre_dead_deliveries(session, monkeypatch) -> None:
-    from src.app.schemas.integrations import IntegrationConnectionUpdate
+    from app.schemas.integrations import IntegrationConnectionUpdate
 
     async def fake_enqueue(delivery_id: int) -> bool:
         return True

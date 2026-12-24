@@ -10,10 +10,10 @@ import asyncio
 
 import pytest
 
-from src.app.core.matching.candidate import TrackCandidate
-from src.app.core.targets.jellyfin.search import JellyfinSearchManager
-from src.app.core.targets.plex.search import PlexSearchManager
-from src.app.core.targets.search import SearchCriteria
+from app.core.matching.candidate import TrackCandidate
+from app.core.targets.jellyfin.search import JellyfinSearchManager
+from app.core.targets.plex.search import PlexSearchManager
+from app.core.targets.search import SearchCriteria
 
 
 class _RecordingStrategy:

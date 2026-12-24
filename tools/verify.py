@@ -65,12 +65,12 @@ COMMANDS: list[tuple[str, ...]] = [
         "Install ruff (from hashed dev lockfile)",
         "pip install --require-hashes -r requirements-dev.lock",
     ),
-    ("Ruff check", "ruff check src/ tests/ scripts/ bump_version.py migrate.py docker/"),
+    ("Ruff check", "ruff check app/ tests/ scripts/ tools/ migrate.py docker/"),
     (
         "Ruff format check",
-        "ruff format --check src/ tests/ scripts/ bump_version.py migrate.py docker/",
+        "ruff format --check app/ tests/ scripts/ tools/ migrate.py docker/",
     ),
-    ("Verify version files agree", "python bump_version.py check"),
+    ("Verify version files agree", "python tools/bump_version.py check"),
     ("API schema used by the UI is current", "python tools/export_openapi.py --check"),
     ("Install dependencies", "web", "pnpm install --frozen-lockfile"),
     (
@@ -91,7 +91,7 @@ COMMANDS: list[tuple[str, ...]] = [
         "Install dependencies",
         "pip install --require-hashes -r requirements-dev.lock\npip install --no-deps -e .\n",
     ),
-    ("Pytest", "python -m pytest --tb=short -q --cov=src/app --cov-fail-under=76"),
+    ("Pytest", "python -m pytest --tb=short -q --cov=app --cov-fail-under=76"),
     (
         "Migration tests against PostgreSQL",
         "python -m pytest -q --tb=short tests/test_migrations.py "
@@ -159,16 +159,16 @@ COMMANDS: list[tuple[str, ...]] = [
     (
         "mypy (strict baseline)",
         "python -m mypy --strict --follow-imports=silent \\\n"
-        "  src/app/core/errors.py \\\n"
-        "  src/app/core/urls.py \\\n"
-        "  src/app/services/__init__.py \\\n"
-        "  src/app/services/schedule_service.py \\\n"
-        "  src/app/services/sync_errors.py \\\n"
-        "  src/app/services/sync_presenters.py \\\n"
-        "  src/app/api/error_handlers.py \\\n"
-        "  src/app/core/http_middleware.py \\\n"
-        "  src/app/metrics.py \\\n"
-        "  src/app/backup.py\n",
+        "  app/core/errors.py \\\n"
+        "  app/core/urls.py \\\n"
+        "  app/services/__init__.py \\\n"
+        "  app/services/schedule_service.py \\\n"
+        "  app/services/sync_errors.py \\\n"
+        "  app/services/sync_presenters.py \\\n"
+        "  app/api/error_handlers.py \\\n"
+        "  app/core/http_middleware.py \\\n"
+        "  app/metrics.py \\\n"
+        "  app/backup.py\n",
     ),
     (
         "Vulnerability scan (uv audit)",
@@ -315,7 +315,7 @@ def _postgres_database() -> Iterator[str]:
 def _pg_env(url: str) -> dict[str, str]:
     """Environment for the PostgreSQL steps, mirroring the CI job env."""
     parsed = urlparse(url)
-    env = {**os.environ, TEST_DATABASE_URL_ENV: url, "PYTHONPATH": "src"}
+    env = {**os.environ, TEST_DATABASE_URL_ENV: url, "PYTHONPATH": "."}
     env["DATABASE_USERNAME"] = unquote(parsed.username or _TEST_DB_USER)
     env["DATABASE_PASSWORD"] = unquote(parsed.password or "")
     env["DATABASE_HOST"] = parsed.hostname or "127.0.0.1"

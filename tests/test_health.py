@@ -16,9 +16,9 @@ import pytest
 import yaml
 from fastapi.testclient import TestClient
 
-from src import main
-from src.app import db as db_module
-from src.app.settings import settings
+from app import db as db_module
+from app import main
+from app.settings import settings
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 READINESS_PATHS = ["/readyz", "/health/ready"]
@@ -150,13 +150,13 @@ def test_readiness_never_raises_when_connect_raises(monkeypatch):
 
 
 def test_readiness_timeout_default_is_two_seconds():
-    from src.app.readiness import READY_TIMEOUT_SECONDS
+    from app.readiness import READY_TIMEOUT_SECONDS
 
     assert READY_TIMEOUT_SECONDS == 2.0
 
 
 def test_readiness_slow_dep_times_out_into_503(monkeypatch):
-    from src.app.readiness import DatabaseProbe, ReadinessService
+    from app.readiness import DatabaseProbe, ReadinessService
 
     monkeypatch.setattr(db_module, "async_engine", _FakeEngine(delay=5.0))
     monkeypatch.setattr(

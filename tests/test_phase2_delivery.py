@@ -6,11 +6,11 @@ from types import SimpleNamespace
 
 import pytest
 
-from src.app import worker
-from src.app.services import crypto
-from src.app.services.scheduler import SchedulerService
-from src.app.settings import Settings
-from src.app.startup import validate_worker_startup
+from app import worker
+from app.services import crypto
+from app.services.scheduler import SchedulerService
+from app.settings import Settings
+from app.startup import validate_worker_startup
 
 ROOT = Path(__file__).resolve().parents[1]
 OLD_KEY = "o" * 32
@@ -23,7 +23,7 @@ def _settings(**kwargs) -> Settings:
 
 def test_load_overrides_records_decrypt_failures(monkeypatch):
     s = _settings()
-    monkeypatch.setattr("src.app.settings.settings", s)
+    monkeypatch.setattr("app.settings.settings", s)
     monkeypatch.setattr(crypto, "_MULTIFERNET", None)
     monkeypatch.setattr(crypto, "_SESSION_KEY", None)
     s.secret_key = OLD_KEY
@@ -92,7 +92,7 @@ def test_worker_startup_fails_closed_on_bad_ciphertext():
 
 
 def test_worker_uses_shared_startup_validator():
-    source = (ROOT / "src" / "app" / "worker" / "app.py").read_text(encoding="utf-8")
+    source = (ROOT / "app" / "worker" / "app.py").read_text(encoding="utf-8")
     assert "load_settings_overrides_sync" in source
     assert "validate_worker_startup(configured)" in source
 
@@ -145,7 +145,7 @@ class FakeScheduler:
 async def test_failed_schedule_reload_restores_previous_jobs():
     previous = SimpleNamespace(
         id="sync_1",
-        task_id="src.app.services.scheduler:_dispatch_targets",
+        task_id="app.services.scheduler:_dispatch_targets",
         trigger="old-trigger",
         args=(),
         kwargs={"marker": "old"},
@@ -207,7 +207,7 @@ def test_celery_uses_split_acks_settings():
     assert conf.task_acks_on_failure is True
     assert conf.task_acks_on_timeout is True
 
-    source = (ROOT / "src" / "app" / "worker" / "app.py").read_text(encoding="utf-8")
+    source = (ROOT / "app" / "worker" / "app.py").read_text(encoding="utf-8")
     assert "task_acks_on_failure_or_timeout" not in source
     assert "task_acks_on_failure=True" in source
     assert "task_acks_on_timeout=True" in source
@@ -277,7 +277,7 @@ def test_ci_enforces_lockfile_audit_secret_scan_and_type_ratchet():
 def test_ci_smoke_test_builds_full_stack_and_cleans_up():
     ci = (ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
     assert "workflow_call:" in ci
-    assert "python bump_version.py check" in ci
+    assert "python tools/bump_version.py check" in ci
     assert "docker compose up --build --wait -d postgres valkey web worker" in ci
     assert "/api/v1/settings/setup" in ci
     assert "docker compose restart worker" in ci
@@ -296,7 +296,7 @@ def test_release_is_gated_and_version_checked():
 
 
 def test_dev_overlay_matches_pinned_pnpm_and_resets_ports():
-    overlay = (ROOT / "docker-compose.dev.yml").read_text(encoding="utf-8")
+    overlay = (ROOT / "compose.dev.yaml").read_text(encoding="utf-8")
     assert "pnpm@12.21.0" in overlay
     assert "ports: !reset []" in overlay
     # Container-side install must not write Linux binaries into the host

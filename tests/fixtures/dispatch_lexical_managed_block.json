@@ -1,7 +1,7 @@
 {
   "provenance": {
     "source": "Dispatch rich-text editor (TaskDetail -> RichTextEditor, Lexical)",
-    "captured_from": "E:\\Git\\Dispatch\\web (web/node_modules/lexical)",
+    "captured_from": "Dispatch web (web/node_modules/lexical)",
     "dispatch_commit": "fbd08c25beff3a81a99eef4eb33664a3fe1b0a46",
     "lexical_version": "0.54.0",
     "captured_at": "2026-12-17",

@@ -6,7 +6,7 @@ This walkthrough takes you from a fresh Ampy3 install to a completed playlist sy
 
 Open `http://localhost:8000`. The first page is the **Setup wizard**.
 
-- **Plex:** click *Connect Plex*. Ampy3 uses Plex's server discovery — pick your server from the list. A long-lived token is stored in the database (`src/app/api/targets.py`).
+- **Plex:** click *Connect Plex*. Ampy3 uses Plex's server discovery — pick your server from the list. A long-lived token is stored in the database (`app/api/targets.py`).
 - **Jellyfin:** enter your base URL and an API key.
 
 The Dashboard, Syncs, Explore, Audit Log, and Settings pages unlock once a target server is configured.
@@ -26,7 +26,7 @@ Open **Syncs → + New sync**.
 - Pick a **Source** (currently YouTube Music; Deezer is wired in via `core/sources/deezer.py`).
 - Paste the playlist URL or ID.
 - Pick a **Target library** on your Plex/Jellyfin server.
-- Choose a **Schedule**: `manual` (no auto-run), `every_6h`, `every_12h`, `every_24h`, `daily`, or `weekly`. See [`INTERVAL_DELTAS` in `src/app/constants.py`](https://github.com/JakePeralta7/Ampy3/blob/main/src/app/constants.py) for the canonical list.
+- Choose a **Schedule**: `manual` (no auto-run), `every_6h`, `every_12h`, `every_24h`, `daily`, or `weekly`. See [`INTERVAL_DELTAS` in `app/constants.py`](https://github.com/JakePeralta7/Ampy3/blob/main/app/constants.py) for the canonical list.
 
 ![Adding a sync schedule](../assets/screenshots/sync-create.png)
 
@@ -34,7 +34,7 @@ Save — the schedule is now active.
 
 ## 4. Run the first sync manually
 
-You don't need to wait for the scheduler. Click **Run now** on the sync row. A Celery task is enqueued (`src/app/worker/tasks.py`).
+You don't need to wait for the scheduler. Click **Run now** on the sync row. A Celery task is enqueued (`app/worker/tasks.py`).
 
 Watch progress in the **Syncs** page. Each track gets a status: `matched`, `unmatched`, `error`, `skipped`.
 

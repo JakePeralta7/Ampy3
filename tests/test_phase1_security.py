@@ -10,23 +10,23 @@ from fastapi.testclient import TestClient
 from sqlalchemy.exc import IntegrityError
 from starlette.responses import Response
 
-from src import main
-from src.app.api import syncs as syncs_api
-from src.app.auth import plex as plex_auth_module
-from src.app.auth import router as auth_router
-from src.app.auth.dependencies import CurrentUser
-from src.app.core.cors import cors_policy, validate_cors_settings
-from src.app.core.trusted_proxies import forwarded_proto
-from src.app.services import owner as owner_module
-from src.app.services import sync_service as sync_service_module
-from src.app.services import sync_task_status as sync_task_status_module
-from src.app.services.sync_service import SyncNotFoundError
-from src.app.settings import settings as process_settings
+from app import main
+from app.api import syncs as syncs_api
+from app.auth import plex as plex_auth_module
+from app.auth import router as auth_router
+from app.auth.dependencies import CurrentUser
+from app.core.cors import cors_policy, validate_cors_settings
+from app.core.trusted_proxies import forwarded_proto
+from app.services import owner as owner_module
+from app.services import sync_service as sync_service_module
+from app.services import sync_task_status as sync_task_status_module
+from app.services.sync_service import SyncNotFoundError
+from app.settings import settings as process_settings
 
 
 def test_cors_policy_requires_auth_true():
     """require_auth=true returns the configured app_url with credentials."""
-    from src.app.settings import Settings
+    from app.settings import Settings
 
     class TestSettings:
         require_auth = True
@@ -74,7 +74,7 @@ def test_validate_cors_settings_requires_app_url_when_auth_enabled(monkeypatch):
 
 def test_dynamic_cors_middleware_preflight_succeeds(monkeypatch):
     """OPTIONS preflight passes through CORS before session middleware."""
-    from src.app.core.cors import DynamicCORSMiddleware
+    from app.core.cors import DynamicCORSMiddleware
 
     monkeypatch.setattr(main.settings, "require_auth", True)
     monkeypatch.setattr(main.settings, "app_url", "https://app.example.com")
@@ -104,7 +104,7 @@ def test_dynamic_cors_middleware_preflight_succeeds(monkeypatch):
 
 def test_dynamic_cors_middleware_blocks_disallowed_origin(monkeypatch):
     """Disallowed origin gets no CORS headers on actual request."""
-    from src.app.core.cors import DynamicCORSMiddleware
+    from app.core.cors import DynamicCORSMiddleware
 
     monkeypatch.setattr(main.settings, "require_auth", True)
     monkeypatch.setattr(main.settings, "app_url", "https://app.example.com")
@@ -125,7 +125,7 @@ def test_dynamic_cors_middleware_blocks_disallowed_origin(monkeypatch):
 
 def test_dynamic_cors_middleware_preflight_rejection_is_canonical(monkeypatch):
     """A rejected preflight keeps its 400 but answers the problem envelope."""
-    from src.app.core.cors import DynamicCORSMiddleware
+    from app.core.cors import DynamicCORSMiddleware
 
     monkeypatch.setattr(main.settings, "require_auth", True)
     monkeypatch.setattr(main.settings, "app_url", "https://app.example.com")
@@ -389,13 +389,13 @@ async def test_lifespan_does_not_raise_middleware_error(monkeypatch):
         async def publish(self, *args, **kwargs):
             pass
 
-    monkeypatch.setattr("src.main.init_db", noop)
-    monkeypatch.setattr("src.main.load_settings_overrides_async", lambda: {})
-    monkeypatch.setattr("src.main.validate_worker_startup", lambda *a, **k: None)
-    monkeypatch.setattr("src.main.get_sync_target", lambda *a, **k: None)
-    monkeypatch.setattr("src.main.SchedulerService.start", noop)
-    monkeypatch.setattr("src.main.purge_expired_sessions", noop)
-    monkeypatch.setattr("src.app.services.get_valkey_client", lambda: FakeValkey())
+    monkeypatch.setattr("app.main.init_db", noop)
+    monkeypatch.setattr("app.main.load_settings_overrides_async", lambda: {})
+    monkeypatch.setattr("app.main.validate_worker_startup", lambda *a, **k: None)
+    monkeypatch.setattr("app.main.get_sync_target", lambda *a, **k: None)
+    monkeypatch.setattr("app.main.SchedulerService.start", noop)
+    monkeypatch.setattr("app.main.purge_expired_sessions", noop)
+    monkeypatch.setattr("app.services.get_valkey_client", lambda: FakeValkey())
 
     app = FastAPI(lifespan=main.lifespan)
 

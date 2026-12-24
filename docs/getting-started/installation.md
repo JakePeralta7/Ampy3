@@ -36,21 +36,15 @@ You can run the API and worker directly against a local Postgres + Valkey. This 
 # from the repo root
 pip install -e ".[dev]"
 
-# PYTHONPATH must include src/ — the Dockerfile sets this, you must set it locally too.
-export PYTHONPATH=$PWD/src
-
 # Apply migrations against your database
 python migrate.py upgrade
 
-# Run the API (FastAPI + Uvicorn)
-uvicorn main:app --host 0.0.0.0 --port 8000
+# Run the API (flat app/ is importable from the repo root; no PYTHONPATH needed)
+uvicorn app.main:app --host 0.0.0.0 --port 8000
 
 # In another shell, run a Celery worker
 celery -A app.worker.app worker --loglevel=info --concurrency=1
 ```
-
-!!! warning "PYTHONPATH must include `src/`"
-    The package layout is `src/app/...`, not `app/...`. Forgetting `PYTHONPATH=$PWD/src` is the most common cause of `ModuleNotFoundError: No module named 'app'` on local installs. (Pytest is exempt: `pyproject.toml` sets `pythonpath` and `tests/conftest.py` defaults the required `DATABASE_*` env vars, so bare `pytest` works from the repo root.)
 
 ### Frontend
 
@@ -85,7 +79,7 @@ docker compose pull
 docker compose up --build -d
 ```
 
-Migrations run automatically at API startup via `init_db()` in `src/app/db.py`.
+Migrations run automatically at API startup via `init_db()` in `app/db.py`.
 
 ## Uninstalling
 

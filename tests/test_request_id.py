@@ -2,9 +2,9 @@
 
 Mirrors the Plogger Task 8 pattern adapted to Ampy3 conventions: the
 middleware is the pure-ASGI ``RequestIdMiddleware`` in
-``src/app/core/http_middleware.py`` (registered outermost in
-``src/main.py``) and the ``ContextVar``/filter live in
-``src/app/log_config.py`` next to the Celery ``task_context`` pair.
+``app/core/http_middleware.py`` (registered outermost in
+``app/main.py``) and the ``ContextVar``/filter live in
+``app/log_config.py`` next to the Celery ``task_context`` pair.
 Real-app cases go through ``main.app`` (TestClient, no lifespan/DB --
 ``/health`` and the probe-shaped 404 need neither); middleware-unit
 cases use the dummy-ASGI pattern from test_task11_security.py.
@@ -19,10 +19,10 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from pydantic import BaseModel
 
-from src import main
-from src.app.core.http_middleware import MAX_REQUEST_BODY_BYTES, RequestIdMiddleware
-from src.app.log_config import RequestIdFilter, request_id_var, setup_logging, task_context
-from src.app.settings import settings
+from app import main
+from app.core.http_middleware import MAX_REQUEST_BODY_BYTES, RequestIdMiddleware
+from app.log_config import RequestIdFilter, request_id_var, setup_logging, task_context
+from app.settings import settings
 
 LOG_LOGGER = "tests.request_id"
 

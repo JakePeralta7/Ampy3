@@ -13,7 +13,7 @@ from types import SimpleNamespace
 from fastapi import APIRouter, Depends, FastAPI
 from fastapi.testclient import TestClient
 
-from src.app.schemas.schedules import BulkDeleteInput
+from app.schemas.schedules import BulkDeleteInput
 
 
 class _FakeDispatcher:
@@ -34,7 +34,7 @@ class _FakeDispatcher:
 
 
 def test_dispatcher_port_is_injectable():
-    from src.app.services import dispatcher
+    from app.services import dispatcher
 
     fake = _FakeDispatcher()
     dispatcher.set_task_dispatcher(fake)
@@ -52,8 +52,8 @@ def test_dispatcher_port_is_injectable():
 
 
 def test_dispatcher_default_is_worker_owned():
-    from src.app.services import dispatcher
-    from src.app.worker.dispatcher import CeleryTaskDispatcher
+    from app.services import dispatcher
+    from app.worker.dispatcher import CeleryTaskDispatcher
 
     dispatcher.reset_task_dispatcher()
     try:
@@ -68,7 +68,7 @@ def test_bulk_schema_without_api_scope_only_enforces_the_hard_ceiling():
 
 
 def test_bulk_limit_dependency_binds_before_body_validation():
-    from src.app.api.deps import apply_bulk_limit, get_settings
+    from app.api.deps import apply_bulk_limit, get_settings
 
     app = FastAPI()
     router = APIRouter(dependencies=[Depends(apply_bulk_limit)])
@@ -88,7 +88,7 @@ def test_bulk_limit_dependency_binds_before_body_validation():
 
 
 async def test_event_loop_bridge_schedules_on_a_running_loop():
-    from src.app.services.async_bridge import run_coroutine
+    from app.services.async_bridge import run_coroutine
 
     seen: list[str] = []
 

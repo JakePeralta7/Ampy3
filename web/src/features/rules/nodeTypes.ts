@@ -59,7 +59,7 @@ export const NODE_TYPE_DEFS: Record<string, NodeTypeDef> = {
   // ────────────────────────────────────────────────────────
   // Curated UI metadata for every backend registered type. Config keys,
   // defaults and enums mirror the per-type config models in
-  // src/app/match_rules/schema.py and the handlers in src/app/core/nodes/.
+  // app/match_rules/schema.py and the handlers in app/core/nodes/.
   // ────────────────────────────────────────────────────────
 
   // ── Transform (prepare/normalize data) ──

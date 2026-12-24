@@ -18,25 +18,25 @@ from sqlalchemy import create_engine, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 from sqlalchemy.orm import sessionmaker
 
-from src import main
-from src.app import db as db_module
-from src.app.api import integrations as integrations_api
-from src.app.auth.dependencies import CurrentUser
-from src.app.core.errors import ConflictError, NotFoundError, ValidationFailedError
-from src.app.db import Base
-from src.app.models import (
+from app import db as db_module
+from app import main
+from app.api import integrations as integrations_api
+from app.auth.dependencies import CurrentUser
+from app.core.errors import ConflictError, NotFoundError, ValidationFailedError
+from app.db import Base
+from app.models import (
     DispatchDelivery,
     IntegrationConnection,
     PlaylistTrack,
     ScheduledPlaylistSync,
     SyncRun,
 )
-from src.app.schemas.integrations import (
+from app.schemas.integrations import (
     IntegrationConnectionTestRequest,
     IntegrationConnectionUpdate,
 )
-from src.app.services import get_sync_service, integration_service
-from src.app.settings import settings
+from app.services import get_sync_service, integration_service
+from app.settings import settings
 
 TARGET = "Plex"
 USER = CurrentUser(plex_user_id="operator-1", username="operator")
@@ -247,7 +247,7 @@ async def test_integration_endpoints_report_unconfigured_without_outbound(
         if_match=None,
         actor_user_id=USER.plex_user_id,
     )
-    from src.app.api.presenters.integrations import connection_out
+    from app.api.presenters.integrations import connection_out
 
     assert saved.configured is True
     assert saved.enabled is False
@@ -336,11 +336,11 @@ async def file_db(tmp_path):
 
 def _install_fake_sync_io(monkeypatch, *, fail_target: bool = False):
     """Fake source/target seams around the real worker pipeline and phases."""
-    import src.app.worker.playlist_sync as playlist_sync_module
-    from src.app.core.models import PlaylistMetadata, TrackMetadata
-    from src.app.worker import phases as phases_module
-    from src.app.worker import tasks as worker_tasks
-    from src.app.worker.phases import FinalizePhase
+    import app.worker.playlist_sync as playlist_sync_module
+    from app.core.models import PlaylistMetadata, TrackMetadata
+    from app.worker import phases as phases_module
+    from app.worker import tasks as worker_tasks
+    from app.worker.phases import FinalizePhase
 
     class FakeSource:
         source_id = "deezer"
@@ -392,7 +392,7 @@ def _install_fake_sync_io(monkeypatch, *, fail_target: bool = False):
 
     monkeypatch.setattr(phases_module.SourceRegistry, "get", lambda _source_id: FakeSource)
     monkeypatch.setattr(phases_module, "get_active_rules_sync", lambda: [])
-    monkeypatch.setattr("src.app.services.get_sync_target", fake_get_sync_target)
+    monkeypatch.setattr("app.services.get_sync_target", fake_get_sync_target)
     monkeypatch.setattr(playlist_sync_module, "PlaylistSync", FakePlaylistSync)
     monkeypatch.setattr(FinalizePhase, "_update_stats", lambda self, db, ctx: None)
     monkeypatch.setattr(worker_tasks, "_refresh_config_if_changed", lambda: None)
@@ -404,8 +404,8 @@ def _install_fake_sync_io(monkeypatch, *, fail_target: bool = False):
 
 
 def _run_fake_sync(monkeypatch, sync_factory, *, sync_id: int, user_id: str, fail_target=False):
-    import src.app.db as app_db_module
-    import src.app.worker.session as worker_session
+    import app.db as app_db_module
+    import app.worker.session as worker_session
 
     worker_tasks, playlist_sync = _install_fake_sync_io(monkeypatch, fail_target=fail_target)
     monkeypatch.setattr(app_db_module, "SessionLocal", sync_factory)

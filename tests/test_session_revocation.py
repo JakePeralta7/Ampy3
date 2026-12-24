@@ -16,9 +16,9 @@ from datetime import UTC, datetime, timedelta
 import pytest
 from sqlalchemy import select, text
 
-from src.app.auth.tokens import _sign, destroy_session, purge_expired_sessions, verify_session
-from src.app.models import ScheduledPlaylistSync, UserSession
-from src.app.services.crypto import encrypt_token
+from app.auth.tokens import _sign, destroy_session, purge_expired_sessions, verify_session
+from app.models import ScheduledPlaylistSync, UserSession
+from app.services.crypto import encrypt_token
 
 SECRET = b"test-secret-key-32-bytes-long!!"
 _PAST = datetime.now(UTC) - timedelta(hours=1)

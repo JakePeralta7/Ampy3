@@ -18,13 +18,13 @@ from alembic.config import Config
 from sqlalchemy import create_engine, text
 
 from alembic import command
-from src.app.db import init_db, upgrade_to_head
-from src.app.settings import settings
+from app.db import init_db, upgrade_to_head
+from app.settings import settings
 
 
 def _alembic_cfg() -> Config:
     cfg = Config(
-        "alembic/alembic.ini",
+        "alembic.ini",
         attributes={"configure_alembic_logging": True},
     )
     cfg.set_main_option("sqlalchemy.url", settings.sync_database_url)
@@ -52,8 +52,8 @@ def _known_revisions() -> set[str]:
 def _existing_app_tables() -> list[str]:
     from sqlalchemy import inspect
 
-    import src.app.models  # noqa: F401
-    from src.app.db import Base
+    import app.models  # noqa: F401
+    from app.db import Base
 
     engine = create_engine(settings.sync_database_url)
     try:

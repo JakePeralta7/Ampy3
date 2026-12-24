@@ -4,9 +4,9 @@ from types import SimpleNamespace
 
 import pytest
 
-from src.app.api import schedules as schedules_api
-from src.app.auth.dependencies import CurrentUser
-from src.app.core.errors import ConflictError
+from app.api import schedules as schedules_api
+from app.auth.dependencies import CurrentUser
+from app.core.errors import ConflictError
 
 
 class FakeSyncs:
@@ -38,7 +38,7 @@ class FakeAsyncResult:
 
 def _patch_trigger(monkeypatch, behavior):
     monkeypatch.setattr(
-        "src.app.services.scheduler.SchedulerService.trigger_sync_now",
+        "app.services.scheduler.SchedulerService.trigger_sync_now",
         staticmethod(behavior),
     )
 

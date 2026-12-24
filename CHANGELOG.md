@@ -11,9 +11,9 @@ changes are recorded in git history and GitHub releases.
 ### Added
 
 - Unified release versioning across the app, `ampy3-client` and `ampy3-mcp`:
-  all three share one version (`0.1.0` currently), `bump_version.py` updates
-  the five version files plus mcp's exact `ampy3-client==<version>` pin
-  together, and a single `vX.Y.Z` tag triggers `release.yml` (app image and
+  all three share one version (`0.1.0` currently), `tools/bump_version.py`
+  updates the five version files plus mcp's exact `ampy3-client==<version>`
+  pin together, and a single `vX.Y.Z` tag triggers `release.yml` (app image and
   GitHub Release), `publish-ampy3-client.yml` (PyPI) and
   `publish-ampy3-mcp.yml` (GHCR, which waits for that exact client version on
   PyPI before building its image). The legacy `ampy3-client-v*` and
@@ -33,6 +33,20 @@ changes are recorded in git history and GitHub releases.
   `ampy3-client` and `ampy3-mcp`. Source distributions now use pax headers,
   resolving PyPI's GNU-tar deprecation warning, and the client build check
   rejects GNU-style, missing/extra, or mismatched sdists.
+- 2026-12-24
+  - `src/` deployable app root moved to flat `app/` (imports, entrypoints,
+    packaging, Alembic env/root `alembic.ini`, Docker/dev bind mounts, CI and
+    docs updated together); `clients/python` and `mcp/ampy3-mcp` stay
+    `src/<package>/` + `py.typed`.
+  - Root `bump_version.py` moved to `tools/bump_version.py`; dev overlay
+    renamed to `compose.dev.yaml`; root `Dockerfile` remains the single
+    root-context app image and the MCP image builds from its own
+    `mcp/ampy3-mcp` context with a `.dockerignore`.
+  - Root `README.md`/`AGENTS.md` shrunk to map/commands/links; longer notes
+    moved under `docs/development/`; added `web/AGENTS.md`; removed duplicate
+    root `screenshots/` (docs assets remain); tightened ignore files and
+    removed an absolute host path from a test fixture. `site/` remains
+    untracked build output.
 - Root Python dependencies refreshed to the Dependabot targets: `fastapi`
   0.168.3, `mypy` 2.5.0, `ruff` 0.17.8, `prometheus-client` 0.27.0,
   `mkdocs-material` 9.8.3, `pymdown-extensions` 14.0.1 and `pyyaml` 6.0.5,

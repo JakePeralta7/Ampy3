@@ -1,7 +1,7 @@
-"""Unit tests for worker logging context helpers (src/app/worker/log.py)."""
+"""Unit tests for worker logging context helpers (app/worker/log.py)."""
 
-from src.app.log_config import task_context
-from src.app.worker.log import task_scope, update_log_context
+from app.log_config import task_context
+from app.worker.log import task_scope, update_log_context
 
 
 def test_update_log_context_merges_fields():

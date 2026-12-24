@@ -1,6 +1,6 @@
 """Regression tests for sync target registration.
 
-Targets self-register when ``src.app.core.targets`` is imported. That package
+Targets self-register when ``app.core.targets`` is imported. That package
 auto-imports its children, so a target implemented as a *subpackage* (``plex/``,
 ``jellyfin/``) must be imported too — skipping packages leaves the registry
 empty and every lookup fails with ``Unknown target 'X'. Available: (none)``.
@@ -20,8 +20,8 @@ import pytest
 REPO_ROOT = Path(__file__).resolve().parents[1]
 
 _CHECK = """
-import src.app.services  # noqa: F401  (service layer must be enough)
-from src.app.core.targets.registry import TargetRegistry
+import app.services  # noqa: F401  (service layer must be enough)
+from app.core.targets.registry import TargetRegistry
 
 print(",".join(TargetRegistry.ids()))
 print(",".join(TargetRegistry.factory_ids()))
@@ -56,7 +56,7 @@ def test_importing_services_registers_all_targets():
     result = subprocess.run(
         [sys.executable, "-c", _CHECK],
         cwd=REPO_ROOT,
-        env={**os.environ, "PYTHONPATH": "src"},
+        env={**os.environ, "PYTHONPATH": "."},
         capture_output=True,
         text=True,
         timeout=120,
@@ -77,8 +77,8 @@ def test_every_target_exposes_factory_metadata():
     raised ``AttributeError`` and made ``/api/v1/targets/configured`` return
     500, so the schedule form reported that no targets were configured.
     """
-    import src.app.core.targets  # noqa: F401 — trigger registrations
-    from src.app.core.targets.registry import TargetRegistry
+    import app.core.targets  # noqa: F401 — trigger registrations
+    from app.core.targets.registry import TargetRegistry
 
     for target_id in TargetRegistry.ids():
         factory_class = TargetRegistry.get_factory_class(target_id)
@@ -89,11 +89,11 @@ def test_every_target_exposes_factory_metadata():
 
 
 async def test_configured_targets_are_discovered_from_factory_metadata(monkeypatch):
-    import src.app.core.targets  # noqa: F401 — trigger registrations
-    import src.app.db as db_module
-    from src.app.core.targets.registry import TargetRegistry
-    from src.app.services.crypto import encrypt_token
-    from src.app.services.target import TargetService
+    import app.core.targets  # noqa: F401 — trigger registrations
+    import app.db as db_module
+    from app.core.targets.registry import TargetRegistry
+    from app.services.crypto import encrypt_token
+    from app.services.target import TargetService
 
     required: set[str] = set()
     sensitive: set[str] = set()
@@ -122,8 +122,8 @@ def test_target_factory_rejects_mismatched_target_id():
     the factory's registration key would otherwise register under the key
     while ``list_targets()`` reports the declared id.
     """
-    from src.app.core.targets.base import BaseTarget
-    from src.app.core.targets.factory import TargetFactory, target_factory
+    from app.core.targets.base import BaseTarget
+    from app.core.targets.factory import TargetFactory, target_factory
 
     class _Target(BaseTarget):
         target_id = "DeclaredId"

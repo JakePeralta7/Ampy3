@@ -11,17 +11,17 @@ from __future__ import annotations
 
 import pytest
 
-import src.app.core.targets  # noqa: F401 - trigger factory registration
-from src.app.constants import (
+import app.core.targets  # noqa: F401 - trigger factory registration
+from app.constants import (
     ENV_ONLY_CONFIG_KEYS,
     STATIC_USER_CONFIG_KEYS,
     sensitive_config_keys,
     ui_owned_config_keys,
 )
-from src.app.core.targets.registry import TargetRegistry
-from src.app.schemas.settings import SettingsOut, SettingsUpdate
-from src.app.services.settings_service import SettingsService, user_config_keys
-from src.app.settings import Settings
+from app.core.targets.registry import TargetRegistry
+from app.schemas.settings import SettingsOut, SettingsUpdate
+from app.services.settings_service import SettingsService, user_config_keys
+from app.settings import Settings
 
 #: Settings fields that are deliberately neither UI-owned nor deployment-only:
 #: the fail-closed marker populated by load_overrides(), excluded from

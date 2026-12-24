@@ -5,7 +5,7 @@ from __future__ import annotations
 import hashlib
 from datetime import UTC, datetime, timedelta
 
-from src.app.core.integrations.dispatch.grouping import (
+from app.core.integrations.dispatch.grouping import (
     ARTIST_KEY_PREFIX,
     TRACK_KEY_PREFIX,
     TrackEntry,
@@ -17,8 +17,8 @@ from src.app.core.integrations.dispatch.grouping import (
     make_artist_key,
     run_triggers_reconcile,
 )
-from src.app.core.matching import normalize_artist_name
-from src.app.core.matching.legacy import _normalize_artist_name
+from app.core.matching import normalize_artist_name
+from app.core.matching.legacy import _normalize_artist_name
 
 
 def _sha(value: str) -> str:

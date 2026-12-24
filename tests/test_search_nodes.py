@@ -2,8 +2,8 @@
 
 import logging
 
-from src.app.core.models import TrackMetadata
-from src.app.core.nodes import search as search_module
+from app.core.models import TrackMetadata
+from app.core.nodes import search as search_module
 
 
 async def test_plex_search_logs_deprecation_once(monkeypatch, caplog):

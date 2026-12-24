@@ -51,7 +51,7 @@ docs = [
 ]
 
 [tool.setuptools.packages.find]
-where = ["src"]
+include = ["app*"]
 
 [tool.ruff]
 target-version = "py315"
@@ -86,10 +86,10 @@ asyncio_mode = "auto"
 # environment deliberately does not install. Without testpaths a bare `pytest`
 # from the repo root descends into clients/python/tests and fails collection.
 testpaths = ["tests"]
-# Bare `pytest` from the repo root works without PYTHONPATH: "src" mirrors
-# the Docker image (PYTHONPATH=/app/src) and "." makes the `src.app.*`
-# imports used throughout the codebase resolvable.
-pythonpath = ["src", "."]
+# Bare `pytest` from the repo root works without PYTHONPATH: the flat `app/`
+# package lives at the repo root (matching the Docker image) and "." makes
+# the `app.*` imports used throughout the codebase resolvable.
+pythonpath = ["."]
 
 # mypy --strict ratchet baseline: modules fixed to pass --strict. The CI
 # type-check job must run mypy on at least this list (enforced by
@@ -97,14 +97,14 @@ pythonpath = ["src", "."]
 # remove one.
 [tool.ampy3]
 mypy_ratchet = [
-    "src/app/api/error_handlers.py",
-    "src/app/core/errors.py",
-    "src/app/core/urls.py",
-    "src/app/services/__init__.py",
-    "src/app/services/schedule_service.py",
-    "src/app/services/sync_errors.py",
-    "src/app/services/sync_presenters.py",
-    "src/app/core/http_middleware.py",
-    "src/app/metrics.py",
-    "src/app/backup.py",
+    "app/api/error_handlers.py",
+    "app/core/errors.py",
+    "app/core/urls.py",
+    "app/services/__init__.py",
+    "app/services/schedule_service.py",
+    "app/services/sync_errors.py",
+    "app/services/sync_presenters.py",
+    "app/core/http_middleware.py",
+    "app/metrics.py",
+    "app/backup.py",
 ]

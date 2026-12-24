@@ -26,21 +26,21 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 from starlette.requests import Request
 
-from src import main
-from src.app.auth import oidc
-from src.app.auth import plex as plex_auth_module
-from src.app.auth import router as auth_router
-from src.app.auth import tokens as tokens_module
-from src.app.auth.csrf import CSRF_COOKIE, CSRF_HEADER
-from src.app.auth.dependencies import SESSION_COOKIE, _to_current_user, get_current_user
-from src.app.auth.oidc import OIDC_STATE_COOKIE, STATE_MAX_AGE_SECONDS, oidc_owner_identity
-from src.app.auth.oidc_router import _validate_next
-from src.app.db import Base
-from src.app.models import AuditLog, Config, UserSession
-from src.app.services import audit as audit_module
-from src.app.services import crypto as crypto_module
-from src.app.services import owner as owner_module
-from src.app.settings import settings
+from app import main
+from app.auth import oidc
+from app.auth import plex as plex_auth_module
+from app.auth import router as auth_router
+from app.auth import tokens as tokens_module
+from app.auth.csrf import CSRF_COOKIE, CSRF_HEADER
+from app.auth.dependencies import SESSION_COOKIE, _to_current_user, get_current_user
+from app.auth.oidc import OIDC_STATE_COOKIE, STATE_MAX_AGE_SECONDS, oidc_owner_identity
+from app.auth.oidc_router import _validate_next
+from app.db import Base
+from app.models import AuditLog, Config, UserSession
+from app.services import audit as audit_module
+from app.services import crypto as crypto_module
+from app.services import owner as owner_module
+from app.settings import settings
 
 ISSUER = "https://issuer.example.test"
 CLIENT_ID = "ampy3-web"

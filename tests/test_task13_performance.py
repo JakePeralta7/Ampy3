@@ -28,18 +28,18 @@ from sqlalchemy import create_engine, select, text
 from sqlalchemy.dialects import postgresql
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
-import src.app.models  # noqa: F401
-from src.app.core.models import TrackMetadata
-from src.app.core.search_cache import (
+import app.models  # noqa: F401
+from app.core.models import TrackMetadata
+from app.core.search_cache import (
     TargetSearchCache,
     cached_search,
     current_search_cache,
     search_cache_key,
 )
-from src.app.core.services.matcher import MatchEngine, clear_rule_canvas_cache
-from src.app.core.targets.plex.search import PlexSearchManager
-from src.app.db import Base
-from src.app.models import (
+from app.core.services.matcher import MatchEngine, clear_rule_canvas_cache
+from app.core.targets.plex.search import PlexSearchManager
+from app.db import Base
+from app.models import (
     AuditLog,
     MatchRule,
     PlaylistTrack,
@@ -48,7 +48,7 @@ from src.app.models import (
     SyncRun,
     SyncRunTrack,
 )
-from src.app.services.config_fingerprint import (
+from app.services.config_fingerprint import (
     TARGET_FINGERPRINT_KEYS,
     _fingerprint_for_rows,
 )
@@ -120,8 +120,8 @@ class _CountingTarget:
 
 
 async def test_engine_compiles_rule_once_across_tracks(monkeypatch):
-    import src.app.match_rules.parser as parser_mod
-    import src.app.match_rules.validator as validator_mod
+    import app.match_rules.parser as parser_mod
+    import app.match_rules.validator as validator_mod
 
     clear_rule_canvas_cache()
     counts = {"validate": 0, "canvas": 0}
@@ -159,7 +159,7 @@ async def test_engine_compiles_rule_once_across_tracks(monkeypatch):
 
 
 async def test_rule_list_rendering_uses_compile_cache(monkeypatch):
-    import src.app.match_rules.validator as validator_mod
+    import app.match_rules.validator as validator_mod
 
     clear_rule_canvas_cache()
     counts = {"validate": 0}
@@ -171,7 +171,7 @@ async def test_rule_list_rendering_uses_compile_cache(monkeypatch):
 
     monkeypatch.setattr(validator_mod, "validate_rule_yaml", counting_validate)
 
-    from src.app.services.match_rules import MatchRuleService
+    from app.services.match_rules import MatchRuleService
 
     rule = MatchRule(
         id=9,
@@ -374,7 +374,7 @@ def _compiled(stmt) -> str:  # noqa: ANN001
 def test_finalize_loads_playlist_tracks_once(monkeypatch):
     from contextlib import nullcontext
 
-    from src.app.worker.phases import FinalizePhase
+    from app.worker.phases import FinalizePhase
 
     db = _FakeSyncDB()
     run = SyncRun(sync_id=1, target_id="Plex", status="running", execution_id="e1")
@@ -417,7 +417,7 @@ def test_finalize_loads_playlist_tracks_once(monkeypatch):
 
 
 def test_update_stats_latest_per_target_in_sql():
-    from src.app.worker.phases import FinalizePhase
+    from app.worker.phases import FinalizePhase
 
     db = _FakeSyncDB()
     record = ScheduledPlaylistSync(
@@ -495,7 +495,7 @@ class _FakeAsyncSession(AsyncSession):
 
 
 async def test_history_query_has_no_track_load_and_sql_limit():
-    from src.app.services.sync_service import SyncService
+    from app.services.sync_service import SyncService
 
     run = SyncRun(sync_id=1, target_id="Plex", status="completed", execution_id="e1")
     run.id = 3
@@ -520,8 +520,8 @@ async def test_history_query_has_no_track_load_and_sql_limit():
 
 
 async def test_pipeline_resolves_latest_per_target_in_sql(monkeypatch):
-    from src.app.services import sync_service as sync_mod
-    from src.app.services.sync_service import SyncService
+    from app.services import sync_service as sync_mod
+    from app.services.sync_service import SyncService
 
     async def fake_fetch_phase(sync_id):  # noqa: ANN001
         return {"execution_id": "exec-1", "status": "completed"}
@@ -561,8 +561,8 @@ async def test_pipeline_resolves_latest_per_target_in_sql(monkeypatch):
 
 
 async def test_list_schedules_running_flag_via_exists():
-    from src.app.api.presenters import schedules as schedule_presenter
-    from src.app.services import schedule_service
+    from app.api.presenters import schedules as schedule_presenter
+    from app.services import schedule_service
 
     engine = create_async_engine("sqlite+aiosqlite:///:memory:")
     async with engine.begin() as conn:
@@ -660,7 +660,7 @@ class _FakeValkey:
 
 @pytest.fixture
 def fake_valkey(monkeypatch):
-    from src.app.services.valkey import ValkeyService
+    from app.services.valkey import ValkeyService
 
     instance = _FakeValkey()
     monkeypatch.setattr(ValkeyService, "get_sync_instance", classmethod(lambda cls: instance))
@@ -672,7 +672,7 @@ async def _auth_none():
 
 
 async def test_yt_playlist_key_includes_limit_and_session(fake_valkey, monkeypatch):
-    from src.app.core.clients.ytmusic import YouTubeMusicClient
+    from app.core.clients.ytmusic import YouTubeMusicClient
 
     client = YouTubeMusicClient()
     seen_kwargs: list[dict] = []
@@ -699,7 +699,7 @@ async def test_yt_playlist_key_includes_limit_and_session(fake_valkey, monkeypat
 
 
 async def test_yt_playlist_auth_snapshot_resolved_once_per_call(fake_valkey, monkeypatch):
-    from src.app.core.clients.ytmusic import YouTubeMusicClient
+    from app.core.clients.ytmusic import YouTubeMusicClient
 
     calls = {"n": 0}
     auth_payload = {"Authorization": "SAPISIDHASH x"}
@@ -728,7 +728,7 @@ async def test_yt_playlist_auth_snapshot_resolved_once_per_call(fake_valkey, mon
 
 
 async def test_yt_search_key_session_tagged(fake_valkey, monkeypatch):
-    from src.app.core.clients.ytmusic import YouTubeMusicClient
+    from app.core.clients.ytmusic import YouTubeMusicClient
 
     client = YouTubeMusicClient()
 
@@ -749,7 +749,7 @@ async def test_yt_search_key_session_tagged(fake_valkey, monkeypatch):
 async def test_cached_singleflight_coalesces_concurrent_fetches(fake_valkey, monkeypatch):
     import asyncio
 
-    from src.app.core.clients.deezer import DeezerClient
+    from app.core.clients.deezer import DeezerClient
 
     client = DeezerClient()
     calls = {"n": 0}
@@ -771,7 +771,7 @@ async def test_cached_singleflight_coalesces_concurrent_fetches(fake_valkey, mon
 async def test_cached_singleflight_propagates_error_and_retries(fake_valkey, monkeypatch):
     import asyncio
 
-    from src.app.core.clients.deezer import DeezerClient
+    from app.core.clients.deezer import DeezerClient
 
     client = DeezerClient()
     calls = {"n": 0}
@@ -800,7 +800,7 @@ async def test_cached_singleflight_propagates_error_and_retries(fake_valkey, mon
 
 
 async def test_target_service_self_check_rebuilds_on_fingerprint_change(monkeypatch):
-    from src.app.services.target import TargetService
+    from app.services.target import TargetService
 
     class _FakeTarget:
         target_id = "Plex"
@@ -816,7 +816,7 @@ async def test_target_service_self_check_rebuilds_on_fingerprint_change(monkeypa
     monkeypatch.setattr(TargetService, "_cached_fp", "fp-old")
     monkeypatch.setattr(TargetService, "_fp_last_checked", 0.0)
     monkeypatch.setattr(TargetService, "_processed_fp", "fp-old")
-    monkeypatch.setattr("src.app.services.target._config_fingerprint", lambda: "fp-new")
+    monkeypatch.setattr("app.services.target._config_fingerprint", lambda: "fp-new")
 
     await TargetService._self_check_fingerprint()
 
@@ -828,14 +828,14 @@ async def test_target_service_self_check_rebuilds_on_fingerprint_change(monkeypa
     fresh = _FakeTarget()
     monkeypatch.setattr(TargetService, "_instances", {"Plex": fresh})
     monkeypatch.setattr(TargetService, "_cached_fp", "fp-new")
-    monkeypatch.setattr("src.app.services.target._config_fingerprint", lambda: "fp-new")
+    monkeypatch.setattr("app.services.target._config_fingerprint", lambda: "fp-new")
     await TargetService._self_check_fingerprint()
     assert TargetService._instances == {"Plex": fresh}
     assert fresh.closed is False
 
 
 def test_worker_fingerprint_check_short_ttl(monkeypatch):
-    from src.app.worker import tasks
+    from app.worker import tasks
 
     tasks._reset_fingerprint_cache()
     state = {"fp": "fp-1", "calls": 0, "resets": 0, "loads": 0}
@@ -893,7 +893,7 @@ def test_worker_fingerprint_check_short_ttl(monkeypatch):
 def test_retention_sweep_keeps_latest_and_active_runs():
     from sqlalchemy.orm import sessionmaker
 
-    from src.app.services.retention import run_retention_sweep
+    from app.services.retention import run_retention_sweep
 
     engine = create_engine("sqlite:///:memory:")
     for table in ("sync_runs", "audit_log"):
@@ -967,7 +967,7 @@ async def test_paginated_tracks_commit_does_not_delete_offpage_tracks():
     would do) must leave every track row in place."""
     from sqlalchemy import event, func
 
-    from src.app.services.sync_service import SyncService
+    from app.services.sync_service import SyncService
 
     engine = create_async_engine("sqlite+aiosqlite:///:memory:")
     statements: list[str] = []
@@ -1074,9 +1074,9 @@ def _pg_sync_url() -> str:
 def test_pg_window_latest_per_target_parity_and_retention_cascade():
     from sqlalchemy.orm import sessionmaker
 
-    from src.app.models import SyncRunTrack, SyncRunTrackTarget, UserSession
-    from src.app.services.retention import run_retention_sweep
-    from src.app.worker.phases import FinalizePhase
+    from app.models import SyncRunTrack, SyncRunTrackTarget, UserSession
+    from app.services.retention import run_retention_sweep
+    from app.worker.phases import FinalizePhase
 
     engine = create_engine(_pg_sync_url())
     factory = sessionmaker(bind=engine)

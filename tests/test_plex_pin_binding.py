@@ -13,10 +13,10 @@ from unittest.mock import AsyncMock
 import pytest
 from starlette.requests import Request
 
-from src.app.auth import plex as plex_auth_module
-from src.app.auth import router as auth_router
-from src.app.core.trusted_proxies import forwarded_proto, resolve_client_ip
-from src.app.settings import settings as process_settings
+from app.auth import plex as plex_auth_module
+from app.auth import router as auth_router
+from app.core.trusted_proxies import forwarded_proto, resolve_client_ip
+from app.settings import settings as process_settings
 
 TRUSTED = ["10.0.0.0/8"]
 
@@ -164,7 +164,7 @@ async def test_login_stores_hashed_pin_binding_with_ttl(pin_env):
     key = auth_router._pin_binding_key(123)
     # HMAC-SHA256 under the domain-separated PIN-binding key (Task 11),
     # not a bare SHA-256 of the low-entropy PIN code.
-    from src.app.services.crypto import get_pin_binding_key
+    from app.services.crypto import get_pin_binding_key
 
     expected = hmac.new(get_pin_binding_key(), b"client-id:123:ABCD", hashlib.sha256).hexdigest()
     assert pin_env.store[key] == expected

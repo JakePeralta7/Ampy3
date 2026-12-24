@@ -31,8 +31,8 @@ These are baked into the existing code — please follow them.
 - **Python 3.15**, line length 100, Ruff (lint + format); mypy `--strict` is CI-enforced on a ratchet list of modules (see [Lint, format & test](lint-format-test.md)) — when you fix a module to pass, add it to the list.
 - **Async in FastAPI routes**, **sync in Celery tasks**. Don't mix.
 - **Type hints everywhere** — `pyproject.toml` sets mypy `strict = true`; CI enforces it on the ratchet-listed modules.
-- **Pydantic** for all request/response shapes — see `src/app/schemas/`.
-- **SQLAlchemy 2.0** `mapped_column` / `Mapped[...]` style — see `src/app/models.py`.
+- **Pydantic** for all request/response shapes — see `app/schemas/`.
+- **SQLAlchemy 2.0** `mapped_column` / `Mapped[...]` style — see `app/models.py`.
 - **Registry pattern** for sources, targets, nodes, and explore providers — see [Sources and targets](../guides/sources-and-targets.md).
 - **No comments** unless they explain something non-obvious. The code should read like prose.
 - **`F401` is intentionally ignored** — don't fight it for new modules. If you genuinely don't need an import, remove it; otherwise leave the `# noqa: F401`.
@@ -100,8 +100,8 @@ mkdocs serve
 
 The app, `ampy3-client` and `ampy3-mcp` share one release version. Releases are tag-driven:
 
-1. Bump the version with `python bump_version.py patch` (or `minor`/`major`, or an explicit `X.Y.Z`) to a version higher than every existing release tag (`v0.1.0` already exists, so the next unified release starts at a bumped version such as `0.1.1` or `0.2.0`). It updates all five version files (`pyproject.toml`, `src/app/__init__.py`, `web/package.json`, `clients/python/pyproject.toml`, `mcp/ampy3-mcp/pyproject.toml`) and mcp's exact `ampy3-client==<version>` pin; commit the bump.
-2. Verify every location agrees with `python bump_version.py check`.
+1. Bump the version with `python tools/bump_version.py patch` (or `minor`/`major`, or an explicit `X.Y.Z`) to a version higher than every existing release tag (`v0.1.0` already exists, so the next unified release starts at a bumped version such as `0.1.1` or `0.2.0`). It updates all five version files (`pyproject.toml`, `app/__init__.py`, `web/package.json`, `clients/python/pyproject.toml`, `mcp/ampy3-mcp/pyproject.toml`) and mcp's exact `ampy3-client==<version>` pin; commit the bump.
+2. Verify every location agrees with `python tools/bump_version.py check`.
 3. Run `uv lock` in the root, `clients/python` and `mcp/ampy3-mcp`, regenerate the root `requirements.lock`/`requirements-dev.lock` exports, refresh `web/src/api/openapi.json` with `python tools/export_openapi.py` (and run `pnpm run gen:api` in `web/` only if generated types change), and commit the refreshed files.
 4. Tag the commit `vX.Y.Z`, then push the commit and tag.
 5. CI must pass before the release workflows publish. One `vX.Y.Z` tag triggers all three: `release.yml` verifies the tag matches `pyproject.toml`, pushes the single `ghcr.io/jakeperalta7/ampy3` image (used by both `web` and `worker`) and creates a GitHub Release; `publish-ampy3-client.yml` publishes `ampy3-client` to PyPI after `pypi-ampy3-client` approval; `publish-ampy3-mcp.yml` waits for that exact client version on PyPI, then publishes `ghcr.io/jakeperalta7/ampy3-mcp` after `ghcr-ampy3-mcp` approval. The old separate per-component tag prefixes are retired for future releases.

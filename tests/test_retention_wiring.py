@@ -17,7 +17,7 @@ import pytest
 from sqlalchemy import create_engine, event, text
 from sqlalchemy.orm import sessionmaker
 
-from src.app.models import (
+from app.models import (
     AuditLog,
     Base,
     ScheduledPlaylistSync,
@@ -26,10 +26,10 @@ from src.app.models import (
     SyncRunTrackTarget,
     UserSession,
 )
-from src.app.services import scheduler as scheduler_mod
-from src.app.services.retention import prune_audit_log, run_retention_sweep
-from src.app.services.scheduler import SchedulerService, _dispatch_prune_history
-from src.app.settings import Settings, settings
+from app.services import scheduler as scheduler_mod
+from app.services.retention import prune_audit_log, run_retention_sweep
+from app.services.scheduler import SchedulerService, _dispatch_prune_history
+from app.settings import Settings, settings
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 NOW = datetime(2026, 12, 15, 12, 0, tzinfo=UTC)
@@ -308,8 +308,8 @@ def test_prune_cascades_run_children_with_fk_enforced() -> None:
 
 
 def test_prune_history_task_noop_when_disabled(monkeypatch: pytest.MonkeyPatch) -> None:
-    from src.app.services import retention as retention_mod
-    from src.app.worker import tasks as tasks_mod
+    from app.services import retention as retention_mod
+    from app.worker import tasks as tasks_mod
 
     calls: list[dict] = []
     monkeypatch.setattr(retention_mod, "run_retention_sweep", lambda **kwargs: calls.append(kwargs))
@@ -321,8 +321,8 @@ def test_prune_history_task_noop_when_disabled(monkeypatch: pytest.MonkeyPatch) 
 
 
 def test_prune_history_task_runs_sweep_when_enabled(monkeypatch: pytest.MonkeyPatch) -> None:
-    from src.app.services import retention as retention_mod
-    from src.app.worker import tasks as tasks_mod
+    from app.services import retention as retention_mod
+    from app.worker import tasks as tasks_mod
 
     monkeypatch.setattr(
         retention_mod,

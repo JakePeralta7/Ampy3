@@ -14,12 +14,12 @@ from datetime import UTC, datetime
 import pytest
 from sqlalchemy import select
 
-from src.app.core.errors import UpstreamUnavailableError
-from src.app.models import PlaylistTrack, PlaylistTrackTarget, ScheduledPlaylistSync
-from src.app.worker import match_persist, phases
-from src.app.worker import matcher as matcher_mod
-from src.app.worker.matcher import TrackMatcher
-from src.app.worker.phases import MatchPhase
+from app.core.errors import UpstreamUnavailableError
+from app.models import PlaylistTrack, PlaylistTrackTarget, ScheduledPlaylistSync
+from app.worker import match_persist, phases
+from app.worker import matcher as matcher_mod
+from app.worker.matcher import TrackMatcher
+from app.worker.phases import MatchPhase
 
 
 class _Ctx:

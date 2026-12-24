@@ -2,7 +2,7 @@
 
 from sqlalchemy.engine import make_url
 
-from src.app.settings import Settings
+from app.settings import Settings
 
 
 def _settings(password: str) -> Settings:

@@ -25,13 +25,13 @@ os.environ.setdefault("DATABASE_USERNAME", "ampy3-test")
 os.environ.setdefault("DATABASE_PASSWORD", "ampy3-test-password")
 os.environ.setdefault("APP_ENV", "development")
 
-from src.main import app  # noqa: E402 - needs the repo root and dummy env above
+from app.main import app  # noqa: E402 - needs the repo root and dummy env above
 
 TARGET = ROOT / "web" / "src" / "api" / "openapi.json"
 
 
 def _drop_spa_catchall() -> None:
-    # src/main.py registers serve_spa (GET /{path:path}) only when web/dist
+    # app/main.py registers serve_spa (GET /{path:path}) only when web/dist
     # exists at import time, so a built local tree would export a schema CI's
     # fresh checkout cannot reproduce. The exported schema is the API surface
     # of a fresh checkout; drop the catch-all (and its static mount cannot

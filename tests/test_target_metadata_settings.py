@@ -13,8 +13,8 @@ import pytest
 
 
 def _real_metadata():
-    import src.app.core.targets  # noqa: F401 — trigger registrations
-    from src.app.core.targets.registry import TargetRegistry
+    import app.core.targets  # noqa: F401 — trigger registrations
+    from app.core.targets.registry import TargetRegistry
 
     return TargetRegistry.list_target_metadata(), TargetRegistry
 
@@ -40,7 +40,7 @@ def test_metadata_payload_matches_factory_declarations():
 
 
 async def test_list_sync_targets_serves_metadata_payload():
-    from src.app.services import list_sync_targets
+    from app.services import list_sync_targets
 
     targets = await list_sync_targets()
     by_id = {target["id"]: target for target in targets}
@@ -63,7 +63,7 @@ async def test_list_sync_targets_serves_metadata_payload():
 
 
 def test_user_config_keys_equal_factory_metadata_plus_static():
-    from src.app.services.settings_service import _STATIC_USER_CONFIG_KEYS, user_config_keys
+    from app.services.settings_service import _STATIC_USER_CONFIG_KEYS, user_config_keys
 
     metadata, _registry = _real_metadata()
     factory_keys = {key for entry in metadata for key in entry["required_keys"]}
@@ -72,7 +72,7 @@ def test_user_config_keys_equal_factory_metadata_plus_static():
 
 
 def test_sensitive_keys_include_factory_sensitive_keys():
-    from src.app.constants import SENSITIVE_CONFIG_KEYS, sensitive_config_keys
+    from app.constants import SENSITIVE_CONFIG_KEYS, sensitive_config_keys
 
     metadata, _registry = _real_metadata()
     factory_sensitive = {key for entry in metadata for key in entry["sensitive_keys"]}
@@ -83,8 +83,8 @@ def test_sensitive_keys_include_factory_sensitive_keys():
 
 
 def test_build_settings_out_projects_target_fields_without_secrets():
-    from src.app.api.presenters.settings import settings_out
-    from src.app.services.settings_service import SettingsService
+    from app.api.presenters.settings import settings_out
+    from app.services.settings_service import SettingsService
 
     out = settings_out(
         SettingsService()._build_settings_snapshot(
@@ -119,11 +119,11 @@ def test_fake_factory_gains_settings_surface_without_edits():
     fields, update validation accepts its keys, and a Settings instance
     carries its values — all with no settings/frontend code edits.
     """
-    import src.app.core.targets  # noqa: F401
-    from src.app.core.targets.base import BaseTarget
-    from src.app.core.targets.factory import TargetFactory, target_factory
-    from src.app.core.targets.registry import TargetRegistry
-    from src.app.services.settings_service import SettingsService, _validate_updates_before_commit
+    import app.core.targets  # noqa: F401
+    from app.core.targets.base import BaseTarget
+    from app.core.targets.factory import TargetFactory, target_factory
+    from app.core.targets.registry import TargetRegistry
+    from app.services.settings_service import SettingsService, _validate_updates_before_commit
 
     snapshot = (
         dict(TargetRegistry._items),
@@ -161,15 +161,15 @@ def test_fake_factory_gains_settings_surface_without_edits():
         assert fields["fake_token"]["sensitive"] is True
 
         # Settings-service key derivation picks the fake keys up.
-        from src.app.constants import sensitive_config_keys
-        from src.app.services.settings_service import user_config_keys
+        from app.constants import sensitive_config_keys
+        from app.services.settings_service import user_config_keys
 
         assert {"fake_host", "fake_token"} <= set(user_config_keys())
         assert "fake_token" in sensitive_config_keys()
         _validate_updates_before_commit({"fake_host": "http://fake.example", "fake_token": "tok"})
 
         # Settings-out projection gains the fake fields, secret-free.
-        from src.app.api.presenters.settings import settings_out
+        from app.api.presenters.settings import settings_out
 
         out = settings_out(
             SettingsService()._build_settings_snapshot(
@@ -182,9 +182,9 @@ def test_fake_factory_gains_settings_surface_without_edits():
 
         # A Settings instance carries runtime-registered target values,
         # decrypting sensitive ones like first-class fields.
-        from src.app.services.crypto import encrypt_token_with_key, reset_crypto_caches
-        from src.app.settings import Settings
-        from src.app.settings import settings as global_settings
+        from app.services.crypto import encrypt_token_with_key, reset_crypto_caches
+        from app.settings import Settings
+        from app.settings import settings as global_settings
 
         master = "m" * 32
         original_secret = global_settings.secret_key
@@ -217,10 +217,10 @@ def test_fake_factory_gains_settings_surface_without_edits():
 @contextmanager
 def _fake_factory():
     """Register the fake target factory, restoring the registry after."""
-    import src.app.core.targets  # noqa: F401
-    from src.app.core.targets.base import BaseTarget
-    from src.app.core.targets.factory import TargetFactory, target_factory
-    from src.app.core.targets.registry import TargetRegistry
+    import app.core.targets  # noqa: F401
+    from app.core.targets.base import BaseTarget
+    from app.core.targets.factory import TargetFactory, target_factory
+    from app.core.targets.registry import TargetRegistry
 
     snapshot = (
         dict(TargetRegistry._items),
@@ -251,7 +251,7 @@ def _fake_factory():
 
 
 def test_fingerprint_keys_derived_from_factories():
-    from src.app.services.config_fingerprint import (
+    from app.services.config_fingerprint import (
         TARGET_FINGERPRINT_KEYS,
         _fingerprint_for_rows,
         target_fingerprint_keys,
@@ -281,9 +281,9 @@ def test_settings_update_schema_layer_accepts_runtime_factory_keys():
     """
     from pydantic import ValidationError
 
-    from src.app.core.errors import BadRequestError
-    from src.app.schemas.settings import SettingsUpdate, build_settings_update_model
-    from src.app.services.settings_service import _validate_updates_before_commit
+    from app.core.errors import BadRequestError
+    from app.schemas.settings import SettingsUpdate, build_settings_update_model
+    from app.services.settings_service import _validate_updates_before_commit
 
     with _fake_factory():
         body = SettingsUpdate(fake_host="http://fake.example", fake_token="tok")
@@ -303,7 +303,7 @@ def test_settings_update_schema_layer_accepts_runtime_factory_keys():
 
 
 def test_settings_route_target_config_helper_is_metadata_driven():
-    from src.app.api.settings import _touches_target_config
+    from app.api.settings import _touches_target_config
 
     assert _touches_target_config({"plex_host": "http://plex.example"}) is True
     assert _touches_target_config({"ytmusic_auth": "blob"}) is False
@@ -319,8 +319,8 @@ def test_sensitive_config_keys_fail_closed(monkeypatch):
     A degraded set would let the settings service persist a factory
     secret in plaintext, so derivation errors propagate instead.
     """
-    import src.app.constants as constants
-    from src.app.services.settings_service import _sensitive_user_keys
+    import app.constants as constants
+    from app.services.settings_service import _sensitive_user_keys
 
     def _boom():
         raise RuntimeError("registration boom")

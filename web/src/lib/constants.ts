@@ -1,6 +1,6 @@
 /**
  * Platform identifiers — single source of truth for target and source IDs.
- * Must stay in sync with src/app/constants.py
+ * Must stay in sync with app/constants.py
  *
  * Source display names live in lib/presentation.ts, fed by /v1/sources/.
  */

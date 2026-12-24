@@ -63,7 +63,7 @@ reverse.
 
 ## Conventions
 
-- Never import the Ampy3 server (`app`, `src.app`), any MCP package or another
+- Never import the Ampy3 server (`app`), any MCP package or another
   app's client: this client talks to a URL, never to in-process server code.
 - No network and no sleeps in unit tests; use `ampy3_client.testing`.
 - TLS verification is always on and redirects are always off; do not add a
@@ -85,7 +85,7 @@ app, `ampy3-client` and `ampy3-mcp` together) and are published to PyPI with
 Trusted Publishing after the `pypi-ampy3-client` environment is approved; there
 is no API token anywhere. The workflow is
 `.github/workflows/publish-ampy3-client.yml`: it gates on the reusable
-`ci.yml`, verifies the shared version files agree (`python bump_version.py
+`ci.yml`, verifies the shared version files agree (`python tools/bump_version.py
 check`), rebuilds the wheel and sdist from the tag (`uv build --no-sources`),
 checks the `v`-stripped tag against `pyproject.toml`'s `version` and the
 distribution contents (including POSIX/pax sdist headers), uploads the

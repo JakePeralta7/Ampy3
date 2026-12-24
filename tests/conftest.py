@@ -1,6 +1,6 @@
 """Shared pytest setup: dummy deployment env defaults + real-DB fixtures.
 
-``src/app/settings.py`` instantiates ``Settings()`` at import time and
+``app/settings.py`` instantiates ``Settings()`` at import time and
 ``DATABASE_USERNAME``/``DATABASE_PASSWORD`` have no defaults, so a bare
 ``pytest`` run in a clean environment would fail at collection. The
 ``setdefault`` calls below run before any test module is imported (pytest
@@ -32,8 +32,8 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_asyn
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
-from src.app.db import Base
-from src.app.settings import settings as _settings
+from app.db import Base
+from app.settings import settings as _settings
 
 # Dummy master secret on the shared settings singleton, like the dummy
 # DATABASE_* env defaults above: token encryption refuses to derive a
@@ -66,7 +66,7 @@ async def session_factory(tmp_path, monkeypatch):
     ``create_session``/``verify_session``/``destroy_session``/
     ``purge_expired_sessions`` run against this engine.
     """
-    from src.app.auth import tokens
+    from app.auth import tokens
 
     url = f"sqlite+aiosqlite:///{(tmp_path / 'sessions.db').as_posix()}"
     engine = create_async_engine(url)

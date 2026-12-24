@@ -1,7 +1,7 @@
 """Regression tests for the synchronous SQLAlchemy driver selection."""
 
-from src.app import db
-from src.app.settings import Settings, settings
+from app import db
+from app.settings import Settings, settings
 
 
 def _settings() -> Settings:

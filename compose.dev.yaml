@@ -1,0 +1,63 @@
+name: ampy3-dev
+
+# Dev overlay for compose.yaml. Run with:
+#   docker compose -f compose.yaml -f compose.dev.yaml up
+#
+# Adds hot reload for the backend (uvicorn --reload) and runs the Vite dev
+# server on http://localhost:5173, proxying /api to the web service.
+services:
+  postgres:
+    image: postgres:19-alpine@sha256:6b82e2d3451fb17269ec8993e3aaad8e02f8d729c8c207a0a3cb83a3e938b6b8
+  web:
+    build:
+      context: .
+      target: base
+    image: ampy3-web-dev
+    # Compose merges ports by default; reset so the Vite service owns :5173
+    # and the API stays internal in dev.
+    ports: !reset []
+    environment:
+      - APP_ENV=development
+    # Dev overlay runs as root so hot-reload can write bytecode caches into the
+    # bind-mounted source tree. Production images run as the non-root appuser.
+    user: "0:0"
+    command: uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload
+    volumes:
+      - ./app:/app/app
+      - ./alembic:/app/alembic
+      - ./alembic.ini:/app/alembic.ini
+      - ./migrate.py:/app/migrate.py
+    depends_on:
+      valkey:
+        condition: service_healthy
+      postgres:
+        condition: service_healthy
+
+  worker:
+    build:
+      context: .
+      target: base
+    image: ampy3-web-dev
+    environment:
+      - APP_ENV=development
+
+  frontend:
+    # Digest-pin matches the web-builder stage in the Dockerfile.
+    image: node:26-alpine@sha256:5f34ae846dc28d3666d2929d94301a3cf79ca946c36f467525ee869dfb171e33
+    working_dir: /app/web
+    environment:
+      - VITE_PROXY_TARGET=http://web:8000
+      - CI=true
+    command: sh -c "npm i -g pnpm@12.21.0 && pnpm install --frozen-lockfile && pnpm run dev --host 0.0.0.0"
+    volumes:
+      - ./web:/app/web
+      # Container-only node_modules: pnpm install in the container must
+      # never write Linux binaries into the host web/node_modules tree.
+      - frontend_node_modules:/app/web/node_modules
+    ports:
+      - "5173:5173"
+    depends_on:
+      - web
+
+volumes:
+  frontend_node_modules:

@@ -49,13 +49,13 @@ jobs:
         run: pip install --require-hashes -r requirements-dev.lock
 
       - name: Ruff check
-        run: ruff check src/ tests/ scripts/ bump_version.py migrate.py docker/
+        run: ruff check app/ tests/ scripts/ tools/ migrate.py docker/
 
       - name: Ruff format check
-        run: ruff format --check src/ tests/ scripts/ bump_version.py migrate.py docker/
+        run: ruff format --check app/ tests/ scripts/ tools/ migrate.py docker/
 
       - name: Verify version files agree
-        run: python bump_version.py check
+        run: python tools/bump_version.py check
 
       - name: API schema used by the UI is current
         run: python tools/export_openapi.py --check
@@ -73,7 +73,7 @@ jobs:
           python_version = pyproject["project"]["requires-python"].removeprefix(">=")
           pnpm = json.loads(Path("web/package.json").read_text())["packageManager"].split("@")[1]
           docker = Path("Dockerfile").read_text()
-          dev_compose = Path("docker-compose.dev.yml").read_text()
+          dev_compose = Path("compose.dev.yaml").read_text()
           rtd = Path(".readthedocs.yaml").read_text()
           conda_env = Path("environment.yml").read_text()
           ci = Path(".github/workflows/ci.yml").read_text()
@@ -196,9 +196,9 @@ jobs:
         # Coverage floor: measured 77.37% (2026-12-13, locked env); floor
         # sits just below measured so coverage can only ratchet up. Raise
         # it further as the untested modules gain tests.
-        run: python -m pytest --tb=short -q --cov=src/app --cov-fail-under=76
+        run: python -m pytest --tb=short -q --cov=app --cov-fail-under=76
         env:
-          PYTHONPATH: src
+          PYTHONPATH: .
           DATABASE_USERNAME: ci_test
           DATABASE_PASSWORD: ci-test-only-password
           DATABASE_HOST: localhost
@@ -256,7 +256,7 @@ jobs:
           tests/test_task7_dispatch.py
           tests/test_celery_e2e.py
         env:
-          PYTHONPATH: src
+          PYTHONPATH: .
           DATABASE_USERNAME: ci_test
           DATABASE_PASSWORD: ci-test-only-password
           DATABASE_HOST: localhost
@@ -433,20 +433,20 @@ jobs:
       # list lives in pyproject.toml ([tool.ampy3] mypy_ratchet) and
       # tests/test_ci_integrity.py fails if this list drops below it. Fix a
       # module, add it to both lists, and never remove one. The rest of
-      # src/ is not checked yet.
+      # app/ is not checked yet.
       - name: mypy (strict baseline)
         run: |
           python -m mypy --strict --follow-imports=silent \
-            src/app/core/errors.py \
-            src/app/core/urls.py \
-            src/app/services/__init__.py \
-            src/app/services/schedule_service.py \
-            src/app/services/sync_errors.py \
-            src/app/services/sync_presenters.py \
-            src/app/api/error_handlers.py \
-            src/app/core/http_middleware.py \
-            src/app/metrics.py \
-            src/app/backup.py
+            app/core/errors.py \
+            app/core/urls.py \
+            app/services/__init__.py \
+            app/services/schedule_service.py \
+            app/services/sync_errors.py \
+            app/services/sync_presenters.py \
+            app/api/error_handlers.py \
+            app/core/http_middleware.py \
+            app/metrics.py \
+            app/backup.py
 
   dependency-audit:
     name: Dependency audit
@@ -574,7 +574,7 @@ jobs:
           # P0-1 regression: the worker container (single app image) must load
           # the psycopg v3 driver.
           docker compose exec -T worker python -c \
-            "from src.app.db import sync_engine; assert sync_engine.url.get_driver_name() == 'psycopg'"
+            "from app.db import sync_engine; assert sync_engine.url.get_driver_name() == 'psycopg'"
         env:
           DATABASE_USERNAME: ci_test
           # Ephemeral CI-only credential; never use this value in a deployment.

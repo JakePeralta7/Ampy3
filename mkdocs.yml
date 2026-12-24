@@ -52,7 +52,7 @@ plugins:
       default_handler: python
       handlers:
         python:
-          paths: [src]
+          paths: [.]
           options:
             docstring_style: google
             show_source: true
@@ -124,6 +124,7 @@ nav:
   - Development:
       - development/local-setup.md
       - development/architecture.md
+      - development/implementation-notes.md
       - development/lint-format-test.md
       - development/contributing.md
       - development/settings-ux.md

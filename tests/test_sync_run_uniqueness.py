@@ -8,8 +8,8 @@ ON CONFLICT DO NOTHING against a partial unique index.
 from contextlib import nullcontext
 from types import SimpleNamespace
 
-from src.app.models import ScheduledPlaylistSync, SyncRun
-from src.app.worker.pipeline import SyncPipeline
+from app.models import ScheduledPlaylistSync, SyncRun
+from app.worker.pipeline import SyncPipeline
 
 
 class _FakeResult:

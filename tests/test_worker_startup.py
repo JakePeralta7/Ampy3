@@ -8,8 +8,8 @@ tri-state contract: ``configured=True`` blocks without a usable key, while
 
 import pytest
 
-from src.app.settings import Settings
-from src.app.startup import validate_worker_startup
+from app.settings import Settings
+from app.startup import validate_worker_startup
 
 
 def _settings(**overrides):
@@ -46,15 +46,15 @@ def test_configured_worker_rejects_short_secret_key():
 
 def _patch_worker_init(monkeypatch, *, configured, upgrade):
     """Stub the DB/logging/reap seams of ``_on_worker_init``; return events."""
-    from src.app.worker import app as worker_app
-    from src.app.worker import recovery
+    from app.worker import app as worker_app
+    from app.worker import recovery
 
     events: list[str] = []
     monkeypatch.setattr(worker_app, "_load_db_settings_overrides", lambda: configured)
     monkeypatch.setattr(worker_app, "_validate_startup", lambda cfg: events.append("validate"))
     monkeypatch.setattr(worker_app, "setup_logging", lambda **kw: events.append("logging"))
     monkeypatch.setattr(recovery, "reap_orphaned_runs_safely", lambda: events.append("reap"))
-    monkeypatch.setattr("src.app.db.upgrade_to_head", upgrade)
+    monkeypatch.setattr("app.db.upgrade_to_head", upgrade)
     return worker_app, events
 
 

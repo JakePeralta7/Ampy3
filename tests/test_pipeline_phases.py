@@ -11,8 +11,8 @@ from unittest.mock import MagicMock
 import httpx
 import pytest
 
-from src.app.core.models import PlaylistMetadata, TrackMetadata
-from src.app.models import (
+from app.core.models import PlaylistMetadata, TrackMetadata
+from app.models import (
     PlaylistTrack,
     PlaylistTrackTarget,
     ScheduledPlaylistSync,
@@ -20,9 +20,9 @@ from src.app.models import (
     SyncRunTrack,
     SyncRunTrackTarget,
 )
-from src.app.worker import match_persist, phases
-from src.app.worker.errors import FinalizeError
-from src.app.worker.phases import FetchPhase, FinalizePhase, MatchPhase
+from app.worker import match_persist, phases
+from app.worker.errors import FinalizeError
+from app.worker.phases import FetchPhase, FinalizePhase, MatchPhase
 
 
 class _FakeResult:
@@ -415,7 +415,7 @@ class TestFinalizePhase:
             async def sync(self, *args):  # noqa: ANN002
                 return "pl-1"
 
-        monkeypatch.setattr("src.app.worker.playlist_sync.PlaylistSync", _FakePlaylistSync)
+        monkeypatch.setattr("app.worker.playlist_sync.PlaylistSync", _FakePlaylistSync)
         monkeypatch.setattr(phases, "run_async", lambda coro: asyncio.run(coro))
 
         assert FinalizePhase()._sync_target_playlist(ctx, ["src1"]) == "pl-1"
@@ -430,7 +430,7 @@ class TestFinalizePhase:
             async def sync(self, *args):  # noqa: ANN002
                 return None
 
-        monkeypatch.setattr("src.app.worker.playlist_sync.PlaylistSync", _FakePlaylistSync)
+        monkeypatch.setattr("app.worker.playlist_sync.PlaylistSync", _FakePlaylistSync)
         monkeypatch.setattr(phases, "run_async", lambda coro: asyncio.run(coro))
 
         with pytest.raises(FinalizeError):

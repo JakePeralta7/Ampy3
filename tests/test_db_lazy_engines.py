@@ -1,7 +1,7 @@
 """EAB-7: explicit engine setup with no import-time engine construction.
 
-``src.app.db`` exposes lazy proxies so every existing
-``from src.app.db import async_engine / AsyncSessionLocal`` consumer keeps
+``app.db`` exposes lazy proxies so every existing
+``from app.db import async_engine / AsyncSessionLocal`` consumer keeps
 working while the real engines are only built on first use. The import check
 runs in a subprocess: other tests in this suite legitimately resolve the
 process-wide proxies, so only a fresh interpreter proves import purity.
@@ -14,8 +14,8 @@ import subprocess
 import sys
 from pathlib import Path
 
-from src.app.db import _Lazy, async_engine_kwargs, sync_engine_kwargs
-from src.app.settings import Settings
+from app.db import _Lazy, async_engine_kwargs, sync_engine_kwargs
+from app.settings import Settings
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -33,7 +33,7 @@ def _run_fresh(code: str) -> subprocess.CompletedProcess[str]:
 
 def test_import_does_not_construct_engines_or_session_factories() -> None:
     proc = _run_fresh(
-        "import src.app.db as d;"
+        "import app.db as d;"
         "print(d.async_engine.resolved, d.sync_engine.resolved,"
         " d.AsyncSessionLocal.resolved, d.SessionLocal.resolved)"
     )

@@ -69,10 +69,10 @@ Set **Log Level** to `debug` for noisier (more diagnostic) API/worker output and
 Both services log one JSON object per line (unless Log Format is `console`), so they're safe to feed straight into a log aggregator. Every line carries the worker/request context:
 
 ```json
-{"timestamp": "2026-09-10T12:00:00.000Z", "level": "INFO", "logger": "src.app.worker.tasks",
+{"timestamp": "2026-09-10T12:00:00.000Z", "level": "INFO", "logger": "app.worker.tasks",
  "service": "ampy3", "version": "0.1.0",
  "message": "Target sync completed: sync_id=17 target=Plex matched=82 failed=3 (12.41s)",
- "task_id": "b2f4…", "task_name": "src.app.worker.tasks.sync_target_task",
+ "task_id": "b2f4…", "task_name": "app.worker.tasks.sync_target_task",
  "sync_id": "17", "target_id": "Plex", "exc_info": null}
 ```
 
@@ -117,7 +117,7 @@ The audit log is append-only from the application's point of view; a bounded dai
 
 [`SchedulerService`][app.services.scheduler.SchedulerService] is an APScheduler instance that runs *in the API process*. It reads scheduled syncs from the DB and enqueues Celery tasks when their interval fires.
 
-- Schedule intervals are defined in [`src/app/constants.py`](https://github.com/JakePeralta7/Ampy3/blob/main/src/app/constants.py) (`INTERVAL_DELTAS`): `every_6h`, `every_12h`, `every_24h`, `daily`, `weekly`. A scheduled sync with no interval ("manual") never fires automatically.
+- Schedule intervals are defined in [`app/constants.py`](https://github.com/JakePeralta7/Ampy3/blob/main/app/constants.py) (`INTERVAL_DELTAS`): `every_6h`, `every_12h`, `every_24h`, `daily`, `weekly`. A scheduled sync with no interval ("manual") never fires automatically.
 - A scheduled sync missing its trigger is skipped, not queued late.
 - Restarting the API re-loads schedules from the DB on startup — no manual resync needed.
 
@@ -181,7 +181,7 @@ LIMIT 10;
 
 ## Database connection budget
 
-Postgres is provisioned with `max_connections=200` (`POSTGRES_INITDB_ARGS` in `compose.yaml`). Each process owns explicit SQLAlchemy pools sized in `src/app/db.py` / `src/app/services/scheduler.py`:
+Postgres is provisioned with `max_connections=200` (`POSTGRES_INITDB_ARGS` in `compose.yaml`). Each process owns explicit SQLAlchemy pools sized in `app/db.py` / `app/services/scheduler.py`:
 
 | Process | Pool | Max connections |
 |---------|------|-----------------|
@@ -210,7 +210,7 @@ There is deliberately no Prometheus alert for the sweep itself — no metric is 
 
 Every response carries `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`, HSTS (HTTPS/production), and a `Content-Security-Policy-Report-Only` header (`default-src 'self'`; `object-src 'none'`; `img-src 'self' data:`; …).
 
-The CSP is **Report-Only, not enforced**: it ships the intended policy so violations can be observed before anything is blocked. There is currently **no report collector** configured (no `report-uri`/`report-to`), so violations surface only in the browser console — check there after upgrades. Enforcement is a pending one-flag follow-up (rename the header in `src/app/core/http_middleware.py`) once Report-Only violations have been reviewed; it is deliberately not flipped yet.
+The CSP is **Report-Only, not enforced**: it ships the intended policy so violations can be observed before anything is blocked. There is currently **no report collector** configured (no `report-uri`/`report-to`), so violations surface only in the browser console — check there after upgrades. Enforcement is a pending one-flag follow-up (rename the header in `app/core/http_middleware.py`) once Report-Only violations have been reviewed; it is deliberately not flipped yet.
 
 ## Healthchecks from the API
 

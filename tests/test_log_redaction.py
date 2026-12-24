@@ -1,8 +1,8 @@
 """Ownership, purity and golden-fixture tests for Ampy3's redaction hook.
 
 Ampy3's part of the shared observability core (XAPP-05): the redaction
-policy lives in exactly one stdlib-only module, src/app/log_redaction.py,
-which imports nothing from src/app. src/app/log_config.py re-exports the
+policy lives in exactly one stdlib-only module, app/log_redaction.py,
+which imports nothing from app. app/log_config.py re-exports the
 public names the JSON formatter, handlers and uvicorn config still use.
 
 The fleet fixtures are the URL/DSN/secret vocabulary also pinned by
@@ -24,8 +24,8 @@ from typing import Any
 
 import pytest
 
-from src.app import __version__, log_config, log_redaction
-from src.app.log_redaction import (
+from app import __version__, log_config, log_redaction
+from app.log_redaction import (
     RESERVED,
     RedactionFilter,
     _is_bootstrap_emission,
@@ -33,7 +33,7 @@ from src.app.log_redaction import (
     redact_value,
 )
 
-APP_ROOT = Path(__file__).resolve().parents[1] / "src" / "app"
+APP_ROOT = Path(__file__).resolve().parents[1] / "app"
 REDACTION_OWNER = "log_redaction.py"
 
 #: Every symbol the redaction module must be the ONLY definition site of.
@@ -109,7 +109,7 @@ def test_log_config_reexports_the_public_hook() -> None:
 def test_redaction_module_is_pure_stdlib() -> None:
     imports = _resolved_imports(APP_ROOT / REDACTION_OWNER)
 
-    assert not {name for name in imports if name == "src" or name.startswith("src.")}, imports
+    assert not {name for name in imports if name == "app" or name.startswith("app.")}, imports
     roots = {name.split(".")[0] for name in imports}
     assert roots <= set(sys.stdlib_module_names), roots - set(sys.stdlib_module_names)
 

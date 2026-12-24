@@ -9,17 +9,17 @@ from types import SimpleNamespace
 
 import pytest
 
-from src.app.core.errors import UpstreamUnavailableError
-from src.app.models import (
+from app.core.errors import UpstreamUnavailableError
+from app.models import (
     PlaylistTrack,
     PlaylistTrackTarget,
     SyncRun,
     SyncRunTrack,
 )
-from src.app.worker import match_persist, phases
-from src.app.worker.matcher import TrackMatcher
-from src.app.worker.phases import FinalizePhase, MatchPhase
-from src.app.worker.playlist_sync import PlaylistSync
+from app.worker import match_persist, phases
+from app.worker.matcher import TrackMatcher
+from app.worker.phases import FinalizePhase, MatchPhase
+from app.worker.playlist_sync import PlaylistSync
 
 
 class _FakeResult:
@@ -407,7 +407,7 @@ class _MatcherCtx:
 
 
 def test_manual_matcher_propagates_infra_errors(monkeypatch):
-    import src.app.worker.matcher as matcher_mod
+    import app.worker.matcher as matcher_mod
 
     row = _make_track(0, "Song", "src1")
     ctx = _MatcherCtx(_MatcherDB(row))
@@ -428,7 +428,7 @@ def test_manual_matcher_propagates_infra_errors(monkeypatch):
 
 
 def test_manual_matcher_persists_match_score_like_bulk(monkeypatch):
-    import src.app.worker.matcher as matcher_mod
+    import app.worker.matcher as matcher_mod
 
     row = _make_track(0, "Song", "src1")
     db = _MatcherDB(row)
@@ -479,7 +479,7 @@ def _pg_batch_test(monkeypatch) -> None:  # noqa: ANN001
     from sqlalchemy.orm import sessionmaker
 
     url = os.environ["AMPY3_TEST_DATABASE_URL"].replace("postgresql://", "postgresql+psycopg://", 1)
-    from src.app.db import Base
+    from app.db import Base
 
     engine = create_engine(url)
     try:
@@ -580,6 +580,6 @@ def test_match_phase_durability_postgres(monkeypatch):
 
 def test_sync_run_track_target_model_has_match_score():
     assert "match_score" in PlaylistTrackTarget.__table__.columns
-    from src.app.models import SyncRunTrackTarget
+    from app.models import SyncRunTrackTarget
 
     assert "match_score" in SyncRunTrackTarget.__table__.columns

@@ -14,19 +14,19 @@ import pytest
 from dispatch_client import AsyncDispatchClient, ConfigurationError, RawResponse
 from pydantic import SecretStr, ValidationError
 
-from src.app.core.integrations import (
+from app.core.integrations import (
     BaseIntegration,
     Capability,
     IntegrationRegistry,
     register_integration,
 )
-from src.app.core.integrations.dispatch import client_factory
-from src.app.core.integrations.dispatch.config import DispatchConnectionConfig
-from src.app.core.integrations.dispatch.integration import DispatchIntegration
-from src.app.services import crypto
+from app.core.integrations.dispatch import client_factory
+from app.core.integrations.dispatch.config import DispatchConnectionConfig
+from app.core.integrations.dispatch.integration import DispatchIntegration
+from app.services import crypto
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
-INTEGRATIONS_DIR = REPO_ROOT / "src" / "app" / "core" / "integrations"
+INTEGRATIONS_DIR = REPO_ROOT / "app" / "core" / "integrations"
 # Public IP literal keeps fake-transport tests offline under the URL guard.
 BASE_URL = "https://93.184.216.34"
 
@@ -148,7 +148,7 @@ def test_base_and_registry_import_only_framework_layers() -> None:
 
     assert {name for name in base_imports if name not in allowed} == set()
     assert {
-        name for name in registry_imports if name not in allowed | {"src.app.core.registry"}
+        name for name in registry_imports if name not in allowed | {"app.core.registry"}
     } == set()
 
 
@@ -159,15 +159,15 @@ def test_base_and_registry_import_only_framework_layers() -> None:
 )
 def test_integrations_never_import_services_at_module_scope(path: Path) -> None:
     """The adapter imports models/crypto/audit lazily so registry import is cheap."""
-    forbidden = ("src.app.services", "src.app.db", "src.app.models")
+    forbidden = ("app.services", "app.db", "app.models")
     offenders = [name for name in _module_scope_imports(path) if name.startswith(forbidden)]
     assert not offenders, f"{path.name} imports {offenders} at module scope"
 
 
 def test_registry_import_does_not_boot_service_singletons() -> None:
     code = (
-        "import sys; import src.app.core.integrations; "
-        "loaded = sorted(m for m in sys.modules if m.startswith('src.app.services')); "
+        "import sys; import app.core.integrations; "
+        "loaded = sorted(m for m in sys.modules if m.startswith('app.services')); "
         "assert not loaded, loaded"
     )
     result = subprocess.run(

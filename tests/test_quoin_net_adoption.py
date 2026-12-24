@@ -20,10 +20,10 @@ from quoin_net import (
     origin_tuple,
 )
 
-from src.app.api import websocket as ws_api
-from src.app.core import trusted_proxies as host_proxies
-from src.app.core.http_middleware import TrustedProxyMiddleware
-from src.app.settings import settings
+from app.api import websocket as ws_api
+from app.core import trusted_proxies as host_proxies
+from app.core.http_middleware import TrustedProxyMiddleware
+from app.settings import settings
 
 ROOT = Path(__file__).resolve().parents[1]
 

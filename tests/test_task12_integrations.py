@@ -17,22 +17,22 @@
 import httpx
 import pytest
 
-from src.app.core.clients.deezer import (
+from app.core.clients.deezer import (
     DeezerAPIError,
     DeezerClient,
     _is_retryable_deezer_error,
     _TokenBucket,
 )
-from src.app.core.matching import VERSION_TOKENS
-from src.app.core.matching.candidate import TrackCandidate
-from src.app.core.matching.legacy import _best_match, _match_titles
-from src.app.core.matching.strategies import FuzzyTitleArtistMatch
-from src.app.core.models import TrackMetadata
-from src.app.core.sources.deezer import DeezerSource
-from src.app.core.targets.jellyfin.client import JellyfinClient
-from src.app.core.targets.jellyfin.playlist import JellyfinPlaylistManager
-from src.app.core.targets.plex.client import PlexClient
-from src.app.core.targets.search import _to_candidate
+from app.core.matching import VERSION_TOKENS
+from app.core.matching.candidate import TrackCandidate
+from app.core.matching.legacy import _best_match, _match_titles
+from app.core.matching.strategies import FuzzyTitleArtistMatch
+from app.core.models import TrackMetadata
+from app.core.sources.deezer import DeezerSource
+from app.core.targets.jellyfin.client import JellyfinClient
+from app.core.targets.jellyfin.playlist import JellyfinPlaylistManager
+from app.core.targets.plex.client import PlexClient
+from app.core.targets.search import _to_candidate
 
 # ── Jellyfin: JSON create body, no deprecated query params ─────────
 
@@ -641,7 +641,7 @@ class _FakePlexClient:
 
 
 async def test_plex_guid_exact_candidate_wins_despite_losing_fuzzy_and_album():
-    from src.app.core.targets.plex.search import PlexSearchManager
+    from app.core.targets.plex.search import PlexSearchManager
 
     manager = PlexSearchManager(_FakePlexClient(_FakePlexHttp(_PLEX_LEAVES_XML)))
 
@@ -660,7 +660,7 @@ async def test_plex_guid_exact_candidate_wins_despite_losing_fuzzy_and_album():
 
 
 async def test_plex_guid_exact_candidate_wins_when_fuzzy_returns_none():
-    from src.app.core.targets.plex.search import PlexSearchManager
+    from app.core.targets.plex.search import PlexSearchManager
 
     manager = PlexSearchManager(_FakePlexClient(_FakePlexHttp(_PLEX_LEAVES_NO_FUZZY_XML)))
 
@@ -674,7 +674,7 @@ async def test_plex_guid_exact_candidate_wins_when_fuzzy_returns_none():
 
 
 async def test_plex_without_source_ids_keeps_fuzzy_preselection():
-    from src.app.core.targets.plex.search import PlexSearchManager
+    from app.core.targets.plex.search import PlexSearchManager
 
     manager = PlexSearchManager(_FakePlexClient(_FakePlexHttp(_PLEX_LEAVES_XML)))
 
@@ -684,7 +684,7 @@ async def test_plex_without_source_ids_keeps_fuzzy_preselection():
 
 
 async def test_call_search_library_threads_ids():
-    from src.app.core.nodes.search import _call_search_library
+    from app.core.nodes.search import _call_search_library
 
     seen: dict = {}
 
@@ -707,9 +707,9 @@ async def test_call_search_library_threads_ids():
 @pytest.mark.parametrize("manager_cls", ["plex", "jellyfin"])
 async def test_search_criteria_carries_source_ids(manager_cls):
     if manager_cls == "plex":
-        from src.app.core.targets.plex.search import PlexSearchManager as Manager
+        from app.core.targets.plex.search import PlexSearchManager as Manager
     else:
-        from src.app.core.targets.jellyfin.search import JellyfinSearchManager as Manager
+        from app.core.targets.jellyfin.search import JellyfinSearchManager as Manager
 
     manager = Manager(client=None)
     seen: dict = {}

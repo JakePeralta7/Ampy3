@@ -14,15 +14,15 @@ config = context.config
 
 # Interpret the config file for Python logging — but only when asked to
 # (`python migrate.py` sets ``configure_alembic_logging``). When Alembic runs
-# inside the app via `src/app/db.py:init_db()`, the application's own logging
-# config (`src/app/log_config.py`) is already active; calling `fileConfig`
+# inside the app via `app/db.py:init_db()`, the application's own logging
+# config (`app/log_config.py`) is already active; calling `fileConfig`
 # here would reset the root handler and silently disable every app logger.
 if config.attributes.get("configure_alembic_logging") and config.config_file_name is not None:
     fileConfig(config.config_file_name)
 
 # add your model's MetaData object here
-from src.app.db import Base  # noqa: E402
-from src.app.models import (  # noqa: E402
+from app.db import Base  # noqa: E402
+from app.models import (  # noqa: E402
     AuditLog,
     Config,
     MatchRule,
@@ -47,7 +47,7 @@ def include_object(object, name, type_, reflected, compare_to):
 def run_migrations_offline() -> None:
     """Run migrations in 'offline' mode."""
 
-    from src.app.settings import settings
+    from app.settings import settings
 
     configuration = config.get_section(config.config_ini_section)
     configuration["sqlalchemy.url"] = settings.sync_database_url
@@ -69,7 +69,7 @@ def run_migrations_online() -> None:
 
     from sqlalchemy import create_engine
 
-    from src.app.settings import settings
+    from app.settings import settings
 
     connectable = create_engine(
         settings.sync_database_url,

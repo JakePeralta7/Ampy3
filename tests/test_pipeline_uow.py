@@ -14,11 +14,11 @@ import pytest
 from sqlalchemy import create_engine, func, select, text
 from sqlalchemy.orm import sessionmaker
 
-from src.app.models import SyncRun, SyncRunTrack
-from src.app.worker.context import SyncContext
-from src.app.worker.phases import PhaseResult
-from src.app.worker.pipeline import SyncPipeline
-from src.app.worker.session import (
+from app.models import SyncRun, SyncRunTrack
+from app.worker.context import SyncContext
+from app.worker.phases import PhaseResult
+from app.worker.pipeline import SyncPipeline
+from app.worker.session import (
     PipelineUOWError,
     active_pipeline_session,
     pipeline_uow,
@@ -128,7 +128,7 @@ class TestPipelineUOWMechanics:
     def test_global_expire_on_commit_default_untouched(self):
         # T61a keeps expire_on_commit=True globally (Task 13 audit); the
         # pipeline boundary must not flip the production sync factory.
-        from src.app.db import SessionLocal
+        from app.db import SessionLocal
 
         assert SessionLocal.kw.get("expire_on_commit") is True
 
@@ -146,7 +146,7 @@ def _pg_url() -> str:
 def pg_uow_factory(monkeypatch):  # noqa: ANN001, ANN202
     if not os.environ.get("AMPY3_TEST_DATABASE_URL"):
         pytest.skip("AMPY3_TEST_DATABASE_URL not set: PG-gated UoW pipeline test")
-    from src.app.db import Base
+    from app.db import Base
 
     engine = create_engine(_pg_url())
     Base.metadata.drop_all(engine)
@@ -170,7 +170,7 @@ def pg_uow_factory(monkeypatch):  # noqa: ANN001, ANN202
         )
         db.commit()
     # pipeline_uow() with no factory resolves this module global at entry.
-    monkeypatch.setattr("src.app.worker.session.SessionLocal", factory)
+    monkeypatch.setattr("app.worker.session.SessionLocal", factory)
     yield factory
     engine.dispose()
 

@@ -8,7 +8,7 @@ This page indexes the auto-generated reference for each router.
 
 - All public REST endpoints live under `/api/v1/...` (see each router's `prefix`).
 - Plex SSO and optional OIDC endpoints live under `/api/auth/...` and are exempt from session validation in `PUBLIC_PATHS`. The OIDC `/api/auth/oidc/config` probe is also allowed while the instance is unconfigured.
-- The session middleware in [`src/main.py`](https://github.com/JakePeralta7/Ampy3/blob/main/src/main.py) protects every `/api/*` route when `require_auth=true` (authentication enabled in Settings → Security or the setup wizard).
+- The session middleware in [`app/main.py`](https://github.com/JakePeralta7/Ampy3/blob/main/app/main.py) protects every `/api/*` route when `require_auth=true` (authentication enabled in Settings → Security or the setup wizard).
 
 ## Routers
 
@@ -25,7 +25,7 @@ This page indexes the auto-generated reference for each router.
 | `syncs` | [`app.api.syncs`][app.api.syncs] | `/api/v1/syncs` | Manual sync trigger, status, history, diff |
 | `targets` | [`app.api.targets`][app.api.targets] | `/api/v1/targets` | Available sync target platforms |
 
-All routers are mounted in [`register_routers`][app.api.register_routers] (called from [`src/main.py`](https://github.com/JakePeralta7/Ampy3/blob/main/src/main.py)).
+All routers are mounted in [`register_routers`][app.api.register_routers] (called from [`app/main.py`](https://github.com/JakePeralta7/Ampy3/blob/main/app/main.py)).
 
 ## Router registry
 
@@ -47,7 +47,7 @@ All routers are mounted in [`register_routers`][app.api.register_routers] (calle
 
 ## Auto-generated endpoints
 
-The FastAPI app is mounted on `app = FastAPI(...)` inside [`src/main.py`](https://github.com/JakePeralta7/Ampy3/blob/main/src/main.py). Visit `/docs` at runtime for an interactive explorer; the pages below cover the underlying router functions in detail.
+The FastAPI app is mounted on `app = FastAPI(...)` inside [`app/main.py`](https://github.com/JakePeralta7/Ampy3/blob/main/app/main.py). Visit `/docs` at runtime for an interactive explorer; the pages below cover the underlying router functions in detail.
 
 ### Auth
 

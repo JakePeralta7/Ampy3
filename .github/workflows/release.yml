@@ -42,7 +42,7 @@ jobs:
           python-version: "3.15"
 
       - name: Verify version files agree
-        run: python bump_version.py check
+        run: python tools/bump_version.py check
 
       - name: Verify tag matches project version
         if: startsWith(github.ref, 'refs/tags/v')

@@ -2,8 +2,8 @@
 
 from datetime import UTC, datetime, timedelta
 
-from src.app.models import SyncRun
-from src.app.services.sync_service import SyncService
+from app.models import SyncRun
+from app.services.sync_service import SyncService
 
 _select_execution = SyncService.select_execution
 

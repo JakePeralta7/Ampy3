@@ -1,0 +1,257 @@
+"""Scheduled syncs endpoints — CRUD and ad-hoc actions.
+
+All queries and validation live in ``services.schedule_service``; these routes
+inject the request session, call the service and hand domain objects to the
+presenters for response shaping.
+"""
+
+import logging
+
+from fastapi import APIRouter, Depends, Query
+
+from app.api.deps import CurrentUserDep, DbSession, apply_bulk_limit
+from app.api.presenters.schedules import schedule_to_out
+from app.schemas.common import DeleteResponse
+from app.schemas.schedules import (
+    BulkDeleteInput,
+    BulkResponse,
+    BulkSyncNowInput,
+    BulkToggleActiveInput,
+    CreateScheduledSyncInput,
+    ScheduledSyncOut,
+    SchedulerReloadResponse,
+    SyncNowResponse,
+    UpdateScheduledSyncInput,
+)
+from app.services import schedule_service
+from app.services.audit import log_event
+
+logger = logging.getLogger(__name__)
+
+router = APIRouter(
+    prefix="/schedules",
+    tags=["schedules"],
+    # The bulk request validators read the limit this dependency binds from
+    # the settings service; see schemas.schedules.bulk_limit_scope.
+    dependencies=[Depends(apply_bulk_limit)],
+)
+
+
+# ─── CRUD ────────────────────────────────────────────────────────
+
+
+@router.post("/", response_model=ScheduledSyncOut, status_code=201)
+async def create_scheduled_sync(
+    body: CreateScheduledSyncInput,
+    db: DbSession,
+    user: CurrentUserDep,
+):
+    """Create a new scheduled playlist sync."""
+    sync = await schedule_service.create_schedule(
+        db,
+        user_id=user.plex_user_id,
+        source=body.source,
+        source_url=body.source_url,
+        target_playlist_name=body.target_playlist_name,
+        schedule_interval=body.schedule_interval,
+        target_ids=body.target_ids,
+    )
+
+    await log_event(
+        event_type="schedule.created",
+        resource_type="schedule",
+        resource_id=str(sync.id),
+        summary=(
+            f"Schedule created — {body.source} → {', '.join(body.target_ids)} / "
+            f"{sync.target_playlist_name}, every {body.schedule_interval}"
+        ),
+    )
+
+    return schedule_to_out(sync)
+
+
+@router.get("/", response_model=list[ScheduledSyncOut])
+async def list_scheduled_syncs(
+    db: DbSession,
+    user: CurrentUserDep,
+    active_only: bool = Query(False, description="Filter by active schedules only"),
+):
+    """List all scheduled syncs for the current user, optionally filtered to active only."""
+    syncs = await schedule_service.list_schedules(
+        db, user_id=user.plex_user_id, active_only=active_only
+    )
+    return [schedule_to_out(sync) for sync in syncs]
+
+
+@router.get("/{sync_id}", response_model=ScheduledSyncOut)
+async def get_scheduled_sync(
+    sync_id: int,
+    db: DbSession,
+    user: CurrentUserDep,
+):
+    """Get a specific scheduled sync by ID."""
+    sync = await schedule_service.fetch_schedule(db, sync_id, user_id=user.plex_user_id)
+    return schedule_to_out(sync)
+
+
+@router.put("/{sync_id}", response_model=ScheduledSyncOut)
+async def update_scheduled_sync(
+    sync_id: int,
+    body: UpdateScheduledSyncInput,
+    db: DbSession,
+    user: CurrentUserDep,
+):
+    """Update a scheduled sync's configuration."""
+    sync = await schedule_service.update_schedule(
+        db,
+        sync_id=sync_id,
+        user_id=user.plex_user_id,
+        target_ids=body.target_ids,
+        target_playlist_name=body.target_playlist_name,
+        schedule_interval=body.schedule_interval,
+        is_active=body.is_active,
+    )
+
+    changed = [k for k, v in body.model_dump(exclude_unset=True).items() if v is not None]
+    await log_event(
+        event_type="schedule.updated",
+        resource_type="schedule",
+        resource_id=str(sync_id),
+        summary=(f"Schedule '{sync.target_playlist_name}' updated — changed: {', '.join(changed)}"),
+    )
+
+    return schedule_to_out(sync)
+
+
+@router.delete("/{sync_id}", response_model=DeleteResponse)
+async def delete_scheduled_sync(
+    sync_id: int,
+    db: DbSession,
+    user: CurrentUserDep,
+):
+    """Delete a scheduled sync."""
+    playlist_name = await schedule_service.delete_schedule(
+        db, sync_id=sync_id, user_id=user.plex_user_id
+    )
+
+    await log_event(
+        event_type="schedule.deleted",
+        resource_type="schedule",
+        resource_id=str(sync_id),
+        summary=f"Schedule '{playlist_name}' deleted",
+    )
+
+    return DeleteResponse(id=sync_id)
+
+
+# ─── Bulk actions ────────────────────────────────────────────────
+# These must be defined before /{sync_id} routes.
+
+
+@router.post("/bulk/sync-now", response_model=BulkResponse)
+async def bulk_sync_now(
+    body: BulkSyncNowInput,
+    db: DbSession,
+    user: CurrentUserDep,
+):
+    """Trigger an immediate sync for multiple scheduled syncs."""
+    task_ids, skipped_ids, syncs = await schedule_service.bulk_sync_now(
+        db, user_id=user.plex_user_id, sync_ids=body.ids
+    )
+
+    skipped_note = f", {len(skipped_ids)} skipped (already running)" if skipped_ids else ""
+    await log_event(
+        event_type="sync.bulk_triggered",
+        resource_type="schedule",
+        summary=(
+            f"Bulk sync triggered for {len(task_ids)} schedule(s){skipped_note}: "
+            f"{', '.join(s.target_playlist_name for s in syncs)}"
+        ),
+    )
+
+    return BulkResponse(processed=len(task_ids), task_ids=task_ids, skipped_ids=skipped_ids)
+
+
+@router.post("/bulk/toggle-active", response_model=BulkResponse)
+async def bulk_toggle_active(
+    body: BulkToggleActiveInput,
+    db: DbSession,
+    user: CurrentUserDep,
+):
+    """Pause or resume multiple scheduled syncs."""
+    syncs = await schedule_service.bulk_toggle_active(
+        db, user_id=user.plex_user_id, sync_ids=body.ids, is_active=body.is_active
+    )
+
+    action = "resumed" if body.is_active else "paused"
+    await log_event(
+        event_type="schedule.bulk_updated",
+        resource_type="schedule",
+        summary=(
+            f"Bulk {action} {len(syncs)} schedule(s): "
+            f"{', '.join(s.target_playlist_name for s in syncs)}"
+        ),
+    )
+
+    return BulkResponse(processed=len(syncs))
+
+
+@router.post("/bulk/delete", response_model=BulkResponse)
+async def bulk_delete(
+    body: BulkDeleteInput,
+    db: DbSession,
+    user: CurrentUserDep,
+):
+    """Delete multiple scheduled syncs."""
+    syncs = await schedule_service.bulk_delete(db, user_id=user.plex_user_id, sync_ids=body.ids)
+
+    await log_event(
+        event_type="schedule.bulk_deleted",
+        resource_type="schedule",
+        summary=(
+            f"Bulk deleted {len(syncs)} schedule(s): "
+            f"{', '.join(s.target_playlist_name for s in syncs)}"
+        ),
+    )
+
+    return BulkResponse(processed=len(syncs))
+
+
+# ─── Actions ─────────────────────────────────────────────────────
+
+
+@router.post("/{sync_id}/sync-now", response_model=SyncNowResponse)
+async def trigger_sync_now(
+    sync_id: int,
+    db: DbSession,
+    user: CurrentUserDep,
+):
+    """Manually trigger an immediate sync for a scheduled sync."""
+    result, sync = await schedule_service.trigger_schedule_now(
+        db, sync_id=sync_id, user_id=user.plex_user_id
+    )
+
+    await log_event(
+        event_type="sync.manually_triggered",
+        resource_type="schedule",
+        resource_id=str(sync_id),
+        summary=f"Manual sync triggered for '{sync.target_playlist_name}'",
+    )
+
+    return SyncNowResponse(
+        task_id=result.id,
+        message=f"Sync triggered for {sync.target_playlist_name}",
+    )
+
+
+@router.post("/scheduler/reload", response_model=SchedulerReloadResponse)
+async def reload_scheduler(
+    _user: CurrentUserDep,
+):
+    """Reload APScheduler with the latest schedule configuration."""
+    await schedule_service.reload_scheduler()
+    await log_event(
+        event_type="scheduler.reloaded",
+        summary="Scheduler reloaded with latest schedules",
+    )
+    return SchedulerReloadResponse(message="Scheduler reloaded successfully")

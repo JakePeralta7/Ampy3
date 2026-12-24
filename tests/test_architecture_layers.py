@@ -14,11 +14,11 @@ from pathlib import Path
 import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
-SRC = ROOT / "src" / "app"
+SRC = ROOT / "app"
 INTEGRATIONS = SRC / "core" / "integrations"
 
 API_IMPORT_RE = re.compile(
-    r"^\s*(?:from|import)\s+(src\.app\.api(?:\.[A-Za-z0-9_.]+)?)",
+    r"^\s*(?:from|import)\s+(app\.api(?:\.[A-Za-z0-9_.]+)?)",
     re.MULTILINE,
 )
 
@@ -74,7 +74,7 @@ def test_services_do_not_raise_http_exceptions(path: Path) -> None:
 
     assert not offenders, (
         f"{path.relative_to(ROOT)} raises HTTPException: {offenders}. "
-        "Raise a src.app.core.errors.AppError instead."
+        "Raise an app.core.errors.AppError instead."
     )
 
 
@@ -141,12 +141,12 @@ INTEGRATION_ADAPTER_FILES = [
     path for path in _python_files(INTEGRATIONS) if path not in INTEGRATION_FRAMEWORK_FILES
 ]
 INTEGRATION_RUNTIME_LAYERS = (
-    "src.app.services",
-    "src.app.db",
-    "src.app.models",
-    "src.app.api",
-    "src.app.worker",
-    "src.app.auth",
+    "app.services",
+    "app.db",
+    "app.models",
+    "app.api",
+    "app.worker",
+    "app.auth",
 )
 
 
@@ -158,7 +158,7 @@ def test_integration_framework_never_imports_services_or_adapters(path: Path) ->
     assert imports, f"{path.relative_to(ROOT)} has no module-scope imports?"
     framework_only = {"__future__", "abc", "collections.abc", "enum", "typing", "pydantic"}
     if path.name == "registry.py":
-        framework_only.add("src.app.core.registry")
+        framework_only.add("app.core.registry")
     offenders = sorted(name for name in imports if name not in framework_only)
     assert not offenders, (
         f"{path.relative_to(ROOT)} imports beyond the integration framework: {offenders}"
@@ -198,11 +198,11 @@ def test_dispatch_adapter_uses_lazy_import_seams() -> None:
     integration = INTEGRATIONS / "dispatch" / "integration.py"
 
     client_factory_local = _function_local_imports(client_factory)
-    assert "src.app.services.crypto" in client_factory_local
+    assert "app.services.crypto" in client_factory_local
     assert "dispatch_client" in client_factory_local
 
     integration_local = _function_local_imports(integration)
-    assert "src.app.core.integrations.dispatch.client_factory" in integration_local
+    assert "app.core.integrations.dispatch.client_factory" in integration_local
 
 
 @pytest.mark.parametrize("path", _python_files(SRC / "api"), ids=_id)
@@ -242,7 +242,7 @@ def _all_imports(path: Path) -> set[str]:
     return names
 
 
-SCHEMAS_LAYER = "src.app.schemas"
+SCHEMAS_LAYER = "app.schemas"
 
 
 @pytest.mark.parametrize("path", _python_files(SRC / "services"), ids=_id)
@@ -259,18 +259,18 @@ def test_services_do_not_import_http_schemas(path: Path) -> None:
     )
     assert not offenders, (
         f"{path.relative_to(ROOT)} imports HTTP schemas: {offenders}. "
-        "Return a domain object and map it in src.app.api.presenters instead."
+        "Return a domain object and map it in app.api.presenters instead."
     )
 
 
-WORKER_LAYER = "src.app.worker"
+WORKER_LAYER = "app.worker"
 
 
 @pytest.mark.parametrize("path", _python_files(SRC / "services"), ids=_id)
 def test_services_do_not_import_worker_at_module_scope(path: Path) -> None:
     """Services reach the worker only through injected ports or lazy imports.
 
-    A module-scope ``src.app.worker`` import would make every service import
+    A module-scope ``app.worker`` import would make every service import
     pull in Celery and the task graph (BE-02 boundary).
     """
     offenders = sorted(
@@ -280,11 +280,11 @@ def test_services_do_not_import_worker_at_module_scope(path: Path) -> None:
     )
     assert not offenders, (
         f"{path.relative_to(ROOT)} imports the worker layer at module scope: {offenders}. "
-        "Use src.app.services.dispatcher or a function-local import."
+        "Use app.services.dispatcher or a function-local import."
     )
 
 
-CORE_RUNTIME_LAYERS = ("src.app.db", "src.app.models", "src.app.services")
+CORE_RUNTIME_LAYERS = ("app.db", "app.models", "app.services")
 
 #: Documented adapter exceptions for module-scope core -> runtime imports.
 #: The list may only shrink. Today it is empty on purpose: the core adapters
@@ -333,7 +333,7 @@ def test_auth_does_not_import_api_or_worker(path: Path) -> None:
     offenders = sorted(
         name
         for name in _module_scope_imports(path)
-        if _imports_layer(name, ("src.app.api", "src.app.worker"))
+        if _imports_layer(name, ("app.api", "app.worker"))
     )
     assert not offenders, f"{path.relative_to(ROOT)} imports upward: {offenders}"
 
@@ -342,19 +342,19 @@ def test_auth_does_not_import_api_or_worker(path: Path) -> None:
 def test_core_does_not_import_auth(path: Path) -> None:
     """Auth is an edge layer; core must never depend on it."""
     offenders = sorted(
-        name for name in _module_scope_imports(path) if _imports_layer(name, ("src.app.auth",))
+        name for name in _module_scope_imports(path) if _imports_layer(name, ("app.auth",))
     )
     assert not offenders, f"{path.relative_to(ROOT)} imports the auth layer: {offenders}"
 
 
 def _package_dependencies(package: str) -> set[str]:
-    """Top-level src.app subpackages imported anywhere in *package*."""
+    """Top-level app subpackages imported anywhere in *package*."""
     dependencies: set[str] = set()
     for path in _python_files(SRC / package):
         for name in _all_imports(path):
             parts = name.split(".")
-            if len(parts) > 2 and parts[0] == "src" and parts[1] == "app":
-                dependencies.add(parts[2])
+            if len(parts) > 1 and parts[0] == "app":
+                dependencies.add(parts[1])
     return dependencies
 
 
@@ -389,14 +389,14 @@ def test_core_domain_modules_import_without_database_env() -> None:
     import sys
 
     code = (
-        "import src.app.core\n"
-        "import src.app.core.nodes\n"
-        "import src.app.core.services.matcher\n"
-        "import src.app.core.models\n"
+        "import app.core\n"
+        "import app.core.nodes\n"
+        "import app.core.services.matcher\n"
+        "import app.core.models\n"
         "print('ok')\n"
     )
     env = {key: value for key, value in os.environ.items() if not key.startswith("DATABASE_")}
-    env["PYTHONPATH"] = os.pathsep.join([str(ROOT), str(ROOT / "src")])
+    env["PYTHONPATH"] = str(ROOT)
     result = subprocess.run(
         [sys.executable, "-c", code],
         cwd=ROOT,
@@ -420,13 +420,13 @@ def test_services_import_without_celery() -> None:
     code = (
         "import importlib, pkgutil, sys\n"
         "sys.modules['celery'] = None\n"
-        "import src.app.services as services\n"
-        "for info in pkgutil.walk_packages(services.__path__, 'src.app.services.'):\n"
+        "import app.services as services\n"
+        "for info in pkgutil.walk_packages(services.__path__, 'app.services.'):\n"
         "    importlib.import_module(info.name)\n"
         "print('ok')\n"
     )
     env = os.environ.copy()
-    env["PYTHONPATH"] = os.pathsep.join([str(ROOT), str(ROOT / "src")])
+    env["PYTHONPATH"] = str(ROOT)
     env.setdefault("DATABASE_USERNAME", "test")
     env.setdefault("DATABASE_PASSWORD", "test")
     result = subprocess.run(
@@ -442,10 +442,10 @@ def test_services_import_without_celery() -> None:
 #: Modules allowed to import the mutable process settings singleton. The list
 #: may only shrink: every entry names why the process object is required there.
 SETTINGS_SINGLETON_IMPORT_EXCEPTIONS: dict[str, str] = {
-    "src/main.py": (
+    "app/main.py": (
         "API composition root: builds the app and owns app.state.settings in the lifespan"
     ),
-    "src/app/startup.py": (
+    "app/startup.py": (
         "Startup loader: applies config-table overrides to the process settings object"
     ),
 }
@@ -454,21 +454,21 @@ SETTINGS_SINGLETON_IMPORT_EXCEPTIONS: dict[str, str] = {
 def _imports_settings_singleton(path: Path) -> bool:
     """Whether *path* reaches the mutable settings singleton by any import form.
 
-    Covers ``from src.app.settings import settings``, ``from src.app import
+    Covers ``from app.settings import settings``, ``from app import
     settings`` (the module, then ``settings.settings``) and ``import
-    src.app.settings`` (including aliases and submodule imports).
+    app.settings`` (including aliases and submodule imports).
     """
     tree = ast.parse(path.read_text(encoding="utf-8"))
     for node in ast.walk(tree):
         if isinstance(node, ast.ImportFrom):
             names = {alias.name for alias in node.names}
-            if node.module == "src.app.settings" and "settings" in names:
+            if node.module == "app.settings" and "settings" in names:
                 return True
-            if node.module == "src.app" and "settings" in names:
+            if node.module == "app" and "settings" in names:
                 return True
         elif isinstance(node, ast.Import):
             for alias in node.names:
-                if alias.name == "src.app.settings" or alias.name.startswith("src.app.settings."):
+                if alias.name == "app.settings" or alias.name.startswith("app.settings."):
                     return True
     return False
 
@@ -476,12 +476,12 @@ def _imports_settings_singleton(path: Path) -> bool:
 @pytest.mark.parametrize(
     "source",
     [
-        "from src.app.settings import settings\n",
-        "from src.app.settings import settings as process_settings\n",
-        "from src.app import settings\n",
-        "from src.app import settings as settings_module\n",
-        "import src.app.settings\n",
-        "import src.app.settings as settings_module\n",
+        "from app.settings import settings\n",
+        "from app.settings import settings as process_settings\n",
+        "from app import settings\n",
+        "from app import settings as settings_module\n",
+        "import app.settings\n",
+        "import app.settings as settings_module\n",
     ],
 )
 def test_settings_singleton_detector_covers_import_forms(tmp_path: Path, source: str) -> None:
@@ -493,12 +493,12 @@ def test_settings_singleton_detector_covers_import_forms(tmp_path: Path, source:
 
 def test_settings_singleton_detector_ignores_non_singleton_imports(tmp_path: Path) -> None:
     probe = tmp_path / "probe.py"
-    probe.write_text("from src.app.settings import Settings, settings_snapshot\n", encoding="utf-8")
+    probe.write_text("from app.settings import Settings, settings_snapshot\n", encoding="utf-8")
     assert not _imports_settings_singleton(probe)
 
 
 @pytest.mark.parametrize(
-    "path", _python_files(ROOT / "src"), ids=lambda p: p.relative_to(ROOT).as_posix()
+    "path", _python_files(ROOT / "app"), ids=lambda p: p.relative_to(ROOT).as_posix()
 )
 def test_settings_singleton_imports_are_ratcheted(path: Path) -> None:
     """Only documented bootstrap roots may import the mutable process settings.
@@ -517,6 +517,6 @@ def test_settings_singleton_imports_are_ratcheted(path: Path) -> None:
         return
     assert not imports_singleton, (
         f"{relative} imports the mutable settings singleton. Use "
-        "src.app.settings_context.current_settings() (or settings_source() for the "
+        "app.settings_context.current_settings() (or settings_source() for the "
         "settings owner) instead."
     )

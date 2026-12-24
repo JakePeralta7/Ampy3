@@ -8,26 +8,26 @@ from datetime import UTC, datetime
 import pytest
 from sqlalchemy import select
 
-from src.app.api import integrations as integrations_api
-from src.app.auth.dependencies import CurrentUser
-from src.app.core.errors import (
+from app.api import integrations as integrations_api
+from app.auth.dependencies import CurrentUser
+from app.core.errors import (
     BadRequestError,
     ConflictError,
     NotFoundError,
     ValidationFailedError,
 )
-from src.app.core.integrations.dispatch.integration import DispatchIntegration
-from src.app.models import (
+from app.core.integrations.dispatch.integration import DispatchIntegration
+from app.models import (
     DispatchArtistTask,
     DispatchDelivery,
     DispatchTrackPointer,
     IntegrationConnection,
 )
-from src.app.schemas.integrations import (
+from app.schemas.integrations import (
     IntegrationConnectionTestRequest,
     IntegrationConnectionUpdate,
 )
-from src.app.services import crypto, integration_service
+from app.services import crypto, integration_service
 
 TOKEN = "dispatch-secret-token-value"
 NEW_TOKEN = "dispatch-replacement-token"
@@ -117,7 +117,7 @@ async def test_list_integrations_is_metadata_only() -> None:
 
 
 async def test_put_creates_connection_with_encrypted_write_only_token(session, audit_events):
-    from src.app.api.presenters.integrations import connection_out
+    from app.api.presenters.integrations import connection_out
 
     out = await _save(session, enabled=True)
 
@@ -722,7 +722,7 @@ async def test_mutating_routes_require_csrf(monkeypatch):
 
     import httpx
 
-    import src.main as main
+    import app.main as main
 
     monkeypatch.setattr(main, "log_security_event", AsyncMock())
     transport = httpx.ASGITransport(app=main.app)

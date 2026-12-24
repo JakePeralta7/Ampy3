@@ -1,4 +1,4 @@
-from src.app.core.sources.ytmusic import YouTubeMusicSource
+from app.core.sources.ytmusic import YouTubeMusicSource
 
 
 def test_validates_wellformed_playlist_urls():

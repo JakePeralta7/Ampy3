@@ -18,12 +18,12 @@ import xml.etree.ElementTree as ET
 
 import pytest
 
-from src.app.core.clients.deezer import DeezerClient
-from src.app.core.sources.deezer import DeezerSource
-from src.app.core.targets.jellyfin.playlist import JellyfinPlaylistManager
-from src.app.core.targets.plex.playlist import PlexPlaylistManager
-from src.app.core.targets.plex.search import PlexSearchManager
-from src.app.services.valkey import ValkeyService
+from app.core.clients.deezer import DeezerClient
+from app.core.sources.deezer import DeezerSource
+from app.core.targets.jellyfin.playlist import JellyfinPlaylistManager
+from app.core.targets.plex.playlist import PlexPlaylistManager
+from app.core.targets.plex.search import PlexSearchManager
+from app.services.valkey import ValkeyService
 
 # ── Jellyfin: POST /Playlists sends a JSON CreatePlaylistDto body ──
 

@@ -8,9 +8,9 @@ from types import SimpleNamespace
 
 from sqlalchemy import select
 
-from src.app.models import DispatchDelivery, IntegrationConnection
-from src.app.services import crypto, integration_service
-from src.app.services.delivery_processor import DeliveryProcessor
+from app.models import DispatchDelivery, IntegrationConnection
+from app.services import crypto, integration_service
+from app.services.delivery_processor import DeliveryProcessor
 
 NOW = datetime(2026, 12, 18, 12, 0, tzinfo=UTC)
 TOKEN = "processor-secret-token-value"

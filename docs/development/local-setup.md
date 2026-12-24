@@ -20,9 +20,6 @@ cd Ampy3
 # (uv sync creates .venv; --frozen fails if uv.lock is stale, matching CI)
 uv sync --frozen --extra dev --extra docs
 
-# Set PYTHONPATH — the package lives under src/, not at the repo root
-export PYTHONPATH=$PWD/src         # Windows PowerShell: $env:PYTHONPATH = "$PWD\src"
-
 # Point at your local database and Valkey
 export DATABASE_USERNAME=ampy3
 export DATABASE_PASSWORD=ampy3
@@ -32,21 +29,17 @@ export CELERY_RESULT_BACKEND=redis://localhost:6379/1
 # Apply migrations
 uv run --frozen --extra dev --extra docs python migrate.py upgrade
 
-# Run the API
-uv run --frozen --extra dev --extra docs uvicorn main:app --host 0.0.0.0 --port 8000 --reload
+# Run the API (flat app/ is at the repo root; no PYTHONPATH needed)
+uv run --frozen --extra dev --extra docs uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload
 
 # In a second terminal, run a Celery worker
-export PYTHONPATH=$PWD/src         # and the same CELERY_BROKER_URL
 uv run --frozen --extra dev --extra docs celery -A app.worker.app worker --loglevel=info --concurrency=1
 ```
 
-!!! danger "`PYTHONPATH` is required"
-    The package layout is `src/app/...`, so without `PYTHONPATH=$PWD/src` you'll see `ModuleNotFoundError: No module named 'app'`. The Dockerfile sets this for you automatically; you have to set it yourself when running locally.
-
 !!! tip "PowerShell users"
-    ```powershell
-    $env:PYTHONPATH = "$PWD\src"
-    ```
+    Set the same environment variables with `$env:DATABASE_USERNAME = "ampy3"`,
+    `$env:DATABASE_PASSWORD = "ampy3"`, etc.; commands are identical from the
+    repo root.
 
 ## Frontend setup
 
@@ -88,8 +81,8 @@ uv run --frozen --extra dev --extra docs celery -A app.worker.app inspect ping -
 
 | Task | Command |
 |------|---------|
-| Format code | `uv run --frozen --extra dev ruff format src/ tests/ scripts/ bump_version.py migrate.py docker/` |
-| Lint | `uv run --frozen --extra dev ruff check src/ tests/ scripts/ bump_version.py migrate.py docker/` |
+| Format code | `uv run --frozen --extra dev ruff format app/ tests/ scripts/ tools/ migrate.py docker/` |
+| Lint | `uv run --frozen --extra dev ruff check app/ tests/ scripts/ tools/ migrate.py docker/` |
 | Run tests | `uv run --frozen --extra dev pytest` (bare run works: `tests/conftest.py` defaults the required env vars; PG-gated tests need `AMPY3_TEST_DATABASE_URL`) |
 | Type-check | mypy `--strict` on the CI ratchet list (see [Lint, format & test](lint-format-test.md)) |
 | Frontend lint | `cd web && pnpm run lint` |
@@ -109,8 +102,8 @@ uv run --frozen --extra dev --extra docs python migrate.py bootstrap          # 
 
 ## IDE setup
 
-- **VS Code**: Python + Pylance + Ruff extension; TypeScript + Biome extension. Set `"python.analysis.extraPaths": ["src"]` in `.vscode/settings.json`.
-- **PyCharm**: mark `src/` as a Sources root.
+- **VS Code**: Python + Pylance + Ruff extension; TypeScript + Biome extension. Open the repository root (the flat `app/` package is importable from there).
+- **PyCharm**: mark the repository root as a Sources root.
 
 ## Where to look next
 

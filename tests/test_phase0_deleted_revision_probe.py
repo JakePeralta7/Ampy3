@@ -34,9 +34,9 @@ from alembic.script import ScriptDirectory
 from sqlalchemy import create_engine, inspect, text
 from sqlalchemy.ext.asyncio import create_async_engine
 
-import src.app.models  # noqa: F401
-from src.app import db as dbmod
-from src.app.db import Base
+import app.models  # noqa: F401
+from app import db as dbmod
+from app.db import Base
 
 DELETED_REVISION = "002_sync_run_execution_id"
 
@@ -47,7 +47,7 @@ def _repo_root() -> Path:
 
 def _alembic_config_for(url: str) -> Config:
     repo_root = _repo_root()
-    cfg = Config(str(repo_root / "alembic" / "alembic.ini"))
+    cfg = Config(str(repo_root / "alembic.ini"))
     cfg.set_main_option("script_location", str(repo_root / "alembic"))
     cfg.set_main_option("sqlalchemy.url", url)
     return cfg
@@ -158,8 +158,8 @@ async def test_init_db_boots_from_deleted_revision_stamp(monkeypatch):
     async_engine = create_async_engine(async_url)
     monkeypatch.setattr(dbmod, "_alembic_config", lambda: _alembic_config_for(sync_url))
     monkeypatch.setattr(dbmod, "async_engine", async_engine)
-    monkeypatch.setattr("src.app.settings.settings", fake_settings)
-    monkeypatch.setattr("src.app.match_rules.loader.seed_default_rules", _seed_rules)
+    monkeypatch.setattr("app.settings.settings", fake_settings)
+    monkeypatch.setattr("app.match_rules.loader.seed_default_rules", _seed_rules)
 
     try:
         await dbmod.init_db()

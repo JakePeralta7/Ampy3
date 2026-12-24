@@ -11,16 +11,16 @@ from pathlib import Path
 import pytest
 from fastapi.responses import Response
 
-from src import main
-from src.app.auth import csrf, dependencies
-from src.app.auth.csrf import (
+from app import main
+from app.auth import csrf, dependencies
+from app.auth.csrf import (
     CSRF_COOKIE,
     SESSION_COOKIE,
     clear_session_cookie,
     set_session_cookie,
     verify_csrf_token,
 )
-from src.app.settings import settings
+from app.settings import settings
 
 
 class _Request:
@@ -118,12 +118,12 @@ def test_session_cookie_header_matches_the_old_call_site(signing_env, monkeypatc
 
 
 def test_session_cookie_is_only_written_through_the_helpers():
-    src = Path(__file__).resolve().parents[1] / "src"
+    app_root = Path(__file__).resolve().parents[1] / "app"
     pattern = re.compile(r"(?:set|delete)_cookie\(\s*SESSION_COOKIE")
     offenders = [
-        path.relative_to(src).as_posix()
-        for path in sorted(src.rglob("*.py"))
-        if path != src / "app" / "auth" / "csrf.py"
+        path.relative_to(app_root).as_posix()
+        for path in sorted(app_root.rglob("*.py"))
+        if path != app_root / "auth" / "csrf.py"
         and pattern.search(path.read_text(encoding="utf-8"))
     ]
     assert not offenders, offenders

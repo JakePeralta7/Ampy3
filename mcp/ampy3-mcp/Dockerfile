@@ -1,6 +1,6 @@
 # syntax=docker/dockerfile:1
-# Build from the Ampy3 repository root:
-#   docker build -f mcp/ampy3-mcp/Dockerfile -t ampy3-mcp:dev .
+# Independent build context: build from mcp/ampy3-mcp:
+#   docker build -t ampy3-mcp:dev mcp/ampy3-mcp
 # Dependencies, including the exact shared ampy3-client pin, resolve from PyPI
 # through the committed uv.lock export; the build context needs only mcp/ampy3-mcp.
 
@@ -15,13 +15,13 @@ RUN apt-get update && apt-get install -y --no-install-recommends build-essential
 COPY --from=ghcr.io/astral-sh/uv@sha256:63f073253f2826c7776cfd6072c08003422c4ada0ed87c7edc734ad2358f2c7f /uv /uvx /bin/
 
 # Dependencies layer (cached independently of app source).
-COPY mcp/ampy3-mcp/pyproject.toml mcp/ampy3-mcp/uv.lock mcp/ampy3-mcp/README.md mcp/ampy3-mcp/LICENSE ./
+COPY pyproject.toml uv.lock README.md LICENSE ./
 RUN --mount=type=cache,target=/root/.cache/uv \
     uv export --frozen --no-dev --no-emit-project -o requirements.txt && \
     uv pip install --target=/install -r requirements.txt
 
 # App layer.
-COPY mcp/ampy3-mcp/src ./src
+COPY src ./src
 RUN --mount=type=cache,target=/root/.cache/uv \
     uv pip install --no-deps --target=/install .
 

@@ -50,7 +50,7 @@ def _workflow_steps(filename: str, job: str) -> list[dict]:
 def _mypy_ci_modules() -> set[str]:
     ci_text = (REPO_ROOT / ".github" / "workflows" / "ci.yml").read_text()
     type_check = ci_text.split("type-check:")[1]
-    return set(re.findall(r"src/[\w/]+\.py", type_check))
+    return set(re.findall(r"(?<![\w/])app/[\w/]+\.py", type_check))
 
 
 def test_root_pytest_is_scoped_to_the_backend_suite():
@@ -61,6 +61,24 @@ def test_root_pytest_is_scoped_to_the_backend_suite():
     assert root["tool"]["pytest"]["ini_options"]["testpaths"] == ["tests"]
     client = tomllib.loads((REPO_ROOT / "clients" / "python" / "pyproject.toml").read_text())
     assert client["tool"]["pytest"]["ini_options"]["testpaths"] == ["tests"]
+
+
+def test_repo_layout_uses_flat_app_and_root_tooling():
+    # ADR 0029 normalization: the deployable app is flat app/, root scripts
+    # live under tools/, Alembic config sits at the repo root, and the dev
+    # overlay uses the compose.<purpose>.yaml name.
+    assert (REPO_ROOT / "app" / "main.py").is_file()
+    assert not (REPO_ROOT / "src").exists()
+    assert (REPO_ROOT / "tools" / "bump_version.py").is_file()
+    assert not (REPO_ROOT / "bump_version.py").exists()
+    assert (REPO_ROOT / "alembic.ini").is_file()
+    assert (REPO_ROOT / "compose.dev.yaml").is_file()
+    assert not (REPO_ROOT / "docker-compose.dev.yml").exists()
+    dockerfile = (REPO_ROOT / "Dockerfile").read_text(encoding="utf-8")
+    assert "COPY app/ ./app" in dockerfile
+    assert "COPY src/" not in dockerfile
+    assert "ENV PYTHONPATH=/app\n" in dockerfile
+    assert not (REPO_ROOT / "deploy").exists()
 
 
 def test_mypy_ratchet_baseline_exists_on_disk():
@@ -161,13 +179,11 @@ def test_postgres_image_is_pg19_and_digest_pinned_everywhere():
     # the same digest-pinned PostgreSQL 19 image. A major bump is deliberate:
     # update every location and this guard together so 18 cannot creep back.
     compose = yaml.safe_load((REPO_ROOT / "compose.yaml").read_text())
-    dev_overlay = yaml.load(
-        (REPO_ROOT / "docker-compose.dev.yml").read_text(), Loader=_ComposeLoader
-    )
+    dev_overlay = yaml.load((REPO_ROOT / "compose.dev.yaml").read_text(), Loader=_ComposeLoader)
     ci = _ci()
     images = {
         "compose.yaml": compose["services"]["postgres"]["image"],
-        "docker-compose.dev.yml": dev_overlay["services"]["postgres"]["image"],
+        "compose.dev.yaml": dev_overlay["services"]["postgres"]["image"],
         **{
             f"ci.yml:{job}": ci["jobs"][job]["services"]["postgres"]["image"]
             for job in ("test", "migration-tests")
@@ -212,7 +228,7 @@ def test_release_publishes_one_app_image():
 
 
 def test_dev_overlay_builds_both_services_from_base():
-    overlay = yaml.load((REPO_ROOT / "docker-compose.dev.yml").read_text(), Loader=_ComposeLoader)
+    overlay = yaml.load((REPO_ROOT / "compose.dev.yaml").read_text(), Loader=_ComposeLoader)
     for service in ("web", "worker"):
         assert overlay["services"][service]["build"]["target"] == "base"
         assert overlay["services"][service]["image"] == "ampy3-web-dev"
@@ -308,7 +324,7 @@ def test_publish_workflows_gate_on_ci_and_ver_shared_version_and_tag():
         text = (REPO_ROOT / ".github" / "workflows" / filename).read_text(encoding="utf-8")
         workflow = _workflow(filename)
         assert workflow["jobs"]["ci"]["uses"] == "./.github/workflows/ci.yml", filename
-        assert "python bump_version.py check" in text, filename
+        assert "python tools/bump_version.py check" in text, filename
         assert 'tag="${GITHUB_REF_NAME#v}"' in text, filename
         assert "python-version: " in text and f'"{python_version}"' in text, filename
         setup_uv = [
@@ -323,6 +339,15 @@ def test_publish_workflows_gate_on_ci_and_ver_shared_version_and_tag():
         assert (
             workflow["jobs"]["build" if "client" in filename else "build-and-push"]["needs"] == "ci"
         )
+
+
+def test_mcp_publish_workflow_builds_from_the_project_context():
+    workflow = _workflow("publish-ampy3-mcp.yml")
+    steps = workflow["jobs"]["build-and-push"]["steps"]
+    builds = [step for step in steps if step.get("uses", "").startswith("docker/build-push-action")]
+    assert len(builds) == 1
+    assert builds[0]["with"]["context"] == "./mcp/ampy3-mcp"
+    assert builds[0]["with"]["file"] == "Dockerfile"
 
 
 def test_mcp_publish_waits_for_client_on_pypi_before_docker_build():

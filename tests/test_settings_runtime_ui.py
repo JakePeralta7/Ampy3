@@ -11,27 +11,27 @@ from fastapi.testclient import TestClient
 from pydantic import ValidationError
 from sqlalchemy import delete, select
 
-from src.app import startup as startup_mod
-from src.app.api import settings as settings_api
-from src.app.api.error_handlers import register_exception_handlers
-from src.app.auth import router as auth_router
-from src.app.constants import (
+from app import startup as startup_mod
+from app.api import settings as settings_api
+from app.api.error_handlers import register_exception_handlers
+from app.auth import router as auth_router
+from app.constants import (
     ENV_ONLY_CONFIG_KEYS,
     LEGACY_ENV_IMPORT_KEYS,
     sensitive_config_keys,
 )
-from src.app.core.errors import BadRequestError
-from src.app.models import Config
-from src.app.schemas.settings import SettingsOut, SettingsUpdate
-from src.app.services import crypto
-from src.app.services import owner as owner_module
-from src.app.services.settings_service import (
+from app.core.errors import BadRequestError
+from app.models import Config
+from app.schemas.settings import SettingsOut, SettingsUpdate
+from app.services import crypto
+from app.services import owner as owner_module
+from app.services.settings_service import (
     RESTART_REQUIRED_KEYS,
     SettingsService,
     _validate_updates_before_commit,
     user_config_keys,
 )
-from src.app.settings import Settings, settings
+from app.settings import Settings, settings
 
 ISSUER = "https://issuer.example.test"
 CLIENT_ID = "ampy3-web"
@@ -333,7 +333,7 @@ def test_worker_restart_loads_retention_settings_from_db(
             ]
         )
         db.commit()
-    monkeypatch.setattr("src.app.db.SessionLocal", sync_db_factory)
+    monkeypatch.setattr("app.db.SessionLocal", sync_db_factory)
 
     fresh = Settings(secret_key="k" * 32)
     overrides = startup_mod.load_settings_overrides_sync(fresh)
@@ -407,7 +407,7 @@ async def test_bootstrap_keys_rejected_clearly():
 async def test_legacy_env_import_once_then_env_ignored(
     session_factory, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ):
-    import src.app.db as db_module
+    import app.db as db_module
 
     monkeypatch.setattr(db_module, "AsyncSessionLocal", session_factory)
     monkeypatch.setattr(settings, "secret_key", MASTER)
@@ -498,7 +498,7 @@ async def test_legacy_env_import_once_then_env_ignored(
 async def test_app_url_legacy_env_imports_once_normalized_and_ignored_after(
     session_factory, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ):
-    import src.app.db as db_module
+    import app.db as db_module
 
     monkeypatch.setattr(db_module, "AsyncSessionLocal", session_factory)
     monkeypatch.setattr(settings, "secret_key", MASTER)
@@ -535,7 +535,7 @@ async def test_app_url_legacy_env_imports_once_normalized_and_ignored_after(
 async def test_app_url_legacy_env_never_overrides_stored_row_and_invalid_is_skipped(
     session_factory, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ):
-    import src.app.db as db_module
+    import app.db as db_module
 
     monkeypatch.setattr(db_module, "AsyncSessionLocal", session_factory)
     monkeypatch.setattr(settings, "secret_key", MASTER)
@@ -726,7 +726,7 @@ def test_all_ui_owned_env_vars_are_filtered_from_live_settings(monkeypatch):
 async def test_pre_existing_ui_keys_legacy_env_import_once_and_ignored_after(
     session_factory, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ):
-    import src.app.db as db_module
+    import app.db as db_module
 
     monkeypatch.setattr(db_module, "AsyncSessionLocal", session_factory)
     monkeypatch.setattr(settings, "secret_key", MASTER)
@@ -816,7 +816,7 @@ async def test_pre_existing_ui_keys_legacy_env_import_once_and_ignored_after(
 async def test_secret_key_env_is_ignored_and_never_auto_imported(
     session_factory, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ):
-    import src.app.db as db_module
+    import app.db as db_module
 
     monkeypatch.setattr(db_module, "AsyncSessionLocal", session_factory)
     secret_env = "z" * 40
@@ -838,7 +838,7 @@ async def test_secret_key_env_is_ignored_and_never_auto_imported(
 async def test_invalid_legacy_env_value_is_skipped_with_names_only_warning(
     session_factory, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ):
-    import src.app.db as db_module
+    import app.db as db_module
 
     monkeypatch.setattr(db_module, "AsyncSessionLocal", session_factory)
     monkeypatch.setenv("TRUSTED_PROXIES", "not-a-cidr")
@@ -860,9 +860,9 @@ async def test_max_bulk_operations_applies_live_to_bulk_schedules_route(session)
     import httpx
     from fastapi import FastAPI
 
-    from src.app.api import schedules as schedules_api
-    from src.app.auth.dependencies import CurrentUser, get_current_user
-    from src.app.db import get_async_session
+    from app.api import schedules as schedules_api
+    from app.auth.dependencies import CurrentUser, get_current_user
+    from app.db import get_async_session
 
     service = SettingsService()
     await service.update_settings({"max_bulk_operations": 2}, session=session)
@@ -890,7 +890,7 @@ async def test_max_bulk_operations_applies_live_to_bulk_schedules_route(session)
 async def test_reconfigure_engines_async_rebuilds_with_stored_db_timeouts(monkeypatch):
     from types import SimpleNamespace
 
-    import src.app.db as dbmod
+    import app.db as dbmod
 
     class FakeAsyncEngine:
         def __init__(self) -> None:
@@ -949,8 +949,8 @@ async def test_reconfigure_engines_async_rebuilds_with_stored_db_timeouts(monkey
 def test_worker_init_applies_ui_owned_logging_and_concurrency(monkeypatch):
     from types import SimpleNamespace
 
-    from src.app.worker import app as worker_app
-    from src.app.worker import recovery
+    from app.worker import app as worker_app
+    from app.worker import recovery
 
     events: list[dict[str, object]] = []
     monkeypatch.setattr(worker_app, "_load_db_settings_overrides", lambda: False)

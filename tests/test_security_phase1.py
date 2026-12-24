@@ -13,17 +13,17 @@ import pytest
 from sqlalchemy.dialects import postgresql
 from starlette.requests import Request
 
-from src.app.api import audit as audit_api
-from src.app.api import syncs as syncs_api
-from src.app.api import websocket as ws_api
-from src.app.auth import plex as plex_auth_module
-from src.app.auth import router as auth_router
-from src.app.auth.dependencies import CurrentUser
-from src.app.services import sync_service as sync_service_module
-from src.app.services import sync_task_status as sync_task_status_module
-from src.app.services.sync_service import SyncNotFoundError
-from src.app.services.websocket_manager import WebSocketConnectionManager
-from src.app.settings import settings as process_settings
+from app.api import audit as audit_api
+from app.api import syncs as syncs_api
+from app.api import websocket as ws_api
+from app.auth import plex as plex_auth_module
+from app.auth import router as auth_router
+from app.auth.dependencies import CurrentUser
+from app.services import sync_service as sync_service_module
+from app.services import sync_task_status as sync_task_status_module
+from app.services.sync_service import SyncNotFoundError
+from app.services.websocket_manager import WebSocketConnectionManager
+from app.settings import settings as process_settings
 
 
 @pytest.fixture(autouse=True)
@@ -317,7 +317,7 @@ async def test_ws_pipeline_sets_audit_actor_for_authenticated_owner(monkeypatch)
 async def test_unmatched_tracks_are_scoped_to_the_user(monkeypatch):
     """get_unmatched_tracks must filter on the owning user."""
     fake = FakeSession()
-    monkeypatch.setattr("src.app.db.AsyncSessionLocal", lambda: fake)
+    monkeypatch.setattr("app.db.AsyncSessionLocal", lambda: fake)
 
     await syncs_api.get_unmatched_tracks(
         limit=50, db=None, _user=CurrentUser(plex_user_id="user-1")
@@ -432,7 +432,7 @@ def _audit_row(actor: str | None, row_id: int = 1):
 
 async def test_audit_logs_are_scoped_to_the_user(monkeypatch):
     """Only the caller's own entries (plus unattributed legacy rows) are returned."""
-    from src.app.services import audit as audit_service
+    from app.services import audit as audit_service
 
     own = _audit_row("user-1", 1)
     fake = FakeSession(results=[FakeResult(scalar=1), FakeResult(rows=[own])])
@@ -455,7 +455,7 @@ async def test_audit_logs_are_scoped_to_the_user(monkeypatch):
 
 async def test_audit_count_uses_the_same_filter(monkeypatch):
     """The total count is filtered exactly like the page of entries."""
-    from src.app.services import audit as audit_service
+    from app.services import audit as audit_service
 
     fake = FakeSession(results=[FakeResult(scalar=0), FakeResult(rows=[])])
     monkeypatch.setattr(audit_service, "AsyncSessionLocal", lambda: fake)
@@ -482,7 +482,7 @@ async def test_audit_count_uses_the_same_filter(monkeypatch):
 
 def test_unknown_settings_keys_are_ignored():
     """A stray key in .env must never prevent the app from starting."""
-    from src.app.settings import Settings
+    from app.settings import Settings
 
     settings = Settings(_env_file=None, totally_unknown_key="value")
 
@@ -493,8 +493,8 @@ def test_unknown_settings_keys_are_ignored():
 
 def test_production_without_secret_key_fails_the_startup_gate(monkeypatch):
     """APP_ENV=production without a SECRET_KEY must refuse to boot."""
-    from src import main
-    from src.app.settings import Settings
+    from app import main
+    from app.settings import Settings
 
     # Construction is allowed: the key may still come from the config table.
     test_settings = Settings(
@@ -513,8 +513,8 @@ def test_production_without_secret_key_fails_the_startup_gate(monkeypatch):
 
 def test_production_allows_unconfigured_first_boot(monkeypatch):
     """A fresh production install may boot into the setup wizard."""
-    from src import main
-    from src.app.settings import Settings
+    from app import main
+    from app.settings import Settings
 
     test_settings = Settings(
         _env_file=None,
@@ -531,8 +531,8 @@ def test_production_allows_unconfigured_first_boot(monkeypatch):
 
 def test_production_with_secret_key_passes_the_startup_gate(monkeypatch):
     """A properly configured production instance starts."""
-    from src import main
-    from src.app.settings import Settings
+    from app import main
+    from app.settings import Settings
 
     test_settings = Settings(
         _env_file=None,
@@ -549,8 +549,8 @@ def test_production_with_secret_key_passes_the_startup_gate(monkeypatch):
 
 def test_startup_gate_rejects_short_key(monkeypatch):
     """Startup gate rejects SECRET_KEY < 32 chars even with allow_unconfigured=True."""
-    from src import main
-    from src.app.settings import Settings
+    from app import main
+    from app.settings import Settings
 
     test_settings = Settings(
         _env_file=None,
@@ -568,8 +568,8 @@ def test_startup_gate_rejects_short_key(monkeypatch):
 
 def test_configured_instance_without_secret_key_fails(monkeypatch):
     """A configured instance (has secret_key in DB) without a usable key fails."""
-    from src import main
-    from src.app.settings import Settings
+    from app import main
+    from app.settings import Settings
 
     test_settings = Settings(
         _env_file=None,

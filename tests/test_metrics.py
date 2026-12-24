@@ -4,7 +4,7 @@ Real-app cases go through main.app (TestClient, no lifespan/DB -- the
 domain-gauge refresh monkeypatch keeps them DB-free); middleware-unit
 cases use tiny FastAPI apps so template collapse and fault injection do
 not depend on auth/DB state. The seeded-gauge case patches
-src.app.db.AsyncSessionLocal at a file-backed SQLite factory, which the
+app.db.AsyncSessionLocal at a file-backed SQLite factory, which the
 endpoint's lazy refresh picks up on scrape.
 """
 
@@ -26,14 +26,13 @@ from sqlalchemy import create_engine
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from sqlalchemy.orm import sessionmaker
 
-from src import main
-from src.app import db as db_module
-from src.app import metrics
-from src.app.core import http_middleware
-from src.app.core.http_middleware import MetricsMiddleware
-from src.app.db import Base
-from src.app.models import ScheduledPlaylistSync, SyncRun, UserSession
-from src.app.settings import settings
+from app import db as db_module
+from app import main, metrics
+from app.core import http_middleware
+from app.core.http_middleware import MetricsMiddleware
+from app.db import Base
+from app.models import ScheduledPlaylistSync, SyncRun, UserSession
+from app.settings import settings
 
 _HAS_PROC = Path("/proc/self/stat").exists()
 

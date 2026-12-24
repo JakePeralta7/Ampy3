@@ -2,8 +2,8 @@
 
 from types import SimpleNamespace
 
-from src.app.core.targets.jellyfin import JellyfinTarget
-from src.app.core.targets.plex import PlexTarget
+from app.core.targets.jellyfin import JellyfinTarget
+from app.core.targets.plex import PlexTarget
 
 
 class FakeResp:
@@ -149,7 +149,7 @@ def test_plex_meta_parsing_helpers():
 
 
 def test_source_id_from_url_handles_both_source_shapes():
-    from src.app.core.urls import source_id_from_url
+    from app.core.urls import source_id_from_url
 
     # YouTube Music query form.
     assert source_id_from_url("https://music.youtube.com/playlist?list=PLabc&si=1") == "PLabc"
@@ -180,9 +180,9 @@ class _StubScope:
 
 
 async def test_create_metadata_persists_source_id(monkeypatch):
-    from src.app.core.urls import source_id_from_url
-    from src.app.worker import playlist_sync as playlist_sync_module
-    from src.app.worker.playlist_sync import PlaylistSync
+    from app.core.urls import source_id_from_url
+    from app.worker import playlist_sync as playlist_sync_module
+    from app.worker.playlist_sync import PlaylistSync
 
     created = {}
 
@@ -216,8 +216,8 @@ async def test_create_metadata_persists_source_id(monkeypatch):
 
 
 async def test_create_metadata_omits_source_id_when_unparseable(monkeypatch):
-    from src.app.worker import playlist_sync as playlist_sync_module
-    from src.app.worker.playlist_sync import PlaylistSync
+    from app.worker import playlist_sync as playlist_sync_module
+    from app.worker.playlist_sync import PlaylistSync
 
     created = {}
 

@@ -96,7 +96,7 @@ edges:
     to: output
 ```
 
-This exact YAML is shipped as [`01-quick-start.yaml`](https://github.com/JakePeralta7/Ampy3/blob/main/src/app/match_rules/defaults/01-quick-start.yaml) and seeded on startup. A second rule, [`02-title-normalization.yaml`](https://github.com/JakePeralta7/Ampy3/blob/main/src/app/match_rules/defaults/02-title-normalization.yaml), adds title cleanup.
+This exact YAML is shipped as [`01-quick-start.yaml`](https://github.com/JakePeralta7/Ampy3/blob/main/app/match_rules/defaults/01-quick-start.yaml) and seeded on startup. A second rule, [`02-title-normalization.yaml`](https://github.com/JakePeralta7/Ampy3/blob/main/app/match_rules/defaults/02-title-normalization.yaml), adds title cleanup.
 
 Notes on the YAML schema:
 

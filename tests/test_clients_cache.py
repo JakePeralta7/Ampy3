@@ -9,12 +9,12 @@ import json
 
 import pytest
 
-from src.app.core.clients.deezer import DeezerClient
-from src.app.core.clients.ytmusic import YouTubeMusicClient, _mood_playlists
-from src.app.core.models import TrackMetadata
-from src.app.core.sources.ytmusic import YouTubeMusicSource
-from src.app.services.valkey import ValkeyService
-from src.app.settings import settings
+from app.core.clients.deezer import DeezerClient
+from app.core.clients.ytmusic import YouTubeMusicClient, _mood_playlists
+from app.core.models import TrackMetadata
+from app.core.sources.ytmusic import YouTubeMusicSource
+from app.services.valkey import ValkeyService
+from app.settings import settings
 
 
 class FakeCache:
@@ -271,7 +271,7 @@ async def test_ytmusic_mood_playlists_are_cached(cache, yt_client, monkeypatch):
     async def fake_client():
         return object()
 
-    monkeypatch.setattr("src.app.core.clients.ytmusic._mood_playlists", fake_parse)
+    monkeypatch.setattr("app.core.clients.ytmusic._mood_playlists", fake_parse)
     monkeypatch.setattr(yt_client, "_get_client", fake_client)
 
     first = await yt_client.get_mood_playlists("mood-pop")

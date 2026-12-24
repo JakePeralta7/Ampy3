@@ -7,8 +7,8 @@ from pathlib import Path
 
 import pytest
 
-from src.app.core.integrations.dispatch.grouping import GroupedTrack
-from src.app.core.integrations.dispatch.managed_block import (
+from app.core.integrations.dispatch.grouping import GroupedTrack
+from app.core.integrations.dispatch.managed_block import (
     BEGIN_MARKER,
     END_MARKER,
     INTRO_TEXT,

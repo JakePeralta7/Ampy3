@@ -19,9 +19,9 @@ from pathlib import Path
 import pytest
 from sqlalchemy import create_engine, text
 
-from src.app import __version__
-from src.app import backup as backup_mod
-from src.app.backup import BackupError, create_backup, main, resolve_output_dir
+from app import __version__
+from app import backup as backup_mod
+from app.backup import BackupError, create_backup, main, resolve_output_dir
 
 _NOW = datetime(2026, 12, 15, 1, 2, 3, 456789, tzinfo=UTC)
 _DB_PASSWORD = "db-password-sentinel"
@@ -250,9 +250,9 @@ def test_real_postgres_dump_restore_round_trip(tmp_path):
     from alembic.script import ScriptDirectory
     from sqlalchemy.engine import make_url
 
-    import src.app.models  # noqa: F401
-    from src.app.db import Base
-    from src.app.services.crypto import (
+    import app.models  # noqa: F401
+    from app.db import Base
+    from app.services.crypto import (
         DecryptionError,
         encrypt_token_with_key,
         unwrap_secret_key,
@@ -277,7 +277,7 @@ def test_real_postgres_dump_restore_round_trip(tmp_path):
     pg_password = base_url.password or ""
 
     repo_root = Path(__file__).resolve().parents[1]
-    cfg = Config(str(repo_root / "alembic" / "alembic.ini"))
+    cfg = Config(str(repo_root / "alembic.ini"))
     cfg.set_main_option("script_location", str(repo_root / "alembic"))
     heads = ScriptDirectory.from_config(cfg).get_heads()
     assert len(heads) == 1
@@ -386,7 +386,7 @@ def test_real_postgres_dump_restore_round_trip(tmp_path):
                 enc = conn.execute(
                     text("SELECT value FROM config WHERE key = 'ytmusic_auth'")
                 ).scalar_one()
-                from src.app.services.crypto import _fernet_for
+                from app.services.crypto import _fernet_for
 
                 assert _fernet_for(master).decrypt(enc.encode()).decode() == plain_token
                 joined = conn.execute(

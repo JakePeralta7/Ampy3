@@ -1,8 +1,8 @@
 """Deezer Explore provider: playlist-only home rails, moods and charts."""
 
-from src.app.core.clients.deezer import DeezerAPIError
-from src.app.core.explore.models import ChartsBundle, ExploreItemType
-from src.app.core.explore.providers.deezer import DeezerExploreProvider
+from app.core.clients.deezer import DeezerAPIError
+from app.core.explore.models import ChartsBundle, ExploreItemType
+from app.core.explore.providers.deezer import DeezerExploreProvider
 
 
 def _playlist(playlist_id: int, title: str, *, tracks: int = 50) -> dict:
@@ -44,7 +44,7 @@ class FakeDeezerClient:
 
 
 def _provider(monkeypatch, client) -> DeezerExploreProvider:
-    monkeypatch.setattr("src.app.core.explore.providers.deezer.get_deezer_client", lambda: client)
+    monkeypatch.setattr("app.core.explore.providers.deezer.get_deezer_client", lambda: client)
     return DeezerExploreProvider()
 
 

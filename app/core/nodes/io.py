@@ -1,0 +1,40 @@
+"""Input/output node handlers."""
+
+from __future__ import annotations
+
+from app.core.models import TrackMetadata
+from app.core.nodes.base import NodeHandlerBase, NodeInputs, NodeOutputs
+from app.core.nodes.registry import register_node
+
+
+@register_node("track_source")
+class TrackSourceNode(NodeHandlerBase):
+    in_handles = frozenset()
+    out_handles = frozenset({"out"})
+
+    async def execute(self, track: TrackMetadata, inputs: NodeInputs) -> NodeOutputs:
+        return {
+            "out": {
+                "title": track.title or "",
+                "artist_name": track.artist_name or "",
+                "album_name": track.album_name or "",
+                "duration_ms": track.duration_ms,
+                "source_id": track.source_id,
+                "track_number": track.track_number,
+                "disc_number": track.disc_number,
+            }
+        }
+
+
+@register_node("constant")
+class ConstantNode(NodeHandlerBase):
+    in_handles = frozenset()
+    out_handles = frozenset({"out"})
+
+    async def execute(self, track: TrackMetadata, inputs: NodeInputs) -> NodeOutputs:
+        return {"out": self._config.get("value", "")}
+
+
+# ``match_output`` lives in nodes/matching.py — do not register it here as
+# well; a duplicate registration silently overwrites the handler and logs a
+# warning on every process start.

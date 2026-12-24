@@ -128,7 +128,7 @@ function readCookie(name: string): string | null {
 
 /**
  * True when a 403 body indicates the CSRF check rejected the request
- * (the server's detail is "CSRF token missing or invalid", src/main.py),
+ * (the server's detail is "CSRF token missing or invalid", app/main.py),
  * as opposed to a genuine authorization 403, which must not be retried.
  * The server mints a fresh token cookie on the rejected response, so a
  * single retry with the re-read cookie succeeds.

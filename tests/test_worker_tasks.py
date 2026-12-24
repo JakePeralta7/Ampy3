@@ -13,10 +13,10 @@ from types import SimpleNamespace
 import pytest
 from sqlalchemy import select
 
-from src.app.models import SyncRun
-from src.app.worker import tasks
-from src.app.worker.context import SyncContext
-from src.app.worker.errors import SyncTargetConnectionError
+from app.models import SyncRun
+from app.worker import tasks
+from app.worker.context import SyncContext
+from app.worker.errors import SyncTargetConnectionError
 
 
 def _run_coro(coro):
@@ -37,7 +37,7 @@ class TestVerifyTargetConnection:
             return None
 
         ctx = SimpleNamespace(target=_FakeTarget(ok), target_id="Plex")
-        monkeypatch.setattr("src.app.worker.session.run_async", _run_coro)
+        monkeypatch.setattr("app.worker.session.run_async", _run_coro)
 
         tasks._verify_target_connection(ctx)  # no exception
 
@@ -46,7 +46,7 @@ class TestVerifyTargetConnection:
             raise RuntimeError("connection refused")
 
         ctx = SimpleNamespace(target=_FakeTarget(boom), target_id="Plex")
-        monkeypatch.setattr("src.app.worker.session.run_async", _run_coro)
+        monkeypatch.setattr("app.worker.session.run_async", _run_coro)
 
         with pytest.raises(SyncTargetConnectionError) as excinfo:
             tasks._verify_target_connection(ctx)
@@ -58,7 +58,7 @@ class TestVerifyTargetConnection:
 @pytest.fixture
 def real_ctx(sync_db_factory, monkeypatch):
     """Real SyncContext whose session_scope opens sync_db_factory sessions."""
-    monkeypatch.setattr("src.app.worker.session.SessionLocal", sync_db_factory)
+    monkeypatch.setattr("app.worker.session.SessionLocal", sync_db_factory)
     return sync_db_factory
 
 

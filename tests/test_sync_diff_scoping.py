@@ -5,11 +5,11 @@ from datetime import UTC, datetime
 import pytest
 from sqlalchemy.dialects import postgresql
 
-from src.app.api import syncs as syncs_api
-from src.app.auth.dependencies import CurrentUser
-from src.app.models import ScheduledPlaylistSync, SyncRun, SyncRunTrack
-from src.app.services import sync_service as sync_service_module
-from src.app.services.sync_service import SyncNotFoundError, SyncService
+from app.api import syncs as syncs_api
+from app.auth.dependencies import CurrentUser
+from app.models import ScheduledPlaylistSync, SyncRun, SyncRunTrack
+from app.services import sync_service as sync_service_module
+from app.services.sync_service import SyncNotFoundError, SyncService
 
 
 class FakeSyncResult:
@@ -49,7 +49,7 @@ class FakeSession:
 async def test_diff_requires_runs_of_the_same_sync(monkeypatch):
     """Cross-sync run IDs must not be resolvable via the diff endpoint."""
     fake = FakeSession()
-    monkeypatch.setattr("src.app.db.AsyncSessionLocal", lambda: fake)
+    monkeypatch.setattr("app.db.AsyncSessionLocal", lambda: fake)
 
     with pytest.raises(SyncNotFoundError) as exc_info:
         await syncs_api.get_sync_diff(

@@ -10,15 +10,13 @@ from pathlib import Path
 
 import pytest
 
-from src.app.core.matching.legacy import _best_match
-from src.app.core.models import TrackMetadata
-from src.app.core.nodes.matching import _with_reference
-from src.app.core.services.matcher import NodeGraphExecutor
-from src.app.match_rules import validate_rule_yaml, yaml_to_canvas
+from app.core.matching.legacy import _best_match
+from app.core.models import TrackMetadata
+from app.core.nodes.matching import _with_reference
+from app.core.services.matcher import NodeGraphExecutor
+from app.match_rules import validate_rule_yaml, yaml_to_canvas
 
-DEFAULT_RULE = (
-    Path(__file__).parent.parent / "src/app/match_rules/defaults/02-title-normalization.yaml"
-)
+DEFAULT_RULE = Path(__file__).parent.parent / "app/match_rules/defaults/02-title-normalization.yaml"
 
 
 class _CapturingTarget:

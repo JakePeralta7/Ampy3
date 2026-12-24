@@ -21,8 +21,8 @@ PyPI (no path source).
 - Run: `uv run python -m ampy3_mcp` with `AMPY3_URL` and `AMPY3_API_TOKEN`.
 - Integration tier (live, opt-in): `AMPY3_INTEGRATION=1 AMPY3_TEST_URL=... AMPY3_TEST_TOKEN=... uv run pytest -q -m integration`;
   the write round-trip additionally requires `AMPY3_READ_ONLY=false`.
-- Build the image from the Ampy3 repo root (dependencies come from PyPI):
-  `docker build -f mcp/ampy3-mcp/Dockerfile -t ampy3-mcp:dev .`
+- Build the image from the project directory (dependencies come from PyPI):
+  `docker build -t ampy3-mcp:dev mcp/ampy3-mcp` (or `cd mcp/ampy3-mcp && docker build -t ampy3-mcp:dev .`)
 
 ## Layout / architecture
 
@@ -105,7 +105,7 @@ PyPI (no path source).
 release version. The GHCR workflow uses the shared Ampy3 release tag
 (`v<version>`, which releases the app, client and MCP together) and is
 operator-gated (`ghcr-ampy3-mcp` environment). It verifies the shared version
-files agree (`python bump_version.py check`), waits for
+files agree (`python tools/bump_version.py check`), waits for
 `ampy3-client==<version>` to be available on PyPI before the Docker build (the
 client publish is separately approved), and publishes
 `ghcr.io/jakeperalta7/ampy3-mcp`. The version lives in `pyproject.toml`;

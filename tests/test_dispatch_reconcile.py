@@ -12,13 +12,13 @@ from dispatch_client import DispatchClient, RetryPolicy, TransportError
 from dispatch_client.testing import FakeTransport, make_response
 from pydantic import SecretStr
 
-from src.app.core.integrations.dispatch.config import DispatchConnectionConfig
-from src.app.core.integrations.dispatch.grouping import (
+from app.core.integrations.dispatch.config import DispatchConnectionConfig
+from app.core.integrations.dispatch.grouping import (
     TrackEntry,
     group_unmatched_tracks,
     make_artist_key,
 )
-from src.app.core.integrations.dispatch.managed_block import (
+from app.core.integrations.dispatch.managed_block import (
     BEGIN_MARKER,
     END_MARKER,
     build_initial_description,
@@ -28,7 +28,7 @@ from src.app.core.integrations.dispatch.managed_block import (
     inline_text,
     paragraph_node,
 )
-from src.app.core.integrations.dispatch.reconcile import (
+from app.core.integrations.dispatch.reconcile import (
     RESERVED_TRACK_METADATA_KEYS,
     RESOLVE_UNAVAILABLE_PROMPT,
     ArtistTaskRecord,
@@ -42,7 +42,7 @@ from src.app.core.integrations.dispatch.reconcile import (
     attach_pointers_to_task,
     select_resolve_status,
 )
-from src.app.core.integrations.dispatch.subtasks import (
+from app.core.integrations.dispatch.subtasks import (
     REASON_BELOW_PERSISTENCE,
     REASON_CAP_REACHED,
     REASON_EXISTS,
@@ -1907,7 +1907,7 @@ def test_subtask_auto_persists_then_creates_once_and_reuses_idempotency() -> Non
 
 
 def compute_track_key_for(entry: TrackEntry) -> str:
-    from src.app.core.integrations.dispatch.grouping import compute_track_key
+    from app.core.integrations.dispatch.grouping import compute_track_key
 
     key = compute_track_key(
         source=entry.source,

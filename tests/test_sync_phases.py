@@ -2,8 +2,8 @@
 
 import json
 
-from src.app.services import sync_tasks
-from src.app.services.sync_tasks import get_fetch_phase, get_fetch_phase_async, set_fetch_phase
+from app.services import sync_tasks
+from app.services.sync_tasks import get_fetch_phase, get_fetch_phase_async, set_fetch_phase
 
 
 class FakeClient:

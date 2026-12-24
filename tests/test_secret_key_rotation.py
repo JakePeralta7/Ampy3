@@ -4,9 +4,9 @@ from types import SimpleNamespace
 
 import pytest
 
-from src.app.models import Config, IntegrationConnection, UserSession
-from src.app.services import crypto
-from src.app.services.settings_service import SettingsService
+from app.models import Config, IntegrationConnection, UserSession
+from app.services import crypto
+from app.services.settings_service import SettingsService
 
 OLD_KEY = "o" * 32
 NEW_KEY = "n" * 32
@@ -100,16 +100,16 @@ def _prepare_service(
     resets: list[bool] = []
 
     # Patch the service's session factory
-    import src.app.services.settings_service as svc_module
+    import app.services.settings_service as svc_module
 
-    monkeypatch.setattr("src.app.db.AsyncSessionLocal", lambda: session)
+    monkeypatch.setattr("app.db.AsyncSessionLocal", lambda: session)
 
     # Patch crypto caches reset - must patch where the service imports it
     monkeypatch.setattr(crypto, "_MULTIFERNET", None)
     monkeypatch.setattr(svc_module, "reset_crypto_caches", lambda: resets.append(True))
 
     # Patch settings object used by service
-    from src.app import settings as settings_module
+    from app import settings as settings_module
 
     monkeypatch.setattr(settings_module.settings, "secret_key", OLD_KEY)
 
@@ -148,7 +148,7 @@ async def test_rotation_aborts_when_a_value_cannot_be_decrypted(monkeypatch):
     assert resets == []
     assert new_key is None
     # Original key unchanged
-    from src.app import settings as settings_module
+    from app import settings as settings_module
 
     assert settings_module.settings.secret_key == OLD_KEY
     assert secret.value == OLD_KEY
@@ -165,7 +165,7 @@ async def test_rotation_does_not_switch_key_when_commit_fails(monkeypatch):
 
     assert not session.committed
     assert resets == []
-    from src.app import settings as settings_module
+    from app import settings as settings_module
 
     assert settings_module.settings.secret_key == OLD_KEY
 
@@ -218,7 +218,7 @@ async def test_rotation_aborts_when_integration_secret_cannot_be_decrypted(monke
     assert "9" in message
     assert not session.committed
     assert resets == []
-    from src.app import settings as settings_module
+    from app import settings as settings_module
 
     assert settings_module.settings.secret_key == OLD_KEY
     assert secret.value == OLD_KEY
