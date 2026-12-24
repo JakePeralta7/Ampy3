@@ -1,9 +1,10 @@
-"""Tmp-path tests for bump_version.py: check/increment and write atomicity.
+"""Tmp-path tests for bump_version.py: shared versions, check/increment and write atomicity.
 
 The module-level ``VERSION_PATHS`` are pointed at a throwaway tree so the
 real version files are never touched. The atomicity tests simulate a write
 failure part-way through a bump and assert the already-written files are
-rolled back (no split-brain versions).
+rolled back (no split-brain versions), including the single mcp file that
+carries both its project version and the exact ``ampy3-client`` pin.
 """
 
 import importlib.util
@@ -12,6 +13,9 @@ from pathlib import Path
 import pytest
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
+
+MCP_PYPROJECT = "mcp/ampy3-mcp/pyproject.toml"
+MCP_PIN = "mcp/ampy3-mcp/pyproject.toml (ampy3-client pin)"
 
 
 def _load_module():
@@ -28,7 +32,7 @@ bump_version = _load_module()
 
 @pytest.fixture
 def version_tree(tmp_path, monkeypatch):
-    """A minimal three-location version tree at version 1.2.3."""
+    """A minimal shared version tree at version 1.2.3 (5 files + mcp pin)."""
     (tmp_path / "pyproject.toml").write_text(
         '[project]\nname = "ampy3"\nversion = "1.2.3"\n', encoding="utf-8"
     )
@@ -40,6 +44,19 @@ def version_tree(tmp_path, monkeypatch):
     (tmp_path / "web" / "package.json").write_text(
         '{\n  "name": "ampy3-web",\n  "version": "1.2.3"\n}\n', encoding="utf-8"
     )
+    (tmp_path / "clients" / "python").mkdir(parents=True)
+    (tmp_path / "clients" / "python" / "pyproject.toml").write_text(
+        '[project]\nname = "ampy3-client"\nversion = "1.2.3"\n', encoding="utf-8"
+    )
+    mcp_dir = tmp_path / "mcp" / "ampy3-mcp"
+    mcp_dir.mkdir(parents=True)
+    mcp_pyproject = mcp_dir / "pyproject.toml"
+    mcp_pyproject.write_text(
+        '[project]\nname = "ampy3-mcp"\nversion = "1.2.3"\ndependencies = [\n'
+        "    # First-party client pinned exactly; resolved from PyPI.\n"
+        '    "ampy3-client==1.2.3",\n    "mcp>=2.3,<3",\n]\n',
+        encoding="utf-8",
+    )
     monkeypatch.setattr(
         bump_version,
         "VERSION_PATHS",
@@ -47,6 +64,9 @@ def version_tree(tmp_path, monkeypatch):
             "pyproject.toml": tmp_path / "pyproject.toml",
             "__init__.py": tmp_path / "src" / "app" / "__init__.py",
             "package.json": tmp_path / "web" / "package.json",
+            MCP_PYPROJECT: mcp_pyproject,
+            MCP_PIN: mcp_pyproject,
+            "clients/python/pyproject.toml": tmp_path / "clients" / "python" / "pyproject.toml",
         },
     )
     return tmp_path
@@ -60,12 +80,31 @@ def test_check_passes_when_all_locations_agree(version_tree, capsys):
     bump_version.check()  # no SystemExit
     out = capsys.readouterr().out
     assert "Canonical version: 1.2.3" in out
-    assert out.count("OK") == 3
+    assert out.count(" OK") == 6
+    assert set(_versions(version_tree).values()) == {"1.2.3"}
 
 
-def test_check_fails_when_a_location_is_tampered(version_tree):
-    path = bump_version.VERSION_PATHS["package.json"]
-    path.write_text(path.read_text(encoding="utf-8").replace("1.2.3", "9.9.9"), encoding="utf-8")
+@pytest.mark.parametrize(
+    "target",
+    [
+        "pyproject.toml",
+        "__init__.py",
+        "package.json",
+        "clients/python/pyproject.toml",
+        MCP_PYPROJECT,
+        MCP_PIN,
+    ],
+)
+def test_check_fails_when_any_shared_location_is_tampered(version_tree, target):
+    path = bump_version.VERSION_PATHS[target]
+    text = path.read_text(encoding="utf-8")
+    if target == MCP_PIN:
+        text = text.replace("ampy3-client==1.2.3", "ampy3-client==9.9.9")
+    elif target == MCP_PYPROJECT:
+        text = text.replace('version = "1.2.3"', 'version = "9.9.9"')
+    else:
+        text = text.replace("1.2.3", "9.9.9")
+    path.write_text(text, encoding="utf-8")
 
     with pytest.raises(SystemExit) as excinfo:
         bump_version.check()
@@ -81,6 +120,27 @@ def test_bump_updates_every_location(version_tree, argument, expected):
 
     assert set(_versions(version_tree).values()) == {expected}
     assert bump_version.read_current("pyproject.toml") == expected
+    mcp_text = bump_version.VERSION_PATHS[MCP_PYPROJECT].read_text(encoding="utf-8")
+    assert f'version = "{expected}"' in mcp_text
+    assert f'"ampy3-client=={expected}"' in mcp_text
+    assert "1.2.3" not in mcp_text
+
+
+def test_bump_writes_five_files_and_never_splits_mcp(version_tree, monkeypatch):
+    real_write = bump_version.atomic_write
+    written: list[Path] = []
+
+    def spy_write(path, text):
+        written.append(Path(path))
+        return real_write(path, text)
+
+    monkeypatch.setattr(bump_version, "atomic_write", spy_write)
+    bump_version.bump("2.0.0")
+
+    mcp_path = bump_version.VERSION_PATHS[MCP_PYPROJECT]
+    assert len(written) == 5
+    assert written.count(mcp_path) == 1
+    assert len(set(written)) == 5
 
 
 def test_bump_to_current_version_is_a_noop(version_tree):
@@ -111,7 +171,10 @@ def test_failed_write_rolls_back_everything(version_tree, monkeypatch):
 
         return flaky_write
 
-    for fail_at in (1, 2):
+    # Five unique files are written; fail at each write position. One of these
+    # happens after the multi-target mcp file was written, so its rollback
+    # must restore both the version and the ampy3-client pin together.
+    for fail_at in range(1, 6):
         monkeypatch.setattr(bump_version, "atomic_write", flaky_writer(fail_at))
 
         with pytest.raises(OSError, match="simulated disk failure"):
@@ -119,6 +182,9 @@ def test_failed_write_rolls_back_everything(version_tree, monkeypatch):
 
         # Any already-written file was rolled back; nothing moved.
         assert set(_versions(version_tree).values()) == {"1.2.3"}, fail_at
+        mcp_text = bump_version.VERSION_PATHS[MCP_PYPROJECT].read_text(encoding="utf-8")
+        assert 'version = "1.2.3"' in mcp_text, fail_at
+        assert '"ampy3-client==1.2.3"' in mcp_text, fail_at
         assert bump_version.read_current("pyproject.toml") == "1.2.3"
         # No temp-file residue from the atomic writes.
         assert not list(version_tree.rglob("*.tmp"))

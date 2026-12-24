@@ -98,12 +98,13 @@ mkdocs serve
 
 ## Release process
 
-Releases are tag-driven:
+The app, `ampy3-client` and `ampy3-mcp` share one release version. Releases are tag-driven:
 
-1. Bump the version with `python bump_version.py patch` (or `minor`/`major`) and commit it.
-2. Verify all three version locations with `python bump_version.py check`.
-3. Tag the commit `vX.Y.Z`, then push the commit and tag.
-4. CI must pass before the release workflow publishes the image. The workflow verifies that the tag matches `pyproject.toml`, then pushes the single `ghcr.io/jakeperalta7/ampy3` image (used by both `web` and `worker`) and creates a GitHub Release.
+1. Bump the version with `python bump_version.py patch` (or `minor`/`major`, or an explicit `X.Y.Z`). It updates all five version files (`pyproject.toml`, `src/app/__init__.py`, `web/package.json`, `clients/python/pyproject.toml`, `mcp/ampy3-mcp/pyproject.toml`) and mcp's exact `ampy3-client==<version>` pin; commit the bump.
+2. Verify every location agrees with `python bump_version.py check`.
+3. Run `uv lock` in the root, `clients/python` and `mcp/ampy3-mcp`, regenerate the root `requirements.lock`/`requirements-dev.lock` exports, and commit the lockfile updates.
+4. Tag the commit `vX.Y.Z`, then push the commit and tag.
+5. CI must pass before the release workflows publish. One `vX.Y.Z` tag triggers all three: `release.yml` verifies the tag matches `pyproject.toml`, pushes the single `ghcr.io/jakeperalta7/ampy3` image (used by both `web` and `worker`) and creates a GitHub Release; `publish-ampy3-client.yml` publishes `ampy3-client` to PyPI after `pypi-ampy3-client` approval; `publish-ampy3-mcp.yml` waits for that exact client version on PyPI, then publishes `ghcr.io/jakeperalta7/ampy3-mcp` after `ghcr-ampy3-mcp` approval. The old separate per-component tag prefixes are retired for future releases.
 
 ## Where to look next
 

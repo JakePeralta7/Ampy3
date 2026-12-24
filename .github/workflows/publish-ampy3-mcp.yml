@@ -1,14 +1,15 @@
 name: Publish ampy3-mcp image
 
-# Tag-gated and operator-gated: only an `ampy3-mcp-v<version>` tag reaches the
-# publishing job, and that job runs in the protected `ghcr-ampy3-mcp`
-# environment (manual approval). It publishes
+# Tag-gated and operator-gated: the shared release tag `v<version>` triggers
+# all three release workflows (app, client, mcp); this job runs in the
+# protected `ghcr-ampy3-mcp` environment (manual approval). It publishes
 # `ghcr.io/jakeperalta7/ampy3-mcp` with `sha-*`, version and `latest` tags.
-# The tag pattern deliberately does not start with `v`, so it can never trigger
-# the app release workflow.
+# Because the Docker build installs the exact `ampy3-client==<version>` from
+# PyPI and the client publish needs separate approval, the job waits for that
+# exact client version on PyPI before building.
 on:
   push:
-    tags: ["ampy3-mcp-v*"]
+    tags: ["v*"]
 
 concurrency:
   group: publish-ampy3-mcp-${{ github.ref }}
@@ -29,7 +30,9 @@ jobs:
     name: Build & push ampy3-mcp image
     needs: ci
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    # 45 minutes leaves room for the environment approval, the up-to-10-minute
+    # ampy3-client PyPI readiness wait below and the Buildx build/push.
+    timeout-minutes: 45
     environment: ghcr-ampy3-mcp
     permissions:
       contents: read
@@ -41,16 +44,38 @@ jobs:
         with:
           python-version: "3.15"
 
+      - name: Verify shared versions agree
+        run: python bump_version.py check
+
       - name: Verify tag matches ampy3-mcp version
         id: version
         run: |
           version=$(python -c "import tomllib; print(tomllib.load(open('mcp/ampy3-mcp/pyproject.toml', 'rb'))['project']['version'])")
-          tag="${GITHUB_REF_NAME#ampy3-mcp-v}"
+          tag="${GITHUB_REF_NAME#v}"
           if [ "$version" != "$tag" ]; then
             echo "Tag $tag does not match mcp/ampy3-mcp/pyproject.toml version $version" >&2
             exit 1
           fi
           echo "version=$version" >> "$GITHUB_OUTPUT"
+
+      # The Docker build installs the exact ampy3-client pin from PyPI; the
+      # client release publish is a separate protected job, so wait up to
+      # ~10 minutes for that exact version to appear before building.
+      - name: Wait for ampy3-client on PyPI
+        env:
+          CLIENT_VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          url="https://pypi.org/pypi/ampy3-client/${CLIENT_VERSION}/json"
+          for attempt in $(seq 1 20); do
+            if curl --fail --silent --show-error --location --max-time 15 "$url" >/dev/null; then
+              echo "ampy3-client ${CLIENT_VERSION} is available on PyPI"
+              exit 0
+            fi
+            echo "Waiting for ampy3-client ${CLIENT_VERSION} on PyPI (attempt ${attempt}/20)..."
+            sleep 30
+          done
+          echo "Timed out waiting for ampy3-client ${CLIENT_VERSION} at $url" >&2
+          exit 1
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4

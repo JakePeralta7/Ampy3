@@ -14,8 +14,9 @@ committed OpenAPI snapshot; everything else is hand-written.
 
 Python 3.14 or newer is required.
 
-`ampy3-client` is published to PyPI via Trusted Publishing from
-`ampy3-client-v<version>` tags, with `0.1.0` as the initial release.
+`ampy3-client` is published to PyPI via Trusted Publishing from the shared
+Ampy3 release tag `v<version>` (one tag releases the app, `ampy3-client` and
+`ampy3-mcp` together), with `0.1.0` as the initial release.
 
 Install the exact pin:
 
@@ -248,9 +249,11 @@ root; never edit `src/ampy3_client/models/_generated.py` by hand.
 
 ## Releasing
 
-Releases are tag-gated (`ampy3-client-v<version>`) and published to PyPI with
-Trusted Publishing after the `pypi-ampy3-client` environment is approved; there
-is no API token anywhere. The tag must match `pyproject.toml`'s version. SemVer:
+Releases use the shared Ampy3 release tag `v<version>` (the app,
+`ampy3-client` and `ampy3-mcp` are released together from one tag) and are
+published to PyPI with Trusted Publishing after the `pypi-ampy3-client`
+environment is approved; there is no API token anywhere. The tag must match
+`pyproject.toml`'s version. SemVer:
 the client major tracks the API path major (1.x is `/api/v1`), minor adds
 operations, patch fixes. Never delete a release -- yank it and publish a patch
 (PEP 592). The changelog entry ships in the same change as the code.

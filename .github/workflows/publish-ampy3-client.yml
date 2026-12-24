@@ -1,13 +1,14 @@
 name: Publish ampy3-client
 
-# Tag-gated release: an `ampy3-client-v<version>` tag publishes the wheel that
-# the gated build produces. The actual publish is operator-approved via the
-# `pypi-ampy3-client` environment; this workflow is the only path. The tag
-# pattern deliberately does not start with `v`, so Ampy3's app release
-# workflow (`v*`) is never triggered by a client release.
+# Tag-gated release: the shared release tag `v<version>` publishes the wheel
+# and sdist that the gated build produces. One `vX.Y.Z` tag releases the app,
+# `ampy3-client` and `ampy3-mcp` together (`release.yml`, this workflow and
+# `publish-ampy3-mcp.yml`). The actual PyPI publish is operator-approved via
+# the `pypi-ampy3-client` environment; this workflow is the only path. The
+# workflow name is fixed because PyPI Trusted Publishing is registered to it.
 on:
   push:
-    tags: ["ampy3-client-v*"]
+    tags: ["v*"]
 
 # Least privilege: the ci gate job (reusable ci.yml) only reads the repo.
 # `id-token: write` for Trusted Publishing is granted to the publish job alone
@@ -41,25 +42,38 @@ jobs:
         with:
           persist-credentials: false
 
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
+        with:
+          python-version: "3.14"
+
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           version: "0.14.0"
 
-      # Single version source: the tag must equal clients/python's version.
+      # Shared release version: app, ampy3-client, ampy3-mcp and the mcp
+      # client pin must all agree before anything is built.
+      - name: Verify shared versions agree
+        run: python bump_version.py check
+
+      # Tag `v<version>` must equal clients/python's shared version.
       - name: Verify tag matches client version
         working-directory: clients/python
         run: |
-          tag="${GITHUB_REF_NAME#ampy3-client-v}"
+          tag="${GITHUB_REF_NAME#v}"
           version="$(python -c "import tomllib; print(tomllib.load(open('pyproject.toml','rb'))['project']['version'])")"
-          test "$tag" = "$version"
+          if [ "$tag" != "$version" ]; then
+            echo "Tag $tag does not match clients/python version $version" >&2
+            exit 1
+          fi
 
       - name: Build (no local sources)
         working-directory: clients/python
         run: uv build --no-sources
 
       # Fails if the wheel carries tests, caches, dotenv files, the lockfile or
-      # the scripts directory, or if py.typed / generated models are missing:
-      # only the package itself may reach PyPI.
+      # the scripts directory, if py.typed / generated models are missing, or
+      # if the sdist does not use POSIX/pax tar headers: only the checked
+      # wheel and sdist may reach PyPI.
       - name: Inspect distributions
         working-directory: clients/python
         run: python scripts/check_wheel.py

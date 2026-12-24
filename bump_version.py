@@ -1,12 +1,22 @@
 #!/usr/bin/env python
-"""Bump the app version in every location where it is defined.
+"""Bump the shared Ampy3 release version in every location where it is defined.
 
-The ``version`` under ``[project]`` in pyproject.toml is the source of truth;
-a bump rewrites every location to match it:
+Ampy3, ``ampy3-client`` and ``ampy3-mcp`` ship one shared version. The
+``version`` under ``[project]`` in the root pyproject.toml is the source of
+truth; a bump rewrites every location to match it:
 
-    pyproject.toml            [project] version
-    src/app/__init__.py       __version__
-    web/package.json          version
+    pyproject.toml                              [project] version (canonical)
+    src/app/__init__.py                         __version__
+    web/package.json                            version
+    clients/python/pyproject.toml               [project] version (ampy3-client)
+    mcp/ampy3-mcp/pyproject.toml                [project] version (ampy3-mcp)
+    mcp/ampy3-mcp/pyproject.toml                "ampy3-client==<version>" pin
+
+After bumping, refresh the locks and exports (this script never runs uv or
+git):
+
+    uv lock                                     # root, clients/python, mcp/ampy3-mcp
+    regenerate requirements.lock and requirements-dev.lock exports at the root
 
 Usage:
     python bump_version.py 0.2.0     # Set an explicit version (X.Y.Z)
@@ -20,7 +30,6 @@ import os
 import re
 import sys
 import tempfile
-import tomllib
 from contextlib import suppress
 from pathlib import Path
 
@@ -30,17 +39,28 @@ VERSION_PATHS = {
     "pyproject.toml": REPO_ROOT / "pyproject.toml",
     "__init__.py": REPO_ROOT / "src" / "app" / "__init__.py",
     "package.json": REPO_ROOT / "web" / "package.json",
+    "mcp/ampy3-mcp/pyproject.toml": REPO_ROOT / "mcp" / "ampy3-mcp" / "pyproject.toml",
+    "mcp/ampy3-mcp/pyproject.toml (ampy3-client pin)": (
+        REPO_ROOT / "mcp" / "ampy3-mcp" / "pyproject.toml"
+    ),
+    "clients/python/pyproject.toml": REPO_ROOT / "clients" / "python" / "pyproject.toml",
 }
 
 VERSION_PATTERNS = {
     "pyproject.toml": r'^version\s*=\s*"(?P<version>[^"]+)"',
     "__init__.py": r'^__version__\s*=\s*"(?P<version>[^"]+)"',
     "package.json": r'^\s*"version"\s*:\s*"(?P<version>[^"]+)"',
+    "mcp/ampy3-mcp/pyproject.toml": r'^version\s*=\s*"(?P<version>[^"]+)"',
+    "mcp/ampy3-mcp/pyproject.toml (ampy3-client pin)": (r'^\s*"ampy3-client==(?P<version>[^"]+)"'),
+    "clients/python/pyproject.toml": r'^version\s*=\s*"(?P<version>[^"]+)"',
 }
 
 VERSION_RE = re.compile(r"^\d+\.\d+\.\d+$")
 
-USAGE = f"Usage: python {Path(__file__).name} 0.2.0 | major | minor | patch | check"
+USAGE = (
+    f"Usage: python {Path(__file__).name} 0.2.0 | major | minor | patch | check"
+    "  (shared app/client/mcp version)"
+)
 
 
 def read_current(name: str) -> str | None:
@@ -78,20 +98,44 @@ def atomic_write(path: Path, text: str) -> None:
         raise
 
 
+def _replace_version(text: str, name: str, version: str) -> str:
+    match = re.search(VERSION_PATTERNS[name], text, re.MULTILINE)
+    if match is None:
+        raise RuntimeError(
+            f"Could not locate the version field for {name} in {VERSION_PATHS[name]}"
+        )
+    start, end = match.span("version")
+    return f"{text[:start]}{version}{text[end:]}"
+
+
 def _render_version(name: str, version: str) -> tuple[str, str]:
     """Return ``(current_text, new_text)`` for *name* with *version* applied."""
     path = VERSION_PATHS[name]
     text = path.read_text(encoding="utf-8")
-    match = re.search(VERSION_PATTERNS[name], text, re.MULTILINE)
-    if match is None:
-        raise RuntimeError(f"Could not locate the version field in {path}")
-    start, end = match.span("version")
-    return text, f"{text[:start]}{version}{text[end:]}"
+    return text, _replace_version(text, name, version)
+
+
+def _grouped_targets() -> dict[Path, list[str]]:
+    """Group version targets by physical file, preserving insertion order.
+
+    ``mcp/ampy3-mcp/pyproject.toml`` carries two targets (the project version
+    and its exact ``ampy3-client`` pin); both are rendered and written in one
+    atomic file write so the file can never be left half-updated.
+    """
+    grouped: dict[Path, list[str]] = {}
+    for name, path in VERSION_PATHS.items():
+        grouped.setdefault(path, []).append(name)
+    return grouped
 
 
 def write_version(name: str, version: str) -> None:
-    _, rendered = _render_version(name, version)
-    atomic_write(VERSION_PATHS[name], rendered)
+    path = VERSION_PATHS[name]
+    names = _grouped_targets()[path]
+    text = path.read_text(encoding="utf-8")
+    rendered = text
+    for target in names:
+        rendered = _replace_version(rendered, target, version)
+    atomic_write(path, rendered)
 
 
 def increment(current: str, part: str) -> str:
@@ -107,12 +151,13 @@ def increment(current: str, part: str) -> str:
 
 def verify(version: str) -> bool:
     ok = True
+    width = max(len(name) for name in VERSION_PATHS)
     for name in VERSION_PATHS:
         value = read_current(name)
         matches = value == version
         ok = ok and matches
         marker = "OK" if matches else "MISMATCH"
-        print(f"  {name:<18} {value or 'MISSING':<12} {marker}")
+        print(f"  {name:<{width}} {value or 'MISSING':<12} {marker}")
     return ok
 
 
@@ -145,22 +190,35 @@ def bump(raw: str) -> None:
         return
 
     print(f"Bumping version {current} -> {new}")
-    # Render every file first, then write each atomically. If a write fails
-    # part-way, roll the already-written files back to their previous
-    # contents so a crashed bump never leaves the three locations split
-    # between the old and new versions.
-    rendered = {name: _render_version(name, new) for name in VERSION_PATHS}
+    # Render every file first, then write each unique file atomically. If a
+    # write fails part-way, roll the already-written files back to their
+    # previous contents so a crashed bump never leaves the shared locations
+    # split between the old and new versions (including the mcp file's
+    # version + ampy3-client pin, which share one atomic write).
     previous_by_name = {name: read_current(name) for name in VERSION_PATHS}
-    written: list[str] = []
+    files = _grouped_targets()
+    previous_contents: dict[Path, str] = {}
+    rendered: dict[Path, str] = {}
+    for path, names in files.items():
+        text = path.read_text(encoding="utf-8")
+        updated = text
+        for name in names:
+            updated = _replace_version(updated, name, new)
+        previous_contents[path] = text
+        rendered[path] = updated
+
+    width = max(len(name) for name in VERSION_PATHS)
+    written: list[Path] = []
     try:
-        for name in VERSION_PATHS:
-            atomic_write(VERSION_PATHS[name], rendered[name][1])
-            written.append(name)
-            print(f"  {name:<18} {previous_by_name[name]} -> {new}")
+        for path, names in files.items():
+            atomic_write(path, rendered[path])
+            written.append(path)
+            for name in names:
+                print(f"  {name:<{width}} {previous_by_name[name]} -> {new}")
     except BaseException:
-        for name in written:
+        for path in written:
             with suppress(OSError):
-                atomic_write(VERSION_PATHS[name], rendered[name][0])
+                atomic_write(path, previous_contents[path])
         raise
 
     print("Verifying...")
@@ -168,6 +226,10 @@ def bump(raw: str) -> None:
         print(f"ERROR: not all locations were updated to {new}")
         sys.exit(1)
     print("Done.")
+    print(
+        "Next: run `uv lock` in the root, clients/python and mcp/ampy3-mcp, "
+        "then regenerate the root requirements.lock/requirements-dev.lock exports."
+    )
 
 
 if __name__ == "__main__":

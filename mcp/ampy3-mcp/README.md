@@ -194,10 +194,13 @@ non-root user with a stdio entrypoint. Build from the repository root:
 docker build -f mcp/ampy3-mcp/Dockerfile -t ampy3-mcp:dev .
 ```
 
-`.github/workflows/publish-ampy3-mcp.yml` is tag-gated
-(`ampy3-mcp-v*`) and operator-gated (the `ghcr-ampy3-mcp` environment) and
-publishes `ghcr.io/jakeperalta7/ampy3-mcp` with `0.1.0`, `latest` and `sha-*`
-tags. A digest-pinned mcp-gateway catalog entry can only be added after a real
+`.github/workflows/publish-ampy3-mcp.yml` uses the shared Ampy3 release tag
+(`v<version>`, one tag releases the app, `ampy3-client` and `ampy3-mcp`) and
+is operator-gated (the `ghcr-ampy3-mcp` environment). It verifies the shared
+versions agree, waits for `ampy3-client==<version>` to appear on PyPI before
+building (the client publish is separately approved), and publishes
+`ghcr.io/jakeperalta7/ampy3-mcp` with `0.1.0`, `latest` and `sha-*` tags. A
+digest-pinned mcp-gateway catalog entry can only be added after a real
 published digest exists (ADR 0005); the hub's `ghcr` edge from `ampy3` to
 `mcp-gateway` in `repos.yaml` likewise waits for that digest. Adding such an
 entry is a separate operator decision.

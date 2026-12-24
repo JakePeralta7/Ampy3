@@ -109,9 +109,9 @@ uv run --frozen python bump_version.py patch     # Increment major | minor | pat
 uv run --frozen python bump_version.py check     # Verify all locations agree; edit nothing
 ```
 
-The app version is defined in exactly three places (`pyproject.toml`, `src/app/__init__.py`, `web/package.json`) and must stay in sync. `pyproject.toml` is the source of truth; always use this script instead of editing them by hand.
+The app, `ampy3-client` and `ampy3-mcp` share one release version. It is defined in exactly five files (`pyproject.toml`, `src/app/__init__.py`, `web/package.json`, `clients/python/pyproject.toml`, `mcp/ampy3-mcp/pyproject.toml`) plus mcp's exact `ampy3-client==<version>` pin, and all must stay in sync. Root `pyproject.toml` is the source of truth; always use this script instead of editing them by hand. After bumping, run `uv lock` in the root, `clients/python` and `mcp/ampy3-mcp`, and regenerate the root `requirements.lock`/`requirements-dev.lock` exports.
 
-Releasing = commit the bump, tag `vX.Y.Z`, push both: pushing a `v*` tag triggers `.github/workflows/release.yml`, which builds and pushes the single `ghcr.io/jakeperalta7/ampy3` app image used by both the `web` and `worker` services (also refreshed to `latest` on main pushes) and creates a GitHub Release.
+Releasing = commit the bump, tag `vX.Y.Z`, push both: the single shared `v*` tag triggers `.github/workflows/release.yml` (builds and pushes the single `ghcr.io/jakeperalta7/ampy3` app image used by both the `web` and `worker` services, also refreshed to `latest` on main pushes, and creates a GitHub Release), `.github/workflows/publish-ampy3-client.yml` (publishes `ampy3-client` to PyPI after the `pypi-ampy3-client` environment approval) and `.github/workflows/publish-ampy3-mcp.yml` (publishes `ghcr.io/jakeperalta7/ampy3-mcp` after `ghcr-ampy3-mcp` approval, waiting for that exact `ampy3-client` version on PyPI before its Docker build). The legacy per-component tag prefixes are retired for future releases.
 
 ### Database migrations
 
