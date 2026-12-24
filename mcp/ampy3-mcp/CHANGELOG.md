@@ -6,6 +6,12 @@ All notable changes to `ampy3-mcp` are documented here. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- Build tooling upgraded to uv CLI 0.14.0 and `uv_build` 0.14.x, producing
+  pax source distributions with POSIX tar headers (PyPI's GNU-tar
+  deprecation); the Dockerfile uv stage uses the uv 0.14.0 index digest.
+
 ## [0.1.0] - 2026-12-24
 
 ### Added

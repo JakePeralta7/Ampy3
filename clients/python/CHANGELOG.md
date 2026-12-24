@@ -4,6 +4,14 @@ All notable changes to `ampy3-client` are documented here. The format follows
 Keep a Changelog and the project uses SemVer, with the client major tracking
 the Ampy3 API path major.
 
+## [Unreleased]
+
+### Changed
+
+- Build backend upgraded to `uv_build` 0.14.x, producing pax source
+  distributions with POSIX tar headers (PyPI's GNU-tar deprecation);
+  `scripts/check_wheel.py` now validates the sdist name and headers too.
+
 ## [0.1.0] - 2026-12-24
 
 ### Added

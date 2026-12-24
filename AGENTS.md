@@ -187,9 +187,13 @@ there is no Renovate config and no local `docs/toolchain.md`.
 
 Exceptions from the ecosystem baseline:
 
-- `uv`: three CI jobs pin the uv CLI to `0.11.32` through `setup-uv`
-  (`version: "0.11.32"`), although the action itself is the canonical
-  `v10.4.2@36300bab3f61b84e19f32b6bd26b7897f3c7e951`.
+- `uv`: five CI jobs (`lockfile`, `python-client`, `ampy3-mcp`, `docs`,
+  `dependency-audit`) plus the `publish-ampy3-client.yml` build job pin the
+  uv CLI to `0.14.0` through `setup-uv` (`version: "0.14.0"`), although the
+  action itself is the canonical
+  `v10.4.2@36300bab3f61b84e19f32b6bd26b7897f3c7e951`. Both the client and MCP
+  build backends require `uv_build>=0.14.0,<0.15` and emit pax source
+  distributions instead of the deprecated GNU-tar headers.
 - `Python floor`: `requires-python = ">=3.15"` is ahead of the baseline
   `>=3.14`; the 3.15 runtime matches CI and the image.
 

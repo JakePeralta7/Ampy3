@@ -10,9 +10,9 @@ WORKDIR /app
 # Build dependencies for wheels without a manylinux build of their own.
 RUN apt-get update && apt-get install -y --no-install-recommends build-essential && rm -rf /var/lib/apt/lists/*
 
-# Install uv (digest-pinned for reproducibility; Dependabot cannot update
-# COPY --from images, so bump this digest manually).
-COPY --from=ghcr.io/astral-sh/uv@sha256:df4cae8f3a96d175e2e5f992e597550000edbe78fdc2594d5cd8de1a217f504c /uv /uvx /bin/
+# Install uv 0.14.0 (digest-pinned for reproducibility; Dependabot cannot
+# update COPY --from images, so bump this digest manually).
+COPY --from=ghcr.io/astral-sh/uv@sha256:63f073253f2826c7776cfd6072c08003422c4ada0ed87c7edc734ad2358f2c7f /uv /uvx /bin/
 
 # Dependencies layer (cached independently of app source).
 COPY mcp/ampy3-mcp/pyproject.toml mcp/ampy3-mcp/uv.lock mcp/ampy3-mcp/README.md mcp/ampy3-mcp/LICENSE ./

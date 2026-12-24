@@ -8,6 +8,14 @@ changes are recorded in git history and GitHub releases.
 
 ## [Unreleased]
 
+### Changed
+
+- Build tooling upgraded to uv CLI 0.14.0 (`setup-uv` version and the
+  digest-pinned uv image in the MCP Dockerfile) and `uv_build` 0.14.x for
+  `ampy3-client` and `ampy3-mcp`. Source distributions now use pax headers,
+  resolving PyPI's GNU-tar deprecation warning, and the client build check
+  rejects GNU-style, missing/extra, or mismatched sdists.
+
 ## [0.1.0] - 2026-12-24
 
 ### Added

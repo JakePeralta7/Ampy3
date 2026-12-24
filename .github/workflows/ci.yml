@@ -277,7 +277,7 @@ jobs:
 
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
-          version: "0.11.32"
+          version: "0.14.0"
 
       - name: Verify uv.lock is current
         run: uv lock --check
@@ -304,7 +304,7 @@ jobs:
 
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
-          version: "0.11.32"
+          version: "0.14.0"
           # The client's floor is >=3.14, independent of the server's 3.15.
           python-version: "3.14"
           enable-cache: true
@@ -363,7 +363,7 @@ jobs:
 
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
-          version: "0.11.32"
+          version: "0.14.0"
           # The MCP floor is >=3.14, independent of the server's 3.15.
           python-version: "3.14"
           enable-cache: true
@@ -406,7 +406,7 @@ jobs:
 
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
-          version: "0.11.32"
+          version: "0.14.0"
 
       # Lockfile-based install: uv syncs the docs extra from uv.lock
       # (--frozen fails if the lockfile is stale).
@@ -461,7 +461,7 @@ jobs:
 
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
-          version: "0.11.32"
+          version: "0.14.0"
 
       - name: Vulnerability scan (uv audit)
         # PYSEC-2026-282 (also GHSA-9cfw-f3f9-7mm7) is the CVE-2026-31072

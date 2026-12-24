@@ -239,6 +239,10 @@ uv build --no-sources
 uv run python scripts/check_wheel.py
 ```
 
+`scripts/check_wheel.py` validates the wheel contents/metadata and that the
+single sdist matches the project name/version with POSIX/pax tar headers
+(GNU-style sdists are rejected).
+
 The generated models read `web/src/api/openapi.json` from the Ampy3 repository
 root; never edit `src/ampy3_client/models/_generated.py` by hand.
 

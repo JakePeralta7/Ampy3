@@ -24,7 +24,8 @@ like `mcp/ampy3-mcp` will. It is **not** a uv workspace member: do not add
 - Regenerate wire models: `uv run python scripts/generate_models.py`; commit the
   result and keep `git diff --exit-code -- src/ampy3_client/models/_generated.py`
   clean.
-- Build: `uv build --no-sources`, then `uv run python scripts/check_wheel.py`.
+- Build: `uv build --no-sources`, then `uv run python scripts/check_wheel.py`
+  (validates the wheel and that the sdist uses POSIX/pax tar headers).
 
 ## Layout
 
@@ -52,7 +53,8 @@ like `mcp/ampy3-mcp` will. It is **not** a uv workspace member: do not add
   writes `models/_generated.py`.
 - `scripts/check_openapi_contract.py` -- registry vs snapshot coverage,
   security reachability, path parameters and model checks.
-- `scripts/check_wheel.py` -- wheel contents/metadata gate after a build.
+- `scripts/check_wheel.py` -- wheel contents/metadata and sdist name/pax-header
+  gate after a build.
 
 Layering (enforced by import-linter): models at the bottom, then errors,
 transport, registry, executor, pagination, resources, client. `models` never
