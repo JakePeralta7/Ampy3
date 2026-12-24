@@ -1053,7 +1053,7 @@ async def test_paginated_tracks_commit_does_not_delete_offpage_tracks():
 # ── PG-gated: window latest-per-target parity + retention cascade ──
 #
 # Runs only when AMPY3_TEST_DATABASE_URL is set (CI migration job, or a
-# throwaway local postgres:18-alpine); skipped with a reason otherwise,
+# throwaway local postgres:19-alpine); skipped with a reason otherwise,
 # following tests/test_migrations.py. Window functions and FK cascade
 # deletes are dialect behaviour the sqlite/fake tests cannot prove.
 

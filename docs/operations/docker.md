@@ -19,7 +19,7 @@ flowchart LR
 |---------|-------|------|
 | `web` | `ghcr.io/jakeperalta7/ampy3:TAG` | FastAPI + Uvicorn + APScheduler |
 | `worker` | `ghcr.io/jakeperalta7/ampy3:TAG` | Celery worker that runs sync tasks (same image, different entrypoint/command) |
-| `postgres` | `postgres:18-alpine` (digest-pinned in Compose) | Async + sync DB engine |
+| `postgres` | `postgres:19-alpine` (digest-pinned in Compose) | Async + sync DB engine |
 | `valkey` | `valkey/valkey` (digest-pinned in Compose) | Celery broker + result backend |
 
 Both app services run the same image. `worker` only overrides the container

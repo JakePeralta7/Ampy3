@@ -93,8 +93,9 @@ def resolve_pg_dump(explicit: str | None) -> str:
     """Locate the pg_dump binary: CLI argument, then the
     AMPY3_PG_DUMP_BIN environment variable, then pg_dump on PATH.
 
-    The app image ships postgresql-client (see Dockerfile), so an
-    in-image run finds it on PATH; operator-side runs can point
+    The app image ships postgresql-client-19 (see Dockerfile) to match the
+    Postgres server major, so an in-image run finds pg_dump on PATH;
+    operator-side runs can point
     AMPY3_PG_DUMP_BIN (or --pg-dump-bin) at any compatible binary.
     """
     return _resolve_pg_dump(explicit, env_var=_PG_DUMP_ENV_VAR)

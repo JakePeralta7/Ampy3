@@ -27,7 +27,7 @@ Configuration, in precedence order:
 The database password is passed to `pg_dump` via the `PGPASSWORD` environment variable — never on the command line, in the manifest, or in logs.
 
 !!! warning "`pg_dump` major version must be >= the server major"
-    `pg_dump` refuses to dump a server newer than itself ("server version mismatch"). The app image ships `postgresql-client` from its Python base image, whose major may lag the Postgres major pinned in `compose.yaml` — check with `pg_dump --version` against the server version, and if they mismatch, point `--pg-dump-bin` / `AMPY3_PG_DUMP_BIN` at a matching binary (run the producer operator-side, or use the database container's own tools). The producer does not care which compatible binary you supply; it fails fast with a clear error when none is found.
+    `pg_dump` refuses to dump a server newer than itself ("server version mismatch"). The app image ships `postgresql-client-19` from the PostgreSQL apt repository to match the Postgres 19 major pinned in `compose.yaml` — check with `pg_dump --version` against the server version, and if you run a newer server major, point `--pg-dump-bin` / `AMPY3_PG_DUMP_BIN` at a matching binary (run the producer operator-side, or use the database container's own tools). The producer does not care which compatible binary you supply; it fails fast with a clear error when none is found.
 
 A finished set looks like:
 
