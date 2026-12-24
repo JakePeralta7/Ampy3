@@ -7,7 +7,7 @@ name: ampy3-dev
 # server on http://localhost:5173, proxying /api to the web service.
 services:
   postgres:
-    image: postgres:18-alpine@sha256:0115267ab5a509022df9319c77be365cef335adb71556c75f60f5360ee247e71
+    image: postgres:19-alpine@sha256:6b82e2d3451fb17269ec8993e3aaad8e02f8d729c8c207a0a3cb83a3e938b6b8
   web:
     build:
       context: .
@@ -42,7 +42,7 @@ services:
 
   frontend:
     # Digest-pin matches the web-builder stage in the Dockerfile.
-    image: node:26-alpine@sha256:0b8e30cad39525bc7475b098af04fae90f37a981945a51bc129288087ec9129f
+    image: node:26-alpine@sha256:5f34ae846dc28d3666d2929d94301a3cf79ca946c36f467525ee869dfb171e33
     working_dir: /app/web
     environment:
       - VITE_PROXY_TARGET=http://web:8000
