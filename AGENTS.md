@@ -111,7 +111,7 @@ uv run --frozen python bump_version.py check     # Verify all locations agree; e
 
 The app version is defined in exactly three places (`pyproject.toml`, `src/app/__init__.py`, `web/package.json`) and must stay in sync. `pyproject.toml` is the source of truth; always use this script instead of editing them by hand.
 
-Releasing = commit the bump, tag `vX.Y.Z`, push both: pushing a `v*` tag triggers `.github/workflows/release.yml`, which builds and pushes the single `ghcr.io/jakeperalta7/ampy3-web` app image used by both the `web` and `worker` services (also refreshed to `latest` on main pushes) and creates a GitHub Release.
+Releasing = commit the bump, tag `vX.Y.Z`, push both: pushing a `v*` tag triggers `.github/workflows/release.yml`, which builds and pushes the single `ghcr.io/jakeperalta7/ampy3` app image used by both the `web` and `worker` services (also refreshed to `latest` on main pushes) and creates a GitHub Release.
 
 ### Database migrations
 

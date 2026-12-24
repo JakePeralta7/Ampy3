@@ -60,6 +60,10 @@ changes are recorded in git history and GitHub releases.
 
 ### Changed
 
+- The published single app image is now `ghcr.io/jakeperalta7/ampy3`
+  (replacing `ghcr.io/jakeperalta7/ampy3-web`); operators pulling the app
+  image directly should update the image reference. Both the `web` and
+  `worker` Compose services still run the same image.
 - Consolidated `web` and `worker` onto one app image
   (`ghcr.io/jakeperalta7/ampy3-web`). The `worker` Compose service now runs
   that same image with an explicit `entrypoint`/`command` override instead of

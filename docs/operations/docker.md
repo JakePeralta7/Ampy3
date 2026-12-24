@@ -17,8 +17,8 @@ flowchart LR
 
 | Service | Image | Role |
 |---------|-------|------|
-| `web` | `ghcr.io/jakeperalta7/ampy3-web:TAG` | FastAPI + Uvicorn + APScheduler |
-| `worker` | `ghcr.io/jakeperalta7/ampy3-web:TAG` | Celery worker that runs sync tasks (same image, different entrypoint/command) |
+| `web` | `ghcr.io/jakeperalta7/ampy3:TAG` | FastAPI + Uvicorn + APScheduler |
+| `worker` | `ghcr.io/jakeperalta7/ampy3:TAG` | Celery worker that runs sync tasks (same image, different entrypoint/command) |
 | `postgres` | `postgres:18-alpine` (digest-pinned in Compose) | Async + sync DB engine |
 | `valkey` | `valkey/valkey` (digest-pinned in Compose) | Celery broker + result backend |
 

@@ -3,7 +3,7 @@ name: ampy3
 # One app image for both services. The worker runs the same image as web and
 # only overrides the entrypoint/command below, so there is a single manifest,
 # tag set and SBOM to publish.
-x-ampy3-image: &ampy3-image ghcr.io/jakeperalta7/ampy3-web:${AMPY3_IMAGE_TAG:-latest}
+x-ampy3-image: &ampy3-image ghcr.io/jakeperalta7/ampy3:${AMPY3_IMAGE_TAG:-latest}
 x-ampy3-build: &ampy3-build
   context: .
   target: web

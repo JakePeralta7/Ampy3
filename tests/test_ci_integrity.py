@@ -135,17 +135,22 @@ def test_compose_web_and_worker_share_one_image():
     web = compose["services"]["web"]
     worker = compose["services"]["worker"]
     assert web["image"] == worker["image"]
+    assert web["image"].startswith("ghcr.io/jakeperalta7/ampy3:")
     assert web["build"]["target"] == worker["build"]["target"] == "web"
     assert "ampy3-worker" not in compose_text
+    assert "ampy3-web" not in compose_text
 
 
 def test_release_publishes_one_app_image():
-    release = yaml.safe_load((REPO_ROOT / ".github" / "workflows" / "release.yml").read_text())
+    release_text = (REPO_ROOT / ".github" / "workflows" / "release.yml").read_text()
+    release = yaml.safe_load(release_text)
     steps = release["jobs"]["build-and-push"]["steps"]
     metadata = [step for step in steps if step.get("uses", "").startswith("docker/metadata-action")]
     pushes = [step for step in steps if step.get("uses", "").startswith("docker/build-push-action")]
     assert len(metadata) == 1
-    assert metadata[0]["with"]["images"].endswith("/ampy3-web")
+    assert metadata[0]["with"]["images"].endswith("/ampy3")
+    assert "ampy3-web" not in release_text
+    assert "ampy3-worker" not in release_text
     assert len(pushes) == 1
     assert pushes[0]["with"]["target"] == "web"
 

@@ -69,7 +69,7 @@ jobs:
         id: meta
         uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6
         with:
-          images: ${{ env.REGISTRY }}/${{ steps.owner.outputs.name }}/ampy3-web
+          images: ${{ env.REGISTRY }}/${{ steps.owner.outputs.name }}/ampy3
           tags: |
             type=sha,prefix=sha-
             type=raw,value=latest,enable=${{ github.ref == 'refs/heads/main' }}
