@@ -144,6 +144,18 @@ Total loss (new host, empty disks):
 3. `docker compose up --build -d`
 4. Verify: `curl http://localhost:8000/health/ready`
 
+## Major PostgreSQL upgrades
+
+The Compose stack pins PostgreSQL 19. Existing data volumes from PostgreSQL 18 (and earlier) cannot be used in place: PostgreSQL 18 stores its cluster under `/var/lib/postgresql/18/docker` inside the `/var/lib/postgresql` mount, and the official PG19 entrypoint refuses to start when those guarded old-version data paths are present. This is not a drop-in `pull`/`up` upgrade.
+
+To carry existing data forward:
+
+1. With the old stack running, take a `pg_dumpall` dump using the database container's matching-major tools (this includes roles and all databases), and separately copy or snapshot the entire `postgres_data` volume as a rollback safety net.
+2. Stop the old stack. Start a fresh PostgreSQL 19 cluster on a new, empty volume and restore the `pg_dumpall` SQL dump into it with the matching client; then start the app stack against that fresh database and verify `/health/ready` and the persisted data.
+3. Alternatively, perform an explicit `pg_upgrade` with matching old/new binaries, or relocate the old data directories out of the guarded `/var/lib/postgresql/*/docker` paths before starting PG19. Never start PG19 against an unmodified PG18 volume.
+
+The regular backup producer above is also usable before a major-version migration; its custom-format dump can be restored into a fresh PG19 cluster with a matching `pg_restore`.
+
 ## What to back up
 
 | Data | Where | Backup method |

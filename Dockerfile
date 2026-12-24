@@ -44,9 +44,11 @@ FROM python:3.15-slim@sha256:b70a7fb3e60ceaf202ec9643be7d05cfddd334840ec58c54cda
 # PostgreSQL 19 client tools (pg_dump/pg_restore) for the backup producer,
 # matching the server major pinned in compose.yaml. Debian's own
 # postgresql-client may lag the server major and pg_dump refuses to dump a
-# newer server. The series name must match this base image's Debian release.
-RUN DEBIAN_FRONTEND=noninteractive apt-get update \
-    && apt-get install -y --no-install-recommends ca-certificates curl gnupg \
+# newer server. The series name must match this base image's Debian release;
+# apt verifies the key via Signed-By (gpgv), so gnupg is not required.
+RUN export DEBIAN_FRONTEND=noninteractive \
+    && apt-get update \
+    && apt-get install -y --no-install-recommends ca-certificates curl \
     && install -d /usr/share/postgresql-common/pgdg \
     && curl -fsSL -o /usr/share/postgresql-common/pgdg/apt.postgresql.org.asc \
         https://www.postgresql.org/media/keys/ACCC4CF8.asc \

@@ -179,6 +179,24 @@ def test_postgres_image_is_pg19_and_digest_pinned_everywhere():
     assert len(set(images.values())) == 1, f"Postgres image drift across services: {images}"
 
 
+def test_app_image_installs_matching_pg19_client_from_pgdg():
+    # Keep the backup tools' major in step with the pinned server major:
+    # pg_dump/pg_restore refuse a newer server, and unversioned Debian
+    # postgresql-client can lag behind. The PGDG series matches the trixie
+    # (Debian 13) python:3.15-slim base image.
+    dockerfile = (REPO_ROOT / "Dockerfile").read_text(encoding="utf-8")
+    without_comments = "\n".join(
+        line for line in dockerfile.splitlines() if not line.lstrip().startswith("#")
+    )
+    logical = re.sub(r"\\\n", " ", without_comments)
+    installs = re.findall(r"apt-get install\b[^&]*", logical)
+    packages = {token for install in installs for token in install.split()}
+    clients = {package for package in packages if package.startswith("postgresql-client")}
+    assert clients == {"postgresql-client-19"}, f"Dockerfile PostgreSQL client drift: {clients}"
+    assert "trixie-pgdg" in dockerfile
+    assert "DEBIAN_FRONTEND=noninteractive" in dockerfile
+
+
 def test_release_publishes_one_app_image():
     release_text = (REPO_ROOT / ".github" / "workflows" / "release.yml").read_text()
     release = yaml.safe_load(release_text)

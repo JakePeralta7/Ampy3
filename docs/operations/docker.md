@@ -56,6 +56,9 @@ Every service has a Docker-level healthcheck:
 
 There is **no cookie volume mount** — YouTube Music authentication is pasted in via Settings → Sources and persisted in the Postgres `config` table.
 
+!!! warning "Major PostgreSQL upgrades are not in-place"
+    The stack pins PostgreSQL 19, whose official entrypoint refuses to start on an existing PostgreSQL 18 volume carrying data under `/var/lib/postgresql/18/docker` (guarded old-data paths; earlier majors are likewise not usable in place). Before switching images, take a `pg_dumpall` backup with the matching client and back up the entire `postgres_data` volume. Restore the SQL dump into a fresh PostgreSQL 19 cluster on an empty volume, run `pg_upgrade`, or relocate the old data out of the guarded `/var/lib/postgresql/*/docker` paths before starting PG19. Do not treat a `pull`/`up` as a drop-in database major upgrade; see [Backup & restore](backup-restore.md#major-postgresql-upgrades).
+
 ## Common commands
 
 ```bash
@@ -107,6 +110,9 @@ docker compose up --build -d       # rebuild the app image if code changed
 ```
 
 Migrations run automatically at API startup via `init_db()` in `src/app/db.py`. If a migration fails, the API exits non‑zero and `docker compose ps` will show `web` as unhealthy — check `docker compose logs web`.
+
+!!! warning "Upgrading from PostgreSQL 18 (or earlier)"
+    `docker compose pull` and `docker compose up` are not a drop-in database major upgrade: the PostgreSQL 19 entrypoint refuses an existing PostgreSQL 18 data volume. Take a `pg_dumpall` backup and back up `postgres_data`, then restore into a fresh PG19 volume or run `pg_upgrade`; see [Backup & restore](backup-restore.md#major-postgresql-upgrades).
 
 ## Networking
 
