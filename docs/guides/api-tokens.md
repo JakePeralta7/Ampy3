@@ -92,7 +92,7 @@ When `require_auth=false`:
 
 ## Contract
 
-The committed OpenAPI snapshot (`web/src/api/openapi.json`, exported by
+The committed OpenAPI snapshot (`contracts/openapi-v1.json`, exported by
 `tools/export_openapi.py`) declares `bearerAuth` and `cookieAuth` security
 schemes. Public operations have stable operation IDs; token operations are
 `list_api_tokens`, `create_api_token`, `rotate_api_token` and

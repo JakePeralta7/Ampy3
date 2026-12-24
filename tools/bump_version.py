@@ -16,7 +16,7 @@ After bumping, refresh the locks, exports and generated OpenAPI snapshot (this
 script never runs uv, git or other tools):
 
     uv lock                                     # root, clients/python, mcp/ampy3-mcp
-    python tools/export_openapi.py              # refresh web/src/api/openapi.json info.version
+    python tools/export_openapi.py              # refresh contracts/openapi-v1.json info.version
     regenerate requirements.lock and requirements-dev.lock exports at the root
     pnpm run gen:api                            # in web/, only if generated types change
 
@@ -234,7 +234,7 @@ def bump(raw: str) -> None:
         "Next: run `uv lock` in the root, clients/python and mcp/ampy3-mcp, "
         "regenerate the root requirements.lock/requirements-dev.lock exports, "
         "and run `python tools/export_openapi.py` to refresh "
-        "web/src/api/openapi.json."
+        "contracts/openapi-v1.json."
     )
 
 

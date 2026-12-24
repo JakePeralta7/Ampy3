@@ -131,7 +131,7 @@ root; the deployable app lives in flat `app/`.
 - **pytest asyncio_mode**: Set to `"auto"` in `pyproject.toml` — no need for
   `@pytest.mark.asyncio`.
 - **Generated API types**: `web/src/api/schema.d.ts` is generated from the
-  committed `web/src/api/openapi.json` (`openapi-typescript` 7.13.0 in the
+  committed `contracts/openapi-v1.json` (`openapi-typescript` 7.13.0 in the
   `web/gen-api` workspace package; the app itself runs TypeScript 7, which that
   version does not support). After changing a route or schema, run
   `python tools/export_openapi.py`, then `pnpm run gen:api` in `web/`, and

@@ -21,7 +21,7 @@ pnpm run check:contrast          # accent contrast gate (src/accent.css)
 pnpm run check:icons             # host-local icon guardrail
 pnpm run check:icons:canonical   # canonical shared-UI icon check
 pnpm run check:bundle            # bundle budget after build (795 KB)
-pnpm run gen:api                 # regenerate src/api/schema.d.ts from src/api/openapi.json
+pnpm run gen:api                 # regenerate src/api/schema.d.ts from contracts/openapi-v1.json
 pnpm run check:api               # gen:api + git diff --exit-code src/api/schema.d.ts
 ```
 
@@ -33,8 +33,9 @@ pnpm run check:api               # gen:api + git diff --exit-code src/api/schema
   and the `client.ts` HTTP wrapper; `src/api/schema.d.ts` is generated.
 - `src/components/{ui,layout,auth}/` — app primitives, layout wiring and route
   guards; `src/pages/` — top-level routes; `src/lib/` — shared utils/constants.
-- `src/api/openapi.json` — committed backend OpenAPI snapshot exported from the
-  repo root by `python tools/export_openapi.py` (do not hand-edit).
+- `contracts/openapi-v1.json` — canonical committed backend OpenAPI snapshot
+  exported from the repo root by `python tools/export_openapi.py` (do not
+  hand-edit); `src/api/schema.d.ts` is generated from it.
 - `icons/` — Git submodule with the SVG icon set (deliberate ADR 0029
   exception); `scripts/check-icons.mjs` checks host-local icon rules.
 - `gen-api/` — workspace package pinning `openapi-typescript` 7.13.0 +

@@ -22,7 +22,7 @@ def _load(name: str):
 def test_script_paths_resolve_to_the_repo_snapshot_and_package() -> None:
     module = _load("generate_models")
     assert module.ROOT == REPO_ROOT
-    assert module.OPENAPI_PATH == REPO_ROOT / "web" / "src" / "api" / "openapi.json"
+    assert module.OPENAPI_PATH == REPO_ROOT / "contracts" / "openapi-v1.json"
     assert module.OPENAPI_PATH.is_file()
     assert (
         module.DEFAULT_OUTPUT == PROJECT_DIR / "src" / "ampy3_client" / "models" / "_generated.py"
@@ -49,5 +49,5 @@ def test_build_command_is_relative_to_the_repo_root(tmp_path) -> None:
     output = tmp_path / "models.py"
     command = module.build_command(output)
     assert command[1:3] == ["-m", "datamodel_code_generator"]
-    assert "web/src/api/openapi.json" in command
+    assert "contracts/openapi-v1.json" in command
     assert str(output) == command[-1]

@@ -22,7 +22,7 @@
     "check:bundle": "node node_modules/@jakeperalta7/ui-components/scripts/check-bundle.mjs --budget 795",
     "check:api": "pnpm run gen:api && git diff --exit-code -- src/api/schema.d.ts",
     "format": "biome format --write .",
-    "gen:api": "pnpm --filter ampy3-gen-api exec openapi-typescript ../src/api/openapi.json -o ../src/api/schema.d.ts"
+    "gen:api": "pnpm --filter ampy3-gen-api exec openapi-typescript ../../contracts/openapi-v1.json -o ../src/api/schema.d.ts"
   },
   "dependencies": {
     "@hookform/resolvers": "^7.0.24",

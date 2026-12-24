@@ -17,7 +17,7 @@ from ampy3_client import default_registry
 from ampy3_mcp import operations
 
 ROOT = Path(__file__).resolve().parents[3]
-OPENAPI = ROOT / "web" / "src" / "api" / "openapi.json"
+OPENAPI = ROOT / "contracts" / "openapi-v1.json"
 MCP_SRC = ROOT / "mcp" / "ampy3-mcp" / "src"
 
 FORBIDDEN_PREFIXES = (

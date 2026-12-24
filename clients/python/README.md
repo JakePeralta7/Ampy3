@@ -244,7 +244,7 @@ uv run python scripts/check_wheel.py
 single sdist matches the project name/version with POSIX/pax tar headers
 (GNU-style sdists are rejected).
 
-The generated models read `web/src/api/openapi.json` from the Ampy3 repository
+The generated models read `contracts/openapi-v1.json` from the Ampy3 repository
 root; never edit `src/ampy3_client/models/_generated.py` by hand.
 
 ## Releasing

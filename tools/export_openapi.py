@@ -1,6 +1,6 @@
 """Write the API schema the web UI's TypeScript types are generated from.
 
-    python tools/export_openapi.py            # rewrite web/src/api/openapi.json
+    python tools/export_openapi.py            # rewrite contracts/openapi-v1.json
     python tools/export_openapi.py --check    # exit 1 when the file is stale
 
 The schema is never served at runtime; this is the only way it leaves the app.
@@ -27,7 +27,7 @@ os.environ.setdefault("APP_ENV", "development")
 
 from app.main import app  # noqa: E402 - needs the repo root and dummy env above
 
-TARGET = ROOT / "web" / "src" / "api" / "openapi.json"
+TARGET = ROOT / "contracts" / "openapi-v1.json"
 
 
 def _drop_spa_catchall() -> None:

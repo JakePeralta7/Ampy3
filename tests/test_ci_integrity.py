@@ -65,20 +65,36 @@ def test_root_pytest_is_scoped_to_the_backend_suite():
 
 def test_repo_layout_uses_flat_app_and_root_tooling():
     # ADR 0029 normalization: the deployable app is flat app/, root scripts
-    # live under tools/, Alembic config sits at the repo root, and the dev
-    # overlay uses the compose.<purpose>.yaml name.
+    # live under tools/, Alembic config sits at the repo root, the canonical
+    # API contract is contracts/openapi-v1.json, and the dev overlay uses the
+    # compose.<purpose>.yaml name.
     assert (REPO_ROOT / "app" / "main.py").is_file()
     assert not (REPO_ROOT / "src").exists()
     assert (REPO_ROOT / "tools" / "bump_version.py").is_file()
     assert not (REPO_ROOT / "bump_version.py").exists()
     assert (REPO_ROOT / "alembic.ini").is_file()
+    assert (REPO_ROOT / "contracts" / "openapi-v1.json").is_file()
+    assert not (REPO_ROOT / "web" / "src" / "api" / "openapi.json").exists()
     assert (REPO_ROOT / "compose.dev.yaml").is_file()
     assert not (REPO_ROOT / "docker-compose.dev.yml").exists()
     dockerfile = (REPO_ROOT / "Dockerfile").read_text(encoding="utf-8")
     assert "COPY app/ ./app" in dockerfile
     assert "COPY src/" not in dockerfile
     assert "ENV PYTHONPATH=/app\n" in dockerfile
-    assert not (REPO_ROOT / "deploy").exists()
+    # deploy/ is optional for deployment-only assets (ADR 0029), but canonical
+    # Compose/Dockerfiles must never live there.
+    deploy = REPO_ROOT / "deploy"
+    if deploy.exists():
+        canonical = [
+            path.relative_to(REPO_ROOT).as_posix()
+            for path in deploy.rglob("*")
+            if path.is_file()
+            and (
+                (path.name.startswith("compose") and path.suffix in {".yaml", ".yml"})
+                or "Dockerfile" in path.name
+            )
+        ]
+        assert canonical == [], f"canonical Compose/Dockerfiles under deploy/: {canonical}"
 
 
 def test_mypy_ratchet_baseline_exists_on_disk():

@@ -16,7 +16,7 @@ from ampy3_client.registry import OperationRegistry
 
 PROJECT_DIR = Path(__file__).resolve().parents[1]
 REPO_ROOT = PROJECT_DIR.parents[1]
-OPENAPI_PATH = REPO_ROOT / "web" / "src" / "api" / "openapi.json"
+OPENAPI_PATH = REPO_ROOT / "contracts" / "openapi-v1.json"
 
 
 def _load():

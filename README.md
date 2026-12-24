@@ -42,6 +42,7 @@ and [docs/guides/auth.md](docs/guides/auth.md).
 - `app/` — deployable FastAPI + Celery backend (`app/main.py` is the ASGI app;
   `app/api`, `app/core`, `app/services`, `app/worker`, `app/schemas`).
 - `alembic/` + `alembic.ini` — PostgreSQL migrations; `migrate.py` CLI.
+- `contracts/openapi-v1.json` — canonical committed OpenAPI contract.
 - `web/` — React + TypeScript SPA (Vite, Tailwind, Biome); `web/icons` is a
   submodule. Frontend commands live in `web/AGENTS.md`.
 - `clients/python/` — published `ampy3-client` (`src/ampy3_client/` + `py.typed`).

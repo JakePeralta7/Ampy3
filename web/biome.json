@@ -10,7 +10,6 @@
       "!**/coverage",
       "!**/test-results",
       "!**/playwright-report",
-      "!**/src/api/openapi.json",
       "!**/src/api/schema.d.ts",
       "!**/src/features/rules/nodeTypes.snapshot.json"
     ]

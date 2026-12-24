@@ -18,7 +18,7 @@ like `mcp/ampy3-mcp` will. It is **not** a uv workspace member: do not add
 - Registry: `uv run python -m ampy3_client --check` prints the
   operation table and validates it.
 - API contract: `uv run python scripts/check_openapi_contract.py` cross-checks
-  the registry against `web/src/api/openapi.json`; the registry must equal the
+  the registry against `contracts/openapi-v1.json`; the registry must equal the
   bearer-reachable operation set.
 - Tests: `uv run pytest -q` (no network, no real sleeps).
 - Regenerate wire models: `uv run python scripts/generate_models.py`; commit the
@@ -30,7 +30,7 @@ like `mcp/ampy3-mcp` will. It is **not** a uv workspace member: do not add
 ## Layout
 
 - `src/ampy3_client/models/` -- generated wire models only (`_generated.py`
-  comes from `web/src/api/openapi.json`; never hand-edit it).
+  comes from `contracts/openapi-v1.json`; never hand-edit it).
 - `src/ampy3_client/errors.py` -- the error hierarchy and the single problem
   envelope parser.
 - `src/ampy3_client/transport.py` -- protocols, httpx implementations, timeouts
@@ -49,7 +49,7 @@ like `mcp/ampy3-mcp` will. It is **not** a uv workspace member: do not add
 - `src/ampy3_client/client.py` -- `Ampy3Client` / `AsyncAmpy3Client`.
 - `src/ampy3_client/testing.py` -- fake transports and response builders for
   consumers' tests.
-- `scripts/generate_models.py` -- reads `../../web/src/api/openapi.json`,
+- `scripts/generate_models.py` -- reads `../../contracts/openapi-v1.json`,
   writes `models/_generated.py`.
 - `scripts/check_openapi_contract.py` -- registry vs snapshot coverage,
   security reachability, path parameters and model checks.

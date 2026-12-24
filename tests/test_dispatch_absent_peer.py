@@ -1160,7 +1160,7 @@ async def test_token_never_in_get_responses_validation_errors_or_openapi(
     assert TOKEN not in str(excinfo.value)
     assert TOKEN not in json.dumps(excinfo.value.details, default=str)
 
-    openapi_text = (REPO_ROOT / "web" / "src" / "api" / "openapi.json").read_text(encoding="utf-8")
+    openapi_text = (REPO_ROOT / "contracts" / "openapi-v1.json").read_text(encoding="utf-8")
     openapi = json.loads(openapi_text)
     connection_schema = openapi["components"]["schemas"]["IntegrationConnectionOut"]
     assert "token" not in connection_schema["properties"]

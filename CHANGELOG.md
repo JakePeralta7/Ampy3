@@ -47,6 +47,12 @@ changes are recorded in git history and GitHub releases.
     root `screenshots/` (docs assets remain); tightened ignore files and
     removed an absolute host path from a test fixture. `site/` remains
     untracked build output.
+  - Canonical API contract moved to `contracts/openapi-v1.json` (old web
+    contract path removed); `tools/export_openapi.py`, web codegen,
+    `ampy3-client` generation/contract checks, MCP tests, backend contract
+    tests and docs were updated atomically, with `_generated.py` regenerated.
+    Added root `.env.example` (bootstrap keys only), `.editorconfig` and
+    `SECURITY.md`.
 - Root Python dependencies refreshed to the Dependabot targets: `fastapi`
   0.168.3, `mypy` 2.5.0, `ruff` 0.17.8, `prometheus-client` 0.27.0,
   `mkdocs-material` 9.8.3, `pymdown-extensions` 14.0.1 and `pyyaml` 6.0.5,
