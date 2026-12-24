@@ -6,7 +6,8 @@ Guidance for AI agents working on `ampy3-mcp` (`mcp/ampy3-mcp`).
 
 `mcp/ampy3-mcp` has its own `pyproject.toml`, `uv.lock` and `.venv`, exactly
 like `clients/python`. It is **not** a uv workspace member: do not add
-`[tool.uv.workspace]` anywhere, and run uv commands from this directory.
+`[tool.uv.workspace]` anywhere, and run uv commands from this directory. Its
+`ampy3-client==0.1.0` dependency resolves from PyPI (no path source).
 
 ## Commands
 
@@ -19,8 +20,7 @@ like `clients/python`. It is **not** a uv workspace member: do not add
 - Run: `uv run python -m ampy3_mcp` with `AMPY3_URL` and `AMPY3_API_TOKEN`.
 - Integration tier (live, opt-in): `AMPY3_INTEGRATION=1 AMPY3_TEST_URL=... AMPY3_TEST_TOKEN=... uv run pytest -q -m integration`;
   the write round-trip additionally requires `AMPY3_READ_ONLY=false`.
-- Build the image from the Ampy3 repo root (the context must include
-  `clients/python` for the path dependency):
+- Build the image from the Ampy3 repo root (dependencies come from PyPI):
   `docker build -f mcp/ampy3-mcp/Dockerfile -t ampy3-mcp:dev .`
 
 ## Layout / architecture
@@ -100,8 +100,9 @@ like `clients/python`. It is **not** a uv workspace member: do not add
 
 ## Releasing
 
-The GHCR workflow is tag-gated (`ampy3-mcp-v<version>`) and operator-gated
-(`ghcr-ampy3-mcp` environment); it has not been dispatched and the image is
-not published. The version lives in `pyproject.toml`; `__version__` reads the
-installed metadata. Never add an mcp-gateway catalog entry without a real
-published digest.
+`ampy3-client` is consumed at the exact published PyPI pin (`0.1.0`). The GHCR
+workflow is tag-gated (`ampy3-mcp-v<version>`) and operator-gated
+(`ghcr-ampy3-mcp` environment) and publishes
+`ghcr.io/jakeperalta7/ampy3-mcp`. The version lives in `pyproject.toml`;
+`__version__` reads the installed metadata. Never add an mcp-gateway catalog
+entry without a real published digest (ADR 0005).

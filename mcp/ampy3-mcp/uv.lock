@@ -13,26 +13,14 @@ resolution-markers = [
 [[package]]
 name = "ampy3-client"
 version = "0.1.0"
-source = { directory = "../../clients/python" }
+source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "httpx" },
     { name = "pydantic" },
 ]
-
-[package.metadata]
-requires-dist = [
-    { name = "httpx", specifier = ">=0.28.1,<1" },
-    { name = "pydantic", specifier = ">=2.14.4,<3" },
-]
-
-[package.metadata.requires-dev]
-dev = [
-    { name = "datamodel-code-generator", specifier = ">=0.53,<0.54" },
-    { name = "import-linter", specifier = ">=2.17,<3" },
-    { name = "mypy", specifier = ">=2.4,<3" },
-    { name = "pytest", specifier = ">=9.2.0,<10" },
-    { name = "pytest-asyncio", specifier = ">=1.5.0,<2" },
-    { name = "ruff", specifier = ">=0.17.6,<1" },
+sdist = { url = "https://files.pythonhosted.org/packages/44/fa/98c559969c208d480b2e79e594b8f0dc93e306a1c4cac1820da03bfbfe21/ampy3_client-0.1.0.tar.gz", hash = "sha256:d43b4bfc500964cdda2ec260c500da0c5bb9029be816391df23f75030ee26139", size = 42094, upload-time = "2026-12-24T10:50:02.264Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/e9/b2/54be2f9989952c65d600ca853221295f592569628fb2789709e5d27e6a71/ampy3_client-0.1.0-py3-none-any.whl", hash = "sha256:ca87311e15a6a2b5879d395d49db3f5e41a892bb0f3e670d651a6ae17cc603c0", size = 52502, upload-time = "2026-12-24T10:50:01.254Z" },
 ]
 
 [[package]]
@@ -54,7 +42,7 @@ dev = [
 
 [package.metadata]
 requires-dist = [
-    { name = "ampy3-client", directory = "../../clients/python" },
+    { name = "ampy3-client", specifier = "==0.1.0" },
     { name = "mcp", specifier = ">=2.3,<3" },
     { name = "pydantic", specifier = ">=2.14.4,<3" },
 ]

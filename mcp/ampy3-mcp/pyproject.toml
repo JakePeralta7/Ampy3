@@ -13,15 +13,11 @@ classifiers = [
     "Typing :: Typed",
 ]
 dependencies = [
-    # First-party client pinned exactly; the path source keeps the monorepo
-    # checkout resolvable until the PyPI release is published.
+    # First-party client pinned exactly; resolved from PyPI.
     "ampy3-client==0.1.0",
     "mcp>=2.3,<3",
     "pydantic>=2.14.4,<3",
 ]
-
-[tool.uv.sources]
-ampy3-client = { path = "../../clients/python" }
 
 [project.scripts]
 ampy3-mcp = "ampy3_mcp.server:main"

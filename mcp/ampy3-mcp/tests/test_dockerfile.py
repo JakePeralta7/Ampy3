@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import re
+import tomllib
 from pathlib import Path
 
 DOCKERFILE = Path(__file__).resolve().parents[1] / "Dockerfile"
+PYPROJECT = Path(__file__).resolve().parents[1] / "pyproject.toml"
 APP_DOCKERFILE = Path(__file__).resolve().parents[3] / "Dockerfile"
 _DIGEST = re.compile(r"@sha256:[0-9a-f]{64}")
 
@@ -46,7 +48,21 @@ def test_stdio_only_entrypoint() -> None:
     assert "USER app" in text
 
 
-def test_build_context_is_the_repository_root() -> None:
+def test_build_context_is_the_repository_root_without_a_path_dependency() -> None:
     text = DOCKERFILE.read_text(encoding="utf-8")
-    assert "clients/python" in text
-    assert "mcp/ampy3-mcp" in text
+    assert "clients/python" not in text
+    assert "tool.uv.sources" not in text
+    assert (
+        "COPY mcp/ampy3-mcp/pyproject.toml mcp/ampy3-mcp/uv.lock "
+        "mcp/ampy3-mcp/README.md mcp/ampy3-mcp/LICENSE ./" in text
+    )
+    assert "COPY mcp/ampy3-mcp/src ./src" in text
+
+
+def test_dependencies_come_from_the_locked_pypi_export() -> None:
+    text = DOCKERFILE.read_text(encoding="utf-8")
+    assert "uv export --frozen --no-dev --no-emit-project" in text
+    assert "uv pip install --target=/install -r requirements.txt" in text
+    pyproject = tomllib.loads(PYPROJECT.read_text(encoding="utf-8"))
+    assert "ampy3-client==0.1.0" in pyproject["project"]["dependencies"]
+    assert "ampy3-client" not in pyproject.get("tool", {}).get("uv", {}).get("sources", {})

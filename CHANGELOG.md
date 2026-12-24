@@ -12,6 +12,8 @@ changes are recorded in git history and GitHub releases.
 
 ### Added
 
+- `ampy3-client` 0.1.0 is published to PyPI; `ampy3-mcp` now imports it from
+  PyPI and its container image is published to `ghcr.io/jakeperalta7/ampy3-mcp`.
 - Health endpoints: `readyz` alias, readiness bounded to 2 seconds, liveness
   probe in compose, and a JSON 404 guard for SPA routes.
 - `pg_dump` backup producer with a backup manifest and restore documentation.

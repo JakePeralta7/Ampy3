@@ -2,9 +2,10 @@ name: Publish ampy3-mcp image
 
 # Tag-gated and operator-gated: only an `ampy3-mcp-v<version>` tag reaches the
 # publishing job, and that job runs in the protected `ghcr-ampy3-mcp`
-# environment (manual approval). The tag pattern deliberately does not start
-# with `v`, so it can never trigger the app release workflow. This workflow has
-# not been dispatched: the image is not published.
+# environment (manual approval). It publishes
+# `ghcr.io/jakeperalta7/ampy3-mcp` with `sha-*`, version and `latest` tags.
+# The tag pattern deliberately does not start with `v`, so it can never trigger
+# the app release workflow.
 on:
   push:
     tags: ["ampy3-mcp-v*"]

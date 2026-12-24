@@ -1,14 +1,11 @@
 # syntax=docker/dockerfile:1
 # Build from the Ampy3 repository root:
 #   docker build -f mcp/ampy3-mcp/Dockerfile -t ampy3-mcp:dev .
-# The context must include clients/python: ampy3-mcp pins ampy3-client as a
-# path dependency (../../clients/python) until the client is published.
+# Dependencies, including ampy3-client==0.1.0, resolve from PyPI through the
+# committed uv.lock export; the build context needs only mcp/ampy3-mcp.
 
 FROM python:3.15-slim@sha256:b70a7fb3e60ceaf202ec9643be7d05cfddd334840ec58c54cda64242d743e41d AS builder
-# Mirror the monorepo layout: the path dependency is ../../clients/python
-# relative to mcp/ampy3-mcp, and uv refuses a relative path that climbs above
-# the filesystem root.
-WORKDIR /repo/mcp/ampy3-mcp
+WORKDIR /app
 
 # Build dependencies for wheels without a manylinux build of their own.
 RUN apt-get update && apt-get install -y --no-install-recommends build-essential && rm -rf /var/lib/apt/lists/*
@@ -17,11 +14,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends build-essential
 # COPY --from images, so bump this digest manually).
 COPY --from=ghcr.io/astral-sh/uv@sha256:df4cae8f3a96d175e2e5f992e597550000edbe78fdc2594d5cd8de1a217f504c /uv /uvx /bin/
 
-COPY clients/python/pyproject.toml clients/python/README.md clients/python/LICENSE /repo/clients/python/
-COPY clients/python/src /repo/clients/python/src
-
 # Dependencies layer (cached independently of app source).
-COPY mcp/ampy3-mcp/pyproject.toml mcp/ampy3-mcp/uv.lock mcp/ampy3-mcp/README.md ./
+COPY mcp/ampy3-mcp/pyproject.toml mcp/ampy3-mcp/uv.lock mcp/ampy3-mcp/README.md mcp/ampy3-mcp/LICENSE ./
 RUN --mount=type=cache,target=/root/.cache/uv \
     uv export --frozen --no-dev --no-emit-project -o requirements.txt && \
     uv pip install --target=/install -r requirements.txt
