@@ -11,6 +11,9 @@ the Ampy3 API path major.
 - Build backend upgraded to `uv_build` 0.14.x, producing pax source
   distributions with POSIX tar headers (PyPI's GNU-tar deprecation);
   `scripts/check_wheel.py` now validates the sdist name and headers too.
+- Dev generator `datamodel-code-generator` bumped to 0.115.0; wire models are
+  regenerated, and the generator script's isolated ruff pass now uses the
+  Python 3.14 target and applies its safe/unsafe fixes so output stays lint-clean.
 
 ## [0.1.0] - 2026-12-24
 

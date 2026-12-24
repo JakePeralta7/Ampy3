@@ -4,7 +4,14 @@
 from enum import StrEnum
 from typing import Annotated, Any
 
-from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, RootModel, constr
+from pydantic import (
+    AwareDatetime,
+    BaseModel,
+    ConfigDict,
+    Field,
+    RootModel,
+    StringConstraints,
+)
 
 
 class Scope(StrEnum):
@@ -853,8 +860,14 @@ class TargetOpenUrlResponse(BaseModel):
     url: Annotated[str | None, Field(title="Url")] = None
 
 
+type ConfigAdditionalProperty = Annotated[str, Field(max_length=4096)]
+
+
 class TargetTestRequest(BaseModel):
-    config: Annotated[dict[constr(max_length=128), str], Field(title="Config")]
+    config: Annotated[
+        dict[Annotated[str, StringConstraints(max_length=128)], ConfigAdditionalProperty],
+        Field(max_length=50, title="Config"),
+    ]
     target_id: Annotated[str, Field(max_length=50, title="Target Id")]
 
 
@@ -1114,14 +1127,14 @@ class AuditLogListResponse(BaseModel):
 
 class ChartsBundleOut(BaseModel):
     top_artists: Annotated[
-        list[ExploreItemOut] | None, Field(default_factory=list, title="Top Artists")
-    ]
+        list[ExploreItemOut] | None, Field(title="Top Artists", validate_default=True)
+    ] = []
     top_songs: Annotated[
-        list[ExploreItemOut] | None, Field(default_factory=list, title="Top Songs")
-    ]
+        list[ExploreItemOut] | None, Field(title="Top Songs", validate_default=True)
+    ] = []
     top_videos: Annotated[
-        list[ExploreItemOut] | None, Field(default_factory=list, title="Top Videos")
-    ]
+        list[ExploreItemOut] | None, Field(title="Top Videos", validate_default=True)
+    ] = []
 
 
 class ExploreHomeOut(BaseModel):
@@ -1214,7 +1227,7 @@ class SyncDiffItem(BaseModel):
     source_album: Annotated[str | None, Field(title="Source Album")] = None
     source_artist: Annotated[str | None, Field(title="Source Artist")] = None
     source_title: Annotated[str | None, Field(title="Source Title")] = None
-    targets: Annotated[list[TrackTarget] | None, Field(default_factory=list, title="Targets")]
+    targets: Annotated[list[TrackTarget] | None, Field(title="Targets", validate_default=True)] = []
 
 
 class SyncDiffResponse(BaseModel):
@@ -1233,7 +1246,7 @@ class TestRequest(BaseModel):
 
 class TrackDetail(BaseModel):
     source: TrackSource | None = None
-    targets: Annotated[list[TrackTarget] | None, Field(default_factory=list, title="Targets")]
+    targets: Annotated[list[TrackTarget] | None, Field(title="Targets", validate_default=True)] = []
 
 
 class ApiV1IntegrationsIntegrationIdConnectionsGetResponse(

@@ -44,6 +44,7 @@ GENERATOR_OPTIONS = (
 )
 
 RUFF_LINE_LENGTH = "100"
+RUFF_TARGET_VERSION = "py314"
 RUFF_SELECT = "E,W,F,I,UP,B,C4"
 
 
@@ -76,6 +77,9 @@ def render(output: Path) -> None:
         "check",
         "--isolated",
         "--fix",
+        "--unsafe-fixes",
+        "--target-version",
+        RUFF_TARGET_VERSION,
         "--line-length",
         RUFF_LINE_LENGTH,
         "--select",

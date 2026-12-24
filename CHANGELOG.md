@@ -15,6 +15,21 @@ changes are recorded in git history and GitHub releases.
   `ampy3-client` and `ampy3-mcp`. Source distributions now use pax headers,
   resolving PyPI's GNU-tar deprecation warning, and the client build check
   rejects GNU-style, missing/extra, or mismatched sdists.
+- Root Python dependencies refreshed to the Dependabot targets: `fastapi`
+  0.168.3, `mypy` 2.5.0, `ruff` 0.17.8, `prometheus-client` 0.27.0,
+  `mkdocs-material` 9.8.3, `pymdown-extensions` 14.0.1 and `pyyaml` 6.0.5,
+  with regenerated hashed exports (`requirements.lock`,
+  `requirements-dev.lock`). The client dev generator
+  `datamodel-code-generator` was bumped to 0.115.0 and the wire models were
+  regenerated.
+- Web dependencies refreshed: `msw` 3.0.13 (test setup moved to
+  `onUnhandledFrame`), TypeScript 7.1.2, Vite 8.4.4, React Hook Form 7.94.0,
+  `@hookform/resolvers` 7.0.24, Radix UI dialog/dropdown/popover/slot/switch
+  updates, Lucide 1.94.0, Playwright 1.66.1, React Router 7.18.8 and TanStack
+  Query 5.108.9; `web/gen-api` remains on TypeScript 5.9.3 because
+  `openapi-typescript` 7.13.0 requires TypeScript 5.x. The Docker
+  `node:26-alpine` builder digest, `softprops/action-gh-release` 3.1.0, and
+  the `web/icons` submodule (v1.0.0 manifest/validation release) were updated.
 
 ## [0.1.0] - 2026-12-24
 
