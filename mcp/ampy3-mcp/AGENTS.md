@@ -7,7 +7,8 @@ Guidance for AI agents working on `ampy3-mcp` (`mcp/ampy3-mcp`).
 `mcp/ampy3-mcp` has its own `pyproject.toml`, `uv.lock` and `.venv`, exactly
 like `clients/python`. It is **not** a uv workspace member: do not add
 `[tool.uv.workspace]` anywhere, and run uv commands from this directory. Its
-`ampy3-client==0.1.0` dependency resolves from PyPI (no path source).
+exact `ampy3-client` pin (matching the shared release version) resolves from
+PyPI (no path source).
 
 ## Commands
 
@@ -100,9 +101,13 @@ like `clients/python`. It is **not** a uv workspace member: do not add
 
 ## Releasing
 
-`ampy3-client` is consumed at the exact published PyPI pin (`0.1.0`). The GHCR
-workflow is tag-gated (`ampy3-mcp-v<version>`) and operator-gated
-(`ghcr-ampy3-mcp` environment) and publishes
+`ampy3-client` is consumed at the exact published PyPI pin matching the shared
+release version. The GHCR workflow uses the shared Ampy3 release tag
+(`v<version>`, which releases the app, client and MCP together) and is
+operator-gated (`ghcr-ampy3-mcp` environment). It verifies the shared version
+files agree (`python bump_version.py check`), waits for
+`ampy3-client==<version>` to be available on PyPI before the Docker build (the
+client publish is separately approved), and publishes
 `ghcr.io/jakeperalta7/ampy3-mcp`. The version lives in `pyproject.toml`;
 `__version__` reads the installed metadata. Never add an mcp-gateway catalog
 entry without a real published digest (ADR 0005).

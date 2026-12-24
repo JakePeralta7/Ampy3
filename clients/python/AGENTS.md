@@ -80,12 +80,15 @@ reverse.
 
 ## Releasing
 
-Releases are tag-gated (`ampy3-client-v<version>`) and published to PyPI with
+Releases use the shared Ampy3 release tag `v<version>` (one tag releases the
+app, `ampy3-client` and `ampy3-mcp` together) and are published to PyPI with
 Trusted Publishing after the `pypi-ampy3-client` environment is approved; there
 is no API token anywhere. The workflow is
 `.github/workflows/publish-ampy3-client.yml`: it gates on the reusable
-`ci.yml`, rebuilds the wheel from the tag (`uv build --no-sources`), checks the
-tag against `pyproject.toml`'s `version` and the wheel contents, uploads the
+`ci.yml`, verifies the shared version files agree (`python bump_version.py
+check`), rebuilds the wheel and sdist from the tag (`uv build --no-sources`),
+checks the `v`-stripped tag against `pyproject.toml`'s `version` and the
+distribution contents (including POSIX/pax sdist headers), uploads the
 artifact, and publishes it from an environment-protected job that never checks
 out source. The tag must match `pyproject.toml`'s `version`. SemVer: the client
 major equals the API path major, minor adds operations, patch fixes. Never

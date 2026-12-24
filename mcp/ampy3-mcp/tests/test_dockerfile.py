@@ -64,5 +64,6 @@ def test_dependencies_come_from_the_locked_pypi_export() -> None:
     assert "uv export --frozen --no-dev --no-emit-project" in text
     assert "uv pip install --target=/install -r requirements.txt" in text
     pyproject = tomllib.loads(PYPROJECT.read_text(encoding="utf-8"))
-    assert "ampy3-client==0.1.0" in pyproject["project"]["dependencies"]
+    project_version = pyproject["project"]["version"]
+    assert f"ampy3-client=={project_version}" in pyproject["project"]["dependencies"]
     assert "ampy3-client" not in pyproject.get("tool", {}).get("uv", {}).get("sources", {})

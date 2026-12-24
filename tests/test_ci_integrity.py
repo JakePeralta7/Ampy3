@@ -32,6 +32,21 @@ def _ci() -> dict:
     return yaml.safe_load((REPO_ROOT / ".github" / "workflows" / "ci.yml").read_text())
 
 
+def _workflow(filename: str) -> dict:
+    return yaml.safe_load(
+        (REPO_ROOT / ".github" / "workflows" / filename).read_text(encoding="utf-8")
+    )
+
+
+def _workflow_triggers(workflow: dict) -> dict:
+    # PyYAML implements YAML 1.1, where an unquoted `on` key loads as True.
+    return workflow.get("on", workflow.get(True))
+
+
+def _workflow_steps(filename: str, job: str) -> list[dict]:
+    return _workflow(filename)["jobs"][job]["steps"]
+
+
 def _mypy_ci_modules() -> set[str]:
     ci_text = (REPO_ROOT / ".github" / "workflows" / "ci.yml").read_text()
     type_check = ci_text.split("type-check:")[1]
@@ -227,3 +242,86 @@ def test_compose_forwards_deployment_env_to_web_and_worker():
         assert not forwarded_runtime, (
             f"{service} still forwards UI-owned runtime env: {sorted(forwarded_runtime)}"
         )
+
+
+def test_release_workflows_trigger_only_on_shared_v_tag():
+    for filename, job in (
+        ("release.yml", "build-and-push"),
+        ("publish-ampy3-client.yml", "build"),
+        ("publish-ampy3-mcp.yml", "build-and-push"),
+    ):
+        text = (REPO_ROOT / ".github" / "workflows" / filename).read_text(encoding="utf-8")
+        workflow = _workflow(filename)
+        triggers = _workflow_triggers(workflow)
+        assert triggers["push"]["tags"] == ["v*"], filename
+        assert "ampy3-client-v" not in text, filename
+        assert "ampy3-mcp-v" not in text, filename
+        assert workflow["jobs"][job]["needs"] == "ci", filename
+
+
+def test_publish_workflows_gate_on_ci_and_ver_shared_version_and_tag():
+    for filename, python_version in (
+        ("publish-ampy3-client.yml", "3.14"),
+        ("publish-ampy3-mcp.yml", "3.15"),
+    ):
+        text = (REPO_ROOT / ".github" / "workflows" / filename).read_text(encoding="utf-8")
+        workflow = _workflow(filename)
+        assert workflow["jobs"]["ci"]["uses"] == "./.github/workflows/ci.yml", filename
+        assert "python bump_version.py check" in text, filename
+        assert 'tag="${GITHUB_REF_NAME#v}"' in text, filename
+        assert "python-version: " in text and f'"{python_version}"' in text, filename
+        setup_uv = [
+            step
+            for job in workflow["jobs"].values()
+            for step in job.get("steps", [])
+            if step.get("uses", "").startswith("astral-sh/setup-uv")
+        ]
+        if filename == "publish-ampy3-client.yml":
+            assert len(setup_uv) == 1
+            assert setup_uv[0]["with"]["version"] == "0.14.0"
+        assert (
+            workflow["jobs"]["build" if "client" in filename else "build-and-push"]["needs"] == "ci"
+        )
+
+
+def test_mcp_publish_waits_for_client_on_pypi_before_docker_build():
+    steps = _workflow_steps("publish-ampy3-mcp.yml", "build-and-push")
+    names = [step.get("name", "") for step in steps]
+    verify_index = names.index("Verify shared versions agree")
+    tag_index = names.index("Verify tag matches ampy3-mcp version")
+    wait_index = names.index("Wait for ampy3-client on PyPI")
+    build_index = next(
+        index
+        for index, step in enumerate(steps)
+        if step.get("uses", "").startswith("docker/build-push-action")
+    )
+    assert verify_index < tag_index < wait_index < build_index
+
+    wait = steps[wait_index]
+    assert wait["env"]["CLIENT_VERSION"] == "${{ steps.version.outputs.version }}"
+    run = wait["run"]
+    assert "https://pypi.org/pypi/ampy3-client/${CLIENT_VERSION}/json" in run
+    assert "curl" in run
+    assert "sleep 30" in run
+    assert "Timed out waiting for ampy3-client" in run
+
+
+def test_publish_workflows_keep_environment_gating_and_names():
+    client = _workflow("publish-ampy3-client.yml")
+    mcp = _workflow("publish-ampy3-mcp.yml")
+    release = _workflow("release.yml")
+    assert client["name"] == "Publish ampy3-client"
+    assert mcp["name"] == "Publish ampy3-mcp image"
+    assert release["name"] == "Build and Release"
+    # PyPI Trusted Publishing depends on the workflow name and environment.
+    assert client["jobs"]["publish"]["environment"]["name"] == "pypi-ampy3-client"
+    assert client["jobs"]["publish"]["permissions"] == {
+        "id-token": "write",
+        "contents": "read",
+    }
+    # Docker publish stays operator-gated in its protected environment.
+    assert mcp["jobs"]["build-and-push"]["environment"] == "ghcr-ampy3-mcp"
+    assert mcp["jobs"]["build-and-push"]["permissions"] == {
+        "contents": "read",
+        "packages": "write",
+    }

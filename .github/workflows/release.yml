@@ -1,5 +1,8 @@
 name: Build and Release
 
+# Shared release tag (`vX.Y.Z`): the same tag also triggers
+# publish-ampy3-client.yml (PyPI) and publish-ampy3-mcp.yml (GHCR), so one
+# versioned release ships the app image, client and MCP image together.
 on:
   push:
     tags: ["v*"]
