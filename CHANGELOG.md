@@ -23,6 +23,11 @@ changes are recorded in git history and GitHub releases.
 
 ### Changed
 
+- PostgreSQL 19 across Compose, the dev overlay, CI services, documentation,
+  and the app image backup tooling (`postgresql-client-19` from the PGDG apt
+  repository, matching the server major). Existing data volumes from
+  PostgreSQL 18 (or earlier) are not upgraded in place: migrate with
+  `pg_dumpall`/restore or `pg_upgrade` before switching images.
 - Build tooling upgraded to uv CLI 0.14.0 (`setup-uv` version and the
   digest-pinned uv image in the MCP Dockerfile) and `uv_build` 0.14.x for
   `ampy3-client` and `ampy3-mcp`. Source distributions now use pax headers,

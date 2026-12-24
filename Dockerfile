@@ -41,9 +41,22 @@ RUN pip install --no-cache-dir --require-hashes --prefer-binary \
 # --- Base production image (shared by the single app image) ---
 FROM python:3.15-slim@sha256:b70a7fb3e60ceaf202ec9643be7d05cfddd334840ec58c54cda64242d743e41d AS base
 
-RUN apt-get update && \
-    apt-get install -y --no-install-recommends ffmpeg curl postgresql-client && \
-    rm -rf /var/lib/apt/lists/*
+# PostgreSQL 19 client tools (pg_dump/pg_restore) for the backup producer,
+# matching the server major pinned in compose.yaml. Debian's own
+# postgresql-client may lag the server major and pg_dump refuses to dump a
+# newer server. The series name must match this base image's Debian release;
+# apt verifies the key via Signed-By (gpgv), so gnupg is not required.
+RUN export DEBIAN_FRONTEND=noninteractive \
+    && apt-get update \
+    && apt-get install -y --no-install-recommends ca-certificates curl \
+    && install -d /usr/share/postgresql-common/pgdg \
+    && curl -fsSL -o /usr/share/postgresql-common/pgdg/apt.postgresql.org.asc \
+        https://www.postgresql.org/media/keys/ACCC4CF8.asc \
+    && echo "deb [signed-by=/usr/share/postgresql-common/pgdg/apt.postgresql.org.asc] https://apt.postgresql.org/pub/repos/apt trixie-pgdg main" \
+        > /etc/apt/sources.list.d/pgdg.list \
+    && apt-get update \
+    && apt-get install -y --no-install-recommends ffmpeg postgresql-client-19 \
+    && rm -rf /var/lib/apt/lists/*
 
 # Run as a non-root user inside the container
 RUN groupadd --system app && useradd --system --gid app --home-dir /app appuser

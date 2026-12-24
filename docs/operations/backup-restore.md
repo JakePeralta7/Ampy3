@@ -27,7 +27,7 @@ Configuration, in precedence order:
 The database password is passed to `pg_dump` via the `PGPASSWORD` environment variable — never on the command line, in the manifest, or in logs.
 
 !!! warning "`pg_dump` major version must be >= the server major"
-    `pg_dump` refuses to dump a server newer than itself ("server version mismatch"). The app image ships `postgresql-client` from its Python base image, whose major may lag the Postgres major pinned in `compose.yaml` — check with `pg_dump --version` against the server version, and if they mismatch, point `--pg-dump-bin` / `AMPY3_PG_DUMP_BIN` at a matching binary (run the producer operator-side, or use the database container's own tools). The producer does not care which compatible binary you supply; it fails fast with a clear error when none is found.
+    `pg_dump` refuses to dump a server newer than itself ("server version mismatch"). The app image ships `postgresql-client-19` from the PostgreSQL apt repository to match the Postgres 19 major pinned in `compose.yaml` — check with `pg_dump --version` against the server version, and if you run a newer server major, point `--pg-dump-bin` / `AMPY3_PG_DUMP_BIN` at a matching binary (run the producer operator-side, or use the database container's own tools). The producer does not care which compatible binary you supply; it fails fast with a clear error when none is found.
 
 A finished set looks like:
 
@@ -143,6 +143,18 @@ Total loss (new host, empty disks):
 2. Restore Postgres from your newest complete set (dump + manifest) — see [Restore procedure](#restore-procedure) (this restores your YouTube Music auth too). If the manifest says the master key is wrapped, set `AMPY3_SECRET_WRAP_KEY` from separate custody first.
 3. `docker compose up --build -d`
 4. Verify: `curl http://localhost:8000/health/ready`
+
+## Major PostgreSQL upgrades
+
+The Compose stack pins PostgreSQL 19. Existing data volumes from PostgreSQL 18 (and earlier) cannot be used in place: PostgreSQL 18 stores its cluster under `/var/lib/postgresql/18/docker` inside the `/var/lib/postgresql` mount, and the official PG19 entrypoint refuses to start when those guarded old-version data paths are present. This is not a drop-in `pull`/`up` upgrade.
+
+To carry existing data forward:
+
+1. With the old stack running, take a `pg_dumpall` dump using the database container's matching-major tools (this includes roles and all databases), and separately copy or snapshot the entire `postgres_data` volume as a rollback safety net.
+2. Stop the old stack. Start a fresh PostgreSQL 19 cluster on a new, empty volume and restore the `pg_dumpall` SQL dump into it with the matching client; then start the app stack against that fresh database and verify `/health/ready` and the persisted data.
+3. Alternatively, perform an explicit `pg_upgrade` with matching old/new binaries, or relocate the old data directories out of the guarded `/var/lib/postgresql/*/docker` paths before starting PG19. Never start PG19 against an unmodified PG18 volume.
+
+The regular backup producer above is also usable before a major-version migration; its custom-format dump can be restored into a fresh PG19 cluster with a matching `pg_restore`.
 
 ## What to back up
 

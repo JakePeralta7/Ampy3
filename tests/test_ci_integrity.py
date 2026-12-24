@@ -156,6 +156,47 @@ def test_compose_web_and_worker_share_one_image():
     assert "ampy3-web" not in compose_text
 
 
+def test_postgres_image_is_pg19_and_digest_pinned_everywhere():
+    # Compose, the dev overlay, and both CI PostgreSQL services must share
+    # the same digest-pinned PostgreSQL 19 image. A major bump is deliberate:
+    # update every location and this guard together so 18 cannot creep back.
+    compose = yaml.safe_load((REPO_ROOT / "compose.yaml").read_text())
+    dev_overlay = yaml.load(
+        (REPO_ROOT / "docker-compose.dev.yml").read_text(), Loader=_ComposeLoader
+    )
+    ci = _ci()
+    images = {
+        "compose.yaml": compose["services"]["postgres"]["image"],
+        "docker-compose.dev.yml": dev_overlay["services"]["postgres"]["image"],
+        **{
+            f"ci.yml:{job}": ci["jobs"][job]["services"]["postgres"]["image"]
+            for job in ("test", "migration-tests")
+        },
+    }
+    pinned_pg19 = re.compile(r"postgres:19-alpine@sha256:[0-9a-f]{64}")
+    for source, image in images.items():
+        assert pinned_pg19.fullmatch(image), f"{source} must pin postgres:19-alpine by digest"
+    assert len(set(images.values())) == 1, f"Postgres image drift across services: {images}"
+
+
+def test_app_image_installs_matching_pg19_client_from_pgdg():
+    # Keep the backup tools' major in step with the pinned server major:
+    # pg_dump/pg_restore refuse a newer server, and unversioned Debian
+    # postgresql-client can lag behind. The PGDG series matches the trixie
+    # (Debian 13) python:3.15-slim base image.
+    dockerfile = (REPO_ROOT / "Dockerfile").read_text(encoding="utf-8")
+    without_comments = "\n".join(
+        line for line in dockerfile.splitlines() if not line.lstrip().startswith("#")
+    )
+    logical = re.sub(r"\\\n", " ", without_comments)
+    installs = re.findall(r"apt-get install\b[^&]*", logical)
+    packages = {token for install in installs for token in install.split()}
+    clients = {package for package in packages if package.startswith("postgresql-client")}
+    assert clients == {"postgresql-client-19"}, f"Dockerfile PostgreSQL client drift: {clients}"
+    assert "trixie-pgdg" in dockerfile
+    assert "DEBIAN_FRONTEND=noninteractive" in dockerfile
+
+
 def test_release_publishes_one_app_image():
     release_text = (REPO_ROOT / ".github" / "workflows" / "release.yml").read_text()
     release = yaml.safe_load(release_text)

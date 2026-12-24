@@ -87,7 +87,7 @@ On first launch Ampy3 walks you through selecting your Plex or Jellyfin server. 
 |----------|---------------------------------------------------------------|
 | Backend  | Python / FastAPI + Celery workers                            |
 | Frontend | React / TypeScript / Tailwind (Vite)                          |
-| Infra    | Docker Compose, PostgreSQL 18, Valkey (Redis-compatible)     |
+| Infra    | Docker Compose, PostgreSQL 19, Valkey (Redis-compatible)     |
 | Matching | Target library search (Plex/Jellyfin) with configurable rule graphs |
 
 ## Next steps
