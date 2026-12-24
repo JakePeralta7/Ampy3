@@ -69,17 +69,16 @@ changes are recorded in git history and GitHub releases.
   ORM metadata and stamped at head, and existing databases stamped at removed
   pre-0.1.0 revisions are restamped to the baseline automatically by `init_db`
   and upgraded to head with data preserved.
-- The published single app image is now `ghcr.io/jakeperalta7/ampy3`
-  (replacing `ghcr.io/jakeperalta7/ampy3-web`); operators pulling the app
-  image directly should update the image reference. Both the `web` and
-  `worker` Compose services still run the same image.
-- Consolidated `web` and `worker` onto one app image
-  (`ghcr.io/jakeperalta7/ampy3-web`). The `worker` Compose service now runs
-  that same image with an explicit `entrypoint`/`command` override instead of
-  a separately built worker image. Operators with a customized Compose file
-  must point `worker` at the `ampy3-web` image (or use this repo's
-  `compose.yaml`) and set `entrypoint: ["/app/docker/worker-entrypoint.sh"]`
-  plus `command: ["celery", "-A", "app.worker.app", "worker"]`, then run
+- Consolidated `web` and `worker` onto one app image published as
+  `ghcr.io/jakeperalta7/ampy3` (replacing the previous
+  `ghcr.io/jakeperalta7/ampy3-web` and `ghcr.io/jakeperalta7/ampy3-worker`
+  images); operators pulling the app image directly should update the
+  reference. Both the `web` and `worker` Compose services run the same image,
+  with `worker` using an explicit `entrypoint`/`command` override instead of a
+  separately built worker image. Operators with a customized Compose file must
+  use this repo's `compose.yaml` (or point `worker` at the `ampy3` image) and
+  set `entrypoint: ["/app/docker/worker-entrypoint.sh"]` plus
+  `command: ["celery", "-A", "app.worker.app", "worker"]`, then run
   `docker compose pull && docker compose up -d`.
 - Shared web UI: `@jakeperalta7/ui-components` pinned exactly at `2.0.0`.
   The error parser is canonical-only (`title`, string `detail`, `code`,
