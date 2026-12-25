@@ -3,7 +3,8 @@
  *
  * Wire shapes come from the generated OpenAPI schema so the settings UI stays
  * on the public contract. Secrets are write-only: no response type exposes a
- * secret value, only derivations such as `token_set`.
+ * secret value, only derivations such as `secrets_set` (per-declared-secret
+ * configured flags) and the legacy Dispatch-compatible `token_set`.
  */
 
 import { apiDelete, apiGet, apiPost, apiPut } from "../client";

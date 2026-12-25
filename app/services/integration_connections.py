@@ -641,8 +641,8 @@ async def save_connection(
     for cleared_key in sorted(cleared_secrets):
         if cleared_key == "token":
             await _svc().log_event(
-                "integration.dispatch.token_cleared",
-                f"Dispatch token cleared for '{target_id}'",
+                f"integration.{integration_id}.token_cleared",
+                f"{integration.display_name} token cleared for '{target_id}'",
                 resource_type="integration_connection",
                 resource_id=str(connection.id),
                 details={"integration_id": integration_id, "target_id": target_id},
@@ -700,8 +700,8 @@ async def disconnect_connection(
     for cleared_key in cleared_secret_keys:
         if cleared_key == "token":
             await _svc().log_event(
-                "integration.dispatch.token_cleared",
-                f"Dispatch token cleared for '{target_id}'",
+                f"integration.{integration_id}.token_cleared",
+                f"{integration.display_name} token cleared for '{target_id}'",
                 resource_type="integration_connection",
                 resource_id=str(connection.id),
                 details={"integration_id": integration_id, "target_id": target_id},

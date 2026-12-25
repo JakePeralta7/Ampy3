@@ -887,3 +887,71 @@ async def test_generic_secret_metadata_contract_roundtrip_and_operations(
     await session.refresh(row)
     assert row.secrets == {}
     assert "integration.acme.secret_cleared" in [event["event_type"] for event in audit_events]
+
+
+async def test_token_named_secret_audit_event_is_scoped_to_integration(session, audit_events):
+    class OrbitConfig(BaseModel):
+        model_config = ConfigDict(extra="forbid", hide_input_in_errors=True)
+
+        endpoint: str
+        token: SecretStr | None = None
+
+    class OrbitIntegration(BaseIntegration):
+        display_name = "Orbit"
+        config_model = OrbitConfig
+        sensitive_keys = frozenset({"token"})
+
+        @classmethod
+        async def test_connection(cls, draft: OrbitConfig) -> dict[str, Any]:
+            return {"ok": True, "error_code": None, "error_message": None}
+
+    snapshot = dict(IntegrationRegistry.items())
+    register_integration("orbit")(OrbitIntegration)
+    try:
+        saved = await integration_service.save_connection(
+            session,
+            integration_id="orbit",
+            target_id=TARGET,
+            body=IntegrationConnectionUpdate(
+                enabled=True,
+                config={"endpoint": "https://orbit.example/api", "token": "orbit-secret"},
+            ),
+            if_match=None,
+            actor_user_id=USER.plex_user_id,
+        )
+        assert saved.secrets_set == {"token": True}
+        assert saved.token_set is True
+
+        cleared = await integration_service.save_connection(
+            session,
+            integration_id="orbit",
+            target_id=TARGET,
+            body=IntegrationConnectionUpdate(
+                enabled=False, config={"token": None}, expected_revision=1
+            ),
+            if_match=None,
+            actor_user_id=USER.plex_user_id,
+        )
+        assert cleared.secrets_set == {"token": False}
+        assert "integration.orbit.token_cleared" in [e["event_type"] for e in audit_events]
+
+        await integration_service.save_connection(
+            session,
+            integration_id="orbit",
+            target_id=TARGET,
+            body=IntegrationConnectionUpdate(
+                enabled=False, config={"token": "orbit-next"}, expected_revision=2
+            ),
+            if_match=None,
+            actor_user_id=USER.plex_user_id,
+        )
+        await integrations_api.disconnect_connection("orbit", TARGET, db=session, user=USER)
+        event_types = [event["event_type"] for event in audit_events]
+        assert event_types.count("integration.orbit.token_cleared") == 2
+        assert "integration.dispatch.token_cleared" not in event_types
+        dumped_events = json.dumps(audit_events, default=str)
+        assert "orbit-next" not in dumped_events
+    finally:
+        IntegrationRegistry.clear()
+        for key, adapter in snapshot.items():
+            IntegrationRegistry.register(key, adapter)

@@ -1146,16 +1146,16 @@ class HTTPValidationError(BaseModel):
 
 
 class IntegrationConnectionOut(BaseModel):
-    allow_insecure_http: Annotated[bool | None, Field(title="Allow Insecure Http")] = False
-    allow_private_network: Annotated[bool | None, Field(title="Allow Private Network")] = False
+    allow_insecure_http: Annotated[bool | None, Field(title="Allow Insecure Http")] = None
+    allow_private_network: Annotated[bool | None, Field(title="Allow Private Network")] = None
     auto_push: Annotated[bool, Field(title="Auto Push")]
     base_url: Annotated[str | None, Field(title="Base Url")] = None
     config: Annotated[dict[str, Any] | None, Field(title="Config")] = None
     configured: Annotated[bool, Field(title="Configured")]
     created_by: Annotated[str | None, Field(title="Created By")] = None
     enabled: Annotated[bool, Field(title="Enabled")]
-    history_retention_days: Annotated[int | None, Field(title="History Retention Days")] = 365
-    include_ad_hoc: Annotated[bool | None, Field(title="Include Ad Hoc")] = False
+    history_retention_days: Annotated[int | None, Field(title="History Retention Days")] = None
+    include_ad_hoc: Annotated[bool | None, Field(title="Include Ad Hoc")] = None
     integration_id: Annotated[str, Field(title="Integration Id")]
     last_error_code: Annotated[str | None, Field(title="Last Error Code")] = None
     last_error_summary: Annotated[str | None, Field(title="Last Error Summary")] = None
@@ -1163,21 +1163,22 @@ class IntegrationConnectionOut(BaseModel):
     last_success_at: Annotated[AwareDatetime | None, Field(title="Last Success At")] = None
     last_used_at: Annotated[AwareDatetime | None, Field(title="Last Used At")] = None
     managed_task_counts: Annotated[dict[str, int] | None, Field(title="Managed Task Counts")] = None
-    max_track_subtasks: Annotated[int | None, Field(title="Max Track Subtasks")] = 20
+    max_track_subtasks: Annotated[int | None, Field(title="Max Track Subtasks")] = None
     min_unique_tracks_per_artist: Annotated[
         int | None, Field(title="Min Unique Tracks Per Artist")
-    ] = 1
+    ] = None
     project_id: Annotated[int | None, Field(title="Project Id")] = None
     project_name: Annotated[str | None, Field(title="Project Name")] = None
     resolve_status_id: Annotated[int | None, Field(title="Resolve Status Id")] = None
     resolve_status_name: Annotated[str | None, Field(title="Resolve Status Name")] = None
     revision: Annotated[int, Field(title="Revision")]
+    secrets_set: Annotated[dict[str, bool] | None, Field(title="Secrets Set")] = None
     state: Annotated[str, Field(title="State")]
-    subtask_after_runs: Annotated[int | None, Field(title="Subtask After Runs")] = 2
+    subtask_after_runs: Annotated[int | None, Field(title="Subtask After Runs")] = None
     target_id: Annotated[str, Field(title="Target Id")]
     target_name: Annotated[str, Field(title="Target Name")]
-    token_set: Annotated[bool | None, Field(title="Token Set")] = False
-    track_subtask_mode: Annotated[str | None, Field(title="Track Subtask Mode")] = "off"
+    token_set: Annotated[bool | None, Field(title="Token Set")] = None
+    track_subtask_mode: Annotated[str | None, Field(title="Track Subtask Mode")] = None
 
 
 class MatchRuleNodesResponse(BaseModel):
