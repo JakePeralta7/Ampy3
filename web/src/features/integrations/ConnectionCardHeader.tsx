@@ -1,5 +1,5 @@
 import { Badge, StatusBadge } from "@ui";
-import type { IntegrationConnection, IntegrationOut } from "../../../api/integrations";
+import type { IntegrationConnection, IntegrationOut } from "../../api/integrations";
 import { ConnectionStatusBanner, connectionStateLabel } from "./ConnectionStatusBanner";
 
 interface ConnectionCardHeaderProps {

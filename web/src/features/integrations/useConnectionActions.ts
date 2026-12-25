@@ -5,10 +5,10 @@
  */
 
 import { useState } from "react";
-import { ApiError, fieldErrorsOf } from "../../../api/client";
-import type { IntegrationConnection } from "../../../api/integrations";
-import { useIntegrationConnectionMutations } from "../../../hooks/useIntegrations";
-import { getErrorMessage } from "../../../lib/utils";
+import { ApiError, fieldErrorsOf } from "../../api/client";
+import type { IntegrationConnection } from "../../api/integrations";
+import { useIntegrationConnectionMutations } from "../../hooks/useIntegrations";
+import { getErrorMessage } from "../../lib/utils";
 import type { ConnectionDraftState } from "./useConnectionDraft";
 
 export const REVISION_CONFLICT_MESSAGE =

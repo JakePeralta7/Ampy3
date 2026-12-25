@@ -16,7 +16,7 @@ import type {
   IntegrationConnection,
   IntegrationStatusOption,
   IntegrationTestResponse,
-} from "../../../api/integrations";
+} from "../../api/integrations";
 
 export type DraftValue = string | boolean;
 export type ConnectionDraft = Record<string, DraftValue>;

@@ -39,7 +39,10 @@ root; the deployable app lives in flat `app/`.
   hook; `worker/integration_tasks.py` runs it and the daily sweep),
   `api/integrations.py` is the CSRF-protected UI-owned settings surface
   (`Settings → Connections`), and `docs/integrations/dispatch.md` is the
-  operator documentation. The live smoke test is opt-in only
+  operator documentation. The SPA consumes the generic integration metadata:
+  `web/src/features/integrations/rendererRegistry.ts` registers custom
+  renderers by integration id (`dispatch`) and `GenericConnectionCard` is the
+  metadata-driven fallback for unknown ids. The live smoke test is opt-in only
   (`tests/test_dispatch_live.py`, skipped without `DISPATCH_INTEGRATION=1`,
   `DISPATCH_TEST_URL` and `DISPATCH_TEST_TOKEN`); no hostnames, tokens or CA
   material are committed, and the measured pilot remains operator-gated rather

@@ -1,7 +1,7 @@
 import { Alert, Badge, StatusBadge, type StatusBadgeProps } from "@ui";
 import { AlertCircle, CheckCircle2, Info } from "lucide-react";
-import type { IntegrationConnection } from "../../../api/integrations";
-import { formatTimestamp } from "../../../lib/utils";
+import type { IntegrationConnection } from "../../api/integrations";
+import { formatTimestamp } from "../../lib/utils";
 
 const STATE_LABELS: Record<string, string> = {
   ok: "Connected",

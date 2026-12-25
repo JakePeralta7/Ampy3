@@ -1,12 +1,12 @@
 import { act, renderHook } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-import { makeApiError } from "../../../test/apiError";
+import { makeApiError } from "../../test/apiError";
 import {
   DISPATCH_INTEGRATION,
   makeConnection,
   makeTestResponse,
-} from "../../../test/integrations-api";
+} from "../../test/integrations-api";
 import { useConnectionActions } from "./useConnectionActions";
 import { useConnectionDraft } from "./useConnectionDraft";
 
@@ -20,7 +20,7 @@ const { mutationsMock } = vi.hoisted(() => ({
   },
 }));
 
-vi.mock("../../../hooks/useIntegrations", () => ({
+vi.mock("../../hooks/useIntegrations", () => ({
   useIntegrationConnectionMutations: () => mutationsMock,
 }));
 

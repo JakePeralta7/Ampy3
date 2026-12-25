@@ -1,6 +1,6 @@
 import { Alert } from "@ui";
 import { AlertCircle, CheckCircle2 } from "lucide-react";
-import type { IntegrationTestResponse } from "../../../api/integrations";
+import type { IntegrationTestResponse } from "../../api/integrations";
 
 interface ConnectionTestResultProps {
   testResult: IntegrationTestResponse;

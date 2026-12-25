@@ -5,7 +5,7 @@ import {
   DISPATCH_INTEGRATION,
   makeConnection,
   makeTestResponse,
-} from "../../../test/integrations-api";
+} from "../../test/integrations-api";
 import { useConnectionDraft } from "./useConnectionDraft";
 
 const fields = DISPATCH_INTEGRATION.config_fields;

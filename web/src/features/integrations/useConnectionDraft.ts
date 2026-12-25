@@ -10,7 +10,7 @@ import type {
   IntegrationConfigField,
   IntegrationConnection,
   IntegrationTestResponse,
-} from "../../../api/integrations";
+} from "../../api/integrations";
 import {
   buildConnectionConfig,
   buildDraft,

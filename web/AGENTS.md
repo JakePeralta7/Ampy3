@@ -28,7 +28,11 @@ pnpm run check:api               # gen:api + git diff --exit-code src/api/schema
 ## Layout
 
 - `src/features/<domain>/` — feature components (explore, playlists, rules,
-  integrations, settings).
+  integrations, settings). `src/features/integrations/` holds the
+  metadata-driven connection card plumbing (`GenericConnectionCard`, shared
+  draft/fields/actions) and `rendererRegistry.ts`, which maps integration ids
+  to typed `ComponentType` renderers; integration-specific renderers live in
+  subfolders (for example `dispatch/`).
 - `src/hooks/` — one hook per API domain; `src/api/<resource>/` — API clients
   and the `client.ts` HTTP wrapper; `src/api/schema.d.ts` is generated.
 - `src/components/{ui,layout,auth}/` — app primitives, layout wiring and route
@@ -56,6 +60,14 @@ pnpm run check:api               # gen:api + git diff --exit-code src/api/schema
   `vite.config.ts`/`vitest.config.ts` use the shipped config factories. Biome
   config is strict JSON; documented host deviations: `noUnusedVariables` error
   and `quoteStyle: "double"` (base uses single; reformat is a later wave).
+- **Integration renderers:** `pages/ConnectionsSettings.tsx` resolves each
+  integration card through `features/integrations/rendererRegistry.ts` and
+  falls back to `GenericConnectionCard` for unknown ids (never an error).
+  Register custom renderers in the registry, not by editing the page, and keep
+  `ConnectionsSettings.tsx` free of direct `features/integrations/dispatch/*`
+  imports. The generic card is driven only by backend `config_fields` and
+  `capabilities` (test/push/retry are capability-gated; disconnect follows
+  configured state), so new integrations need no frontend branch.
 - **Generated API types:** after changing a backend route/schema, run
   `python tools/export_openapi.py` at the repo root, then `pnpm run gen:api`
   here, and commit both outputs. CI fails if either is stale.

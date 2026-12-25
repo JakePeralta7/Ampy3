@@ -1,11 +1,21 @@
+/// <reference types="node" />
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { HttpResponse, http } from "msw";
 import { beforeEach, describe, expect, it } from "vitest";
 
 import type { IntegrationOut } from "../api/integrations";
+import { registerIntegrationRenderer } from "../features/integrations/rendererRegistry";
 import { routes } from "../router";
-import { DISPATCH_INTEGRATION, makeConnection, makeTestResponse } from "../test/integrations-api";
+import {
+  DISPATCH_INTEGRATION,
+  GENERIC_INTEGRATION,
+  makeConnection,
+  makeGenericConnection,
+  makeTestResponse,
+} from "../test/integrations-api";
 import { server } from "../test/server";
 import { ConnectionsSettingsPage } from "./ConnectionsSettings";
 
@@ -212,6 +222,71 @@ describe("ConnectionsSettingsPage", () => {
     expect(await screen.findByRole("option", { name: "Done (done)" })).toBeInTheDocument();
     expect(screen.getByRole("option", { name: "Manual (manual)" })).toBeInTheDocument();
     expect(screen.getByText(/Statuses loaded from the draft test/i)).toBeInTheDocument();
+  });
+
+  it("renders the generic metadata card for an integration without a custom renderer", async () => {
+    server.use(
+      http.get("/api/v1/integrations", () => HttpResponse.json([GENERIC_INTEGRATION])),
+      http.get("/api/v1/integrations/acme/connections", () =>
+        HttpResponse.json([makeGenericConnection()]),
+      ),
+    );
+    renderPage();
+
+    expect(await screen.findByRole("heading", { name: "Acme" })).toBeInTheDocument();
+    expect(await screen.findByLabelText("Endpoint")).toHaveValue("https://acme.example");
+    expect(screen.getByLabelText("Region")).toHaveValue("eu");
+    expect(screen.getByLabelText("API key")).toHaveValue("");
+    expect(screen.getByRole("button", { name: /test connection/i })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /push unmatched now/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /^retry$/i })).not.toBeInTheDocument();
+    expect(screen.getByText(/Acme connection for Music/)).toBeInTheDocument();
+  });
+
+  it("renders a newly registered custom renderer without editing the page", async () => {
+    const integration: IntegrationOut = {
+      ...GENERIC_INTEGRATION,
+      id: "fake-integration",
+      display_name: "Fake integration",
+    };
+    const dispose = registerIntegrationRenderer(
+      "fake-integration",
+      ({ integration: renderedIntegration, connection }) => (
+        <div>
+          Custom renderer {renderedIntegration.id}:{connection.target_id}
+        </div>
+      ),
+    );
+    server.use(
+      http.get("/api/v1/integrations", () => HttpResponse.json([integration])),
+      http.get("/api/v1/integrations/fake-integration/connections", () =>
+        HttpResponse.json([
+          makeGenericConnection({
+            integration_id: "fake-integration",
+            target_id: "Sink",
+            target_name: "Sink",
+          }),
+        ]),
+      ),
+    );
+
+    try {
+      renderPage();
+      expect(await screen.findByText("Custom renderer fake-integration:Sink")).toBeInTheDocument();
+      expect(screen.queryByLabelText("Endpoint")).not.toBeInTheDocument();
+    } finally {
+      dispose();
+    }
+  });
+
+  it("resolves renderers through the registry without importing Dispatch in the page", () => {
+    const source = readFileSync(
+      resolve(process.cwd(), "src/pages/ConnectionsSettings.tsx"),
+      "utf8",
+    );
+    expect(source).not.toMatch(/features\/integrations\/dispatch/);
+    expect(source).toContain("getIntegrationRenderer");
+    expect(source).toContain("GenericConnectionCard");
   });
 
   it("shows a load error with retry for the integrations list", async () => {

@@ -132,6 +132,42 @@ export const DISPATCH_INTEGRATION: IntegrationOut = {
   ],
 };
 
+export const GENERIC_INTEGRATION: IntegrationOut = {
+  id: "acme",
+  display_name: "Acme",
+  capabilities: ["test_connection"],
+  config_fields: [
+    {
+      key: "endpoint",
+      label: "Endpoint",
+      type: "url",
+      secret: false,
+      required: true,
+      confirm_on_change: false,
+      placeholder: "https://acme.example",
+      hint: "Base URL of the Acme service.",
+    },
+    {
+      key: "region",
+      label: "Region",
+      type: "select",
+      secret: false,
+      required: false,
+      confirm_on_change: false,
+      options: ["eu", "us"],
+    },
+    {
+      key: "api_key",
+      label: "API key",
+      type: "password",
+      secret: true,
+      required: false,
+      confirm_on_change: false,
+      hint: "Write-only: stored encrypted and never shown again.",
+    },
+  ],
+};
+
 export function makeConnection(
   overrides: Partial<IntegrationConnection> & Record<string, unknown> = {},
 ): IntegrationConnection {
@@ -197,6 +233,19 @@ export function makeConnection(
   };
   connection.config = storedConfig;
   return connection as IntegrationConnection;
+}
+
+export function makeGenericConnection(
+  overrides: Partial<IntegrationConnection> & Record<string, unknown> = {},
+): IntegrationConnection {
+  return makeConnection({
+    integration_id: "acme",
+    target_id: "Music",
+    target_name: "Music",
+    api_key_set: true,
+    config: { endpoint: "https://acme.example", region: "eu" },
+    ...overrides,
+  });
 }
 
 export function makeManagedTask(

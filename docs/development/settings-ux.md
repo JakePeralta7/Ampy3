@@ -49,6 +49,20 @@ only the presentation and interaction surface is shared.
   sticky bars would cover the page; the bar stays with its card instead.
   Revisit if Connections ever shows a single card.
 
+## Connection renderers
+
+Connections are integration-metadata-driven. `GET /v1/integrations` returns each
+integration's `id`, `display_name`, `config_fields` and `capabilities`;
+`web/src/features/integrations/rendererRegistry.ts` maps integration ids to
+typed renderer components and `pages/ConnectionsSettings.tsx` falls back to
+`GenericConnectionCard` for any unregistered id (never an error). The generic
+card renders fields from `config_fields` and gates test/push/retry operations
+on declared `capabilities` (disconnect follows configured state). Integration
+ids are open strings; a custom renderer registers in the registry (for example
+`dispatch/ConnectionCard` for `dispatch`, which adds track-tasks management),
+not in the page. The page must not import `features/integrations/dispatch/*`
+directly; a source-scan test enforces that boundary.
+
 ## Metadata source (temporary exception)
 
 Ampy3 has no backend settings-field registry: `GET /v1/settings/` returns one flat

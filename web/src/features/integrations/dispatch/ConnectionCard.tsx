@@ -3,13 +3,13 @@ import { RefreshCw } from "lucide-react";
 import type { IntegrationConnection, IntegrationOut } from "../../../api/integrations";
 import { SettingsAlerts } from "../../../components/Settings/SettingsAlerts";
 import { useRegisterSettingsDraft } from "../../../components/Settings/SettingsDraftGuard";
-import { ConnectionCardHeader } from "./ConnectionCardHeader";
-import { ConnectionFields } from "./ConnectionFields";
-import { ConnectionOperations } from "./ConnectionOperations";
-import { ConnectionTestResult } from "./ConnectionTestResult";
+import { ConnectionCardHeader } from "../ConnectionCardHeader";
+import { ConnectionFields } from "../ConnectionFields";
+import { ConnectionOperations } from "../ConnectionOperations";
+import { ConnectionTestResult } from "../ConnectionTestResult";
+import { useConnectionActions } from "../useConnectionActions";
+import { useConnectionDraft } from "../useConnectionDraft";
 import { ManagedTasksSection } from "./ManagedTasksSection";
-import { useConnectionActions } from "./useConnectionActions";
-import { useConnectionDraft } from "./useConnectionDraft";
 
 function sanitizeIdPart(value: string): string {
   return value.replace(/[^a-zA-Z0-9_-]/g, "-").toLowerCase();

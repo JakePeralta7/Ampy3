@@ -3,13 +3,15 @@ import { Plug } from "lucide-react";
 import type { IntegrationOut } from "../api/integrations";
 import { SettingsPageLayout } from "../components/Settings/SettingsPageLayout";
 import { ErrorBanner } from "../components/ui/ErrorBanner";
-import { ConnectionCard } from "../features/integrations/dispatch/ConnectionCard";
+import { GenericConnectionCard } from "../features/integrations/GenericConnectionCard";
+import { getIntegrationRenderer } from "../features/integrations/rendererRegistry";
 import { useIntegrationConnections, useIntegrations } from "../hooks/useIntegrations";
 import { getErrorMessage } from "../lib/utils";
 
 function IntegrationSection({ integration }: { integration: IntegrationOut }) {
   const { data, isLoading, error, refetch } = useIntegrationConnections(integration.id);
   const headingId = `integration-${integration.id}-heading`;
+  const ConnectionCard = getIntegrationRenderer(integration.id) ?? GenericConnectionCard;
 
   return (
     <section aria-labelledby={headingId} className="space-y-4">

@@ -9,7 +9,7 @@ import type {
   IntegrationConfigField,
   IntegrationConnection,
   IntegrationStatusOption,
-} from "../../../api/integrations";
+} from "../../api/integrations";
 import type { ConnectionDraft, SecretDraftState } from "./connectionDraft";
 import { fieldUsesDraftTestStatuses, isSecretConfigured } from "./connectionDraft";
 
