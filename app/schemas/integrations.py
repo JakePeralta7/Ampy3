@@ -1,8 +1,9 @@
 """Request/response schemas for the generic integration settings API.
 
 Secrets are write-only: request bodies may carry them inside ``config``, but no
-response model has a field for a token value or ciphertext -- only derivations
-like ``token_set``.
+response model has a field for a secret value or ciphertext -- only derivations
+like ``secrets_set`` (declared sensitive key -> configured flag) and the legacy
+``token_set`` compatibility projection.
 """
 
 from __future__ import annotations
@@ -87,7 +88,9 @@ class IntegrationConnectionOut(BaseModel):
     names and this endpoint never calls Dispatch. The draft test endpoint
     returns them for the Task 10 UI. ``config`` is the secret-free generic
     persisted config mapping (all stored non-secret values, future fields
-    included); the typed fields below derive from it for compatibility.
+    included); ``secrets_set`` maps every declared sensitive key to whether a
+    value is stored, and the optional typed fields below are legacy Dispatch
+    projections derived from it when present.
     """
 
     integration_id: str
@@ -104,15 +107,16 @@ class IntegrationConnectionOut(BaseModel):
     project_name: str | None = None
     resolve_status_id: int | None = None
     resolve_status_name: str | None = None
-    token_set: bool = False
-    include_ad_hoc: bool = False
-    allow_private_network: bool = False
-    allow_insecure_http: bool = False
-    min_unique_tracks_per_artist: int = 1
-    track_subtask_mode: str = "off"
-    subtask_after_runs: int = 2
-    max_track_subtasks: int = 20
-    history_retention_days: int = 365
+    secrets_set: dict[str, bool] = Field(default_factory=dict)
+    token_set: bool | None = None
+    include_ad_hoc: bool | None = None
+    allow_private_network: bool | None = None
+    allow_insecure_http: bool | None = None
+    min_unique_tracks_per_artist: int | None = None
+    track_subtask_mode: str | None = None
+    subtask_after_runs: int | None = None
+    max_track_subtasks: int | None = None
+    history_retention_days: int | None = None
     created_by: str | None = None
     last_used_at: datetime | None = None
     last_success_at: datetime | None = None

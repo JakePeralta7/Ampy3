@@ -40,9 +40,13 @@ root; the deployable app lives in flat `app/`.
   `api/integrations.py` is the CSRF-protected UI-owned settings surface
   (`Settings → Connections`), and `docs/integrations/dispatch.md` is the
   operator documentation. The SPA consumes the generic integration metadata:
-  `web/src/features/integrations/rendererRegistry.ts` registers custom
-  renderers by integration id (`dispatch`) and `GenericConnectionCard` is the
-  metadata-driven fallback for unknown ids. The live smoke test is opt-in only
+  `web/src/features/integrations/rendererRegistry.ts` is an immutable
+  composition-root map of custom renderers by integration id (`dispatch`) and
+  `GenericConnectionCard` is the metadata/capability-driven fallback for unknown
+  ids. The backend projects declared `sensitive_keys` through `secrets_set`
+  (keeping `token_set` for Dispatch compatibility), encrypts arbitrary declared
+  secret fields in `integration_connection.secrets`, and never returns secret
+  values or ciphertext. The live smoke test is opt-in only
   (`tests/test_dispatch_live.py`, skipped without `DISPATCH_INTEGRATION=1`,
   `DISPATCH_TEST_URL` and `DISPATCH_TEST_TOKEN`); no hostnames, tokens or CA
   material are committed, and the measured pilot remains operator-gated rather

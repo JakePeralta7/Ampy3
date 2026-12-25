@@ -5,10 +5,15 @@ import { ConnectionStatusBanner, connectionStateLabel } from "./ConnectionStatus
 interface ConnectionCardHeaderProps {
   integration: IntegrationOut;
   connection: IntegrationConnection;
+  nextStep?: (connection: IntegrationConnection, integrationName: string) => string;
 }
 
 /** Connection identity, state badge and status banner. */
-export function ConnectionCardHeader({ integration, connection }: ConnectionCardHeaderProps) {
+export function ConnectionCardHeader({
+  integration,
+  connection,
+  nextStep,
+}: ConnectionCardHeaderProps) {
   const state = connection.state || "unknown";
   return (
     <>
@@ -39,7 +44,12 @@ export function ConnectionCardHeader({ integration, connection }: ConnectionCard
         </div>
       </div>
 
-      <ConnectionStatusBanner connection={connection} integrationName={integration.display_name} />
+      <ConnectionStatusBanner
+        connection={connection}
+        integrationName={integration.display_name}
+        capabilities={integration.capabilities}
+        nextStep={nextStep}
+      />
     </>
   );
 }

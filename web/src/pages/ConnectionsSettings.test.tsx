@@ -7,7 +7,10 @@ import { HttpResponse, http } from "msw";
 import { beforeEach, describe, expect, it } from "vitest";
 
 import type { IntegrationOut } from "../api/integrations";
-import { registerIntegrationRenderer } from "../features/integrations/rendererRegistry";
+import {
+  createIntegrationRendererRegistry,
+  type IntegrationRendererRegistry,
+} from "../features/integrations/rendererRegistry";
 import { routes } from "../router";
 import {
   DISPATCH_INTEGRATION,
@@ -23,13 +26,13 @@ interface TestBody {
   config: Record<string, unknown>;
 }
 
-function renderPage() {
+function renderPage(rendererRegistry?: IntegrationRendererRegistry) {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
   });
   return render(
     <QueryClientProvider client={client}>
-      <ConnectionsSettingsPage />
+      <ConnectionsSettingsPage rendererRegistry={rendererRegistry} />
     </QueryClientProvider>,
   );
 }
@@ -237,45 +240,48 @@ describe("ConnectionsSettingsPage", () => {
     expect(await screen.findByLabelText("Endpoint")).toHaveValue("https://acme.example");
     expect(screen.getByLabelText("Region")).toHaveValue("eu");
     expect(screen.getByLabelText("API key")).toHaveValue("");
+    expect(screen.getByText("Configured")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /test connection/i })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /push unmatched now/i })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /^retry$/i })).not.toBeInTheDocument();
+    expect(screen.queryByText("Managed tasks")).not.toBeInTheDocument();
     expect(screen.getByText(/Acme connection for Music/)).toBeInTheDocument();
   });
 
-  it("renders a newly registered custom renderer without editing the page", async () => {
+  it("renders a custom renderer supplied by the composition registry without editing the page", async () => {
     const integration: IntegrationOut = {
       ...GENERIC_INTEGRATION,
       id: "fake-integration",
       display_name: "Fake integration",
     };
-    const dispose = registerIntegrationRenderer(
-      "fake-integration",
-      ({ integration: renderedIntegration, connection }) => (
-        <div>
-          Custom renderer {renderedIntegration.id}:{connection.target_id}
-        </div>
-      ),
-    );
-    server.use(
-      http.get("/api/v1/integrations", () => HttpResponse.json([integration])),
-      http.get("/api/v1/integrations/fake-integration/connections", () =>
-        HttpResponse.json([
-          makeGenericConnection({
-            integration_id: "fake-integration",
-            target_id: "Sink",
-            target_name: "Sink",
-          }),
-        ]),
-      ),
-    );
-
+    const registry = createIntegrationRendererRegistry([
+      [
+        "fake-integration",
+        ({ integration: renderedIntegration, connection }) => (
+          <div>
+            Custom renderer {renderedIntegration.id}:{connection.target_id}
+          </div>
+        ),
+      ],
+    ]);
     try {
-      renderPage();
+      server.use(
+        http.get("/api/v1/integrations", () => HttpResponse.json([integration])),
+        http.get("/api/v1/integrations/fake-integration/connections", () =>
+          HttpResponse.json([
+            makeGenericConnection({
+              integration_id: "fake-integration",
+              target_id: "Sink",
+              target_name: "Sink",
+            }),
+          ]),
+        ),
+      );
+      renderPage(registry);
       expect(await screen.findByText("Custom renderer fake-integration:Sink")).toBeInTheDocument();
       expect(screen.queryByLabelText("Endpoint")).not.toBeInTheDocument();
     } finally {
-      dispose();
+      server.resetHandlers();
     }
   });
 
@@ -285,7 +291,7 @@ describe("ConnectionsSettingsPage", () => {
       "utf8",
     );
     expect(source).not.toMatch(/features\/integrations\/dispatch/);
-    expect(source).toContain("getIntegrationRenderer");
+    expect(source).toContain("integrationRendererRegistry");
     expect(source).toContain("GenericConnectionCard");
   });
 

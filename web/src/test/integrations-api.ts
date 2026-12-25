@@ -172,6 +172,7 @@ export function makeConnection(
   overrides: Partial<IntegrationConnection> & Record<string, unknown> = {},
 ): IntegrationConnection {
   const { config: configOverride, ...rest } = overrides;
+  const tokenSet = "token_set" in rest ? Boolean(rest.token_set) : true;
   const connection: Record<string, unknown> = {
     integration_id: "dispatch",
     target_id: "Plex",
@@ -186,7 +187,8 @@ export function makeConnection(
     project_name: null,
     resolve_status_id: 5,
     resolve_status_name: null,
-    token_set: true,
+    secrets_set: { token: tokenSet },
+    token_set: tokenSet,
     include_ad_hoc: false,
     allow_private_network: false,
     allow_insecure_http: false,
@@ -236,16 +238,21 @@ export function makeConnection(
 }
 
 export function makeGenericConnection(
-  overrides: Partial<IntegrationConnection> & Record<string, unknown> = {},
+  overrides: Partial<IntegrationConnection> = {},
 ): IntegrationConnection {
-  return makeConnection({
+  const connection: IntegrationConnection = {
     integration_id: "acme",
     target_id: "Music",
     target_name: "Music",
-    api_key_set: true,
+    configured: true,
+    enabled: true,
+    auto_push: true,
+    state: "ok",
+    revision: 3,
     config: { endpoint: "https://acme.example", region: "eu" },
-    ...overrides,
-  });
+    secrets_set: { api_key: true },
+  };
+  return { ...connection, ...overrides };
 }
 
 export function makeManagedTask(

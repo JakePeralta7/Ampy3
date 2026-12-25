@@ -12,6 +12,7 @@ import { ConnectionCardHeader } from "./ConnectionCardHeader";
 import { ConnectionFields } from "./ConnectionFields";
 import { ConnectionOperations } from "./ConnectionOperations";
 import { ConnectionTestResult } from "./ConnectionTestResult";
+import { isConnectionOperable } from "./connectionDraft";
 import type { IntegrationRendererProps } from "./rendererRegistry";
 import { useConnectionActions } from "./useConnectionActions";
 import { useConnectionDraft } from "./useConnectionDraft";
@@ -44,7 +45,7 @@ export function GenericConnectionCard({
     draft.resetDraft,
   );
 
-  const canOperate = connection.configured && connection.enabled && connection.token_set;
+  const canOperate = isConnectionOperable(connection, fields);
   const hasCapability = (capability: string) => integration.capabilities.includes(capability);
 
   return (
@@ -161,7 +162,7 @@ export function GenericConnectionCard({
         onCancel={() => actions.setConfirmDisconnectOpen(false)}
         onConfirm={() => void actions.handleDisconnect()}
         title={`Disconnect ${connection.target_name}?`}
-        message={`Disconnecting clears the stored secret and disables the ${integration.display_name} connection for ${connection.target_name}.`}
+        message={`Disconnecting clears any stored credentials and disables the ${integration.display_name} connection for ${connection.target_name}.`}
         confirmLabel="Disconnect connection"
         cancelLabel="Cancel"
         variant="danger"

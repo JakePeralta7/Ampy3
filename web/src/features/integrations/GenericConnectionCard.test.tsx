@@ -44,11 +44,11 @@ describe("GenericConnectionCard", () => {
     server.use(http.get(`${CONNECTIONS_PATH}/Music/tasks`, () => HttpResponse.json([])));
   });
 
-  it("renders config_fields metadata and only declared capability operations", () => {
-    const connection = makeGenericConnection({
-      token: "never-render-this-secret",
-      api_key_set: true,
-    });
+  it("renders config_fields metadata and only declared capability operations from secrets_set", () => {
+    const connection = makeGenericConnection();
+    // Contract-valid generic fixture: no Dispatch token_set, only secrets_set.
+    expect(connection.token_set).toBeUndefined();
+    expect(connection.secrets_set).toEqual({ api_key: true });
     const { container } = renderGenericCard({ connection });
 
     expect(screen.getByText(/Acme connection for Music/)).toBeInTheDocument();
@@ -64,7 +64,8 @@ describe("GenericConnectionCard", () => {
     expect(apiKey.value).toBe("");
     expect(apiKey.placeholder).toBe("Leave blank to keep the stored value");
     expect(screen.getByText("Configured")).toBeInTheDocument();
-    expect(container.textContent).not.toContain("never-render-this-secret");
+    expect(screen.getByLabelText("Clear stored API key on save")).toBeInTheDocument();
+    expect(container.textContent).not.toContain("stored-secret");
 
     // Declared capability: test_connection.
     expect(screen.getByRole("button", { name: /test connection/i })).toBeInTheDocument();
@@ -73,7 +74,10 @@ describe("GenericConnectionCard", () => {
     expect(screen.queryByRole("button", { name: /^retry$/i })).not.toBeInTheDocument();
     // Disconnect follows configured state, and Dispatch-only extras are absent.
     expect(screen.getByRole("button", { name: /^disconnect$/i })).toBeInTheDocument();
-    expect(screen.queryByText("Managed artist tasks")).not.toBeInTheDocument();
+    expect(screen.queryByText("Managed tasks")).not.toBeInTheDocument();
+    expect(screen.queryByText("Latest delivery")).not.toBeInTheDocument();
+    expect(screen.getByText("The connection is healthy.")).toBeInTheDocument();
+    expect(container.textContent).not.toMatch(/automatic pushes|managed tasks|retry to/i);
   });
 
   it("shows push and retry only when those capabilities are declared", () => {
@@ -84,8 +88,45 @@ describe("GenericConnectionCard", () => {
     renderGenericCard({ integration });
 
     expect(screen.queryByRole("button", { name: /test connection/i })).not.toBeInTheDocument();
-    expect(screen.getByRole("button", { name: /push unmatched now/i })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: /^retry$/i })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /push unmatched now/i })).toBeEnabled();
+    expect(screen.getByRole("button", { name: /^retry$/i })).toBeEnabled();
+  });
+
+  it("derives secret configured state and operability from metadata and secrets_set", () => {
+    const integration: IntegrationOut = {
+      ...GENERIC_INTEGRATION,
+      capabilities: ["test_connection", "manual_push", "reconcile_after_sync"],
+    };
+    const connection = makeGenericConnection({ secrets_set: { api_key: false } });
+    renderGenericCard({ integration, connection });
+
+    expect(screen.getByText("Not configured")).toBeInTheDocument();
+    expect(screen.queryByLabelText("Clear stored API key on save")).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /push unmatched now/i })).toBeDisabled();
+    expect(screen.getByRole("button", { name: /^retry$/i })).toBeDisabled();
+    expect(screen.getByRole("button", { name: /test connection/i })).toBeEnabled();
+  });
+
+  it("does not render Dispatch project metadata or capability-neutral copy differences", async () => {
+    server.use(
+      http.post(`${CONNECTIONS_PATH}/Music/test`, () => HttpResponse.json(makeTestResponse())),
+      http.delete(`${CONNECTIONS_PATH}/Music`, () => HttpResponse.json({ id: 1, success: true })),
+    );
+    const { container } = renderGenericCard();
+
+    fireEvent.click(screen.getByRole("button", { name: /test connection/i }));
+    expect(await screen.findByText(/Connection test succeeded/i)).toBeInTheDocument();
+    expect(screen.queryByText(/Project:/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Resolve status:/)).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: /^disconnect$/i }));
+    expect(await screen.findByText("Disconnect Music?")).toBeInTheDocument();
+    expect(screen.getByText(/clears any stored credentials/i)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Disconnect connection" }));
+    expect(
+      await screen.findByText("Connection disconnected. Stored credentials were cleared."),
+    ).toBeInTheDocument();
+    expect(container.textContent).not.toMatch(/managed tasks|stored secret/i);
   });
 
   it("saves metadata select/secret fields with standard connection wiring", async () => {
@@ -97,7 +138,6 @@ describe("GenericConnectionCard", () => {
           makeGenericConnection({
             revision: 4,
             config: { endpoint: "https://acme.example", region: "us", api_key: "new-secret" },
-            api_key_set: true,
           }),
         );
       }),

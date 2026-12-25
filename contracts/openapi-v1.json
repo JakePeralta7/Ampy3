@@ -843,17 +843,29 @@
         "type": "object"
       },
       "IntegrationConnectionOut": {
-        "description": "Secret-free view of one target's connection (configured or not).\n\n``project_name``/``resolve_status_name`` stay ``None``: nothing stores\nnames and this endpoint never calls Dispatch. The draft test endpoint\nreturns them for the Task 10 UI. ``config`` is the secret-free generic\npersisted config mapping (all stored non-secret values, future fields\nincluded); the typed fields below derive from it for compatibility.",
+        "description": "Secret-free view of one target's connection (configured or not).\n\n``project_name``/``resolve_status_name`` stay ``None``: nothing stores\nnames and this endpoint never calls Dispatch. The draft test endpoint\nreturns them for the Task 10 UI. ``config`` is the secret-free generic\npersisted config mapping (all stored non-secret values, future fields\nincluded); ``secrets_set`` maps every declared sensitive key to whether a\nvalue is stored, and the optional typed fields below are legacy Dispatch\nprojections derived from it when present.",
         "properties": {
           "allow_insecure_http": {
-            "default": false,
-            "title": "Allow Insecure Http",
-            "type": "boolean"
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Allow Insecure Http"
           },
           "allow_private_network": {
-            "default": false,
-            "title": "Allow Private Network",
-            "type": "boolean"
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Allow Private Network"
           },
           "auto_push": {
             "title": "Auto Push",
@@ -895,14 +907,26 @@
             "type": "boolean"
           },
           "history_retention_days": {
-            "default": 365,
-            "title": "History Retention Days",
-            "type": "integer"
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "History Retention Days"
           },
           "include_ad_hoc": {
-            "default": false,
-            "title": "Include Ad Hoc",
-            "type": "boolean"
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Include Ad Hoc"
           },
           "integration_id": {
             "title": "Integration Id",
@@ -972,14 +996,26 @@
             "type": "object"
           },
           "max_track_subtasks": {
-            "default": 20,
-            "title": "Max Track Subtasks",
-            "type": "integer"
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Track Subtasks"
           },
           "min_unique_tracks_per_artist": {
-            "default": 1,
-            "title": "Min Unique Tracks Per Artist",
-            "type": "integer"
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Min Unique Tracks Per Artist"
           },
           "project_id": {
             "anyOf": [
@@ -1029,14 +1065,27 @@
             "title": "Revision",
             "type": "integer"
           },
+          "secrets_set": {
+            "additionalProperties": {
+              "type": "boolean"
+            },
+            "title": "Secrets Set",
+            "type": "object"
+          },
           "state": {
             "title": "State",
             "type": "string"
           },
           "subtask_after_runs": {
-            "default": 2,
-            "title": "Subtask After Runs",
-            "type": "integer"
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Subtask After Runs"
           },
           "target_id": {
             "title": "Target Id",
@@ -1047,14 +1096,26 @@
             "type": "string"
           },
           "token_set": {
-            "default": false,
-            "title": "Token Set",
-            "type": "boolean"
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Token Set"
           },
           "track_subtask_mode": {
-            "default": "off",
-            "title": "Track Subtask Mode",
-            "type": "string"
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Track Subtask Mode"
           }
         },
         "required": [

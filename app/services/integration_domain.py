@@ -55,15 +55,19 @@ class ConnectionView:
     project_name: str | None = None
     resolve_status_id: int | None = None
     resolve_status_name: str | None = None
+    # Per-key configured flags for the integration's declared sensitive keys.
+    secrets_set: dict[str, bool] = field(default_factory=dict)
+    # Legacy Dispatch token projection retained for compatibility; equals
+    # ``secrets_set.get("token", False)``.
     token_set: bool = False
-    include_ad_hoc: bool = False
-    allow_private_network: bool = False
-    allow_insecure_http: bool = False
-    min_unique_tracks_per_artist: int = 1
-    track_subtask_mode: str = "off"
-    subtask_after_runs: int = 2
-    max_track_subtasks: int = 20
-    history_retention_days: int = 365
+    include_ad_hoc: bool | None = None
+    allow_private_network: bool | None = None
+    allow_insecure_http: bool | None = None
+    min_unique_tracks_per_artist: int | None = None
+    track_subtask_mode: str | None = None
+    subtask_after_runs: int | None = None
+    max_track_subtasks: int | None = None
+    history_retention_days: int | None = None
     created_by: str | None = None
     last_used_at: datetime | None = None
     last_success_at: datetime | None = None

@@ -4,8 +4,10 @@ from __future__ import annotations
 
 import json
 from datetime import UTC, datetime
+from typing import Any, ClassVar, Literal
 
 import pytest
+from pydantic import BaseModel, ConfigDict, SecretStr
 from sqlalchemy import select
 
 from app.api import integrations as integrations_api
@@ -15,6 +17,12 @@ from app.core.errors import (
     ConflictError,
     NotFoundError,
     ValidationFailedError,
+)
+from app.core.integrations import (
+    BaseIntegration,
+    Capability,
+    IntegrationRegistry,
+    register_integration,
 )
 from app.core.integrations.dispatch.integration import DispatchIntegration
 from app.models import (
@@ -31,9 +39,51 @@ from app.services import crypto, integration_service
 
 TOKEN = "dispatch-secret-token-value"
 NEW_TOKEN = "dispatch-replacement-token"
+GENERIC_KEY = "acme-secret-api-key"
+GENERIC_NEW_KEY = "acme-replacement-api-key"
 BASE = "https://93.184.216.34"
 TARGET = "Plex"
 USER = CurrentUser(plex_user_id="operator-1", username="operator")
+
+
+class AcmeConfig(BaseModel):
+    """Throwaway generic integration config with a non-token secret key."""
+
+    model_config = ConfigDict(extra="forbid", hide_input_in_errors=True)
+
+    endpoint: str
+    region: Literal["eu", "us"] = "eu"
+    api_key: SecretStr | None = None
+    FIELD_METADATA: ClassVar[dict[str, dict[str, Any]]] = {
+        "endpoint": {"label": "Endpoint", "type": "url"},
+        "region": {"label": "Region", "type": "select"},
+        "api_key": {"label": "API key", "hint": "Write-only."},
+    }
+
+
+@pytest.fixture
+def acme_integration():
+    """Register a throwaway generic adapter with ``api_key`` as its secret."""
+
+    class AcmeIntegration(BaseIntegration):
+        display_name = "Acme"
+        config_model = AcmeConfig
+        sensitive_keys = frozenset({"api_key"})
+        capabilities = frozenset({Capability.TEST_CONNECTION, Capability.MANUAL_PUSH})
+        captured: ClassVar[list[AcmeConfig]] = []
+
+        @classmethod
+        async def test_connection(cls, draft: AcmeConfig) -> dict[str, Any]:
+            cls.captured.append(draft)
+            return {"ok": True, "error_code": None, "error_message": None}
+
+    snapshot = dict(IntegrationRegistry.items())
+    AcmeIntegration.captured = []
+    register_integration("acme")(AcmeIntegration)
+    yield AcmeIntegration
+    IntegrationRegistry.clear()
+    for key, adapter in snapshot.items():
+        IntegrationRegistry.register(key, adapter)
 
 
 @pytest.fixture(autouse=True)
@@ -733,3 +783,107 @@ async def test_mutating_routes_require_csrf(monkeypatch):
 
     assert response.status_code == 403
     assert "CSRF" in response.json()["detail"]
+
+
+async def test_generic_secret_metadata_contract_roundtrip_and_operations(
+    session, acme_integration, audit_events
+):
+    """Arbitrary declared sensitive keys project, encrypt, keep/replace/clear."""
+
+    rows = await integrations_api.list_connections("acme", db=session, _user=USER)
+    assert all(row.secrets_set == {"api_key": False} for row in rows)
+    assert all(row.token_set is False for row in rows)
+
+    saved = await integration_service.save_connection(
+        session,
+        integration_id="acme",
+        target_id=TARGET,
+        body=IntegrationConnectionUpdate(
+            enabled=True,
+            config={
+                "endpoint": "https://acme.example/api",
+                "region": "us",
+                "api_key": GENERIC_KEY,
+            },
+        ),
+        if_match=None,
+        actor_user_id=USER.plex_user_id,
+    )
+    assert saved.secrets_set == {"api_key": True}
+    assert saved.token_set is False
+    assert saved.config == {"endpoint": "https://acme.example/api", "region": "us"}
+    assert saved.project_id is None
+    assert saved.include_ad_hoc is None
+    assert saved.min_unique_tracks_per_artist is None
+    row = await _row(session)
+    assert "api_key" not in row.config
+    assert crypto.decrypt_token(row.secrets["api_key"]) == GENERIC_KEY
+    from app.api.presenters.integrations import connection_out
+
+    dumped = connection_out(saved).model_dump_json()
+    assert GENERIC_KEY not in dumped
+    assert row.secrets["api_key"] not in dumped
+    assert [event["event_type"] for event in audit_events] == ["integration.acme.saved"]
+
+    first_ciphertext = row.secrets["api_key"]
+    kept = await integration_service.save_connection(
+        session,
+        integration_id="acme",
+        target_id=TARGET,
+        body=IntegrationConnectionUpdate(config={"api_key": ""}, expected_revision=1),
+        if_match=None,
+        actor_user_id=USER.plex_user_id,
+    )
+    assert kept.secrets_set == {"api_key": True}
+    await session.refresh(row)
+    assert row.secrets["api_key"] == first_ciphertext
+
+    replaced = await integration_service.save_connection(
+        session,
+        integration_id="acme",
+        target_id=TARGET,
+        body=IntegrationConnectionUpdate(config={"api_key": GENERIC_NEW_KEY}, expected_revision=2),
+        if_match=None,
+        actor_user_id=USER.plex_user_id,
+    )
+    assert replaced.secrets_set == {"api_key": True}
+    await session.refresh(row)
+    assert row.secrets["api_key"] != first_ciphertext
+    assert crypto.decrypt_token(row.secrets["api_key"]) == GENERIC_NEW_KEY
+
+    response = await integrations_api.test_connection(
+        "acme",
+        TARGET,
+        body=IntegrationConnectionTestRequest(config={}),
+        db=session,
+        _user=USER,
+    )
+    assert response.ok is True
+    assert acme_integration.captured[-1].api_key.get_secret_value() == GENERIC_NEW_KEY
+    await integrations_api.test_connection(
+        "acme",
+        TARGET,
+        body=IntegrationConnectionTestRequest(config={"api_key": "draft-key"}),
+        db=session,
+        _user=USER,
+    )
+    assert acme_integration.captured[-1].api_key.get_secret_value() == "draft-key"
+
+    accepted = await integrations_api.push_connection("acme", TARGET, db=session, _user=USER)
+    assert accepted.delivery_id > 0
+
+    cleared = await integration_service.save_connection(
+        session,
+        integration_id="acme",
+        target_id=TARGET,
+        body=IntegrationConnectionUpdate(
+            enabled=False, config={"api_key": None}, expected_revision=3
+        ),
+        if_match=None,
+        actor_user_id=USER.plex_user_id,
+    )
+    assert cleared.secrets_set == {"api_key": False}
+    assert cleared.token_set is False
+    await session.refresh(row)
+    assert row.secrets == {}
+    assert "integration.acme.secret_cleared" in [event["event_type"] for event in audit_events]

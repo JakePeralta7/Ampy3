@@ -57,7 +57,12 @@ function installStatefulPut(initial: IntegrationConnection, bodies: PutBody[]) {
       const nextConfig = next.config as Record<string, unknown>;
       for (const [key, value] of Object.entries(body.config)) {
         if (key === "token") {
-          next.token_set = typeof value === "string" && value.trim() !== "";
+          const tokenSet = typeof value === "string" && value.trim() !== "";
+          next.token_set = tokenSet;
+          next.secrets_set = {
+            ...((next.secrets_set as Record<string, boolean> | undefined) ?? {}),
+            token: tokenSet,
+          };
           continue;
         }
         if (value !== null && value !== undefined) {

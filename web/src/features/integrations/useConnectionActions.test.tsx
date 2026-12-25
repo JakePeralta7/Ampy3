@@ -7,7 +7,8 @@ import {
   makeConnection,
   makeTestResponse,
 } from "../../test/integrations-api";
-import { useConnectionActions } from "./useConnectionActions";
+import { DISPATCH_CONNECTION_MESSAGES } from "./dispatch/connectionPresentation";
+import { type ConnectionActionMessages, useConnectionActions } from "./useConnectionActions";
 import { useConnectionDraft } from "./useConnectionDraft";
 
 const { mutationsMock } = vi.hoisted(() => ({
@@ -29,9 +30,11 @@ const fields = DISPATCH_INTEGRATION.config_fields;
 function renderActions({
   connection = makeConnection(),
   onReload,
+  messages = DISPATCH_CONNECTION_MESSAGES,
 }: {
   connection?: ReturnType<typeof makeConnection>;
   onReload?: () => Promise<unknown>;
+  messages?: ConnectionActionMessages | null;
 } = {}) {
   return renderHook(() => {
     const draft = useConnectionDraft({ connection, fields });
@@ -40,6 +43,7 @@ function renderActions({
       connection,
       draft,
       onReload,
+      messages: messages ?? undefined,
     });
     return { draft, actions };
   });
@@ -128,6 +132,30 @@ describe("useConnectionActions", () => {
       }),
     );
     expect(result.current.draft.successMessage).toMatch(/previous project were abandoned/);
+  });
+
+  it("uses capability-neutral default messages when no renderer copy is supplied", async () => {
+    mutationsMock.save.mutateAsync.mockResolvedValue(makeConnection({ project_id: 34 }));
+    mutationsMock.disconnect.mutateAsync.mockResolvedValue({ id: 1, success: true });
+    const { result } = renderActions({ messages: null });
+
+    act(() => result.current.draft.setDraftField("project_id", "34"));
+    await act(async () => {
+      await submit(result);
+    });
+    expect(result.current.actions.confirmProjectOpen).toBe(true);
+    await act(async () => {
+      await result.current.actions.handleConfirmProjectChange();
+    });
+    expect(result.current.draft.successMessage).toBe("Connection saved.");
+
+    act(() => result.current.actions.setConfirmDisconnectOpen(true));
+    await act(async () => {
+      await result.current.actions.handleDisconnect();
+    });
+    expect(result.current.draft.successMessage).toBe(
+      "Connection disconnected. Stored credentials were cleared.",
+    );
   });
 
   it("opens the abandon confirmation when the backend asks for it", async () => {

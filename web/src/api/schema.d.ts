@@ -1779,19 +1779,15 @@ export interface components {
          *     names and this endpoint never calls Dispatch. The draft test endpoint
          *     returns them for the Task 10 UI. ``config`` is the secret-free generic
          *     persisted config mapping (all stored non-secret values, future fields
-         *     included); the typed fields below derive from it for compatibility.
+         *     included); ``secrets_set`` maps every declared sensitive key to whether a
+         *     value is stored, and the optional typed fields below are legacy Dispatch
+         *     projections derived from it when present.
          */
         IntegrationConnectionOut: {
-            /**
-             * Allow Insecure Http
-             * @default false
-             */
-            allow_insecure_http: boolean;
-            /**
-             * Allow Private Network
-             * @default false
-             */
-            allow_private_network: boolean;
+            /** Allow Insecure Http */
+            allow_insecure_http?: boolean | null;
+            /** Allow Private Network */
+            allow_private_network?: boolean | null;
             /** Auto Push */
             auto_push: boolean;
             /** Base Url */
@@ -1806,16 +1802,10 @@ export interface components {
             created_by?: string | null;
             /** Enabled */
             enabled: boolean;
-            /**
-             * History Retention Days
-             * @default 365
-             */
-            history_retention_days: number;
-            /**
-             * Include Ad Hoc
-             * @default false
-             */
-            include_ad_hoc: boolean;
+            /** History Retention Days */
+            history_retention_days?: number | null;
+            /** Include Ad Hoc */
+            include_ad_hoc?: boolean | null;
             /** Integration Id */
             integration_id: string;
             /** Last Error Code */
@@ -1831,16 +1821,10 @@ export interface components {
             managed_task_counts?: {
                 [key: string]: number;
             };
-            /**
-             * Max Track Subtasks
-             * @default 20
-             */
-            max_track_subtasks: number;
-            /**
-             * Min Unique Tracks Per Artist
-             * @default 1
-             */
-            min_unique_tracks_per_artist: number;
+            /** Max Track Subtasks */
+            max_track_subtasks?: number | null;
+            /** Min Unique Tracks Per Artist */
+            min_unique_tracks_per_artist?: number | null;
             /** Project Id */
             project_id?: number | null;
             /** Project Name */
@@ -1851,27 +1835,22 @@ export interface components {
             resolve_status_name?: string | null;
             /** Revision */
             revision: number;
+            /** Secrets Set */
+            secrets_set?: {
+                [key: string]: boolean;
+            };
             /** State */
             state: string;
-            /**
-             * Subtask After Runs
-             * @default 2
-             */
-            subtask_after_runs: number;
+            /** Subtask After Runs */
+            subtask_after_runs?: number | null;
             /** Target Id */
             target_id: string;
             /** Target Name */
             target_name: string;
-            /**
-             * Token Set
-             * @default false
-             */
-            token_set: boolean;
-            /**
-             * Track Subtask Mode
-             * @default off
-             */
-            track_subtask_mode: string;
+            /** Token Set */
+            token_set?: boolean | null;
+            /** Track Subtask Mode */
+            track_subtask_mode?: string | null;
         };
         /**
          * IntegrationConnectionTestRequest

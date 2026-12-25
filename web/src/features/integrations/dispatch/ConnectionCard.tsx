@@ -7,8 +7,10 @@ import { ConnectionCardHeader } from "../ConnectionCardHeader";
 import { ConnectionFields } from "../ConnectionFields";
 import { ConnectionOperations } from "../ConnectionOperations";
 import { ConnectionTestResult } from "../ConnectionTestResult";
+import { isConnectionOperable } from "../connectionDraft";
 import { useConnectionActions } from "../useConnectionActions";
 import { useConnectionDraft } from "../useConnectionDraft";
+import { DISPATCH_CONNECTION_MESSAGES, dispatchConnectionNextStep } from "./connectionPresentation";
 import { ManagedTasksSection } from "./ManagedTasksSection";
 
 function sanitizeIdPart(value: string): string {
@@ -32,6 +34,7 @@ export function ConnectionCard({ integration, connection, onReload }: Connection
     connection,
     draft,
     onReload,
+    messages: DISPATCH_CONNECTION_MESSAGES,
   });
 
   useRegisterSettingsDraft(
@@ -41,12 +44,16 @@ export function ConnectionCard({ integration, connection, onReload }: Connection
     draft.resetDraft,
   );
 
-  const canOperate = connection.configured && connection.enabled && connection.token_set;
+  const canOperate = isConnectionOperable(connection, fields);
   const hasCapability = (capability: string) => integration.capabilities.includes(capability);
 
   return (
     <Card variant="bordered" padding="lg" className="space-y-6">
-      <ConnectionCardHeader integration={integration} connection={connection} />
+      <ConnectionCardHeader
+        integration={integration}
+        connection={connection}
+        nextStep={dispatchConnectionNextStep}
+      />
 
       <SettingsAlerts
         error={draft.error}
@@ -115,7 +122,9 @@ export function ConnectionCard({ integration, connection, onReload }: Connection
           />
         </div>
 
-        {draft.testResult && <ConnectionTestResult testResult={draft.testResult} />}
+        {draft.testResult && (
+          <ConnectionTestResult testResult={draft.testResult} showProjectMetadata />
+        )}
 
         <ConnectionOperations
           hasCapability={hasCapability}

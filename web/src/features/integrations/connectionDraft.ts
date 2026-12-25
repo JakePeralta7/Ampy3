@@ -3,12 +3,13 @@
  *
  * Every form control, its initial value and its persisted payload are derived
  * from `IntegrationConfigField` metadata and `connection.config` (the generic
- * secret-free persisted config mapping). The only conventions beyond metadata
- * are wire conventions shared by the integration API: a secret field named `x`
- * exposes its `x_set` boolean, `confirm_on_change` marks fields that require
- * confirmation before changing, and `options_source: "draft_test_statuses"`
- * marks a field populated by a draft connection test. No integration field
- * list or key suffix is hard-coded here.
+ * secret-free persisted config mapping). The conventions beyond metadata are
+ * wire conventions shared by the integration API: a secret field named `x`
+ * reports configured state in `connection.secrets_set[x]`,
+ * `confirm_on_change` marks fields that require confirmation before changing,
+ * and `options_source: "draft_test_statuses"` marks a field populated by a
+ * draft connection test. No integration field list or key suffix is hard-coded
+ * here.
  */
 
 import type {
@@ -39,7 +40,9 @@ export function isSecretConfigured(
   connection: IntegrationConnection,
   field: IntegrationConfigField,
 ): boolean {
-  return Boolean(connectionRecord(connection)[`${field.key}_set`]);
+  const flags = connection.secrets_set;
+  if (!flags || typeof flags !== "object") return false;
+  return Object.hasOwn(flags, field.key) && Boolean(flags[field.key]);
 }
 
 export function fieldUsesDraftTestStatuses(field: IntegrationConfigField): boolean {
@@ -185,6 +188,26 @@ export function isConnectionDirty(
     }
   }
   return false;
+}
+
+export function isConnectionOperable(
+  connection: IntegrationConnection,
+  fields: IntegrationConfigField[],
+): boolean {
+  if (!connection.configured || !connection.enabled) return false;
+  for (const field of fields) {
+    if (field.secret) {
+      // Talking to the peer requires every declared credential; integrations
+      // often mark a credential optional in metadata (Dispatch's token) while
+      // operations still need the stored value.
+      if (!isSecretConfigured(connection, field)) return false;
+      continue;
+    }
+    if (!field.required) continue;
+    const value = connectionConfigValue(connection, field.key);
+    if (value === null || value === undefined || String(value).trim() === "") return false;
+  }
+  return true;
 }
 
 export function statusOptionsFromTest(

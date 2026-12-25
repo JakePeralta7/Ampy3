@@ -178,6 +178,17 @@ async def connection_to_out(
     target_name: str,
 ) -> ConnectionView:
     """Project one connection (or its absence) without any secret material."""
+    try:
+        integration = _integration(integration_id)
+    except NotFoundError:
+        integration = None
+    declared_sensitive = set(integration.sensitive_keys) if integration is not None else {"token"}
+    field_keys = (
+        {str(field.get("key")) for field in integration.config_fields()}
+        if integration is not None
+        else set()
+    )
+    empty_secrets_set = {key: False for key in sorted(declared_sensitive)}
     if connection is None:
         return ConnectionView(
             integration_id=integration_id,
@@ -189,17 +200,27 @@ async def connection_to_out(
             state="unconfigured",
             revision=0,
             config={},
+            secrets_set=empty_secrets_set,
+            token_set=False,
         )
-    try:
-        sensitive = set(_integration(integration_id).sensitive_keys) | {"token"}
-    except NotFoundError:
-        sensitive = {"token"}
+    sensitive = declared_sensitive | {"token"}
     stored_config = {
         str(key): value
         for key, value in dict(connection.config or {}).items()
         if str(key) not in sensitive
     }
     config = stored_config
+    stored_secrets = dict(connection.secrets or {})
+    secrets_set = {key: bool(stored_secrets.get(key)) for key in sorted(declared_sensitive)}
+
+    def projected(key: str, default: Any) -> Any:
+        # Legacy typed projections only exist for integrations whose metadata
+        # declares the field; generic integrations return None instead of
+        # fabricating Dispatch defaults.
+        if key not in field_keys:
+            return None
+        return config.get(key, default)
+
     return ConnectionView(
         integration_id=connection.integration_id,
         target_id=connection.target_id,
@@ -215,15 +236,16 @@ async def connection_to_out(
         project_name=None,
         resolve_status_id=config.get("resolve_status_id"),
         resolve_status_name=None,
-        token_set=bool((connection.secrets or {}).get("token")),
-        include_ad_hoc=bool(config.get("include_ad_hoc", False)),
-        allow_private_network=bool(config.get("allow_private_network", False)),
-        allow_insecure_http=bool(config.get("allow_insecure_http", False)),
-        min_unique_tracks_per_artist=int(config.get("min_unique_tracks_per_artist", 1)),
-        track_subtask_mode=str(config.get("track_subtask_mode", "off")),
-        subtask_after_runs=int(config.get("subtask_after_runs", 2)),
-        max_track_subtasks=int(config.get("max_track_subtasks", 20)),
-        history_retention_days=int(config.get("history_retention_days", 365)),
+        secrets_set=secrets_set,
+        token_set=secrets_set.get("token", False),
+        include_ad_hoc=projected("include_ad_hoc", False),
+        allow_private_network=projected("allow_private_network", False),
+        allow_insecure_http=projected("allow_insecure_http", False),
+        min_unique_tracks_per_artist=projected("min_unique_tracks_per_artist", 1),
+        track_subtask_mode=projected("track_subtask_mode", "off"),
+        subtask_after_runs=projected("subtask_after_runs", 2),
+        max_track_subtasks=projected("max_track_subtasks", 20),
+        history_retention_days=projected("history_retention_days", 365),
         created_by=connection.created_by,
         last_used_at=connection.last_used_at,
         last_success_at=connection.last_success_at,
@@ -319,17 +341,32 @@ def _parse_if_match(value: str) -> int:
     return int(candidate)
 
 
-def _stored_token(connection: IntegrationConnection | None) -> str | None:
-    ciphertext = ((connection.secrets or {}) if connection is not None else {}).get("token")
+def _stored_secret(connection: IntegrationConnection | None, key: str) -> str | None:
+    ciphertext = ((connection.secrets or {}) if connection is not None else {}).get(key)
     if not ciphertext:
         return None
     try:
         return decrypt_token(ciphertext)
     except DecryptionError as exc:
+        label = "Dispatch token" if key == "token" else key
         raise ValidationFailedError(
-            "The stored Dispatch token cannot be decrypted (the secret key may have "
-            "rotated). Re-enter the token and save."
+            f"The stored {label} cannot be decrypted (the secret key may have "
+            f"rotated). Re-enter the {key} and save."
         ) from exc
+
+
+def _stored_token(connection: IntegrationConnection | None) -> str | None:
+    """Backward-compatible helper for the Dispatch token secret."""
+    return _stored_secret(connection, "token")
+
+
+def _has_saved_secrets(integration: Any, connection: IntegrationConnection) -> bool:
+    """True when every declared sensitive key has a stored value."""
+    sensitive_keys = set(integration.sensitive_keys)
+    stored = connection.secrets or {}
+    if not sensitive_keys:
+        return True
+    return all(bool(stored.get(key)) for key in sensitive_keys)
 
 
 # ── Save / disconnect ───────────────────────────────────────────
@@ -445,49 +482,63 @@ async def save_connection(
         else:
             candidate[key] = value
 
-    # Secret semantics: omitted/empty keeps, non-empty replaces, null clears.
+    # Secret semantics (all declared sensitive keys): omitted/empty keeps,
+    # non-empty replaces, null clears. Values are encrypted into ``secrets``
+    # and never persisted in ``config``.
     existing_secrets = dict(connection.secrets or {}) if connection else {}
     new_secrets = dict(existing_secrets)
-    token_cleared = False
-    token_replaced = False
-    effective_token: str | None = None
-    if "token" in submitted:
-        raw_token = submitted["token"]
-        if raw_token is None:
-            token_cleared = bool(existing_secrets.get("token"))
-            new_secrets.pop("token", None)
-        elif _coerce_secret(raw_token).strip():
-            effective_token = _coerce_secret(raw_token)
-            new_secrets["token"] = encrypt_token(effective_token) or ""
-            token_replaced = True
+    cleared_secrets: set[str] = set()
+    replaced_secrets: set[str] = set()
+    effective_secrets: dict[str, str] = {}
+    for key in sorted(sensitive_keys):
+        if key in submitted:
+            raw_secret = submitted[key]
+            if raw_secret is None:
+                if existing_secrets.get(key):
+                    cleared_secrets.add(key)
+                new_secrets.pop(key, None)
+            elif _coerce_secret(raw_secret).strip():
+                plaintext = _coerce_secret(raw_secret)
+                new_secrets[key] = encrypt_token(plaintext) or ""
+                replaced_secrets.add(key)
+                effective_secrets[key] = plaintext
+            else:
+                stored = _stored_secret(connection, key)
+                if stored is not None:
+                    effective_secrets[key] = stored
         else:
-            effective_token = _stored_token(connection)
-    else:
-        effective_token = _stored_token(connection)
-    if effective_token is not None:
-        candidate["token"] = effective_token
+            stored = _stored_secret(connection, key)
+            if stored is not None:
+                effective_secrets[key] = stored
+    for key, plaintext in effective_secrets.items():
+        candidate[key] = plaintext
 
     try:
         validated = integration.config_model.model_validate(candidate)
     except ValidationError as exc:
         raise _validation_error(exc) from exc
 
+    validated_values = validated.model_dump(mode="json", exclude=sensitive_keys)
     enabled = body.enabled if body.enabled is not None else bool(connection and connection.enabled)
-    if enabled and not new_secrets.get("token"):
+    missing_secret = next((key for key in sorted(sensitive_keys) if not new_secrets.get(key)), None)
+    if enabled and missing_secret is not None:
         raise ValidationFailedError(
-            "A Dispatch token is required to enable this connection.",
-            details={"token": "Required to enable the connection"},
+            f"A {integration.display_name} {missing_secret} is required to enable this connection.",
+            details={missing_secret: "Required to enable the connection"},
         )
 
     previous_project = (connection.config or {}).get("project_id") if connection else None
     project_changed = (
         connection is not None
         and previous_project is not None
-        and validated.project_id != previous_project
+        and "project_id" in validated_values
+        and validated_values["project_id"] != previous_project
     )
     if project_changed and not body.confirm_abandon:
         raise _project_change_conflict()
 
+    credentials_replaced = bool(replaced_secrets)
+    credentials_cleared = bool(cleared_secrets)
     previous_state = connection.state if connection is not None else None
     if connection is None:
         connection = IntegrationConnection(
@@ -499,22 +550,29 @@ async def save_connection(
         session.add(connection)
     else:
         connection.revision += 1
-    connection.config = validated.model_dump(mode="json", exclude={"token"})
+    connection.config = validated_values
     connection.secrets = new_secrets
     if body.enabled is not None:
         connection.enabled = body.enabled
     if body.auto_push is not None:
         connection.auto_push = body.auto_push
     # Preserve an active delivery circuit for unrelated saves. Explicit
-    # enable/disable, token replacement or token clearing reset it; a token
-    # clear also drops a stale credential-rejected error.
-    if body.enabled is not None or token_replaced or token_cleared or connection is None:
+    # enable/disable, secret replacement or secret clearing reset it; clearing
+    # a secret also drops a stale credential-rejected error.
+    if (
+        body.enabled is not None
+        or credentials_replaced
+        or credentials_cleared
+        or connection is None
+    ):
         connection.state = CONNECTION_STATE_OK if connection.enabled else CONNECTION_STATE_DISABLED
     elif previous_state in ("circuit_open", "half_open"):
         connection.state = previous_state
     else:
         connection.state = CONNECTION_STATE_OK if connection.enabled else CONNECTION_STATE_DISABLED
-    if (token_replaced or token_cleared) and connection.last_error_code == "credential_rejected":
+    if (credentials_replaced or credentials_cleared) and (
+        connection.last_error_code == "credential_rejected"
+    ):
         connection.last_error_code = None
         connection.last_error_summary = None
     reenqueue_ids: list[int] = []
@@ -523,8 +581,8 @@ async def save_connection(
         await _abandon_managed_rows(
             session, connection.id, reason="project_changed", include_dead=True
         )
-    elif token_replaced and connection.enabled:
-        # Updating the token restores operation: reset dead credential rows
+    elif credentials_replaced and connection.enabled:
+        # Updating a credential restores operation: reset dead credential rows
         # and re-arm any pending deliveries that were blocked by the circuit.
         now = _now()
         rows = (
@@ -567,28 +625,42 @@ async def save_connection(
         await _svc()._enqueue_delivery_async(delivery_id)
 
     await _svc().log_event(
-        "integration.dispatch.saved",
-        f"Dispatch connection for '{target_id}' saved",
+        f"integration.{integration_id}.saved",
+        f"{integration.display_name} connection for '{target_id}' saved",
         resource_type="integration_connection",
         resource_id=str(connection.id),
         details={
             "integration_id": integration_id,
             "target_id": target_id,
-            "project_id": connection.config.get("project_id"),
+            "project_id": validated_values.get("project_id"),
             "enabled": connection.enabled,
             "revision": connection.revision,
         },
         actor_user_id=actor_user_id,
     )
-    if token_cleared:
-        await _svc().log_event(
-            "integration.dispatch.token_cleared",
-            f"Dispatch token cleared for '{target_id}'",
-            resource_type="integration_connection",
-            resource_id=str(connection.id),
-            details={"integration_id": integration_id, "target_id": target_id},
-            actor_user_id=actor_user_id,
-        )
+    for cleared_key in sorted(cleared_secrets):
+        if cleared_key == "token":
+            await _svc().log_event(
+                "integration.dispatch.token_cleared",
+                f"Dispatch token cleared for '{target_id}'",
+                resource_type="integration_connection",
+                resource_id=str(connection.id),
+                details={"integration_id": integration_id, "target_id": target_id},
+                actor_user_id=actor_user_id,
+            )
+        else:
+            await _svc().log_event(
+                f"integration.{integration_id}.secret_cleared",
+                f"{integration.display_name} {cleared_key} cleared for '{target_id}'",
+                resource_type="integration_connection",
+                resource_id=str(connection.id),
+                details={
+                    "integration_id": integration_id,
+                    "target_id": target_id,
+                    "secret_key": cleared_key,
+                },
+                actor_user_id=actor_user_id,
+            )
 
     return await connection_to_out(
         session,
@@ -611,9 +683,9 @@ async def disconnect_connection(
     Dispatch tasks are untouched; only Ampy3's local bookkeeping is retired.
     Returns the connection id.
     """
-    _integration(integration_id)
+    integration = _integration(integration_id)
     connection = await _require_connection(session, integration_id, target_id)
-    had_token = bool((connection.secrets or {}).get("token"))
+    cleared_secret_keys = sorted(key for key, value in (connection.secrets or {}).items() if value)
     connection.secrets = {}
     connection.enabled = False
     connection.state = CONNECTION_STATE_DISCONNECTED
@@ -625,15 +697,29 @@ async def disconnect_connection(
     await session.commit()
     await session.refresh(connection)
 
-    if had_token:
-        await _svc().log_event(
-            "integration.dispatch.token_cleared",
-            f"Dispatch token cleared for '{target_id}'",
-            resource_type="integration_connection",
-            resource_id=str(connection.id),
-            details={"integration_id": integration_id, "target_id": target_id},
-            actor_user_id=actor_user_id,
-        )
+    for cleared_key in cleared_secret_keys:
+        if cleared_key == "token":
+            await _svc().log_event(
+                "integration.dispatch.token_cleared",
+                f"Dispatch token cleared for '{target_id}'",
+                resource_type="integration_connection",
+                resource_id=str(connection.id),
+                details={"integration_id": integration_id, "target_id": target_id},
+                actor_user_id=actor_user_id,
+            )
+        else:
+            await _svc().log_event(
+                f"integration.{integration_id}.secret_cleared",
+                f"{integration.display_name} {cleared_key} cleared for '{target_id}'",
+                resource_type="integration_connection",
+                resource_id=str(connection.id),
+                details={
+                    "integration_id": integration_id,
+                    "target_id": target_id,
+                    "secret_key": cleared_key,
+                },
+                actor_user_id=actor_user_id,
+            )
     return connection.id
 
 
@@ -653,6 +739,8 @@ async def test_connection(
     connection = await _connection(session, integration_id, target_id)
 
     sensitive_keys = set(integration.sensitive_keys)
+    # Secrets: a non-empty draft value wins; omitted/empty/null falls back to
+    # the stored value for that declared sensitive key. Nothing is written back.
     merged: dict[str, Any] = dict(connection.config or {}) if connection else {}
     for key, value in draft.items():
         if key in sensitive_keys:
@@ -661,23 +749,23 @@ async def test_connection(
             merged.pop(key, None)
         else:
             merged[key] = value
-
-    # Token: a non-empty draft value wins; omitted/empty/null falls back to the
-    # stored token. Nothing is written back.
-    draft_token = draft.get("token")
-    if draft_token is not None and _coerce_secret(draft_token).strip():
-        merged["token"] = _coerce_secret(draft_token)
-    else:
+    for key in sorted(sensitive_keys):
+        draft_secret = draft.get(key)
+        if draft_secret is not None and _coerce_secret(draft_secret).strip():
+            merged[key] = _coerce_secret(draft_secret)
+            continue
         try:
-            stored = _stored_token(connection)
+            stored = _stored_secret(connection, key)
         except ValidationFailedError as exc:
             # Not a malformed draft: report the unreadable stored credential as
-            # a normal failed test so the UI can prompt for a re-entered token.
+            # a normal failed test so the UI can prompt for a re-entered value.
             return TestResultView(
-                ok=False, error_code="token_unreadable", error_message=exc.message
+                ok=False,
+                error_code="token_unreadable" if key == "token" else f"{key}_unreadable",
+                error_message=exc.message,
             )
         if stored is not None:
-            merged["token"] = stored
+            merged[key] = stored
 
     try:
         validated = integration.config_model.model_validate(merged)
@@ -695,8 +783,8 @@ async def test_connection(
         error_message=result.get("error_message"),
     )
     await _svc().log_event(
-        "integration.dispatch.tested",
-        f"Dispatch connection test for '{target_id}' completed",
+        f"integration.{integration_id}.tested",
+        f"{integration.display_name} connection test for '{target_id}' completed",
         resource_type="integration_connection",
         resource_id=str(connection.id) if connection is not None else None,
         details={
@@ -721,11 +809,12 @@ async def push_connection(
     The durable row is the stub: Task 9 adds the enqueue/processing that turns
     it into Dispatch writes.
     """
-    _integration(integration_id)
+    integration = _integration(integration_id)
     connection = await _require_connection(session, integration_id, target_id)
-    if not connection.enabled or not (connection.secrets or {}).get("token"):
+    if not connection.enabled or not _has_saved_secrets(integration, connection):
+        credential_word = "token" if set(integration.sensitive_keys) == {"token"} else "credentials"
         raise ConflictError(
-            "The connection must be enabled with a saved token before pushing.",
+            f"The connection must be enabled with a saved {credential_word} before pushing.",
             details={"code": "connection_not_configured"},
         )
 
@@ -780,11 +869,12 @@ async def retry_connection(
     project/connection scope stay dead, and a disabled or token-less
     connection cannot be retried at all.
     """
-    _integration(integration_id)
+    integration = _integration(integration_id)
     connection = await _require_connection(session, integration_id, target_id)
-    if not connection.enabled or not (connection.secrets or {}).get("token"):
+    if not connection.enabled or not _has_saved_secrets(integration, connection):
+        credential_word = "token" if set(integration.sensitive_keys) == {"token"} else "credentials"
         raise ConflictError(
-            "The connection must be enabled with a saved token before retrying.",
+            f"The connection must be enabled with a saved {credential_word} before retrying.",
             details={"code": "connection_not_configured"},
         )
     project_id = (connection.config or {}).get("project_id")

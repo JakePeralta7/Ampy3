@@ -1,6 +1,6 @@
 /**
  * API side effects for the metadata-driven connection card: draft test,
- * save (including the project-change confirmation flow), manual push/retry,
+ * save (including the change-confirmation flow), manual push/retry,
  * disconnect and reload. Form state lives in useConnectionDraft.
  */
 
@@ -18,11 +18,22 @@ function isConflictCode(err: unknown, code: string): boolean {
   return err instanceof ApiError && err.status === 409 && err.message.includes(code);
 }
 
+export interface ConnectionActionMessages {
+  confirmAbandonSaved: string;
+  disconnected: string;
+}
+
+const DEFAULT_ACTION_MESSAGES: ConnectionActionMessages = {
+  confirmAbandonSaved: "Connection saved.",
+  disconnected: "Connection disconnected. Stored credentials were cleared.",
+};
+
 interface UseConnectionActionsArgs {
   integrationId: string;
   connection: IntegrationConnection;
   draft: ConnectionDraftState;
   onReload?: () => Promise<unknown>;
+  messages?: Partial<ConnectionActionMessages>;
 }
 
 export function useConnectionActions({
@@ -30,7 +41,12 @@ export function useConnectionActions({
   connection,
   draft,
   onReload,
+  messages: messageOverrides,
 }: UseConnectionActionsArgs) {
+  const messages: ConnectionActionMessages = {
+    ...DEFAULT_ACTION_MESSAGES,
+    ...messageOverrides,
+  };
   const mutations = useIntegrationConnectionMutations(integrationId);
 
   const [saving, setSaving] = useState(false);
@@ -100,11 +116,7 @@ export function useConnectionActions({
         },
       });
       applySavedConnection(updated);
-      setSuccessMessage(
-        confirmAbandon
-          ? "Connection saved. Local managed tasks for the previous project were abandoned."
-          : "Connection saved.",
-      );
+      setSuccessMessage(confirmAbandon ? messages.confirmAbandonSaved : "Connection saved.");
     } catch (err) {
       if (isConflictCode(err, "project_change_requires_confirmation")) {
         setConfirmProjectOpen(true);
@@ -191,9 +203,7 @@ export function useConnectionActions({
     try {
       await mutations.disconnect.mutateAsync(connection.target_id);
       setTestResult(null);
-      setSuccessMessage(
-        "Connection disconnected. The stored secret was cleared and local managed tasks were abandoned.",
-      );
+      setSuccessMessage(messages.disconnected);
     } catch (err) {
       setError(getErrorMessage(err, "Failed to disconnect connection"));
     } finally {

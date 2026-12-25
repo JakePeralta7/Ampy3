@@ -4,10 +4,16 @@ import type { IntegrationTestResponse } from "../../api/integrations";
 
 interface ConnectionTestResultProps {
   testResult: IntegrationTestResponse;
+  /** Show Dispatch-style project/resolve-status details (registered renderer). */
+  showProjectMetadata?: boolean;
 }
 
 /** Draft connection-test outcome; nothing was persisted. */
-export function ConnectionTestResult({ testResult }: ConnectionTestResultProps) {
+export function ConnectionTestResult({
+  testResult,
+  showProjectMetadata = false,
+}: ConnectionTestResultProps) {
+  const hasProject = testResult.project_id != null || (testResult.project_name ?? "").trim() !== "";
   return (
     <Alert
       variant={testResult.ok ? "success" : "error"}
@@ -23,11 +29,15 @@ export function ConnectionTestResult({ testResult }: ConnectionTestResultProps) 
         {testResult.ok ? (
           <>
             <p className="font-medium">Connection test succeeded.</p>
-            <p>
-              Project: {testResult.project_name ?? "Unnamed"}
-              {testResult.project_id != null ? ` (#${testResult.project_id})` : ""}
-            </p>
-            {testResult.resolve_status && (
+            {showProjectMetadata && hasProject && (
+              <p>
+                Project: {testResult.project_name}
+                {testResult.project_id != null
+                  ? `${testResult.project_name ? " " : ""}(#${testResult.project_id})`
+                  : ""}
+              </p>
+            )}
+            {showProjectMetadata && testResult.resolve_status && (
               <p>
                 Resolve status: {testResult.resolve_status.name} (
                 {testResult.resolve_status.category})

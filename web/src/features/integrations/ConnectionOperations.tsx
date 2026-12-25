@@ -52,8 +52,8 @@ export function ConnectionOperations({
           disabled={!canOperate || pushing || saving}
           title={
             canOperate
-              ? "Queue a manual reconcile delivery now"
-              : "Enable the connection and save a token before pushing"
+              ? "Queue a manual push now"
+              : "Enable the connection and save required credentials before pushing"
           }
         >
           {pushing ? "Pushing…" : "Push unmatched now"}
@@ -69,7 +69,7 @@ export function ConnectionOperations({
           title={
             canOperate
               ? "Reset failed deliveries to pending"
-              : "Enable the connection and save a token before retrying"
+              : "Enable the connection and save required credentials before retrying"
           }
         >
           {retrying ? "Retrying…" : "Retry"}

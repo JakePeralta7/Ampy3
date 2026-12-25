@@ -52,15 +52,21 @@ only the presentation and interaction surface is shared.
 ## Connection renderers
 
 Connections are integration-metadata-driven. `GET /v1/integrations` returns each
-integration's `id`, `display_name`, `config_fields` and `capabilities`;
-`web/src/features/integrations/rendererRegistry.ts` maps integration ids to
-typed renderer components and `pages/ConnectionsSettings.tsx` falls back to
-`GenericConnectionCard` for any unregistered id (never an error). The generic
-card renders fields from `config_fields` and gates test/push/retry operations
-on declared `capabilities` (disconnect follows configured state). Integration
-ids are open strings; a custom renderer registers in the registry (for example
-`dispatch/ConnectionCard` for `dispatch`, which adds track-tasks management),
-not in the page. The page must not import `features/integrations/dispatch/*`
+integration's `id`, `display_name`, `config_fields` and `capabilities`, and
+`IntegrationConnectionOut` carries `secrets_set` (declared sensitive key →
+stored flag) plus the legacy `token_set` projection and optional typed Dispatch
+fields. `web/src/features/integrations/rendererRegistry.ts` is an immutable
+composition-root lookup mapping integration ids to typed renderer components;
+`pages/ConnectionsSettings.tsx` injects/propagates the registry and falls back
+to `GenericConnectionCard` for any unregistered id (never an error). The
+generic card renders fields from `config_fields`, derives secret configured
+state from `secrets_set` and operability from declared secret/required metadata,
+and gates test/push/retry operations on declared `capabilities` (disconnect
+follows configured state); its status/test copy is capability-neutral.
+Integration ids are open strings; custom presentation (for example
+`dispatch/ConnectionCard`, which adds Dispatch copy, project/resolve-status
+test details and track-tasks management) is wired at the registry composition
+root, not in the page. The page must not import `features/integrations/dispatch/*`
 directly; a source-scan test enforces that boundary.
 
 ## Metadata source (temporary exception)
