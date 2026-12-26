@@ -122,7 +122,7 @@ root; the deployable app lives in flat `app/`.
   `web/package.json`, consumed by Corepack/CI). Do not add `package-lock.json`
   — it is git-ignored; install with `pnpm install --frozen-lockfile`.
 - **Shared UI components**: `@jakeperalta7/ui-components` is an exact-pinned
-  dependency in `web/package.json` (`2.2.0`), installed from the public npm
+  dependency in `web/package.json` (`2.5.2`), installed from the public npm
   registry with no authentication; `web/icons` remains a Git submodule holding
   the SVG icon set (Docker copies it, Biome excludes it). Import shared
   primitives/layouts from `@ui`; app-specific icons and wiring stay in

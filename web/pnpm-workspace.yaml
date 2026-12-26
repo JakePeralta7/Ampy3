@@ -10,11 +10,11 @@ minimumReleaseAge: 4320
 minimumReleaseAgeStrict: true
 minimumReleaseAgeExcludePrune: true
 minimumReleaseAgeIgnoreMissingTime: false
-# @jakeperalta7/ui-components 2.2.0 (Settings primitives) was published
-# 2026-12-22; exclude the exact pin for the same reason.
+# @jakeperalta7/ui-components 2.5.2 was published 2026-12-26;
+# exclude the exact pin for the same reason.
 # minimumReleaseAgeExcludePrune: true will remove this automatically once
 # it ages past the 4320-minute (3-day) window.
 minimumReleaseAgeExclude:
-  - "@jakeperalta7/ui-components@2.2.0"
+  - "@jakeperalta7/ui-components@2.5.2"
 
 trustPolicy: no-downgrade
