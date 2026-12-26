@@ -1,6 +1,6 @@
 import { ArrowUpRight } from "lucide-react";
 import type { ExploreItemOut } from "../../api/explore";
-import { useSourceCatalog } from "../../contexts/SourceCatalogContext";
+import { useSourceCatalog } from "../../hooks/useSourceCatalog";
 import { safeImageUrl } from "../../lib/urls";
 import { cleanSubtitle, itemTypeLabel } from "./itemMeta";
 

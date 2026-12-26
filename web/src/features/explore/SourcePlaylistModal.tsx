@@ -4,7 +4,7 @@ import { useMemo, useState } from "react";
 import { toast } from "sonner";
 import type { ExploreItemOut } from "../../api/explore";
 import { type CreateScheduledSyncInput, scheduledSyncsAPI } from "../../api/schedules";
-import { useSourceCatalog } from "../../contexts/SourceCatalogContext";
+import { useSourceCatalog } from "../../hooks/useSourceCatalog";
 import { SOURCE_YOUTUBE_MUSIC } from "../../lib/constants";
 import { getSourceLabel } from "../../lib/presentation";
 import { isSafeHttpUrl, safeImageUrl } from "../../lib/urls";

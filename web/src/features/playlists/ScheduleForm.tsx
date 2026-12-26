@@ -3,7 +3,7 @@ import type React from "react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { CreateScheduledSyncInput, ScheduledSync } from "../../api/schedules";
 import { TargetSelectDropdown } from "../../components/ui/TargetSelectDropdown";
-import { useSourceCatalog } from "../../contexts/SourceCatalogContext";
+import { useSourceCatalog } from "../../hooks/useSourceCatalog";
 import { SOURCE_YOUTUBE_MUSIC, TARGET_PLEX } from "../../lib/constants";
 import { getSourceOptions, SCHEDULE_INTERVALS } from "../../lib/presentation";
 

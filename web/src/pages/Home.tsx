@@ -11,8 +11,8 @@ import {
 } from "lucide-react";
 import { useMemo } from "react";
 import { ErrorBanner } from "../components/ui/ErrorBanner";
-import { useSourceCatalog } from "../contexts/SourceCatalogContext";
 import { useScheduledSyncs } from "../hooks/useScheduledSyncs";
+import { useSourceCatalog } from "../hooks/useSourceCatalog";
 import { getSourceLabel } from "../lib/presentation";
 import { formatNextSync, formatRelativeTime } from "../lib/utils";
 

@@ -17,6 +17,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.api_tokens import generate_token, hash_token, normalize_scopes
 from app.core.errors import NotFoundError, ValidationFailedError
+from app.core.time import ensure_utc
 from app.models import ApiToken
 
 DEFAULT_EXPIRY_DAYS = 90
@@ -24,11 +25,6 @@ MAX_EXPIRY_DAYS = 365
 #: Rotation reminders: token older than this, or expiring within this window.
 ROTATION_AGE_DAYS = 90
 ROTATION_EXPIRY_DAYS = 30
-
-
-def as_utc(value: datetime) -> datetime:
-    """Return value timezone-aware UTC (SQLite drivers drop tzinfo)."""
-    return value.replace(tzinfo=UTC) if value.tzinfo is None else value.astimezone(UTC)
 
 
 @dataclass(frozen=True, slots=True)
@@ -75,7 +71,7 @@ def normalize_expiry(expires_at: datetime | None, *, now: datetime | None = None
         return current + timedelta(days=DEFAULT_EXPIRY_DAYS)
     if expires_at.tzinfo is None or expires_at.utcoffset() is None:
         raise ValidationFailedError("expires_at must include a timezone")
-    expiry = expires_at.astimezone(UTC)
+    expiry = ensure_utc(expires_at)
     if expiry <= current:
         raise ValidationFailedError("expires_at must be in the future")
     if expiry > current + timedelta(days=MAX_EXPIRY_DAYS):
@@ -89,14 +85,14 @@ def _created(row: ApiToken, plaintext: str) -> CreatedApiToken:
         name=row.name,
         token=plaintext,
         scopes=tuple(normalize_scopes(row.scopes)),
-        expires_at=as_utc(row.expires_at),
-        created_at=as_utc(row.created_at),
+        expires_at=ensure_utc(row.expires_at),
+        created_at=ensure_utc(row.created_at),
     )
 
 
 def _view(row: ApiToken, now: datetime) -> ApiTokenView:
-    created_at = as_utc(row.created_at)
-    expires_at = as_utc(row.expires_at)
+    created_at = ensure_utc(row.created_at)
+    expires_at = ensure_utc(row.expires_at)
     age_days = max(0, (now - created_at).days)
     days_until_expiry = (expires_at - now).days
     reasons: list[str] = []
@@ -111,9 +107,9 @@ def _view(row: ApiToken, now: datetime) -> ApiTokenView:
         id=row.id,
         name=row.name,
         scopes=tuple(normalize_scopes(row.scopes)),
-        last_used_at=as_utc(row.last_used_at) if row.last_used_at is not None else None,
+        last_used_at=ensure_utc(row.last_used_at) if row.last_used_at is not None else None,
         expires_at=expires_at,
-        revoked_at=as_utc(row.revoked_at) if row.revoked_at is not None else None,
+        revoked_at=ensure_utc(row.revoked_at) if row.revoked_at is not None else None,
         created_at=created_at,
         age_days=age_days,
         days_until_expiry=days_until_expiry,
@@ -191,7 +187,7 @@ async def rotate_token(
     """
     row = await _owned(db, owner_id, token_id)
     now = datetime.now(UTC)
-    if row.revoked_at is not None or as_utc(row.expires_at) <= now:
+    if row.revoked_at is not None or ensure_utc(row.expires_at) <= now:
         raise NotFoundError("API token not found")
     plaintext = generate_token()
     replacement = ApiToken(

@@ -2,12 +2,28 @@
 
 from __future__ import annotations
 
+import re
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Protocol, runtime_checkable
 
+from app.core.matching import normalize
+
 if TYPE_CHECKING:
     from app.core.matching.candidate import TrackCandidate
+
+
+def normalize_search_query(query: str, *, strip_leading_dots: bool = False) -> str:
+    """Strip characters that cause target search API issues."""
+    query = re.sub(r"\(.*?\)", "", query)
+    query = re.sub(r"\[.*?\]", "", query)
+    query = re.sub(r"\{.*?\}", "", query)
+    query = re.sub(r"[(){}\[\]]", "", query)
+    query = re.sub(r"\.{2,}", " ", query)
+    if strip_leading_dots:
+        query = re.sub(r"^[.\u2026]+", "", query)
+    query = query.replace(",", " ")
+    return normalize(query, strip_quotes=True, collapse_whitespace=True)
 
 
 @dataclass(frozen=True, slots=True)

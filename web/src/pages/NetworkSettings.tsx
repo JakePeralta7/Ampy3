@@ -1,21 +1,11 @@
-import {
-  Alert,
-  CheckboxField,
-  Field,
-  fieldErrorsToSummaryItems,
-  SettingsSaveBar,
-  Skeleton,
-  Textarea,
-} from "@ui";
+import { Alert, CheckboxField, Field, SettingsSaveBar, Skeleton, Textarea } from "@ui";
 import { AlertCircle } from "lucide-react";
 import { useState } from "react";
-import { SettingsAlerts } from "../components/Settings/SettingsAlerts";
 import { useRegisterSettingsDraft } from "../components/Settings/SettingsDraftGuard";
-import { SettingsErrorSummary } from "../components/Settings/SettingsErrorSummary";
 import { SettingsGroupSection } from "../components/Settings/SettingsGroupSection";
 import { SettingsPageLayout } from "../components/Settings/SettingsPageLayout";
 import { isSettingsConditionActive, NETWORK_GROUPS } from "../components/Settings/settingsGroups";
-import { RestartNotice } from "../features/settings/RestartNotice";
+import { SettingsFormChrome } from "../features/settings/SettingsFormChrome";
 import { useHashTarget } from "../hooks/useHashTarget";
 import { useSettingsForm } from "../hooks/useSettingsForm";
 
@@ -86,13 +76,6 @@ export function NetworkSettingsPage() {
   const behindProxy = Boolean(values.behind_proxy);
   const trustedProxies = values.trusted_proxies as string[];
   const trustedProxiesText = trustedProxiesDraft ?? trustedProxies.join("\n");
-  const summaryErrors = fieldErrorsToSummaryItems(fieldErrors, {
-    order: ["behind_proxy", "trusted_proxies"],
-    fieldIdByName: NETWORK_FIELD_IDS,
-  });
-  if (summaryErrors.length === 0 && error) {
-    summaryErrors.push({ message: error });
-  }
   const groupState = (group: (typeof NETWORK_GROUPS)[number]) => ({
     dirtyFields,
     errors: fieldErrors,
@@ -104,9 +87,15 @@ export function NetworkSettingsPage() {
 
   return (
     <SettingsPageLayout title="Network" subtitle="Reverse proxy configuration" maxWidth="md">
-      <SettingsErrorSummary errors={summaryErrors} documentTitle="Network" className="mb-6" />
-      <SettingsAlerts error={error} success={success} />
-      <RestartNotice keys={restartRequired} className="mb-6" />
+      <SettingsFormChrome
+        documentTitle="Network"
+        fieldErrors={fieldErrors}
+        error={error}
+        success={success}
+        restartRequired={restartRequired}
+        order={["behind_proxy", "trusted_proxies"]}
+        fieldIdByName={NETWORK_FIELD_IDS}
+      />
 
       <form onSubmit={handleSubmit} className="space-y-6 pb-20" noValidate>
         <SettingsGroupSection group={reverseProxyGroup} stateInput={groupState(reverseProxyGroup)}>

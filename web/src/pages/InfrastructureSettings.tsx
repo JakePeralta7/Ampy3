@@ -1,20 +1,8 @@
-import {
-  Alert,
-  Badge,
-  Card,
-  CheckboxField,
-  Field,
-  fieldErrorsToSummaryItems,
-  Input,
-  Select,
-  SettingsSaveBar,
-} from "@ui";
+import { Alert, Badge, Card, CheckboxField, Field, Input, Select, SettingsSaveBar } from "@ui";
 import { AlertCircle, Loader } from "lucide-react";
 import { useState } from "react";
 import type { SettingsUpdate } from "../api/settings";
-import { SettingsAlerts } from "../components/Settings/SettingsAlerts";
 import { useRegisterSettingsDraft } from "../components/Settings/SettingsDraftGuard";
-import { SettingsErrorSummary } from "../components/Settings/SettingsErrorSummary";
 import { SettingsGroupSection } from "../components/Settings/SettingsGroupSection";
 import { SettingsPageLayout } from "../components/Settings/SettingsPageLayout";
 import {
@@ -22,7 +10,7 @@ import {
   INFRASTRUCTURE_GROUPS,
   isSettingsConditionActive,
 } from "../components/Settings/settingsGroups";
-import { RestartNotice } from "../features/settings/RestartNotice";
+import { SettingsFormChrome } from "../features/settings/SettingsFormChrome";
 import { useHashTarget } from "../hooks/useHashTarget";
 import { useSettingsForm } from "../hooks/useSettingsForm";
 import { parsePositiveInt } from "../lib/numbers";
@@ -273,13 +261,6 @@ export function InfrastructureSettingsPage() {
   for (const [key, value] of Object.entries(fieldErrorsLocal)) {
     if (value) mergedErrors[key] = value;
   }
-  const summaryErrors = fieldErrorsToSummaryItems(mergedErrors, {
-    order: INFRASTRUCTURE_FIELD_ORDER,
-    fieldIdByName: INFRA_FIELD_IDS,
-  });
-  if (summaryErrors.length === 0 && error) {
-    summaryErrors.push({ message: error });
-  }
 
   const groupState = (group: (typeof INFRASTRUCTURE_GROUPS)[number]) => ({
     dirtyFields,
@@ -297,13 +278,15 @@ export function InfrastructureSettingsPage() {
       subtitle="Configure caching, retention, timeouts, logging, concurrency, and limits"
       maxWidth="md"
     >
-      <SettingsErrorSummary
-        errors={summaryErrors}
+      <SettingsFormChrome
         documentTitle="Infrastructure"
-        className="mb-6"
+        fieldErrors={mergedErrors}
+        error={error}
+        success={success}
+        restartRequired={restartRequired}
+        order={INFRASTRUCTURE_FIELD_ORDER}
+        fieldIdByName={INFRA_FIELD_IDS}
       />
-      <SettingsAlerts error={error} success={success} />
-      <RestartNotice keys={restartRequired} className="mb-6" />
 
       <form onSubmit={handleSubmit} className="space-y-6 pb-20" noValidate>
         <SettingsGroupSection

@@ -6,23 +6,20 @@ import {
   CheckboxField,
   ConfirmDialog,
   Field,
-  fieldErrorsToSummaryItems,
   Input,
   SettingsSaveBar,
 } from "@ui";
 import { AlertCircle, CheckCircle2, Key, Loader, Lock, RotateCcw } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { type SettingsUpdate, settingsAPI } from "../api/settings";
-import { SettingsAlerts } from "../components/Settings/SettingsAlerts";
 import { useRegisterSettingsDraft } from "../components/Settings/SettingsDraftGuard";
-import { SettingsErrorSummary } from "../components/Settings/SettingsErrorSummary";
 import { SettingsGroupSection } from "../components/Settings/SettingsGroupSection";
 import { SettingsPageLayout } from "../components/Settings/SettingsPageLayout";
 import {
   isSettingsConditionActive,
   SECURITY_SSO_GROUP,
 } from "../components/Settings/settingsGroups";
-import { RestartNotice } from "../features/settings/RestartNotice";
+import { SettingsFormChrome } from "../features/settings/SettingsFormChrome";
 import { useHashTarget } from "../hooks/useHashTarget";
 import { useSettingsForm } from "../hooks/useSettingsForm";
 import { getErrorMessage } from "../lib/utils";
@@ -278,21 +275,6 @@ export function SecuritySettingsPage() {
   for (const [key, value] of Object.entries(localErrors)) {
     if (value) mergedErrors[key] = value;
   }
-  const summaryErrors = fieldErrorsToSummaryItems(mergedErrors, {
-    order: [
-      "require_auth",
-      "oidc_enabled",
-      "oidc_issuer_url",
-      "oidc_client_id",
-      "oidc_client_secret",
-      "oidc_redirect_uri",
-      "oidc_allowed_groups",
-    ],
-    fieldIdByName: SECURITY_FIELD_IDS,
-  });
-  if (summaryErrors.length === 0 && error) {
-    summaryErrors.push({ message: error });
-  }
 
   return (
     <SettingsPageLayout
@@ -301,9 +283,23 @@ export function SecuritySettingsPage() {
       icon={<Lock className="h-6 w-6 text-accent-600" />}
       maxWidth="md"
     >
-      <SettingsErrorSummary errors={summaryErrors} documentTitle="Security" className="mb-6" />
-      <SettingsAlerts error={error} success={success} />
-      <RestartNotice keys={restartRequired} className="mb-6" />
+      <SettingsFormChrome
+        documentTitle="Security"
+        fieldErrors={mergedErrors}
+        error={error}
+        success={success}
+        restartRequired={restartRequired}
+        order={[
+          "require_auth",
+          "oidc_enabled",
+          "oidc_issuer_url",
+          "oidc_client_id",
+          "oidc_client_secret",
+          "oidc_redirect_uri",
+          "oidc_allowed_groups",
+        ]}
+        fieldIdByName={SECURITY_FIELD_IDS}
+      />
 
       {rotateSuccess && (
         <Alert variant="success" className="mb-6 space-y-3">

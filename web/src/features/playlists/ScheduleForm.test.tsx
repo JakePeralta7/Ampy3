@@ -1,7 +1,18 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import type { ReactNode } from "react";
+import { MemoryRouter } from "react-router-dom";
 import { describe, expect, it, vi } from "vitest";
 
 import { ScheduleForm } from "./ScheduleForm";
+
+function Wrapper({ children }: { children: ReactNode }) {
+  return (
+    <QueryClientProvider client={new QueryClient()}>
+      <MemoryRouter>{children}</MemoryRouter>
+    </QueryClientProvider>
+  );
+}
 
 vi.mock("../../components/ui/TargetSelectDropdown", () => ({
   TargetSelectDropdown: ({
@@ -45,7 +56,7 @@ function fieldValues(container: HTMLElement) {
 describe("ScheduleForm submit contract", () => {
   it("preserves entered values when the parent reports failure (false)", async () => {
     const onSubmit = vi.fn(async () => false);
-    const { container } = render(<ScheduleForm onSubmit={onSubmit} />);
+    const { container } = render(<ScheduleForm onSubmit={onSubmit} />, { wrapper: Wrapper });
     fillForm(container, "https://music.example.com/playlist?list=1", "My Mix");
 
     fireEvent.submit(container.querySelector("form") as HTMLFormElement);
@@ -61,7 +72,7 @@ describe("ScheduleForm submit contract", () => {
     const onSubmit = vi.fn(async () => {
       throw new Error("server rejected");
     });
-    const { container } = render(<ScheduleForm onSubmit={onSubmit} />);
+    const { container } = render(<ScheduleForm onSubmit={onSubmit} />, { wrapper: Wrapper });
     fillForm(container, "https://music.example.com/playlist?list=2", "Other Mix");
 
     fireEvent.submit(container.querySelector("form") as HTMLFormElement);
@@ -75,7 +86,7 @@ describe("ScheduleForm submit contract", () => {
 
   it("resets the form only after a successful submit (true)", async () => {
     const onSubmit = vi.fn(async () => true);
-    const { container } = render(<ScheduleForm onSubmit={onSubmit} />);
+    const { container } = render(<ScheduleForm onSubmit={onSubmit} />, { wrapper: Wrapper });
     fillForm(container, "https://music.example.com/playlist?list=3", "Done Mix");
 
     fireEvent.submit(container.querySelector("form") as HTMLFormElement);
@@ -94,7 +105,9 @@ describe("ScheduleForm prefill stability", () => {
       sourceUrl: "https://music.example.com/playlist?list=9",
       playlistName: "Original Name",
     };
-    const { container, rerender } = render(<ScheduleForm onSubmit={onSubmit} prefill={prefill} />);
+    const { container, rerender } = render(<ScheduleForm onSubmit={onSubmit} prefill={prefill} />, {
+      wrapper: Wrapper,
+    });
     expect(fieldValues(container).name).toBe("Original Name");
 
     fireEvent.change(container.querySelector("#schedule-name") as HTMLInputElement, {
@@ -113,6 +126,7 @@ describe("ScheduleForm prefill stability", () => {
         onSubmit={onSubmit}
         prefill={{ sourceUrl: "https://a.example/1", playlistName: "First" }}
       />,
+      { wrapper: Wrapper },
     );
     fireEvent.change(container.querySelector("#schedule-name") as HTMLInputElement, {
       target: { value: "Edited" },

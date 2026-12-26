@@ -3,7 +3,7 @@ import { Pause, Pencil, Play, RotateCw, Trash2 } from "lucide-react";
 import { useCallback, useMemo, useState } from "react";
 import type { ScheduledSync } from "../../api/schedules";
 import { ErrorBanner } from "../../components/ui/ErrorBanner";
-import { useSourceCatalog } from "../../contexts/SourceCatalogContext";
+import { useSourceCatalog } from "../../hooks/useSourceCatalog";
 import { getIntervalLabel, getSourceLabel } from "../../lib/presentation";
 import { formatTimestamp } from "../../lib/utils";
 

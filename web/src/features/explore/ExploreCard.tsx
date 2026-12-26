@@ -2,7 +2,7 @@ import { cn } from "@ui";
 import type { LucideIcon } from "lucide-react";
 import { Disc3, ListMusic, Maximize2, Mic2, Music2, Video } from "lucide-react";
 import type { ExploreItemOut } from "../../api/explore";
-import { useSourceCatalog } from "../../contexts/SourceCatalogContext";
+import { useSourceCatalog } from "../../hooks/useSourceCatalog";
 import { safeImageUrl } from "../../lib/urls";
 import { cleanSubtitle } from "./itemMeta";
 

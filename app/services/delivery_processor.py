@@ -28,6 +28,7 @@ from typing import Any
 
 from sqlalchemy import select
 
+from app.core.time import ensure_utc
 from app.models import DispatchDelivery, IntegrationConnection, SyncRun
 from app.services.integration_service import (
     _CIRCUIT_FAILURE_CODES,
@@ -46,7 +47,6 @@ from app.services.integration_service import (
     MAX_DELIVERY_ATTEMPTS,
     MAX_SUBTASK_WRITES_PER_DELIVERY,
     MAX_TASK_CREATIONS_PER_CONNECTION_PER_DAY,
-    _as_utc,
     _audit_transition_events,
     _build_track_entries,
     _classify_failure,
@@ -140,7 +140,7 @@ class DeliveryProcessor:
         raw = self._clock() if self._clock is not None else None
         if raw is None:
             raw = _svc().datetime.now(UTC)
-        return _as_utc(raw) or _svc().datetime.now(UTC)
+        return ensure_utc(raw) or _svc().datetime.now(UTC)
 
     def _session(self) -> Any:
         return _svc()._sync_session_factory(self._session_factory)()
@@ -202,7 +202,7 @@ class DeliveryProcessor:
                 claim.early_outcome = f"skipped_{delivery.state}"
                 return claim
             if delivery.state == DELIVERY_STATE_IN_FLIGHT:
-                expires = _as_utc(delivery.lease_expires_at)
+                expires = ensure_utc(delivery.lease_expires_at)
                 if expires is not None and reference < expires:
                     claim.early_outcome = "skipped_busy"
                     return claim
@@ -212,7 +212,7 @@ class DeliveryProcessor:
             if delivery.state != DELIVERY_STATE_PENDING:
                 claim.early_outcome = f"skipped_{delivery.state}"
                 return claim
-            next_attempt = _as_utc(delivery.next_attempt_at)
+            next_attempt = ensure_utc(delivery.next_attempt_at)
             if next_attempt is not None and next_attempt > reference:
                 claim.early_outcome = "skipped_not_due"
                 return claim
@@ -281,10 +281,10 @@ class DeliveryProcessor:
         if connection.state == "circuit_open":
             if connection.last_error_code == "credential_rejected":
                 return "skipped_circuit_credential"
-            opened = _as_utc(connection.last_used_at) or reference
+            opened = ensure_utc(connection.last_used_at) or reference
             open_until = opened + CIRCUIT_OPEN_DURATION
             if reference < open_until:
-                current_next = _as_utc(delivery.next_attempt_at)
+                current_next = ensure_utc(delivery.next_attempt_at)
                 target_until = open_until
                 if current_next is not None and current_next > target_until:
                     target_until = current_next
@@ -410,7 +410,7 @@ class DeliveryProcessor:
             1
             for row in task_map.values()
             if row.created_at is not None
-            and (_as_utc(row.created_at) or claim.reference) >= day_start
+            and (ensure_utc(row.created_at) or claim.reference) >= day_start
         )
         creation_budget = max(0, MAX_TASK_CREATIONS_PER_CONNECTION_PER_DAY - created_today)
         write_budget = WriteBudget(

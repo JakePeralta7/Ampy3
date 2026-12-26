@@ -1,9 +1,8 @@
-import { Card, ErrorSummary, Field, fieldErrorsToSummaryItems, Input, SettingsSaveBar } from "@ui";
+import { Card, Field, Input, SettingsSaveBar } from "@ui";
 import { Database, Loader } from "lucide-react";
-import { SettingsAlerts } from "../components/Settings/SettingsAlerts";
 import { useRegisterSettingsDraft } from "../components/Settings/SettingsDraftGuard";
 import { SettingsPageLayout } from "../components/Settings/SettingsPageLayout";
-import { RestartNotice } from "../features/settings/RestartNotice";
+import { SettingsFormChrome } from "../features/settings/SettingsFormChrome";
 import { useSettingsForm } from "../hooks/useSettingsForm";
 
 type ServerField = "app_url" | "plex_client_id";
@@ -54,14 +53,6 @@ export function ServerSettingsPage() {
     );
   }
 
-  const summaryErrors = fieldErrorsToSummaryItems(fieldErrors, {
-    order: ["app_url", "plex_client_id"],
-    fieldIdByName: SERVER_FIELD_IDS,
-  });
-  if (summaryErrors.length === 0 && error) {
-    summaryErrors.push({ message: error });
-  }
-
   return (
     <SettingsPageLayout
       title="Server Settings"
@@ -69,9 +60,15 @@ export function ServerSettingsPage() {
       icon={<Database className="h-6 w-6 text-accent-600" />}
       maxWidth="md"
     >
-      <ErrorSummary errors={summaryErrors} documentTitle="Server Settings" className="mb-6" />
-      <SettingsAlerts error={error} success={success} />
-      <RestartNotice keys={restartRequired} className="mb-6" />
+      <SettingsFormChrome
+        documentTitle="Server Settings"
+        fieldErrors={fieldErrors}
+        error={error}
+        success={success}
+        restartRequired={restartRequired}
+        order={["app_url", "plex_client_id"]}
+        fieldIdByName={SERVER_FIELD_IDS}
+      />
 
       <form onSubmit={handleSubmit} className="space-y-6" noValidate>
         <Card>

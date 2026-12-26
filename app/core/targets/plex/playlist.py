@@ -10,6 +10,7 @@ from typing import Any
 import httpx
 
 from app.core.errors import UpstreamUnavailableError
+from app.core.targets.playlist_diff import multiset_excess, multiset_kept
 from app.core.targets.plex.client import PlexClient, parse_track_guids
 from app.core.targets.plex_errors import categorize_plex_error
 from app.core.targets.retry import (
@@ -24,29 +25,6 @@ logger = logging.getLogger(__name__)
 
 def _plex_is_transient(error: Exception) -> bool:
     return categorize_plex_error(error).is_transient
-
-
-def _multiset_excess(source: list[str], allowed: Counter[str]) -> list[str]:
-    """Items of *source* (in order, with multiplicity) beyond *allowed*."""
-    remaining = Counter(allowed)
-    excess: list[str] = []
-    for item in source:
-        if remaining[item] > 0:
-            remaining[item] -= 1
-        else:
-            excess.append(item)
-    return excess
-
-
-def _multiset_kept(source: list[str], allowed: Counter[str]) -> list[str]:
-    """Items of *source* (in order) covered by *allowed* (first copies)."""
-    remaining = Counter(allowed)
-    kept: list[str] = []
-    for item in source:
-        if remaining[item] > 0:
-            remaining[item] -= 1
-            kept.append(item)
-    return kept
 
 
 class PlexPlaylistManager:
@@ -256,9 +234,9 @@ class PlexPlaylistManager:
         desired_counter = Counter(desired_ids)
         # Excess copies currently present, and deficit copies wanted —
         # each in playlist/desired order, multiplicity preserved.
-        to_remove = _multiset_excess(snapshot_ids, desired_counter)
-        to_add_ids = _multiset_excess(desired_ids, current_counter)
-        remaining_ids = _multiset_kept(snapshot_ids, desired_counter)
+        to_remove = multiset_excess(snapshot_ids, desired_counter)
+        to_add_ids = multiset_excess(desired_ids, current_counter)
+        remaining_ids = multiset_kept(snapshot_ids, desired_counter)
 
         mutated = False
         try:
@@ -393,7 +371,7 @@ class PlexPlaylistManager:
         """
         if not remaining_ids:
             return False
-        additions_in_desired_order = _multiset_excess(desired_ids, Counter(remaining_ids))
+        additions_in_desired_order = multiset_excess(desired_ids, Counter(remaining_ids))
         return desired_ids != [*remaining_ids, *additions_in_desired_order]
 
     async def delete_playlist(self, playlist_id: str) -> bool:

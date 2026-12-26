@@ -2,7 +2,6 @@
 
 import asyncio
 import logging
-import re
 import xml.etree.ElementTree as ET
 from typing import Any
 
@@ -19,7 +18,12 @@ from app.core.matching import (
 from app.core.targets.plex.client import PlexClient, parse_track_guids
 from app.core.targets.plex_errors import categorize_plex_error
 from app.core.targets.retry import call_with_retry, is_not_found, to_upstream_error
-from app.core.targets.search import SearchDispatchMixin, SearchStrategy, TitleArtistAlbumSearch
+from app.core.targets.search import (
+    SearchDispatchMixin,
+    SearchStrategy,
+    TitleArtistAlbumSearch,
+    normalize_search_query,
+)
 from app.core.urls import source_id_from_url
 
 logger = logging.getLogger(__name__)
@@ -33,17 +37,6 @@ def _normalize_for_compare(text: str) -> str:
     comparisons succeed regardless of the Unicode code point used.
     """
     return normalize(text, strip_quotes=True)
-
-
-def _normalize_search_query(query: str) -> str:
-    """Strip characters that cause Plex search API issues."""
-    query = re.sub(r"\(.*?\)", "", query)
-    query = re.sub(r"\[.*?\]", "", query)
-    query = re.sub(r"\{.*?\}", "", query)
-    query = re.sub(r"[(){}\[\]]", "", query)
-    query = re.sub(r"\.{2,}", " ", query)
-    query = query.replace(",", " ")
-    return normalize(query, strip_quotes=True, collapse_whitespace=True)
 
 
 def _is_transient(error: Exception) -> bool:
@@ -197,14 +190,14 @@ class PlexSearchManager(SearchDispatchMixin):
         """
         from app.core.search_cache import cached_search, search_cache_key
 
-        query = _normalize_search_query(artist)
+        query = normalize_search_query(artist)
         key = search_cache_key("Plex", "artist_tracks_expansion", artist=query, genre=genre)
         return await cached_search(key, lambda: self._search_artist_tracks_uncached(artist, genre))
 
     async def _search_artist_tracks_uncached(
         self, artist: str, genre: str = ""
     ) -> list[dict[str, Any]]:
-        query = _normalize_search_query(artist)
+        query = normalize_search_query(artist)
         if not query:
             return []
         artist_root = await self._get_xml(
@@ -227,7 +220,7 @@ class PlexSearchManager(SearchDispatchMixin):
 
     async def search_title_only(self, title: str) -> list[dict[str, Any]]:
         """Direct Plex track search by title only."""
-        query = _normalize_search_query(title)
+        query = normalize_search_query(title)
         if not query:
             return []
         root = await self._get_xml(

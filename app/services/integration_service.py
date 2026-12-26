@@ -39,6 +39,7 @@ from app.core.errors import (
     ValidationFailedError,
 )
 from app.core.integrations.registry import IntegrationRegistry
+from app.core.time import ensure_utc
 from app.models import (
     DispatchArtistTask,
     DispatchDelivery,
@@ -167,14 +168,6 @@ def _require_target(target_id: str) -> str:
 
 
 # ── Durable delivery outbox: hook, worker processing, retries, sweep ──────
-
-
-def _as_utc(value: datetime | None) -> datetime | None:
-    if value is None:
-        return None
-    if value.tzinfo is None:
-        return value.replace(tzinfo=UTC)
-    return value.astimezone(UTC)
 
 
 def _sync_session_factory(session_factory: Any = None) -> Any:
@@ -592,7 +585,7 @@ def _load_dispatch_records(
     tasks: list[Any] = []
     for row in task_rows:
         task_map[row.id] = row
-        updated_at = _as_utc(row.updated_at)
+        updated_at = ensure_utc(row.updated_at)
         tasks.append(
             ArtistTaskRecord(
                 connection_id=row.connection_id,
@@ -611,7 +604,7 @@ def _load_dispatch_records(
                 listed_count=row.listed_count,
                 correlation_id=row.correlation_id,
                 attempts=row.attempts,
-                created_at=_as_utc(row.created_at),
+                created_at=ensure_utc(row.created_at),
                 updated_at=updated_at,
                 terminal_at=updated_at if row.state in terminal_states else None,
             )
@@ -662,9 +655,9 @@ def _apply_task_record(row: Any, record: Any, *, now: datetime) -> None:
     row.listed_count = record.listed_count
     row.correlation_id = record.correlation_id
     row.attempts = record.attempts
-    row.updated_at = _as_utc(record.updated_at) or _as_utc(record.terminal_at) or now
+    row.updated_at = ensure_utc(record.updated_at) or ensure_utc(record.terminal_at) or now
     if row.created_at is None:
-        row.created_at = _as_utc(record.created_at) or now
+        row.created_at = ensure_utc(record.created_at) or now
 
 
 def _persist_dispatch_records(
@@ -693,8 +686,8 @@ def _persist_dispatch_records(
                 state=str(record.state),
                 listed_count=record.listed_count,
                 attempts=record.attempts,
-                created_at=_as_utc(record.created_at) or now,
-                updated_at=_as_utc(record.updated_at) or now,
+                created_at=ensure_utc(record.created_at) or now,
+                updated_at=ensure_utc(record.updated_at) or now,
             )
             _apply_task_record(row, record, now=now)
             if record.correlation_id is None:
@@ -806,9 +799,9 @@ def _build_track_entries(
             album=row.source_album,
             duration_ms=row.source_duration_ms,
             matched=matched,
-            recency=_as_utc(sync_row.last_synced_at)
-            or _as_utc(sync_row.updated_at)
-            or _as_utc(sync_row.created_at),
+            recency=ensure_utc(sync_row.last_synced_at)
+            or ensure_utc(sync_row.updated_at)
+            or ensure_utc(sync_row.created_at),
         )
 
     entries: list[Any] = []
@@ -928,7 +921,7 @@ def _failure_count_since_success(db: Any, connection: IntegrationConnection) -> 
         DispatchDelivery.state != DELIVERY_STATE_DONE,
         DispatchDelivery.last_error_code.in_(_CIRCUIT_FAILURE_CODES),
     )
-    last_success = _as_utc(connection.last_success_at)
+    last_success = ensure_utc(connection.last_success_at)
     if last_success is not None:
         stmt = stmt.where(DispatchDelivery.updated_at > last_success)
     rows = db.execute(stmt).scalars().all()
@@ -1087,7 +1080,7 @@ def _pending_due_delivery_ids(
     )
     due: list[int] = []
     for row in rows:
-        next_attempt = _as_utc(row.next_attempt_at)
+        next_attempt = ensure_utc(row.next_attempt_at)
         if next_attempt is None or next_attempt <= reference:
             due.append(row.id)
     return due
@@ -1111,7 +1104,7 @@ def _defer_pending_for_circuit(
     )
     deferred: list[tuple[int, float]] = []
     for row in rows:
-        current_next = _as_utc(row.next_attempt_at)
+        current_next = ensure_utc(row.next_attempt_at)
         target = open_until
         if current_next is not None and current_next > target:
             target = current_next
@@ -1207,7 +1200,7 @@ def _open_circuit_and_defer_siblings(
     retry_delay = current_delay
     db.flush()
     if delivery_row is not None and delivery_row.state == DELIVERY_STATE_PENDING:
-        current_next = _as_utc(delivery_row.next_attempt_at)
+        current_next = ensure_utc(delivery_row.next_attempt_at)
         if current_next is None or current_next < open_until:
             delivery_row.next_attempt_at = open_until
             delivery_row.updated_at = reference
@@ -1233,7 +1226,7 @@ def sweep_dispatch_deliveries(
     traceparent: str | None = None,
 ) -> dict[str, Any]:
     """Daily sweep: recover stale leases, then process due pending deliveries."""
-    reference = _as_utc(now) or datetime.now(UTC)
+    reference = ensure_utc(now) or datetime.now(UTC)
     factory = _sync_session_factory(session_factory)
     recovered = 0
     due_ids: list[int] = []
@@ -1246,8 +1239,8 @@ def sweep_dispatch_deliveries(
             .all()
         )
         for delivery in leases:
-            expires = _as_utc(delivery.lease_expires_at)
-            updated = _as_utc(delivery.updated_at)
+            expires = ensure_utc(delivery.lease_expires_at)
+            updated = ensure_utc(delivery.updated_at)
             stale_by_lease = expires is not None and expires < reference
             stale_by_age = updated is not None and reference - updated >= LEASE_DURATION
             if not (stale_by_lease or stale_by_age):
@@ -1266,7 +1259,7 @@ def sweep_dispatch_deliveries(
             .all()
         )
         for delivery in pending:
-            next_attempt = _as_utc(delivery.next_attempt_at)
+            next_attempt = ensure_utc(delivery.next_attempt_at)
             if next_attempt is not None and next_attempt > reference:
                 continue
             due_ids.append(delivery.id)
@@ -1296,7 +1289,7 @@ def run_dispatch_retention_sweep(
     """Bounded retention sweep for terminal Dispatch tasks and track pointers."""
     from sqlalchemy import delete, or_
 
-    reference = _as_utc(now) or datetime.now(UTC)
+    reference = ensure_utc(now) or datetime.now(UTC)
     factory = _sync_session_factory(session_factory)
     batch = max(1, int(batch_size))
     pruned_tasks = 0

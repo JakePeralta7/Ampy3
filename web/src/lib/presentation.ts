@@ -2,9 +2,9 @@
  * Source and interval presentation - the one place that turns registry ids
  * into what the UI shows.
  *
- * Source display names are fed by GET /v1/sources/ through the
- * SourceCatalogProvider (see contexts/SourceCatalogContext); the fallback
- * labels below only cover the first paint or a missing server entry.
+ * Source display names are fed by GET /v1/sources/ through the shared
+ * useSourceCatalog query hook; the fallback labels below only cover the
+ * first paint or a missing server entry.
  */
 
 export interface SourceInfoLike {

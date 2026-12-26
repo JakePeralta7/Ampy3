@@ -1,7 +1,6 @@
 """Jellyfin library search operations."""
 
 import logging
-import re
 from typing import Any
 
 import httpx
@@ -9,21 +8,14 @@ import httpx
 from app.core.matching import normalize
 from app.core.targets.jellyfin.client import JellyfinClient
 from app.core.targets.retry import is_not_found, to_upstream_error
-from app.core.targets.search import SearchDispatchMixin, SearchStrategy, UnifiedSearchStrategy
+from app.core.targets.search import (
+    SearchDispatchMixin,
+    SearchStrategy,
+    UnifiedSearchStrategy,
+    normalize_search_query,
+)
 
 logger = logging.getLogger(__name__)
-
-
-def _normalize_search_query(query: str) -> str:
-    """Strip characters that cause Jellyfin Lucene search issues."""
-    query = re.sub(r"\(.*?\)", "", query)
-    query = re.sub(r"\[.*?\]", "", query)
-    query = re.sub(r"\{.*?\}", "", query)
-    query = re.sub(r"[(){}\[\]]", "", query)
-    query = re.sub(r"\.{2,}", " ", query)
-    query = re.sub(r"^[.\u2026]+", "", query)
-    query = query.replace(",", " ")
-    return normalize(query, strip_quotes=True, collapse_whitespace=True)
 
 
 class JellyfinSearchManager(SearchDispatchMixin):
@@ -42,7 +34,9 @@ class JellyfinSearchManager(SearchDispatchMixin):
         through it (instead of the strategy) avoids infinite recursion.
         """
         search_term = criteria.title or criteria.artist or criteria.album or criteria.genre
-        search_term = _normalize_search_query(search_term) if search_term else ""
+        search_term = (
+            normalize_search_query(search_term, strip_leading_dots=True) if search_term else ""
+        )
         params: dict[str, Any] = {
             "IncludeItemTypes": "Audio",
             "Recursive": "true",

@@ -33,6 +33,7 @@ from app.core.api_tokens import (
     normalize_scopes,
     scopes_allow_method,
 )
+from app.core.time import ensure_utc
 from app.db import AsyncSessionLocal
 from app.models import ApiToken, Config
 
@@ -54,17 +55,12 @@ class TokenPrincipal:
     expires_at: datetime
 
 
-def as_utc(value: datetime) -> datetime:
-    """Return value timezone-aware UTC (SQLite drivers drop tzinfo)."""
-    return value.replace(tzinfo=UTC) if value.tzinfo is None else value.astimezone(UTC)
-
-
 def is_live(row: ApiToken, *, now: datetime | None = None) -> bool:
     """Whether the row is neither revoked nor expired."""
     current = now or datetime.now(UTC)
     if row.revoked_at is not None:
         return False
-    return as_utc(row.expires_at) > current
+    return ensure_utc(row.expires_at) > current
 
 
 async def owner_id_from(db: AsyncSession) -> str | None:
@@ -95,7 +91,7 @@ def principal_from(row: ApiToken) -> TokenPrincipal:
         owner_id=row.owner_id,
         name=row.name,
         scopes=tuple(normalize_scopes(row.scopes)),
-        expires_at=as_utc(row.expires_at),
+        expires_at=ensure_utc(row.expires_at),
     )
 
 
@@ -106,7 +102,7 @@ async def authenticate_token(db: AsyncSession, plaintext: str) -> TokenPrincipal
         return None
     result = principal_from(row)
     now = datetime.now(UTC)
-    last_used = as_utc(row.last_used_at) if row.last_used_at is not None else None
+    last_used = ensure_utc(row.last_used_at) if row.last_used_at is not None else None
     if last_used is None or now - last_used >= LAST_USED_THROTTLE:
         try:
             row.last_used_at = now

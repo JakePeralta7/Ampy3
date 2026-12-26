@@ -1,5 +1,5 @@
 import type { PipelineStatusResponse } from "../../api/syncs";
-import { useSourceCatalog } from "../../contexts/SourceCatalogContext";
+import { useSourceCatalog } from "../../hooks/useSourceCatalog";
 import { TARGET_JELLYFIN, TARGET_PLEX } from "../../lib/constants";
 import { ICONS } from "../../lib/icons";
 import { getSourceLabel } from "../../lib/presentation";

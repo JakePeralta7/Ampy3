@@ -17,6 +17,7 @@ from sqlalchemy import delete, select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.time import ensure_utc
 from app.db import AsyncSessionLocal
 from app.models import ScheduledPlaylistSync, UserSession
 from app.services.crypto import DecryptionError, decrypt_token, encrypt_token
@@ -102,11 +103,6 @@ async def create_session(
     return f"{session_id}.{sig}"
 
 
-def _as_utc(value: datetime) -> datetime:
-    """Return *value* as timezone-aware UTC (SQLite drivers drop tzinfo)."""
-    return value.replace(tzinfo=UTC) if value.tzinfo is None else value
-
-
 async def _has_schedules(db: AsyncSession, plex_user_id: str) -> bool:
     """Return whether any schedule references this user's session row.
 
@@ -154,7 +150,7 @@ async def verify_session(cookie_value: str, secret: bytes) -> dict[str, Any] | N
         if row is None:
             return None
 
-        if _as_utc(row.expires_at) < datetime.now(UTC):
+        if ensure_utc(row.expires_at) < datetime.now(UTC):
             await _revoke_or_delete(db, row)
             await db.commit()
             return None

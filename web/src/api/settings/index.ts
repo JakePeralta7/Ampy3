@@ -77,14 +77,3 @@ export const settingsAPI = {
   testSource: (sourceId: string, auth: string) =>
     apiPost<TargetTestResult>("/v1/sources/test", { source_id: sourceId, auth }),
 };
-
-// Legacy named exports for backward compatibility during migration
-export const getSettings = settingsAPI.getSettings;
-export const updateSettings = settingsAPI.updateSettings;
-export const getConfiguredTargets = settingsAPI.getConfiguredTargets;
-export const listTargets = settingsAPI.listTargets;
-export const testTarget = settingsAPI.testTarget;
-export const getPlexResources = settingsAPI.getPlexResources;
-export const setupPlexTarget = settingsAPI.setupPlexTarget;
-export const listSources = settingsAPI.listSources;
-export const testSource = settingsAPI.testSource;

@@ -1,8 +1,19 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen } from "@testing-library/react";
+import type { ReactNode } from "react";
+import { MemoryRouter } from "react-router-dom";
 import { describe, expect, it, vi } from "vitest";
 
 import type { ScheduledSync } from "../../api/schedules";
 import { SchedulesList } from "./SchedulesList";
+
+function Wrapper({ children }: { children: ReactNode }) {
+  return (
+    <QueryClientProvider client={new QueryClient()}>
+      <MemoryRouter>{children}</MemoryRouter>
+    </QueryClientProvider>
+  );
+}
 
 function sync(id: number, isActive: boolean): ScheduledSync {
   return {
@@ -39,7 +50,7 @@ function renderList(overrides: Partial<Parameters<typeof SchedulesList>[0]> = {}
     onBulkDelete: vi.fn(async () => {}),
     ...overrides,
   };
-  const utils = render(<SchedulesList {...props} />);
+  const utils = render(<SchedulesList {...props} />, { wrapper: Wrapper });
   const rerenderList = (next: Partial<Parameters<typeof SchedulesList>[0]>) => {
     utils.rerender(<SchedulesList {...props} {...next} />);
   };

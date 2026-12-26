@@ -1,4 +1,6 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen } from "@testing-library/react";
+import type { ReactNode } from "react";
 import { MemoryRouter } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -10,6 +12,14 @@ import { AuditLogPage } from "./AuditLog";
 import { HomePage } from "./Home";
 import { SourcesPage } from "./Sources";
 import { TargetsPage } from "./Targets";
+
+function Wrapper({ children }: { children: ReactNode }) {
+  return (
+    <QueryClientProvider client={new QueryClient()}>
+      <MemoryRouter>{children}</MemoryRouter>
+    </QueryClientProvider>
+  );
+}
 
 vi.mock("../hooks/useTargets", () => ({ useTargets: vi.fn() }));
 vi.mock("../hooks/useSources", () => ({ useSources: vi.fn() }));
@@ -98,7 +108,7 @@ describe("page error states (inline banner + retry)", () => {
       lastUpdated: null,
     } as never);
 
-    render(<HomePage />);
+    render(<HomePage />, { wrapper: Wrapper });
 
     expect(screen.getByText("Failed to load syncs")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: /retry/i }));

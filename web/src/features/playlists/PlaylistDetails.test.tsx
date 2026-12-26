@@ -1,6 +1,7 @@
 import { QueryClientProvider } from "@tanstack/react-query";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import type { ComponentProps, ReactElement } from "react";
+import { MemoryRouter } from "react-router-dom";
 import { toast } from "sonner";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -33,7 +34,11 @@ const clientHolder: { current: ReturnType<typeof createTestClient> } = {
 };
 
 function wrapUi(ui: ReactElement) {
-  return <QueryClientProvider client={clientHolder.current}>{ui}</QueryClientProvider>;
+  return (
+    <QueryClientProvider client={clientHolder.current}>
+      <MemoryRouter>{ui}</MemoryRouter>
+    </QueryClientProvider>
+  );
 }
 
 function WrappedPlaylistDetails(props: ComponentProps<typeof PlaylistDetails>) {
