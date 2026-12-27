@@ -1,6 +1,10 @@
 import { Badge, StatusBadge } from "@ui";
 import type { IntegrationConnection, IntegrationOut } from "../../api/integrations";
-import { ConnectionStatusBanner, connectionStateLabel } from "./ConnectionStatusBanner";
+import {
+  CONNECTION_STATE_TONES,
+  ConnectionStatusBanner,
+  connectionStateLabel,
+} from "./ConnectionStatusBanner";
 
 interface ConnectionCardHeaderProps {
   integration: IntegrationOut;
@@ -29,14 +33,7 @@ export function ConnectionCardHeader({
           <StatusBadge
             status={state}
             label={connectionStateLabel(state)}
-            toneMap={{
-              ok: "success",
-              disabled: "neutral",
-              disconnected: "danger",
-              circuit_open: "warning",
-              half_open: "warning",
-              unconfigured: "neutral",
-            }}
+            toneMap={CONNECTION_STATE_TONES}
           />
           <Badge variant={connection.configured ? "info" : "neutral"}>
             Revision {connection.revision}

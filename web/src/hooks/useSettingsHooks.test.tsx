@@ -31,6 +31,8 @@ const getSettings = vi.mocked(settingsAPI.getSettings);
 const updateSettings = vi.mocked(settingsAPI.updateSettings);
 const listTargets = vi.mocked(settingsAPI.listTargets);
 const getConfiguredTargets = vi.mocked(settingsAPI.getConfiguredTargets);
+const testSource = vi.mocked(settingsAPI.testSource);
+const testTarget = vi.mocked(settingsAPI.testTarget);
 
 function makeSettings(overrides: Partial<AppSettings> = {}): AppSettings {
   return {
@@ -72,6 +74,30 @@ const PLEX_TARGET: TargetInfo = {
   ],
 };
 
+const JELLYFIN_TARGET: TargetInfo = {
+  id: "Jellyfin",
+  name: "Jellyfin",
+  display_name: "Jellyfin",
+  required_keys: ["jellyfin_server_url"],
+  sensitive_keys: ["jellyfin_api_key"],
+  config_fields: [
+    {
+      key: "jellyfin_server_url",
+      label: "Jellyfin server URL",
+      type: "text",
+      sensitive: false,
+      required: true,
+    },
+    {
+      key: "jellyfin_api_key",
+      label: "API key",
+      type: "password",
+      sensitive: true,
+      required: false,
+    },
+  ],
+};
+
 function createTestClient() {
   const client = createQueryClient();
   client.setDefaultOptions({
@@ -101,6 +127,8 @@ describe("settings hooks (TanStack)", () => {
     updateSettings.mockResolvedValue(makeSettings());
     listTargets.mockResolvedValue([PLEX_TARGET]);
     getConfiguredTargets.mockResolvedValue(["Plex"]);
+    testSource.mockResolvedValue({ ok: true });
+    testTarget.mockResolvedValue({ ok: true });
   });
 
   it("useSources loads values and clears a load error on retry", async () => {
@@ -166,6 +194,110 @@ describe("settings hooks (TanStack)", () => {
     expect(updateSettings).toHaveBeenCalledWith({ plex_host: "http://other:32400" });
     await waitFor(() => expect(getSettings.mock.calls.length).toBeGreaterThan(settingsCallsBefore));
     expect(toastSuccess).toHaveBeenCalledWith("Plex settings saved");
+  });
+
+  it("useSources preserves a dirty poll draft while advancing the baseline", async () => {
+    getSettings.mockResolvedValue(makeSettings({ yt_dlp_timeout: 60 }));
+    const { result } = renderHook(() => useSources(), { wrapper: freshWrapper() });
+    await waitFor(() => expect(result.current.values.yt_dlp_timeout).toBe("60"));
+
+    getSettings.mockResolvedValue(makeSettings({ yt_dlp_timeout: 75 }));
+    await act(async () => {
+      await result.current.refresh();
+    });
+    await waitFor(() => expect(result.current.values.yt_dlp_timeout).toBe("75"));
+
+    act(() => result.current.setField("yt_dlp_timeout", "45"));
+    getSettings.mockResolvedValue(makeSettings({ yt_dlp_timeout: 90 }));
+    await act(async () => {
+      await result.current.refresh();
+    });
+    await waitFor(() => expect(result.current.original.yt_dlp_timeout).toBe("90"));
+    // Dirty edit wins over the poll; the baseline still advances, so discard
+    // restores the newest server snapshot.
+    expect(result.current.values.yt_dlp_timeout).toBe("45");
+    act(() => result.current.discard());
+    expect(result.current.values.yt_dlp_timeout).toBe("90");
+    expect(result.current.hasChanges).toBe(false);
+  });
+
+  it("useSources testAuth tracks pass/fail results and reports failures", async () => {
+    const { result } = renderHook(() => useSources(), { wrapper: freshWrapper() });
+    await waitFor(() => expect(result.current.loading).toBe(false));
+
+    act(() => result.current.setField("ytmusic_auth", "headers-json"));
+    testSource.mockResolvedValueOnce({ ok: true });
+    await act(async () => {
+      await result.current.testAuth();
+    });
+    expect(testSource).toHaveBeenCalledWith("youtube_music", "headers-json");
+    expect(result.current.testResult).toBe("pass");
+    expect(result.current.testing).toBe(false);
+
+    testSource.mockResolvedValueOnce({ ok: false, error: "invalid headers" });
+    await act(async () => {
+      await result.current.testAuth();
+    });
+    expect(result.current.testResult).toBe("fail");
+    expect(toastError).toHaveBeenCalledWith("invalid headers");
+
+    // Editing the auth field clears the stale test result.
+    act(() => result.current.setField("ytmusic_auth", "changed"));
+    expect(result.current.testResult).toBeNull();
+  });
+
+  it("useTargets preserves dirty edits across a poll and discards one card only", async () => {
+    listTargets.mockResolvedValue([PLEX_TARGET, JELLYFIN_TARGET]);
+    const { result } = renderHook(() => useTargets(), { wrapper: freshWrapper() });
+    await waitFor(() => expect(result.current.values.plex_host).toBe("http://plex:32400"));
+    expect(result.current.values.jellyfin_server_url).toBe("");
+
+    act(() => result.current.setField("plex_host", "http://edited-plex:32400"));
+    act(() => result.current.setField("jellyfin_server_url", "http://edited-jf:8096"));
+    getSettings.mockResolvedValue(
+      makeSettings({
+        plex_host: "http://polled-plex:32400",
+        jellyfin_server_url: "http://polled-jf:8096",
+      }),
+    );
+    await act(async () => {
+      await result.current.refresh();
+    });
+    await waitFor(() => expect(result.current.original.plex_host).toBe("http://polled-plex:32400"));
+    expect(result.current.original.jellyfin_server_url).toBe("http://polled-jf:8096");
+    expect(result.current.values.plex_host).toBe("http://edited-plex:32400");
+    expect(result.current.values.jellyfin_server_url).toBe("http://edited-jf:8096");
+
+    act(() => result.current.discard("Plex"));
+    expect(result.current.values.plex_host).toBe("http://polled-plex:32400");
+    expect(result.current.values.jellyfin_server_url).toBe("http://edited-jf:8096");
+  });
+
+  it("useTargets testConnection posts card fields and tracks the card result", async () => {
+    const { result } = renderHook(() => useTargets(), { wrapper: freshWrapper() });
+    await waitFor(() => expect(result.current.values.plex_host).toBe("http://plex:32400"));
+
+    act(() => result.current.setField("plex_host", "http://other:32400"));
+    act(() => result.current.setField("plex_token", "typed-secret"));
+    await act(async () => {
+      await result.current.testConnection("Plex");
+    });
+    expect(testTarget).toHaveBeenCalledWith("Plex", {
+      plex_host: "http://other:32400",
+      plex_token: "typed-secret",
+    });
+    expect(result.current.testResultById.Plex).toBe("pass");
+    expect(result.current.testingById.Plex).toBe(false);
+
+    testTarget.mockResolvedValueOnce({ ok: false, error: "auth rejected" });
+    await act(async () => {
+      await result.current.testConnection("Plex");
+    });
+    expect(result.current.testResultById.Plex).toBe("fail");
+    expect(toastError).toHaveBeenCalledWith("auth rejected");
+
+    act(() => result.current.discard("Plex"));
+    expect(result.current.testResultById.Plex).toBeNull();
   });
 
   it("useTargets discard resets one card's typed secret and edits", async () => {

@@ -12,7 +12,7 @@ const STATE_LABELS: Record<string, string> = {
   unconfigured: "Unconfigured",
 };
 
-const STATE_TONES: NonNullable<StatusBadgeProps["toneMap"]> = {
+export const CONNECTION_STATE_TONES: NonNullable<StatusBadgeProps["toneMap"]> = {
   ok: "success",
   disabled: "neutral",
   disconnected: "danger",
@@ -134,7 +134,7 @@ export function ConnectionStatusBanner({
     <div className="space-y-3" data-testid="connection-status">
       <div className="flex flex-wrap items-center gap-2 text-sm">
         <span className="font-medium text-fg">State</span>
-        <StatusBadge status={state} label={stateLabel} toneMap={STATE_TONES} />
+        <StatusBadge status={state} label={stateLabel} toneMap={CONNECTION_STATE_TONES} />
         {errorCode && <Badge variant="danger">{errorCode}</Badge>}
       </div>
 

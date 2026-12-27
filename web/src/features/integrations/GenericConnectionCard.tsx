@@ -3,9 +3,19 @@
  * registered custom renderer. Fields come from `config_fields`; the standard
  * test/push/retry/disconnect operations come from `capabilities` and the
  * connection state, never from integration-id branches.
+ *
+ * Registered renderers customize it through optional props (next-step copy,
+ * action messages, project/test metadata, confirmation copy and an extra
+ * details slot) instead of duplicating the card markup.
  */
 import { Button, Card, ConfirmDialog, SettingsSaveBar, Switch } from "@ui";
 import { RefreshCw } from "lucide-react";
+import type { ReactNode } from "react";
+import type {
+  IntegrationConnection,
+  IntegrationOut,
+  IntegrationStatusOption,
+} from "../../api/integrations";
 import { SettingsAlerts } from "../../components/Settings/SettingsAlerts";
 import { useRegisterSettingsDraft } from "../../components/Settings/SettingsDraftGuard";
 import { ConnectionCardHeader } from "./ConnectionCardHeader";
@@ -14,21 +24,60 @@ import { ConnectionOperations } from "./ConnectionOperations";
 import { ConnectionTestResult } from "./ConnectionTestResult";
 import { isConnectionOperable } from "./connectionDraft";
 import type { IntegrationRendererProps } from "./rendererRegistry";
-import { useConnectionActions } from "./useConnectionActions";
+import { type ConnectionActionMessages, useConnectionActions } from "./useConnectionActions";
 import { useConnectionDraft } from "./useConnectionDraft";
 
 function sanitizeIdPart(value: string): string {
   return value.replace(/[^a-zA-Z0-9_-]/g, "-").toLowerCase();
 }
 
+export interface ConnectionCardCopy {
+  changeTitle: (integrationName: string) => string;
+  changeMessage: (integrationName: string) => string;
+  changeConfirmLabel: string;
+  disconnectTitle: (targetName: string) => string;
+  disconnectMessage: (integrationName: string, targetName: string) => string;
+}
+
+const DEFAULT_COPY: ConnectionCardCopy = {
+  changeTitle: (integrationName) => `Change ${integrationName} settings?`,
+  changeMessage: (integrationName) =>
+    `Changing this value may abandon state recorded for the previous ${integrationName} configuration.`,
+  changeConfirmLabel: "Change and save",
+  disconnectTitle: (targetName) => `Disconnect ${targetName}?`,
+  disconnectMessage: (integrationName, targetName) =>
+    `Disconnecting clears any stored credentials and disables the ${integrationName} connection for ${targetName}.`,
+};
+
+export interface ConnectionCardDetailsContext {
+  integration: IntegrationOut;
+  connection: IntegrationConnection;
+  statusOptions: IntegrationStatusOption[];
+  hasCapability: (capability: string) => boolean;
+}
+
+export interface GenericConnectionCardProps extends IntegrationRendererProps {
+  nextStep?: (connection: IntegrationConnection, integrationName: string) => string;
+  messages?: Partial<ConnectionActionMessages>;
+  showProjectMetadata?: boolean;
+  renderDetails?: (context: ConnectionCardDetailsContext) => ReactNode;
+  copy?: Partial<ConnectionCardCopy>;
+}
+
 export function GenericConnectionCard({
   integration,
   connection,
   onReload,
-}: IntegrationRendererProps) {
+  nextStep,
+  messages,
+  showProjectMetadata = false,
+  renderDetails,
+  copy,
+}: GenericConnectionCardProps) {
   const fields = integration.config_fields;
   const cardPrefix = `${sanitizeIdPart(integration.id)}-${sanitizeIdPart(connection.target_id)}`;
   const fieldDomId = (key: string) => `${cardPrefix}-${sanitizeIdPart(key)}`;
+  const resolvedCopy: ConnectionCardCopy = { ...DEFAULT_COPY, ...copy };
 
   const draft = useConnectionDraft({ connection, fields });
   const actions = useConnectionActions({
@@ -36,6 +85,7 @@ export function GenericConnectionCard({
     connection,
     draft,
     onReload,
+    messages,
   });
 
   useRegisterSettingsDraft(
@@ -50,7 +100,7 @@ export function GenericConnectionCard({
 
   return (
     <Card variant="bordered" padding="lg" className="space-y-6">
-      <ConnectionCardHeader integration={integration} connection={connection} />
+      <ConnectionCardHeader integration={integration} connection={connection} nextStep={nextStep} />
 
       <SettingsAlerts
         error={draft.error}
@@ -119,7 +169,12 @@ export function GenericConnectionCard({
           />
         </div>
 
-        {draft.testResult && <ConnectionTestResult testResult={draft.testResult} />}
+        {draft.testResult && (
+          <ConnectionTestResult
+            testResult={draft.testResult}
+            showProjectMetadata={showProjectMetadata}
+          />
+        )}
 
         <ConnectionOperations
           hasCapability={hasCapability}
@@ -145,13 +200,20 @@ export function GenericConnectionCard({
         />
       </form>
 
+      {renderDetails?.({
+        integration,
+        connection,
+        statusOptions: draft.statusOptions,
+        hasCapability,
+      })}
+
       <ConfirmDialog
         open={actions.confirmProjectOpen}
         onCancel={() => actions.setConfirmProjectOpen(false)}
         onConfirm={() => void actions.handleConfirmProjectChange()}
-        title={`Change ${integration.display_name} settings?`}
-        message={`Changing this value may abandon state recorded for the previous ${integration.display_name} configuration.`}
-        confirmLabel="Change and save"
+        title={resolvedCopy.changeTitle(integration.display_name)}
+        message={resolvedCopy.changeMessage(integration.display_name)}
+        confirmLabel={resolvedCopy.changeConfirmLabel}
         cancelLabel="Cancel"
         variant="danger"
         loading={actions.saving}
@@ -161,8 +223,8 @@ export function GenericConnectionCard({
         open={actions.confirmDisconnectOpen}
         onCancel={() => actions.setConfirmDisconnectOpen(false)}
         onConfirm={() => void actions.handleDisconnect()}
-        title={`Disconnect ${connection.target_name}?`}
-        message={`Disconnecting clears any stored credentials and disables the ${integration.display_name} connection for ${connection.target_name}.`}
+        title={resolvedCopy.disconnectTitle(connection.target_name)}
+        message={resolvedCopy.disconnectMessage(integration.display_name, connection.target_name)}
         confirmLabel="Disconnect connection"
         cancelLabel="Cancel"
         variant="danger"
