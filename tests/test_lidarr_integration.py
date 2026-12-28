@@ -1075,6 +1075,108 @@ async def test_preview_truncates_to_twenty_and_reports_error(
         lidarr_service.LidarrGateway = fake_gateway  # type: ignore[misc]
 
 
+async def test_preview_counts_and_selects_artists_beyond_first_100_unmatched_rows(
+    session, fake_gateway, audit_events, enqueued_runs, monkeypatch
+) -> None:
+    monkeypatch.setattr(lidarr_service, "PREVIEW_LOOKUP_SPACING_SECONDS", 0.0)
+    now = datetime.now(UTC)
+    session.add(
+        UserSession(
+            id="sess-count",
+            plex_user_id=USER.plex_user_id,
+            username="operator",
+            plex_token="plex-token",
+            expires_at=now + timedelta(days=1),
+        )
+    )
+    old_sync = ScheduledPlaylistSync(
+        user_id=USER.plex_user_id,
+        source="deezer",
+        source_url="https://www.deezer.com/playlist/old",
+        target_playlist_name="Old Mix",
+        schedule_interval="daily",
+        is_active=True,
+        next_sync_at=now + timedelta(days=1),
+        last_synced_at=now,
+    )
+    session.add(old_sync)
+    await session.flush()
+    session.add(ScheduleTarget(sync_id=old_sync.id, target_id="Plex"))
+    for position in range(1, 102):
+        session.add(
+            PlaylistTrack(
+                sync_id=old_sync.id,
+                position=position,
+                source_title=f"Old Song {position:03d}",
+                source_artist=f"Old Artist {position:03d}",
+                source_album="Old Album",
+                source_duration_ms=1000,
+                item_id=f"old-{position}",
+            )
+        )
+    new_sync = ScheduledPlaylistSync(
+        user_id=USER.plex_user_id,
+        source="youtube_music",
+        source_url="https://music.youtube.com/playlist?list=new",
+        target_playlist_name="New Mix",
+        schedule_interval="daily",
+        is_active=True,
+        next_sync_at=now + timedelta(days=1),
+        last_synced_at=now,
+    )
+    session.add(new_sync)
+    await session.flush()
+    session.add(ScheduleTarget(sync_id=new_sync.id, target_id="Plex"))
+    session.add(
+        PlaylistTrack(
+            sync_id=new_sync.id,
+            position=1,
+            source_title="New Song",
+            source_artist="Late Artist",
+            source_album="New Album",
+            source_duration_ms=1000,
+            item_id="new-1",
+        )
+    )
+    await session.commit()
+    await _save_lidarr(session)
+
+    grouping = await lidarr_service.load_unmatched_artist_groups(session)
+    assert grouping.total_unmatched_entries == 102
+    assert "Late Artist" in {group.artist_display for group in grouping.artists}
+
+    response = await integrations_api.preview_connection(
+        "lidarr", GLOBAL_TARGET_ID, db=session, _user=USER
+    )
+    assert response.unmatched_count == 102
+    assert response.truncated is True
+    assert len(response.items) == 20
+    preview_events = [
+        event for event in audit_events if event["event_type"] == "integration.lidarr.previewed"
+    ]
+    assert preview_events[-1]["details"]["unmatched_count"] == 102
+
+    late_key = next(
+        group.artist_key for group in grouping.artists if group.artist_display == "Late Artist"
+    )
+    accepted = await integrations_api.push_connection(
+        "lidarr",
+        GLOBAL_TARGET_ID,
+        db=session,
+        _user=USER,
+        body=IntegrationPushRequest(
+            selection=[
+                {
+                    "artist_key": late_key,
+                    "foreign_artist_id": "66666666-6666-4666-8666-666666666666",
+                }
+            ]
+        ),
+    )
+    assert accepted.delivery_id > 0
+    assert enqueued_runs == [accepted.delivery_id]
+
+
 # ── Push validation / worker tests ──────────────────────────────
 
 

@@ -59,7 +59,6 @@ from app.services.trusted_cas import refresh_tls_context, refresh_tls_context_sy
 logger = logging.getLogger(__name__)
 
 # Caps and scheduling (bounded, test-injectable through monkeypatch).
-MAX_SCAN_UNMATCHED_ROWS = 100
 MAX_PREVIEW_CANDIDATES = 20
 MAX_ADD_ITEMS_PER_RUN = 20
 MAX_ADDS_PER_CONNECTION_PER_DAY = 50
@@ -217,10 +216,8 @@ def _connection_config(connection: IntegrationConnection) -> LidarrConnectionCon
         raise _validation_failed(exc) from exc
 
 
-async def load_unmatched_artist_groups(
-    session: AsyncSession, *, scan_limit: int = MAX_SCAN_UNMATCHED_ROWS
-) -> Any:
-    """Project unmatched playlist tracks (unmatched for at least one active target)."""
+async def load_unmatched_artist_groups(session: AsyncSession) -> Any:
+    """Project every unmatched active-sync track (unmatched for at least one target)."""
     matched_target = aliased(PlaylistTrackTarget)
     has_unmatched_target = (
         select(ScheduleTarget.id)
@@ -247,7 +244,6 @@ async def load_unmatched_artist_groups(
                 PlaylistTrack.position,
                 PlaylistTrack.id,
             )
-            .limit(scan_limit)
         )
     ).all()
     entries = [

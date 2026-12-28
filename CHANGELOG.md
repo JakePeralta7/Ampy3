@@ -112,6 +112,12 @@ changes are recorded in git history and GitHub releases.
   `node:26-alpine` builder digest, `softprops/action-gh-release` 3.1.0, and
   the `web/icons` submodule (v1.0.0 manifest/validation release) were updated.
 
+### Fixed
+
+- Lidarr **Missing Artists** now counts and previews unmatched artists from all
+  active syncs instead of stopping after the first 100 unmatched playlist-track
+  rows, which could hide artists from newly added or later syncs.
+
 ## [0.1.0] - 2026-12-24
 
 ### Added

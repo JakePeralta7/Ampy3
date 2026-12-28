@@ -116,11 +116,13 @@ a match-status filter, bulk **Select exact matches**, and per-row selection.
 The preview is read-only: it persists no artist rows and does not change the
 connection revision.
 
-- Ampy3 groups local playlist tracks that are not matched for at least one
-  active sync target by artist and asks Lidarr to look up each name (at most
-  20 artists per preview, bounded request spacing and a bounded overall preview
-  deadline of 20 seconds; exceeding it returns an upstream timeout error
-  instead of holding the request open).
+- Ampy3 groups every local playlist track that is not matched for at least one
+  active sync target by artist, across all active syncs, and asks Lidarr to
+  look up each name (at most 20 artists per preview, bounded request spacing
+  and a bounded overall preview deadline of 20 seconds; exceeding it returns an
+  upstream timeout error instead of holding the request open). The unmatched
+  count covers all active unmatched tracks even when the preview list is
+  truncated to 20 artists.
 - Each row shows a text **Match** badge and explanation:
 
   | State | Meaning | Selectable |
