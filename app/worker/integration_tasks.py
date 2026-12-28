@@ -33,12 +33,27 @@ def dispatch_reconcile_task(self, delivery_id: int):
     return {"status": "SUCCESS", "delivery_id": delivery_id, "outcome": outcome}
 
 
+@celery_app.task(bind=True, name="lidarr_add_task", max_retries=0)
+def lidarr_add_task(self, run_id: int):
+    """Process one durable Lidarr artist-add run (bounded retries live in DB)."""
+    _refresh_integration_config()
+    from app.services import lidarr_service
+
+    outcome = lidarr_service.process_lidarr_add_run(run_id)
+    return {"status": "SUCCESS", "delivery_id": run_id, "outcome": outcome}
+
+
 @celery_app.task(bind=True, name="dispatch_integration_sweep_task", max_retries=0)
 def dispatch_integration_sweep_task(self):
     """Daily sweep: recover stale leases, process due rows and prune history."""
     _refresh_integration_config()
-    from app.services import integration_service
+    from app.services import integration_service, lidarr_service
 
     sweep = integration_service.sweep_dispatch_deliveries()
     retention = integration_service.run_dispatch_retention_sweep()
-    return {"status": "SUCCESS", "sweep": sweep, "retention": retention}
+    try:
+        lidarr = lidarr_service.sweep_lidarr_add_runs()
+    except Exception:
+        logger.warning("Lidarr add-run sweep failed", exc_info=True)
+        lidarr = {"recovered": 0, "due": 0, "outcomes": {}}
+    return {"status": "SUCCESS", "sweep": sweep, "retention": retention, "lidarr": lidarr}

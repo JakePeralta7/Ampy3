@@ -191,7 +191,7 @@ async def test_integration_endpoints_report_unconfigured_without_outbound(
     integrations = await integrations_api.list_integrations(_user=USER)
     connections = await integrations_api.list_connections("dispatch", db=session, _user=USER)
 
-    assert [item.id for item in integrations] == ["dispatch"]
+    assert [item.id for item in integrations] == ["dispatch", "lidarr"]
     assert {row.target_id for row in connections} == {"Plex", "Jellyfin"}
     assert all(row.configured is False for row in connections)
     assert all(row.enabled is False for row in connections)

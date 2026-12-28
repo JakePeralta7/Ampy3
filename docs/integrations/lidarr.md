@@ -1,0 +1,169 @@
+# Lidarr integration
+
+Lidarr is an **optional** music-library integration for Ampy3. Ampy3 stays a
+complete standalone application without it: configure your library, sources,
+targets, sync schedules, Explore and audit views first. Nothing in the core
+sync path requires Lidarr, and no Lidarr service is started by Ampy3.
+
+The integration is off until an operator saves an **enabled** global Lidarr
+connection. With no enabled connection, preview and add endpoints return a
+configuration conflict and make no outbound requests.
+
+## Scope and current limits
+
+- **One global Lidarr server**, shared by all sync targets. Settings →
+  Connections renders a single **Lidarr** card (`All sync targets`) instead of
+  duplicating a card per Plex/Jellyfin target.
+- **Manual preview and approval only.** Ampy3 previews unmatched local artists,
+  classifies Lidarr lookup matches, and adds only the artists an operator
+  explicitly selects and confirms. **Automatic add after sync is not available
+  yet**: the connection card hides the auto-push switch and always saves
+  `auto_push=false`; a few capabilities are reserved for a later release.
+- Ampy3 never deletes artists from Lidarr. Disconnecting clears the stored API
+  key, disables the connection and retires local pending rows only.
+
+## Optional setup
+
+1. Complete the normal Ampy3 standalone setup (database, secret key, Plex or
+   Jellyfin target) and confirm your syncs work.
+2. Have a Lidarr instance and an API key from **Lidarr → Settings → General →
+   Security → API Key**.
+3. In Ampy3 open **Settings → Connections**, find the **Lidarr** section, and
+   fill in its single card:
+
+   - **Lidarr URL** — base URL of your Lidarr instance, for example
+     `https://lidarr.example.com:8686` (HTTPS by default; see
+     [Network and credential safety](#network-and-credential-safety)).
+   - **API key** — write-only; stored encrypted at rest and never shown again.
+     Leave it blank when editing to keep the saved key, enter a new value to
+     replace it, or use the clear action to remove it.
+   - **Root folder** — where Lidarr creates artist folders. Use **Test
+     connection** first to load the folders configured in Lidarr, then choose
+     one.
+   - **Quality profile** and **Metadata profile** — server-specific profiles
+     Lidarr applies to added artists. Use **Test connection** to load them.
+   - **Monitor new artist albums** — the one-time monitoring choice applied
+     when an artist is added (`future` by default). Choices are `all`,
+     `future`, `missing`, `existing`, `latest`, `first` and `none`.
+   - **Start search for missing albums** — off by default. When enabled,
+     Lidarr immediately searches indexers for monitored missing albums after
+     adding; this can trigger many downloads.
+   - Optional network controls: **Allow private network** and **Allow plain
+     HTTP** (both off by default).
+
+4. Click **Test connection**. It probes Lidarr with the draft URL/key/network
+   flags (and the saved API key when no draft key is supplied) and **persists
+   nothing** — not even the draft URL, key or profile selections. On success
+   it reports the Lidarr version and counts of discovered root folders,
+   quality profiles and metadata profiles, and populates the selectors. A
+   unique option is selected automatically; multiple options are never
+   guessed and show a warning until you choose one. Changing the URL, key or
+   network flags invalidates the test result so you can test again.
+5. Choose the required options, enable **Enable connection**, and save.
+   Changing the Lidarr URL on an existing connection asks for confirmation
+   because pending local artist-add runs belong to the previous server
+   (artists already in Lidarr are left untouched).
+
+The connection is UI-owned: there are no Lidarr environment variables, and the
+saved configuration lives in Ampy3's database like other UI-owned settings
+(ADR 0009). Settings routes use Ampy3's authenticated operator session and
+global CSRF protection.
+
+## Preview and approval workflow
+
+Once the connection is saved and enabled, use **Preview unmatched artists** in
+the Lidarr card. The preview is read-only: it persists no artist rows and does
+not change the connection revision.
+
+- Ampy3 groups local playlist tracks that are not matched for at least one
+  active sync target by artist and asks Lidarr to look up each name (at most
+  20 artists per preview, bounded request spacing).
+- Each row shows a text **Match** badge and explanation:
+
+  | State | Meaning | Selectable |
+  | --- | --- | --- |
+  | Exact match (`ready`) | One Lidarr candidate has the same normalized artist name and is not already in Lidarr. | Yes. |
+  | Choose match (`ambiguous`) | Multiple exact-name candidates exist (for example regional artists with the same name). Choose one candidate first. | Yes, after choosing a candidate. |
+  | No exact match (`low_confidence`) | Lidarr returned only fuzzy/different-name candidates. | No; disabled with explanation. |
+  | No match (`not_found`) | Lidarr returned no candidates. | No. |
+  | Already in Lidarr (`exists`) | Lidarr confirmed the artist is already in its library. | No. |
+
+- Select the exact matches and any ambiguous matches with a chosen candidate,
+  then click **Add N selected artists to Lidarr**. A final confirmation names
+  the saved root folder, quality profile and metadata profile and reminds you
+  that the action adds artists only; files are downloaded only when **Start
+  search for missing albums** was enabled.
+- On confirmation Ampy3 queues one durable, idempotent artist-add run and
+  shows a toast. The preview closes and the connection refreshes; **Last add
+  run** in the status banner shows the queued/running/finished run id, state
+  and counts.
+
+The selection sent to the API is `{selection: [{artist_key,
+foreign_artist_id}]}`. The server re-validates that each artist is still an
+unmatched local artist and that each selection appears once; stale selections
+return a validation error asking you to refresh the preview.
+
+## Caps, idempotency, retries and circuit behavior
+
+- **Bounded work:** at most 20 artists are selected/queued per run, only one
+  open add run is allowed per connection, and the worker makes at most 50
+  artist-add attempts per connection per local day. Lookups and adds are
+  spaced rather than fired in a burst.
+- **Idempotency:** the worker records one local `lidarr_artist_add` row per
+  `(connection_id, foreign_artist_id)`. Before each add it re-reads Lidarr by
+  MusicBrainz id; already-added artists become `exists` without another POST.
+  A duplicate-add HTTP 400 ("This artist has already been added.") is also
+  treated as `exists`.
+- **Minimal payload:** the POST body contains sanitized `foreignArtistId` and
+  `artistName` plus the configured root folder, quality/metadata profile ids,
+  monitored flag and add options. Full lookup objects are not forwarded.
+- **Retries:** timeouts and HTTP 429/5xx failures retry with bounded backoff
+  (up to 3 artist attempts and 3 run attempts). An uncertain POST failure is
+  reconciled by re-reading Lidarr by MusicBrainz id before reporting a
+  transient error. HTTP 409 is also re-read and retried as transient if the
+  artist is still absent.
+- **Permanent failures:** HTTP 400 validation errors, 3xx redirects, TLS
+  certificate verification failures and invalid saved configuration fail the
+  artist/run without endless retry and surface a visible error code/summary.
+- **Credential circuit:** HTTP 401 opens a `circuit_open` state with
+  `credential_rejected` error. Preview and add requests are blocked with a
+  configuration conflict, and no outbound calls are made until the operator
+  replaces the API key and saves; that re-arms locally failed
+  credential-rejected rows/runs for another attempt.
+- **Audit:** events are logged with ids, counts and safe summaries only —
+  `integration.lidarr.connection_tested`, `integration.lidarr.previewed`,
+  `integration.lidarr.add_run_queued`, `integration.lidarr.artist_added`,
+  `integration.lidarr.artist_exists`, `integration.lidarr.artist_skipped`
+  and `integration.lidarr.add_failed`. The API key is never logged, stored in
+  job payloads or returned by any endpoint.
+
+## Network and credential safety
+
+- The API key is sent only in Lidarr's `X-Api-Key` header, never in query
+  strings. It is write-only in the API and encrypted at rest in
+  `integration_connection.secrets`.
+- The URL must be an absolute HTTP(S) URL with no userinfo, query string or
+  fragment. Plain `http://` requires **Allow plain HTTP**.
+- TLS certificate verification is always on and is not configurable in the
+  UI. Redirects are never followed (a 3xx response is a configuration error).
+- Ampy3 resolves the configured hostname and refuses loopback, private,
+  link-local, reserved and metadata addresses unless **Allow private network**
+  is enabled for a local Lidarr. The resolved public address is pinned for the
+  connection while preserving the `Host` header and TLS SNI, so DNS rebinding
+  cannot redirect the request to a private address.
+- **Disconnect** asks for confirmation, clears the stored API key, disables
+  the connection, marks local pending add rows/runs as retired and leaves
+  every artist in Lidarr untouched.
+
+## Troubleshooting
+
+| Error code | Meaning / action |
+| --- | --- |
+| `credential_rejected` | Lidarr rejected the API key (HTTP 401). Replace the API key and save; the circuit re-arms failed rows. |
+| `config_error` | Bad URL/network policy, redirect, TLS certificate failure, missing/unknown root folder or profile, or a rejected add payload. Fix the setting (re-run **Test connection**), then retry. |
+| `rate_limited` | Lidarr answered HTTP 429. The bounded add retry handles it; wait before starting another run. |
+| `transient_error` | Timeout, connection failure or HTTP 5xx/503 (including Lidarr's metadata service being unavailable). Bounded retries/sweep reconcile uncertain adds by re-reading Lidarr. |
+| `connection_not_configured` | The connection is missing, disabled, or has no saved API key. Save an enabled connection with a key before previewing or adding. |
+| `credential_circuit_open` | The credential circuit is open after a 401. Update the API key and save before previewing or adding. |
+| `lidarr_run_in_progress` | Another add run is queued or running for this connection. Wait for it to finish before starting another. |
+| `validation_failed` | The selection was empty, stale or invalid (for example not a MusicBrainz id or artist no longer unmatched). Refresh the preview and reselect. |

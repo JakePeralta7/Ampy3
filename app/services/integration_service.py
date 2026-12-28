@@ -38,6 +38,7 @@ from app.core.errors import (
     NotFoundError,
     ValidationFailedError,
 )
+from app.core.integrations.base import GLOBAL_TARGET_ID, GLOBAL_TARGET_NAME
 from app.core.integrations.registry import IntegrationRegistry
 from app.core.time import ensure_utc
 from app.models import (
@@ -165,6 +166,18 @@ def _require_target(target_id: str) -> str:
         available = ", ".join(sorted(targets)) or "(none)"
         raise NotFoundError(f"Unknown target '{target_id}'. Available: {available}")
     return targets[target_id]
+
+
+def _target_name_for_connection(integration: Any, target_id: str) -> str:
+    """Validate a connection target id for target- or global-scope integrations."""
+    if getattr(integration, "scope", "target") == "global":
+        if target_id != GLOBAL_TARGET_ID:
+            raise NotFoundError(
+                f"Unknown connection target '{target_id}' for global integration "
+                f"'{getattr(integration, 'integration_id', '')}'. Use '{GLOBAL_TARGET_ID}'."
+            )
+        return GLOBAL_TARGET_NAME
+    return _require_target(target_id)
 
 
 # ── Durable delivery outbox: hook, worker processing, retries, sweep ──────
@@ -1403,6 +1416,7 @@ _FACADE_EXPORTS: dict[str, str] = {
     "disconnect_connection": "app.services.integration_connections",
     "test_connection": "app.services.integration_connections",
     "push_connection": "app.services.integration_connections",
+    "preview_connection": "app.services.lidarr_service",
     "retry_connection": "app.services.integration_connections",
     "list_managed_tasks": "app.services.integration_connections",
     "DeliveryClaim": "app.services.delivery_processor",

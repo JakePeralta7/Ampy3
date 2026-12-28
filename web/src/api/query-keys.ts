@@ -47,4 +47,6 @@ export const QUERY_KEYS = {
     ["integrations", integrationId, "connections"] as const,
   integrationTasks: (integrationId: string, targetId: string, state?: string | null) =>
     ["integrations", integrationId, "connections", targetId, "tasks", state ?? "all"] as const,
+  integrationPreview: (integrationId: string, targetId: string) =>
+    ["integrations", integrationId, "connections", targetId, "preview"] as const,
 } as const;

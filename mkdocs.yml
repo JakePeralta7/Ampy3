@@ -116,6 +116,7 @@ nav:
       - guides/api-tokens.md
   - Integrations:
       - integrations/dispatch.md
+      - integrations/lidarr.md
   - Operations:
       - operations/docker.md
       - operations/monitoring.md

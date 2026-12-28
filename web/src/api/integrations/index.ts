@@ -17,7 +17,14 @@ export type IntegrationConnectionUpdate = components["schemas"]["IntegrationConn
 export type IntegrationConnectionTestRequest =
   components["schemas"]["IntegrationConnectionTestRequest"];
 export type IntegrationTestResponse = components["schemas"]["IntegrationTestResponse"];
+export type IntegrationTestOption = components["schemas"]["IntegrationTestOption"];
 export type IntegrationStatusOption = components["schemas"]["IntegrationStatusOption"];
+export type IntegrationLastAddRun = components["schemas"]["IntegrationLastAddRun"];
+export type IntegrationPreviewResponse = components["schemas"]["IntegrationPreviewResponse"];
+export type IntegrationPreviewArtist = components["schemas"]["IntegrationPreviewArtist"];
+export type IntegrationPreviewCandidate = components["schemas"]["IntegrationPreviewCandidate"];
+export type IntegrationPushRequest = components["schemas"]["IntegrationPushRequest"];
+export type IntegrationPushSelection = components["schemas"]["IntegrationPushSelection"];
 export type IntegrationManagedTask = components["schemas"]["IntegrationManagedTaskOut"];
 export type IntegrationPushResponse = components["schemas"]["IntegrationPushResponse"];
 export type IntegrationRetryResponse = components["schemas"]["IntegrationRetryResponse"];
@@ -52,8 +59,18 @@ export const integrationsAPI = {
       config,
     }),
 
-  pushConnection: (integrationId: string, targetId: string) =>
-    apiPost<IntegrationPushResponse>(`${connectionPath(integrationId, targetId)}/push`),
+  previewConnection: (integrationId: string, targetId: string) =>
+    apiPost<IntegrationPreviewResponse>(`${connectionPath(integrationId, targetId)}/preview`),
+
+  pushConnection: (
+    integrationId: string,
+    targetId: string,
+    selection?: IntegrationPushSelection[],
+  ) =>
+    apiPost<IntegrationPushResponse>(
+      `${connectionPath(integrationId, targetId)}/push`,
+      selection && selection.length > 0 ? { selection } : undefined,
+    ),
 
   retryConnection: (integrationId: string, targetId: string) =>
     apiPost<IntegrationRetryResponse>(`${connectionPath(integrationId, targetId)}/retry`),

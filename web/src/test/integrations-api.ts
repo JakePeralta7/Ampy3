@@ -2,12 +2,14 @@ import type {
   IntegrationConnection,
   IntegrationManagedTask,
   IntegrationOut,
+  IntegrationPreviewResponse,
   IntegrationTestResponse,
 } from "../api/integrations";
 
 export const DISPATCH_INTEGRATION: IntegrationOut = {
   id: "dispatch",
   display_name: "Dispatch",
+  scope: "target",
   capabilities: ["manual_push", "reconcile_after_sync", "test_connection", "track_tasks"],
   config_fields: [
     {
@@ -135,6 +137,7 @@ export const DISPATCH_INTEGRATION: IntegrationOut = {
 export const GENERIC_INTEGRATION: IntegrationOut = {
   id: "acme",
   display_name: "Acme",
+  scope: "target",
   capabilities: ["test_connection"],
   config_fields: [
     {
@@ -297,6 +300,188 @@ export function makeTestResponse(
     ],
     error_code: null,
     error_message: null,
+    ...overrides,
+  };
+}
+
+export const LIDARR_INTEGRATION: IntegrationOut = {
+  id: "lidarr",
+  display_name: "Lidarr",
+  scope: "global",
+  capabilities: ["manual_push", "preview_push", "test_connection"],
+  config_fields: [
+    {
+      key: "base_url",
+      label: "Lidarr URL",
+      type: "url",
+      secret: false,
+      required: true,
+      confirm_on_change: true,
+      placeholder: "https://lidarr.example.com:8686",
+      hint: "Base URL of your Lidarr instance, for example https://lidarr.example.com:8686.",
+    },
+    {
+      key: "api_key",
+      label: "API key",
+      type: "password",
+      secret: true,
+      required: false,
+      confirm_on_change: false,
+      placeholder: "Lidarr API key",
+      hint: "Write-only. Find it in Lidarr under Settings → General → Security → API Key. Stored encrypted and never shown again.",
+    },
+    {
+      key: "root_folder_path",
+      label: "Root folder",
+      type: "select",
+      secret: false,
+      required: true,
+      confirm_on_change: false,
+      hint: "Folder where Lidarr creates artist folders. Run Test connection to load folders.",
+      options_source: "draft_test_root_folders",
+    },
+    {
+      key: "quality_profile_id",
+      label: "Quality profile",
+      type: "select",
+      secret: false,
+      required: true,
+      confirm_on_change: false,
+      hint: "Quality and upgrade rules Lidarr applies to added artists.",
+      options_source: "draft_test_quality_profiles",
+    },
+    {
+      key: "metadata_profile_id",
+      label: "Metadata profile",
+      type: "select",
+      secret: false,
+      required: true,
+      confirm_on_change: false,
+      hint: "Album types and release statuses Lidarr tracks for added artists.",
+      options_source: "draft_test_metadata_profiles",
+    },
+    {
+      key: "monitor_option",
+      label: "Monitor new artist albums",
+      type: "select",
+      secret: false,
+      required: false,
+      confirm_on_change: false,
+      hint: "One-time monitoring choice applied when the artist is added.",
+      options: ["all", "future", "missing", "existing", "latest", "first", "none"],
+      option_labels: {
+        all: "All albums",
+        future: "Future albums only",
+        missing: "Missing albums",
+        existing: "Existing albums",
+        latest: "Latest album",
+        first: "First album",
+        none: "None",
+      },
+    },
+    {
+      key: "search_for_missing_albums",
+      label: "Start search for missing albums",
+      type: "boolean",
+      secret: false,
+      required: false,
+      confirm_on_change: false,
+      hint: "Immediately search indexers for monitored missing albums after adding. Can trigger many downloads.",
+    },
+    {
+      key: "allow_private_network",
+      label: "Allow private network",
+      type: "boolean",
+      secret: false,
+      required: false,
+      confirm_on_change: false,
+      hint: "Warning: allows loopback/private addresses for a local Lidarr.",
+    },
+    {
+      key: "allow_insecure_http",
+      label: "Allow plain HTTP",
+      type: "boolean",
+      secret: false,
+      required: false,
+      confirm_on_change: false,
+      hint: "Warning: sends the API key over unencrypted HTTP.",
+    },
+  ],
+};
+
+export function makeLidarrConnection(
+  overrides: Partial<IntegrationConnection> & Record<string, unknown> = {},
+): IntegrationConnection {
+  const { config: configOverride, ...rest } = overrides;
+  const connection: Record<string, unknown> = {
+    integration_id: "lidarr",
+    target_id: "__global__",
+    target_name: "All sync targets",
+    configured: true,
+    enabled: true,
+    auto_push: false,
+    state: "ok",
+    revision: 2,
+    config: {
+      base_url: "https://lidarr.example.test:8686",
+      root_folder_path: "/music",
+      quality_profile_id: 2,
+      metadata_profile_id: 3,
+      monitor_option: "future",
+      search_for_missing_albums: false,
+      allow_private_network: false,
+      allow_insecure_http: false,
+    },
+    secrets_set: { api_key: true },
+    token_set: false,
+    created_by: "owner",
+    last_used_at: null,
+    last_success_at: "2026-12-28T10:00:00Z",
+    last_error_code: null,
+    last_error_summary: null,
+    managed_task_counts: {},
+    last_reconcile: null,
+    last_add_run: null,
+    ...rest,
+  };
+  const storedConfig = {
+    ...(connection.config as Record<string, unknown>),
+    ...(configOverride && typeof configOverride === "object"
+      ? (configOverride as Record<string, unknown>)
+      : {}),
+  };
+  connection.config = storedConfig;
+  return connection as IntegrationConnection;
+}
+
+export function makeLidarrTestResponse(
+  overrides: Partial<IntegrationTestResponse> = {},
+): IntegrationTestResponse {
+  return {
+    ok: true,
+    project_id: null,
+    project_name: null,
+    resolve_status: null,
+    statuses: [],
+    error_code: null,
+    error_message: null,
+    server_version: "3.1.6",
+    instance_name: "Lidarr Home",
+    root_folders: [{ value: "/music", label: "/music", detail: "Music" }],
+    quality_profiles: [{ value: "2", label: "Any", detail: null }],
+    metadata_profiles: [{ value: "3", label: "Standard", detail: null }],
+    ...overrides,
+  };
+}
+
+export function makePreviewResponse(
+  overrides: Partial<IntegrationPreviewResponse> = {},
+): IntegrationPreviewResponse {
+  return {
+    items: [],
+    unmatched_count: 0,
+    already_in_lidarr_count: 0,
+    truncated: false,
     ...overrides,
   };
 }

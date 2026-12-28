@@ -32,6 +32,7 @@ dependencies = [
     "quoin-metrics==0.1.1",
     "quoin-net==0.1.0",
     "quoin-backup==0.1.0",
+    "pyarr==7.0.1",
 ]
 
 [project.optional-dependencies]

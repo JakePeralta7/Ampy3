@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { ConnectionCard as DispatchConnectionCard } from "./dispatch/ConnectionCard";
+import { ConnectionCard as LidarrConnectionCard } from "./lidarr/ConnectionCard";
 import {
   createIntegrationRendererRegistry,
   getIntegrationRenderer,
@@ -12,9 +13,12 @@ const FakeRenderer = () => null;
 const OtherRenderer = () => null;
 
 describe("integration renderer registry", () => {
-  it("registers the Dispatch-specific renderer and leaves unknown ids unregistered", () => {
+  it("registers the Dispatch and Lidarr renderers and leaves unknown ids unregistered", () => {
     expect(getIntegrationRenderer("dispatch")).toBe(DispatchConnectionCard);
     expect(getIntegrationRenderer(" dispatch ")).toBe(DispatchConnectionCard);
+    expect(getIntegrationRenderer("lidarr")).toBe(LidarrConnectionCard);
+    expect(getIntegrationRenderer(" lidarr ")).toBe(LidarrConnectionCard);
+    expect(integrationRendererRegistry.ids()).toEqual(["dispatch", "lidarr"]);
     expect(getIntegrationRenderer("acme")).toBeUndefined();
     expect(getIntegrationRenderer("   ")).toBeUndefined();
     expect(Object.isFrozen(integrationRendererRegistry)).toBe(true);

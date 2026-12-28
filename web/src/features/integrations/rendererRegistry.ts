@@ -10,6 +10,7 @@
 import type { ComponentType } from "react";
 import type { IntegrationConnection, IntegrationOut } from "../../api/integrations";
 import { ConnectionCard as DispatchConnectionCard } from "./dispatch/ConnectionCard";
+import { ConnectionCard as LidarrConnectionCard } from "./lidarr/ConnectionCard";
 
 export interface IntegrationRendererProps {
   integration: IntegrationOut;
@@ -57,6 +58,7 @@ export function createIntegrationRendererRegistry(
 // card is the page-level fallback for every id without an entry.
 export const integrationRendererRegistry = createIntegrationRendererRegistry([
   ["dispatch", DispatchConnectionCard],
+  ["lidarr", LidarrConnectionCard],
 ]);
 
 export function getIntegrationRenderer(integrationId: string): IntegrationRenderer | undefined {

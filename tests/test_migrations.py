@@ -39,6 +39,9 @@ from app.db import Base
 
 BASELINE = "001_orm_schema_baseline"
 LEGACY_REVISION = "010_api_tokens"
+# Tables added by migrations after the 001 baseline (used to simulate a
+# baseline-schema database when exercising migration/recovery paths).
+_POST_BASELINE_TABLES = frozenset({"lidarr_artist_add", "lidarr_add_run"})
 SKIP_REASON = (
     "AMPY3_TEST_DATABASE_URL not set: PostgreSQL migration tests run in the CI migration job"
 )
@@ -78,6 +81,14 @@ def _reset_engine(engine) -> None:
     Base.metadata.drop_all(engine)
     with engine.begin() as conn:
         conn.execute(text("DROP TABLE IF EXISTS alembic_version CASCADE"))
+
+
+def _create_baseline_schema(engine) -> None:
+    """Create the 001 baseline schema (current metadata minus later tables)."""
+    tables = [
+        table for name, table in Base.metadata.tables.items() if name not in _POST_BASELINE_TABLES
+    ]
+    Base.metadata.create_all(engine, tables=tables)
 
 
 def _stamp_revision(engine, revision: str) -> None:
@@ -169,7 +180,7 @@ async def test_unmanaged_tables_boot_upgrades_instead_of_stamping_head_postgres(
     engine = create_engine(sync_url)
     try:
         _reset_engine(engine)
-        Base.metadata.create_all(engine)
+        _create_baseline_schema(engine)
         _seed_session(engine)
         _forbid_create_all(monkeypatch)
         await _init_db_against_pg(monkeypatch, sync_url)
@@ -187,11 +198,10 @@ async def test_unmanaged_tables_boot_upgrades_instead_of_stamping_head_postgres(
 async def test_legacy_pre_0_1_0_stamp_recovers_to_baseline_postgres(monkeypatch):
     sync_url = _pg_sync_url()
     head = _head_revision(sync_url)
-    assert head == BASELINE
     engine = create_engine(sync_url)
     try:
         _reset_engine(engine)
-        Base.metadata.create_all(engine)
+        _create_baseline_schema(engine)
         _seed_session(engine)
         _stamp_revision(engine, LEGACY_REVISION)
         _forbid_create_all(monkeypatch)
@@ -200,7 +210,7 @@ async def test_legacy_pre_0_1_0_stamp_recovers_to_baseline_postgres(monkeypatch)
             versions = [
                 row[0] for row in conn.execute(text("SELECT version_num FROM alembic_version"))
             ]
-        assert versions == [head] == [BASELINE]
+        assert versions == [head]
         _assert_schema_matches_metadata(engine)
         _assert_session_preserved(engine)
     finally:
@@ -234,7 +244,7 @@ async def test_concurrent_init_db_serializes_on_migration_lock_postgres(monkeypa
     async_engine = create_async_engine(_pg_async_url(sync_url))
     try:
         _reset_engine(engine)
-        Base.metadata.create_all(engine)
+        _create_baseline_schema(engine)
         _seed_session(engine)
         _stamp_revision(engine, LEGACY_REVISION)
 

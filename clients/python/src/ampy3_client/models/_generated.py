@@ -197,6 +197,7 @@ class IntegrationConfigFieldOut(BaseModel):
     label: Annotated[str, Field(title="Label")]
     max: Annotated[int | float | None, Field(title="Max")] = None
     min: Annotated[int | float | None, Field(title="Min")] = None
+    option_labels: Annotated[dict[str, str] | None, Field(title="Option Labels")] = None
     options: Annotated[list[str] | None, Field(title="Options")] = None
     options_source: Annotated[str | None, Field(title="Options Source")] = None
     placeholder: Annotated[str | None, Field(title="Placeholder")] = None
@@ -225,6 +226,17 @@ class IntegrationConnectionUpdate(BaseModel):
     confirm_abandon: Annotated[bool | None, Field(title="Confirm Abandon")] = False
     enabled: Annotated[bool | None, Field(title="Enabled")] = None
     expected_revision: Annotated[ExpectedRevision | None, Field(title="Expected Revision")] = None
+
+
+class IntegrationLastAddRun(BaseModel):
+    counts: Annotated[dict[str, int] | None, Field(title="Counts")] = None
+    created_at: Annotated[AwareDatetime | None, Field(title="Created At")] = None
+    error_code: Annotated[str | None, Field(title="Error Code")] = None
+    error_message: Annotated[str | None, Field(title="Error Message")] = None
+    run_id: Annotated[int | None, Field(title="Run Id")] = None
+    skipped: Annotated[dict[str, int] | None, Field(title="Skipped")] = None
+    state: Annotated[str | None, Field(title="State")] = None
+    updated_at: Annotated[AwareDatetime | None, Field(title="Updated At")] = None
 
 
 class IntegrationLastReconcile(BaseModel):
@@ -258,16 +270,37 @@ class IntegrationManagedTaskOut(BaseModel):
     updated_at: Annotated[AwareDatetime | None, Field(title="Updated At")]
 
 
+class Scope1(StrEnum):
+    target = "target"
+    global_ = "global"
+
+
 class IntegrationOut(BaseModel):
     capabilities: Annotated[list[str], Field(title="Capabilities")]
     config_fields: Annotated[list[IntegrationConfigFieldOut], Field(title="Config Fields")]
     display_name: Annotated[str, Field(title="Display Name")]
     id: Annotated[str, Field(title="Id")]
+    scope: Annotated[Scope1 | None, Field(title="Scope")] = "target"
+
+
+class IntegrationPreviewCandidate(BaseModel):
+    artist_name: Annotated[str, Field(title="Artist Name")]
+    disambiguation: Annotated[str | None, Field(title="Disambiguation")] = None
+    foreign_artist_id: Annotated[str, Field(title="Foreign Artist Id")]
+    in_lidarr: Annotated[bool | None, Field(title="In Lidarr")] = False
 
 
 class IntegrationPushResponse(BaseModel):
     correlation_id: Annotated[str, Field(title="Correlation Id")]
     delivery_id: Annotated[int, Field(title="Delivery Id")]
+
+
+class IntegrationPushSelection(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid",
+    )
+    artist_key: Annotated[str, Field(max_length=255, min_length=1, title="Artist Key")]
+    foreign_artist_id: Annotated[str, Field(max_length=64, min_length=1, title="Foreign Artist Id")]
 
 
 class IntegrationRetryResponse(BaseModel):
@@ -281,13 +314,28 @@ class IntegrationStatusOption(BaseModel):
     name: Annotated[str, Field(title="Name")]
 
 
+class IntegrationTestOption(BaseModel):
+    detail: Annotated[str | None, Field(title="Detail")] = None
+    label: Annotated[str, Field(title="Label")]
+    value: Annotated[str, Field(title="Value")]
+
+
 class IntegrationTestResponse(BaseModel):
     error_code: Annotated[str | None, Field(title="Error Code")] = None
     error_message: Annotated[str | None, Field(title="Error Message")] = None
+    instance_name: Annotated[str | None, Field(title="Instance Name")] = None
+    metadata_profiles: Annotated[
+        list[IntegrationTestOption] | None, Field(title="Metadata Profiles")
+    ] = None
     ok: Annotated[bool, Field(title="Ok")]
     project_id: Annotated[int | None, Field(title="Project Id")] = None
     project_name: Annotated[str | None, Field(title="Project Name")] = None
+    quality_profiles: Annotated[
+        list[IntegrationTestOption] | None, Field(title="Quality Profiles")
+    ] = None
     resolve_status: IntegrationStatusOption | None = None
+    root_folders: Annotated[list[IntegrationTestOption] | None, Field(title="Root Folders")] = None
+    server_version: Annotated[str | None, Field(title="Server Version")] = None
     statuses: Annotated[list[IntegrationStatusOption] | None, Field(title="Statuses")] = None
 
 
@@ -1157,6 +1205,7 @@ class IntegrationConnectionOut(BaseModel):
     history_retention_days: Annotated[int | None, Field(title="History Retention Days")] = None
     include_ad_hoc: Annotated[bool | None, Field(title="Include Ad Hoc")] = None
     integration_id: Annotated[str, Field(title="Integration Id")]
+    last_add_run: IntegrationLastAddRun | None = None
     last_error_code: Annotated[str | None, Field(title="Last Error Code")] = None
     last_error_summary: Annotated[str | None, Field(title="Last Error Summary")] = None
     last_reconcile: IntegrationLastReconcile | None = None
@@ -1179,6 +1228,33 @@ class IntegrationConnectionOut(BaseModel):
     target_name: Annotated[str, Field(title="Target Name")]
     token_set: Annotated[bool | None, Field(title="Token Set")] = None
     track_subtask_mode: Annotated[str | None, Field(title="Track Subtask Mode")] = None
+
+
+class IntegrationPreviewArtist(BaseModel):
+    artist_display: Annotated[str, Field(title="Artist Display")]
+    artist_key: Annotated[str, Field(title="Artist Key")]
+    candidates: Annotated[list[IntegrationPreviewCandidate] | None, Field(title="Candidates")] = (
+        None
+    )
+    match_state: Annotated[str, Field(title="Match State")]
+    message: Annotated[str | None, Field(title="Message")] = None
+    track_count: Annotated[int, Field(title="Track Count")]
+
+
+class IntegrationPreviewResponse(BaseModel):
+    already_in_lidarr_count: Annotated[int | None, Field(title="Already In Lidarr Count")] = 0
+    items: Annotated[list[IntegrationPreviewArtist] | None, Field(title="Items")] = None
+    truncated: Annotated[bool | None, Field(title="Truncated")] = False
+    unmatched_count: Annotated[int | None, Field(title="Unmatched Count")] = 0
+
+
+class IntegrationPushRequest(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid",
+    )
+    selection: Annotated[
+        list[IntegrationPushSelection] | None, Field(max_length=20, title="Selection")
+    ] = None
 
 
 class MatchRuleNodesResponse(BaseModel):
@@ -1261,6 +1337,12 @@ class ApiV1IntegrationsIntegrationIdConnectionsGetResponse(
     ]
 
 
+class ApiV1IntegrationsIntegrationIdConnectionsTargetIdPushPostRequest(
+    RootModel[IntegrationPushRequest | None]
+):
+    root: Annotated[IntegrationPushRequest | None, Field(title="Body")]
+
+
 class SyncTracksResponse(BaseModel):
     failed_count: Annotated[int, Field(title="Failed Count")]
     match_percentage: Annotated[int, Field(title="Match Percentage")]
@@ -1289,6 +1371,7 @@ __all__ = [
     "ApiV1ExploreSearchGetResponse",
     "ApiV1IntegrationsGetResponse",
     "ApiV1IntegrationsIntegrationIdConnectionsGetResponse",
+    "ApiV1IntegrationsIntegrationIdConnectionsTargetIdPushPostRequest",
     "ApiV1IntegrationsIntegrationIdConnectionsTargetIdTasksGetResponse",
     "ApiV1MatchRulesGetResponse",
     "ApiV1MatchRulesReorderPutRequest",
@@ -1334,12 +1417,19 @@ __all__ = [
     "IntegrationConnectionOut",
     "IntegrationConnectionTestRequest",
     "IntegrationConnectionUpdate",
+    "IntegrationLastAddRun",
     "IntegrationLastReconcile",
     "IntegrationManagedTaskOut",
     "IntegrationOut",
+    "IntegrationPreviewArtist",
+    "IntegrationPreviewCandidate",
+    "IntegrationPreviewResponse",
+    "IntegrationPushRequest",
     "IntegrationPushResponse",
+    "IntegrationPushSelection",
     "IntegrationRetryResponse",
     "IntegrationStatusOption",
+    "IntegrationTestOption",
     "IntegrationTestResponse",
     "Isrc",
     "JellyfinApiKey",
@@ -1393,6 +1483,7 @@ __all__ = [
     "ScheduledSyncOut",
     "SchedulerReloadResponse",
     "Scope",
+    "Scope1",
     "SecretKeyRotateRequest",
     "SecretKeyRotateResponse",
     "SessionTtlHours",

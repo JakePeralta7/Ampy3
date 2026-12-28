@@ -15,8 +15,10 @@ import {
   buildConnectionConfig,
   buildDraft,
   type ConnectionDraft,
+  draftSelectOptionsFromTest,
   emptySecretDrafts,
-  fieldUsesDraftTestStatuses,
+  fieldUsesDraftTestOptions,
+  fieldUsesDraftTestSelectOptions,
   isConnectionDirty,
   type SecretDraftState,
   statusOptionsFromTest,
@@ -39,7 +41,7 @@ export function useConnectionDraft({ connection, fields }: UseConnectionDraftArg
   const [baselineAutoPush, setBaselineAutoPush] = useState(connection.auto_push);
 
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
-  const [testResult, setTestResult] = useState<IntegrationTestResponse | null>(null);
+  const [testResult, setTestResultState] = useState<IntegrationTestResponse | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [successMessage, setSuccessMessage] = useState<string | null>(null);
   const [conflict, setConflict] = useState(false);
@@ -57,7 +59,7 @@ export function useConnectionDraft({ connection, fields }: UseConnectionDraftArg
     setBaselineEnabled(connection.enabled);
     setAutoPush(connection.auto_push);
     setBaselineAutoPush(connection.auto_push);
-    setTestResult(null);
+    setTestResultState(null);
     setFieldErrors({});
     setConflict(false);
     setError(null);
@@ -68,6 +70,38 @@ export function useConnectionDraft({ connection, fields }: UseConnectionDraftArg
     connection.integration_id,
     fields,
   ]);
+
+  const setTestResult = (result: IntegrationTestResponse | null) => {
+    setTestResultState(result);
+    if (result?.ok) {
+      setDraft((prev) => {
+        const next = { ...prev };
+        let changed = false;
+        for (const field of fields) {
+          if (field.secret || !fieldUsesDraftTestSelectOptions(field)) continue;
+          const rawValue = prev[field.key];
+          const existing = typeof rawValue === "string" ? rawValue.trim() : "";
+          const options = draftSelectOptionsFromTest(field, result);
+          if (existing === "" && options.length === 1) {
+            next[field.key] = options[0].value;
+            changed = true;
+          }
+        }
+        return changed ? next : prev;
+      });
+      setFieldErrors((prev) => {
+        const next = { ...prev };
+        let changed = false;
+        for (const field of fields) {
+          if (fieldUsesDraftTestSelectOptions(field) && field.key in next) {
+            delete next[field.key];
+            changed = true;
+          }
+        }
+        return changed ? next : prev;
+      });
+    }
+  };
 
   const statusOptions = statusOptionsFromTest(testResult);
   const dirty = isConnectionDirty(
@@ -96,7 +130,7 @@ export function useConnectionDraft({ connection, fields }: UseConnectionDraftArg
     });
 
   const invalidateDraftTestResult = () => {
-    setTestResult(null);
+    setTestResultState(null);
   };
 
   const setDraftField = (key: string, value: string | boolean) => {
@@ -105,7 +139,7 @@ export function useConnectionDraft({ connection, fields }: UseConnectionDraftArg
     // does not change the connection-defining inputs, so keep the test result
     // and its options. Every other edit invalidates the tested project/status
     // metadata.
-    if (!field || !fieldUsesDraftTestStatuses(field)) {
+    if (!field || !fieldUsesDraftTestOptions(field)) {
       invalidateDraftTestResult();
     }
     setDraft((prev) => ({ ...prev, [key]: value }));
@@ -154,8 +188,11 @@ export function useConnectionDraft({ connection, fields }: UseConnectionDraftArg
     invalidateDraftTestResult();
   };
 
-  const validateAndBuild = () => {
-    const built = buildConnectionConfig(fields, draft, secretDrafts);
+  const validateAndBuild = (options?: { skipDraftTestOptionRequired?: boolean }) => {
+    const built = buildConnectionConfig(fields, draft, secretDrafts, {
+      ...options,
+      testResult,
+    });
     setFieldErrors(built.errors);
     if (Object.keys(built.errors).length > 0) {
       setError("Fix the highlighted fields before continuing.");
@@ -174,7 +211,7 @@ export function useConnectionDraft({ connection, fields }: UseConnectionDraftArg
     setBaselineEnabled(updated.enabled);
     setAutoPush(updated.auto_push);
     setBaselineAutoPush(updated.auto_push);
-    setTestResult(null);
+    setTestResultState(null);
     setFieldErrors({});
   };
 

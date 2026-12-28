@@ -205,4 +205,4 @@ def test_alembic_has_orm_baseline_revision():
         path.name for path in versions_dir.glob("*.py") if path.name != "__init__.py"
     )
 
-    assert revisions == ["001_orm_schema_baseline.py"]
+    assert revisions == ["001_orm_schema_baseline.py", "002_lidarr_integration.py"]

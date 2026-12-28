@@ -397,6 +397,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/integrations/{integration_id}/connections/{target_id}/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Preview Connection
+         * @description Preview unmatched local artists against Lidarr; read-only, persists nothing.
+         */
+        post: operations["preview_connection_api_v1_integrations__integration_id__connections__target_id__preview_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/integrations/{integration_id}/connections/{target_id}/push": {
         parameters: {
             query?: never;
@@ -408,7 +428,7 @@ export interface paths {
         put?: never;
         /**
          * Push Connection
-         * @description Accept one manual reconcile delivery (deduped per connection-minute).
+         * @description Accept one manual push (Dispatch reconcile or selected Lidarr artists).
          */
         post: operations["push_connection_api_v1_integrations__integration_id__connections__target_id__push_post"];
         delete?: never;
@@ -1758,6 +1778,10 @@ export interface components {
             max?: number | null;
             /** Min */
             min?: number | null;
+            /** Option Labels */
+            option_labels?: {
+                [key: string]: string;
+            } | null;
             /** Options */
             options?: string[] | null;
             /** Options Source */
@@ -1808,6 +1832,7 @@ export interface components {
             include_ad_hoc?: boolean | null;
             /** Integration Id */
             integration_id: string;
+            last_add_run?: components["schemas"]["IntegrationLastAddRun"] | null;
             /** Last Error Code */
             last_error_code?: string | null;
             /** Last Error Summary */
@@ -1885,6 +1910,32 @@ export interface components {
             enabled?: boolean | null;
             /** Expected Revision */
             expected_revision?: number | null;
+        };
+        /**
+         * IntegrationLastAddRun
+         * @description Summary of the most recent Lidarr artist-add run for one connection.
+         */
+        IntegrationLastAddRun: {
+            /** Counts */
+            counts?: {
+                [key: string]: number;
+            };
+            /** Created At */
+            created_at?: string | null;
+            /** Error Code */
+            error_code?: string | null;
+            /** Error Message */
+            error_message?: string | null;
+            /** Run Id */
+            run_id?: number | null;
+            /** Skipped */
+            skipped?: {
+                [key: string]: number;
+            };
+            /** State */
+            state?: string | null;
+            /** Updated At */
+            updated_at?: string | null;
         };
         /**
          * IntegrationLastReconcile
@@ -1972,6 +2023,78 @@ export interface components {
             display_name: string;
             /** Id */
             id: string;
+            /**
+             * Scope
+             * @default target
+             * @enum {string}
+             */
+            scope: "target" | "global";
+        };
+        /**
+         * IntegrationPreviewArtist
+         * @description One unmatched local artist with its Lidarr match classification.
+         */
+        IntegrationPreviewArtist: {
+            /** Artist Display */
+            artist_display: string;
+            /** Artist Key */
+            artist_key: string;
+            /** Candidates */
+            candidates?: components["schemas"]["IntegrationPreviewCandidate"][];
+            /** Match State */
+            match_state: string;
+            /** Message */
+            message?: string | null;
+            /** Track Count */
+            track_count: number;
+        };
+        /**
+         * IntegrationPreviewCandidate
+         * @description One Lidarr lookup candidate.
+         */
+        IntegrationPreviewCandidate: {
+            /** Artist Name */
+            artist_name: string;
+            /** Disambiguation */
+            disambiguation?: string | null;
+            /** Foreign Artist Id */
+            foreign_artist_id: string;
+            /**
+             * In Lidarr
+             * @default false
+             */
+            in_lidarr: boolean;
+        };
+        /**
+         * IntegrationPreviewResponse
+         * @description Read-only unmatched-artist preview against Lidarr.
+         */
+        IntegrationPreviewResponse: {
+            /**
+             * Already In Lidarr Count
+             * @default 0
+             */
+            already_in_lidarr_count: number;
+            /** Items */
+            items?: components["schemas"]["IntegrationPreviewArtist"][];
+            /**
+             * Truncated
+             * @default false
+             */
+            truncated: boolean;
+            /**
+             * Unmatched Count
+             * @default 0
+             */
+            unmatched_count: number;
+        };
+        /**
+         * IntegrationPushRequest
+         * @description Optional manual-push body; Dispatch ignores an empty selection.
+         */
+        IntegrationPushRequest: {
+            /** Selection */
+            selection?: components["schemas"]["IntegrationPushSelection"][];
         };
         /**
          * IntegrationPushResponse
@@ -1982,6 +2105,16 @@ export interface components {
             correlation_id: string;
             /** Delivery Id */
             delivery_id: number;
+        };
+        /**
+         * IntegrationPushSelection
+         * @description One operator-selected Lidarr artist to add.
+         */
+        IntegrationPushSelection: {
+            /** Artist Key */
+            artist_key: string;
+            /** Foreign Artist Id */
+            foreign_artist_id: string;
         };
         /**
          * IntegrationRetryResponse
@@ -2009,6 +2142,18 @@ export interface components {
             name: string;
         };
         /**
+         * IntegrationTestOption
+         * @description One selectable peer option (root folder or profile) from a draft test.
+         */
+        IntegrationTestOption: {
+            /** Detail */
+            detail?: string | null;
+            /** Label */
+            label: string;
+            /** Value */
+            value: string;
+        };
+        /**
          * IntegrationTestResponse
          * @description Draft connection-test result: metadata on success, safe error otherwise.
          */
@@ -2017,13 +2162,23 @@ export interface components {
             error_code?: string | null;
             /** Error Message */
             error_message?: string | null;
+            /** Instance Name */
+            instance_name?: string | null;
+            /** Metadata Profiles */
+            metadata_profiles?: components["schemas"]["IntegrationTestOption"][];
             /** Ok */
             ok: boolean;
             /** Project Id */
             project_id?: number | null;
             /** Project Name */
             project_name?: string | null;
+            /** Quality Profiles */
+            quality_profiles?: components["schemas"]["IntegrationTestOption"][];
             resolve_status?: components["schemas"]["IntegrationStatusOption"] | null;
+            /** Root Folders */
+            root_folders?: components["schemas"]["IntegrationTestOption"][];
+            /** Server Version */
+            server_version?: string | null;
             /** Statuses */
             statuses?: components["schemas"]["IntegrationStatusOption"][];
         };
@@ -3736,7 +3891,7 @@ export interface operations {
             };
         };
     };
-    push_connection_api_v1_integrations__integration_id__connections__target_id__push_post: {
+    preview_connection_api_v1_integrations__integration_id__connections__target_id__preview_post: {
         parameters: {
             query?: never;
             header?: never;
@@ -3747,6 +3902,42 @@ export interface operations {
             cookie?: never;
         };
         requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IntegrationPreviewResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    push_connection_api_v1_integrations__integration_id__connections__target_id__push_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                integration_id: string;
+                target_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["IntegrationPushRequest"] | null;
+            };
+        };
         responses: {
             /** @description Successful Response */
             202: {

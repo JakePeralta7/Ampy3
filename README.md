@@ -63,8 +63,9 @@ and [docs/guides/auth.md](docs/guides/auth.md).
 - Architecture and implementation notes:
   [docs/development/architecture.md](docs/development/architecture.md),
   [docs/development/implementation-notes.md](docs/development/implementation-notes.md).
-- Optional Dispatch integration:
-  [docs/integrations/dispatch.md](docs/integrations/dispatch.md).
+- Optional integrations:
+  [Dispatch](docs/integrations/dispatch.md) and
+  [Lidarr](docs/integrations/lidarr.md).
 - Operations (Docker, backup/restore, monitoring, alerting):
   [docs/operations/](docs/operations/).
 - Local development and checks: [docs/development/local-setup.md](docs/development/local-setup.md);

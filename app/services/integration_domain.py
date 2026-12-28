@@ -19,6 +19,7 @@ class IntegrationMetadata:
     display_name: str
     capabilities: list[str]
     config_fields: list[dict[str, Any]]
+    scope: str = "target"
 
 
 @dataclass(slots=True)
@@ -35,6 +36,20 @@ class LastReconcileView:
     counts: dict[str, int] = field(default_factory=dict)
     skipped: dict[str, int] = field(default_factory=dict)
     warnings: list[str] = field(default_factory=list)
+
+
+@dataclass(slots=True)
+class LastAddRunView:
+    """Summary of the most recent Lidarr artist-add run for one connection."""
+
+    run_id: int | None = None
+    state: str | None = None
+    counts: dict[str, int] = field(default_factory=dict)
+    skipped: dict[str, int] = field(default_factory=dict)
+    error_code: str | None = None
+    error_message: str | None = None
+    created_at: datetime | None = None
+    updated_at: datetime | None = None
 
 
 @dataclass(slots=True)
@@ -75,6 +90,7 @@ class ConnectionView:
     last_error_summary: str | None = None
     managed_task_counts: dict[str, int] = field(default_factory=dict)
     last_reconcile: LastReconcileView | None = None
+    last_add_run: LastAddRunView | None = None
 
 
 @dataclass(slots=True)
@@ -88,6 +104,43 @@ class TestResultView:
     statuses: list[dict[str, Any]] = field(default_factory=list)
     error_code: str | None = None
     error_message: str | None = None
+    server_version: str | None = None
+    instance_name: str | None = None
+    root_folders: list[dict[str, Any]] = field(default_factory=list)
+    quality_profiles: list[dict[str, Any]] = field(default_factory=list)
+    metadata_profiles: list[dict[str, Any]] = field(default_factory=list)
+
+
+@dataclass(slots=True)
+class PreviewCandidateView:
+    """One Lidarr artist candidate returned by a lookup."""
+
+    foreign_artist_id: str
+    artist_name: str
+    disambiguation: str | None = None
+    in_lidarr: bool = False
+
+
+@dataclass(slots=True)
+class PreviewArtistView:
+    """One unmatched local artist with its Lidarr match classification."""
+
+    artist_key: str
+    artist_display: str
+    track_count: int
+    match_state: str
+    candidates: list[PreviewCandidateView] = field(default_factory=list)
+    message: str | None = None
+
+
+@dataclass(slots=True)
+class PreviewResultView:
+    """Read-only Lidarr preview: unmatched artists and match options."""
+
+    items: list[PreviewArtistView] = field(default_factory=list)
+    unmatched_count: int = 0
+    already_in_lidarr_count: int = 0
+    truncated: bool = False
 
 
 @dataclass(slots=True)
@@ -103,6 +156,14 @@ class RetryReset:
     """How many dead deliveries were reset for another attempt."""
 
     reset: int
+
+
+@dataclass(slots=True)
+class ArtistSelection:
+    """Operator-approved Lidarr artist to add (transport-free request item)."""
+
+    artist_key: str
+    foreign_artist_id: str
 
 
 @dataclass(slots=True)

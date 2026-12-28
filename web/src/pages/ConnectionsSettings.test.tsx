@@ -15,8 +15,10 @@ import { routes } from "../router";
 import {
   DISPATCH_INTEGRATION,
   GENERIC_INTEGRATION,
+  LIDARR_INTEGRATION,
   makeConnection,
   makeGenericConnection,
+  makeLidarrConnection,
   makeTestResponse,
 } from "../test/integrations-api";
 import { server } from "../test/server";
@@ -248,6 +250,26 @@ describe("ConnectionsSettingsPage", () => {
     expect(screen.getByText(/Acme connection for Music/)).toBeInTheDocument();
   });
 
+  it("renders the global Lidarr section as one metadata-driven card via the composition registry", async () => {
+    server.use(
+      http.get("/api/v1/integrations", () => HttpResponse.json([LIDARR_INTEGRATION])),
+      http.get("/api/v1/integrations/lidarr/connections", () =>
+        HttpResponse.json([makeLidarrConnection()]),
+      ),
+    );
+    renderPage();
+
+    expect(await screen.findByRole("heading", { name: "Lidarr" })).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        "One Lidarr server is shared by all sync targets. Settings fields are rendered from the integration's metadata.",
+      ),
+    ).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "Lidarr server" })).toBeInTheDocument();
+    expect(screen.getAllByLabelText("Lidarr URL")).toHaveLength(1);
+    expect(screen.getByRole("button", { name: "Preview unmatched artists" })).toBeInTheDocument();
+  });
+
   it("renders a custom renderer supplied by the composition registry without editing the page", async () => {
     const integration: IntegrationOut = {
       ...GENERIC_INTEGRATION,
@@ -291,6 +313,7 @@ describe("ConnectionsSettingsPage", () => {
       "utf8",
     );
     expect(source).not.toMatch(/features\/integrations\/dispatch/);
+    expect(source).not.toMatch(/features\/integrations\/lidarr/);
     expect(source).toContain("integrationRendererRegistry");
     expect(source).toContain("GenericConnectionCard");
   });

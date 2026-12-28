@@ -18,9 +18,9 @@ Two facts shape the harness:
 * The full boot runs under ``init_db``'s PostgreSQL advisory lock, so the
   end-to-end test runs against PostgreSQL when ``AMPY3_TEST_DATABASE_URL`` is
   configured (the CI migration job) and skips with that reason otherwise. The
-  schema it starts from is the current ORM schema (no historical schema
-  mutation is needed: the collapsed baseline is a no-op), and the head
-  revision is derived dynamically via ScriptDirectory.
+  schema it starts from is the 001 baseline schema (current ORM metadata minus
+  tables added by later forward migrations), and the head revision is derived
+  dynamically via ScriptDirectory.
 """
 
 import os
@@ -39,6 +39,8 @@ from app import db as dbmod
 from app.db import Base
 
 DELETED_REVISION = "002_sync_run_execution_id"
+# Tables added by migrations after the 001 baseline (simulates a baseline DB).
+_POST_BASELINE_TABLES = frozenset({"lidarr_artist_add", "lidarr_add_run"})
 
 
 def _repo_root() -> Path:
@@ -81,9 +83,12 @@ def _reset_engine(engine) -> None:
         conn.execute(text("DROP TABLE IF EXISTS alembic_version CASCADE"))
 
 
-def _seed_current_schema_with_deleted_stamp(engine) -> None:
-    """Current ORM schema stamped at the deleted revision, with a data row."""
-    Base.metadata.create_all(engine)
+def _seed_baseline_schema_with_deleted_stamp(engine) -> None:
+    """Baseline schema stamped at the deleted revision, with a data row."""
+    tables = [
+        table for name, table in Base.metadata.tables.items() if name not in _POST_BASELINE_TABLES
+    ]
+    Base.metadata.create_all(engine, tables=tables)
     with engine.begin() as conn:
         conn.execute(
             text(
@@ -147,7 +152,7 @@ async def test_init_db_boots_from_deleted_revision_stamp(monkeypatch):
     engine = create_engine(sync_url)
     try:
         _reset_engine(engine)
-        _seed_current_schema_with_deleted_stamp(engine)
+        _seed_baseline_schema_with_deleted_stamp(engine)
     finally:
         engine.dispose()
 
@@ -174,9 +179,8 @@ async def test_init_db_boots_from_deleted_revision_stamp(monkeypatch):
                 text("SELECT username FROM user_sessions WHERE id = 'sess1'")
             ).scalar_one()
         assert [row[0] for row in rows] == [head]
-        assert head == dbmod.BASELINE_REVISION
 
-        # Schema is unchanged (current ORM columns) and the seeded data survived.
+        # Migration upgraded the baseline to current ORM columns and data survived.
         for table_name, table in Base.metadata.tables.items():
             assert _column_names(engine, table_name) == {column.name for column in table.columns}, (
                 table_name

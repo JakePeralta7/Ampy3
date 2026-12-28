@@ -21,6 +21,7 @@ function IntegrationSection({
   const { data, isLoading, error, refetch } = useIntegrationConnections(integration.id);
   const headingId = `integration-${integration.id}-heading`;
   const ConnectionCard = rendererRegistry.get(integration.id) ?? GenericConnectionCard;
+  const isGlobal = integration.scope === "global";
 
   return (
     <section aria-labelledby={headingId} className="space-y-4">
@@ -29,8 +30,9 @@ function IntegrationSection({
           {integration.display_name}
         </h2>
         <p className="mt-1 text-xs text-fg-muted">
-          Configure one connection per sync target. Settings fields are rendered from the
-          integration&apos;s metadata.
+          {isGlobal
+            ? `One ${integration.display_name} server is shared by all sync targets. Settings fields are rendered from the integration's metadata.`
+            : "Configure one connection per sync target. Settings fields are rendered from the integration's metadata."}
         </p>
       </div>
 
@@ -41,7 +43,7 @@ function IntegrationSection({
           aria-label={`Loading ${integration.display_name} connections`}
         >
           <Skeleton className="h-48" />
-          <Skeleton className="h-48" />
+          {!isGlobal && <Skeleton className="h-48" />}
         </div>
       )}
 
@@ -54,7 +56,11 @@ function IntegrationSection({
 
       {!isLoading && !error && data && data.length === 0 && (
         <Card variant="bordered" padding="lg">
-          <p className="text-sm text-fg-muted">No sync targets are registered yet.</p>
+          <p className="text-sm text-fg-muted">
+            {isGlobal
+              ? `No ${integration.display_name} connection is available.`
+              : "No sync targets are registered yet."}
+          </p>
         </Card>
       )}
 

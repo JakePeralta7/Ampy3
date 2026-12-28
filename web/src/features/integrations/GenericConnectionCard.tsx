@@ -25,6 +25,7 @@ import { ConnectionTestResult } from "./ConnectionTestResult";
 import { isConnectionOperable } from "./connectionDraft";
 import type { IntegrationRendererProps } from "./rendererRegistry";
 import { type ConnectionActionMessages, useConnectionActions } from "./useConnectionActions";
+import type { ConnectionDraftState } from "./useConnectionDraft";
 import { useConnectionDraft } from "./useConnectionDraft";
 
 function sanitizeIdPart(value: string): string {
@@ -54,6 +55,9 @@ export interface ConnectionCardDetailsContext {
   connection: IntegrationConnection;
   statusOptions: IntegrationStatusOption[];
   hasCapability: (capability: string) => boolean;
+  draftState: ConnectionDraftState;
+  canOperate: boolean;
+  fieldDomId: (key: string) => string;
 }
 
 export interface GenericConnectionCardProps extends IntegrationRendererProps {
@@ -62,6 +66,9 @@ export interface GenericConnectionCardProps extends IntegrationRendererProps {
   showProjectMetadata?: boolean;
   renderDetails?: (context: ConnectionCardDetailsContext) => ReactNode;
   copy?: Partial<ConnectionCardCopy>;
+  headerTitle?: string;
+  headerSubtitle?: string;
+  showAutoPush?: boolean;
 }
 
 export function GenericConnectionCard({
@@ -73,11 +80,17 @@ export function GenericConnectionCard({
   showProjectMetadata = false,
   renderDetails,
   copy,
+  headerTitle,
+  headerSubtitle,
+  showAutoPush: showAutoPushProp,
 }: GenericConnectionCardProps) {
   const fields = integration.config_fields;
   const cardPrefix = `${sanitizeIdPart(integration.id)}-${sanitizeIdPart(connection.target_id)}`;
   const fieldDomId = (key: string) => `${cardPrefix}-${sanitizeIdPart(key)}`;
   const resolvedCopy: ConnectionCardCopy = { ...DEFAULT_COPY, ...copy };
+  const hasCapability = (capability: string) => integration.capabilities.includes(capability);
+  const hasPreviewPush = hasCapability("preview_push");
+  const showAutoPush = showAutoPushProp ?? !hasPreviewPush;
 
   const draft = useConnectionDraft({ connection, fields });
   const actions = useConnectionActions({
@@ -86,6 +99,7 @@ export function GenericConnectionCard({
     draft,
     onReload,
     messages,
+    lockAutoPushOff: !showAutoPush,
   });
 
   useRegisterSettingsDraft(
@@ -96,11 +110,16 @@ export function GenericConnectionCard({
   );
 
   const canOperate = isConnectionOperable(connection, fields);
-  const hasCapability = (capability: string) => integration.capabilities.includes(capability);
 
   return (
     <Card variant="bordered" padding="lg" className="space-y-6">
-      <ConnectionCardHeader integration={integration} connection={connection} nextStep={nextStep} />
+      <ConnectionCardHeader
+        integration={integration}
+        connection={connection}
+        nextStep={nextStep}
+        title={headerTitle}
+        subtitle={headerSubtitle}
+      />
 
       <SettingsAlerts
         error={draft.error}
@@ -135,22 +154,25 @@ export function GenericConnectionCard({
               Enable connection
             </label>
           </div>
-          <div className="flex items-center gap-2">
-            <Switch
-              id={`${cardPrefix}-auto-push`}
-              checked={draft.autoPush}
-              onCheckedChange={draft.setAutoPush}
-              disabled={actions.saving}
-              aria-label={`Auto-push ${integration.display_name} for ${connection.target_name}`}
-            />
-            <label htmlFor={`${cardPrefix}-auto-push`} className="text-sm text-fg">
-              Auto-push after sync
-            </label>
-          </div>
+          {showAutoPush && (
+            <div className="flex items-center gap-2">
+              <Switch
+                id={`${cardPrefix}-auto-push`}
+                checked={draft.autoPush}
+                onCheckedChange={draft.setAutoPush}
+                disabled={actions.saving}
+                aria-label={`Auto-push ${integration.display_name} for ${connection.target_name}`}
+              />
+              <label htmlFor={`${cardPrefix}-auto-push`} className="text-sm text-fg">
+                Auto-push after sync
+              </label>
+            </div>
+          )}
         </div>
         <p className="text-xs text-fg-muted">
-          Enable connection turns on deliveries for this target. Auto-push queues a delivery after
-          each completed sync when enabled.
+          {showAutoPush
+            ? "Enable connection turns on deliveries for this target. Auto-push queues a delivery after each completed sync when enabled."
+            : `Enable connection turns on ${integration.display_name} preview and artist-add operations. Automatic ${integration.display_name} adds after sync are not available yet.`}
         </p>
 
         <div className="space-y-5">
@@ -161,6 +183,8 @@ export function GenericConnectionCard({
             secretDrafts={draft.secretDrafts}
             fieldErrors={draft.fieldErrors}
             statusOptions={draft.statusOptions}
+            testResult={draft.testResult}
+            integrationName={integration.display_name}
             saving={actions.saving}
             fieldDomId={fieldDomId}
             onDraftFieldChange={draft.setDraftField}
@@ -173,6 +197,9 @@ export function GenericConnectionCard({
           <ConnectionTestResult
             testResult={draft.testResult}
             showProjectMetadata={showProjectMetadata}
+            integrationName={integration.display_name}
+            onRetry={hasCapability("test_connection") ? () => void actions.handleTest() : undefined}
+            retrying={actions.testing}
           />
         )}
 
@@ -185,6 +212,8 @@ export function GenericConnectionCard({
           pushing={actions.pushing}
           retrying={actions.retrying}
           disconnecting={actions.disconnecting}
+          showPushAction={!hasPreviewPush}
+          showRetryAction={!hasPreviewPush}
           onTest={() => void actions.handleTest()}
           onPush={() => void actions.handlePush()}
           onRetry={() => void actions.handleRetry()}
@@ -205,6 +234,9 @@ export function GenericConnectionCard({
         connection,
         statusOptions: draft.statusOptions,
         hasCapability,
+        draftState: draft,
+        canOperate,
+        fieldDomId,
       })}
 
       <ConfirmDialog

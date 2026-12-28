@@ -45,17 +45,20 @@ only the presentation and interaction surface is shared.
 ## Known deviations
 
 - Connection cards use `SettingsSaveBar sticky={false}`. Connections renders
-  one save unit per connection card (several per integration), so a stack of
-  sticky bars would cover the page; the bar stays with its card instead.
-  Revisit if Connections ever shows a single card.
+  one save unit per connection card (several per integration; a `global`
+  integration still has one card per connection), so a stack of sticky bars
+  would cover the page; the bar stays with its card instead.
 
 ## Connection renderers
 
 Connections are integration-metadata-driven. `GET /v1/integrations` returns each
-integration's `id`, `display_name`, `config_fields` and `capabilities`, and
-`IntegrationConnectionOut` carries `secrets_set` (declared sensitive key →
-stored flag) plus the legacy `token_set` projection and optional typed Dispatch
-fields. `web/src/features/integrations/rendererRegistry.ts` is an immutable
+integration's `id`, `display_name`, `scope` (`target` or `global`),
+`config_fields` and `capabilities`, and `IntegrationConnectionOut` carries
+`secrets_set` (declared sensitive key → stored flag) plus the legacy `token_set`
+projection and optional typed Dispatch fields. Target-scoped integrations list
+one row per sync target; a `global` integration lists one card (`All sync
+targets`, reserved target id `__global__`) shared by all targets.
+`web/src/features/integrations/rendererRegistry.ts` is an immutable
 composition-root lookup mapping integration ids to typed renderer components;
 `pages/ConnectionsSettings.tsx` injects/propagates the registry and falls back
 to `GenericConnectionCard` for any unregistered id (never an error). The
@@ -63,11 +66,22 @@ generic card renders fields from `config_fields`, derives secret configured
 state from `secrets_set` and operability from declared secret/required metadata,
 and gates test/push/retry operations on declared `capabilities` (disconnect
 follows configured state); its status/test copy is capability-neutral.
-Integration ids are open strings; custom presentation (for example
+`options_source` select fields (for example `draft_test_root_folders`,
+`draft_test_quality_profiles`, `draft_test_metadata_profiles`) are populated
+from a draft connection-test response without integration-id branches: a unique
+option auto-selects, multiple options show a warning and require a choice, a
+stale saved value is labelled as not found and blocks save, and editing
+connection-defining fields invalidates the test result. Integration ids are
+open strings; custom presentation (for example
 `dispatch/ConnectionCard`, which adds Dispatch copy, project/resolve-status
-test details and track-tasks management) is wired at the registry composition
-root, not in the page. The page must not import `features/integrations/dispatch/*`
-directly; a source-scan test enforces that boundary.
+test details and track-tasks management, and `lidarr/ConnectionCard`, which
+adds Lidarr copy, draft-test option warnings and the unmatched-artist
+preview/approval table) is wired at the registry composition root, not in the
+page. The page must not import `features/integrations/dispatch/*` or
+`features/integrations/lidarr/*` directly; a source-scan test enforces that
+boundary. Lidarr's draft-test selects only need URL/key/network flags before
+**Test connection** discovers folders and profiles; the generic card allows a
+draft test to skip required option errors until the test discovers them.
 
 ## Metadata source (temporary exception)
 

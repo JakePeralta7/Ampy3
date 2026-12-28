@@ -45,7 +45,7 @@ def registry_snapshot() -> Iterator[None]:
 
 
 def test_dispatch_is_registered_with_metadata() -> None:
-    assert IntegrationRegistry.ids() == ["dispatch"]
+    assert IntegrationRegistry.ids() == ["dispatch", "lidarr"]
     assert IntegrationRegistry.get("dispatch") is DispatchIntegration
     assert DispatchIntegration.integration_id == "dispatch"
     assert DispatchIntegration.display_name == "Dispatch"
@@ -62,6 +62,7 @@ def test_dispatch_is_registered_with_metadata() -> None:
         "test_connection",
         "reconcile_after_sync",
         "manual_push",
+        "preview_push",
         "track_tasks",
     ]
 

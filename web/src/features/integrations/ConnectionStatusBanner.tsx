@@ -8,7 +8,7 @@ const STATE_LABELS: Record<string, string> = {
   disabled: "Disabled",
   disconnected: "Disconnected",
   circuit_open: "Circuit open",
-  half_open: "Circuit half-open",
+  half_open: "Half-open",
   unconfigured: "Unconfigured",
 };
 
@@ -116,11 +116,9 @@ export function ConnectionStatusBanner({
   const nextStep = nextStepFor
     ? nextStepFor(connection, integrationName)
     : connectionNextStep(connection, integrationName, capabilities);
-  const showDeliveries =
-    hasCapability(capabilities, "manual_push") ||
-    hasCapability(capabilities, "reconcile_after_sync");
-  const showManagedTasks = hasCapability(capabilities, "track_tasks");
   const reconcile = connection.last_reconcile;
+  const showDeliveries = hasCapability(capabilities, "reconcile_after_sync") || reconcile != null;
+  const showManagedTasks = hasCapability(capabilities, "track_tasks");
   const errorCode = connection.last_error_code ?? reconcile?.error_code ?? null;
   const hasError = Boolean(errorCode || connection.last_error_summary);
   const taskCounts = Object.entries(connection.managed_task_counts ?? {}).sort(([a], [b]) =>
@@ -129,6 +127,13 @@ export function ConnectionStatusBanner({
   const reconcileCounts = boundedReconcileCounters(reconcile?.counts);
   const reconcileSkipped = boundedReconcileCounters(reconcile?.skipped);
   const reconcileWarnings = boundedWarnings(reconcile?.warnings);
+  const lastAddRun = connection.last_add_run ?? null;
+  const lastAddRunCounts = boundedReconcileCounters(lastAddRun?.counts);
+  const lastAddRunSummary = lastAddRun
+    ? lastAddRunCounts.length > 0
+      ? formatCounters(lastAddRunCounts)
+      : "No artists"
+    : null;
 
   return (
     <div className="space-y-3" data-testid="connection-status">
@@ -187,6 +192,21 @@ export function ConnectionStatusBanner({
           <div>
             <dt className="font-medium text-fg">Reconcile skipped</dt>
             <dd>{formatCounters(reconcileSkipped)}</dd>
+          </div>
+        )}
+        {lastAddRun && (
+          <div>
+            <dt className="font-medium text-fg">Last add run</dt>
+            <dd>
+              {[
+                lastAddRun.run_id != null ? `#${lastAddRun.run_id}` : null,
+                lastAddRun.state,
+                lastAddRunSummary,
+                lastAddRun.error_code,
+              ]
+                .filter(Boolean)
+                .join(" · ")}
+            </dd>
           </div>
         )}
       </dl>

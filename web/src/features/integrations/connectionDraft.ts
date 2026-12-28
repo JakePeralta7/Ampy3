@@ -16,6 +16,7 @@ import type {
   IntegrationConfigField,
   IntegrationConnection,
   IntegrationStatusOption,
+  IntegrationTestOption,
   IntegrationTestResponse,
 } from "../../api/integrations";
 
@@ -47,6 +48,37 @@ export function isSecretConfigured(
 
 export function fieldUsesDraftTestStatuses(field: IntegrationConfigField): boolean {
   return field.options_source === "draft_test_statuses";
+}
+
+const DRAFT_TEST_SELECT_SOURCES: ReadonlySet<string> = new Set([
+  "draft_test_root_folders",
+  "draft_test_quality_profiles",
+  "draft_test_metadata_profiles",
+]);
+
+export function fieldUsesDraftTestSelectOptions(field: IntegrationConfigField): boolean {
+  return field.options_source != null && DRAFT_TEST_SELECT_SOURCES.has(field.options_source);
+}
+
+export function fieldUsesDraftTestOptions(field: IntegrationConfigField): boolean {
+  return fieldUsesDraftTestStatuses(field) || fieldUsesDraftTestSelectOptions(field);
+}
+
+export function draftSelectOptionsFromTest(
+  field: IntegrationConfigField,
+  testResult: IntegrationTestResponse | null,
+): IntegrationTestOption[] {
+  if (!testResult?.ok) return [];
+  switch (field.options_source) {
+    case "draft_test_root_folders":
+      return testResult.root_folders ?? [];
+    case "draft_test_quality_profiles":
+      return testResult.quality_profiles ?? [];
+    case "draft_test_metadata_profiles":
+      return testResult.metadata_profiles ?? [];
+    default:
+      return [];
+  }
 }
 
 export function connectionConfigValue(connection: IntegrationConnection, key: string): unknown {
@@ -90,9 +122,16 @@ export function emptySecretDrafts(
   return drafts;
 }
 
+interface BuildConfigOptions {
+  /** Draft tests skip required errors for fields populated by the test itself. */
+  skipDraftTestOptionRequired?: boolean;
+  testResult?: IntegrationTestResponse | null;
+}
+
 function buildFieldValue(
   field: IntegrationConfigField,
   raw: DraftValue | undefined,
+  options: BuildConfigOptions = {},
 ): { value?: unknown; error?: string } {
   if (field.type === "boolean") {
     return { value: Boolean(raw) };
@@ -101,7 +140,12 @@ function buildFieldValue(
   const text = typeof raw === "string" ? raw : "";
   const trimmed = text.trim();
   if (trimmed === "") {
-    if (field.required) return { error: `${field.label} is required` };
+    if (field.required) {
+      if (options.skipDraftTestOptionRequired && fieldUsesDraftTestSelectOptions(field)) {
+        return {};
+      }
+      return { error: `${field.label} is required` };
+    }
     return { value: null };
   }
 
@@ -117,6 +161,19 @@ function buildFieldValue(
       return { error: `Must be at most ${field.max}` };
     }
     return { value: numeric };
+  }
+
+  if (fieldUsesDraftTestSelectOptions(field)) {
+    if (options.testResult?.ok) {
+      const available = draftSelectOptionsFromTest(field, options.testResult);
+      if (!available.some((option) => option.value === trimmed)) {
+        return {
+          error:
+            "The saved value was not found on the server. Run Test connection and choose an available option.",
+        };
+      }
+    }
+    return { value: trimmed };
   }
 
   if (field.type === "select") {
@@ -140,6 +197,7 @@ export function buildConnectionConfig(
   fields: IntegrationConfigField[],
   draft: ConnectionDraft,
   secretDrafts: Record<string, SecretDraftState>,
+  options: BuildConfigOptions = {},
 ): BuildConfigResult {
   const config: Record<string, unknown> = {};
   const errors: Record<string, string> = {};
@@ -154,7 +212,7 @@ export function buildConnectionConfig(
       }
       continue;
     }
-    const result = buildFieldValue(field, draft[field.key]);
+    const result = buildFieldValue(field, draft[field.key], options);
     if (result.error) {
       errors[field.key] = result.error;
     } else if (result.value !== undefined) {

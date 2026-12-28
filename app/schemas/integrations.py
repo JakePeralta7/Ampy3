@@ -9,7 +9,7 @@ like ``secrets_set`` (declared sensitive key -> configured flag) and the legacy
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -27,6 +27,7 @@ class IntegrationConfigFieldOut(BaseModel):
     min: int | float | None = None
     max: int | float | None = None
     options: list[str] | None = None
+    option_labels: dict[str, str] | None = None
     confirm_on_change: bool = False
     options_source: str | None = None
 
@@ -36,6 +37,7 @@ class IntegrationOut(BaseModel):
 
     id: str
     display_name: str
+    scope: Literal["target", "global"] = "target"
     capabilities: list[str]
     config_fields: list[IntegrationConfigFieldOut]
 
@@ -49,6 +51,14 @@ class IntegrationStatusOption(BaseModel):
     is_default: bool = False
 
 
+class IntegrationTestOption(BaseModel):
+    """One selectable peer option (root folder or profile) from a draft test."""
+
+    value: str
+    label: str
+    detail: str | None = None
+
+
 class IntegrationTestResponse(BaseModel):
     """Draft connection-test result: metadata on success, safe error otherwise."""
 
@@ -59,6 +69,11 @@ class IntegrationTestResponse(BaseModel):
     statuses: list[IntegrationStatusOption] = Field(default_factory=list)
     error_code: str | None = None
     error_message: str | None = None
+    server_version: str | None = None
+    instance_name: str | None = None
+    root_folders: list[IntegrationTestOption] = Field(default_factory=list)
+    quality_profiles: list[IntegrationTestOption] = Field(default_factory=list)
+    metadata_profiles: list[IntegrationTestOption] = Field(default_factory=list)
 
 
 class IntegrationLastReconcile(BaseModel):
@@ -79,6 +94,19 @@ class IntegrationLastReconcile(BaseModel):
     counts: dict[str, int] = Field(default_factory=dict)
     skipped: dict[str, int] = Field(default_factory=dict)
     warnings: list[str] = Field(default_factory=list)
+
+
+class IntegrationLastAddRun(BaseModel):
+    """Summary of the most recent Lidarr artist-add run for one connection."""
+
+    run_id: int | None = None
+    state: str | None = None
+    counts: dict[str, int] = Field(default_factory=dict)
+    skipped: dict[str, int] = Field(default_factory=dict)
+    error_code: str | None = None
+    error_message: str | None = None
+    created_at: datetime | None = None
+    updated_at: datetime | None = None
 
 
 class IntegrationConnectionOut(BaseModel):
@@ -124,6 +152,7 @@ class IntegrationConnectionOut(BaseModel):
     last_error_summary: str | None = None
     managed_task_counts: dict[str, int] = Field(default_factory=dict)
     last_reconcile: IntegrationLastReconcile | None = None
+    last_add_run: IntegrationLastAddRun | None = None
 
 
 class IntegrationConnectionUpdate(BaseModel):
@@ -150,11 +179,57 @@ class IntegrationConnectionTestRequest(BaseModel):
     config: dict[str, Any] = Field(default_factory=dict)
 
 
+class IntegrationPushSelection(BaseModel):
+    """One operator-selected Lidarr artist to add."""
+
+    model_config = ConfigDict(extra="forbid", hide_input_in_errors=True)
+
+    artist_key: str = Field(min_length=1, max_length=255)
+    foreign_artist_id: str = Field(min_length=1, max_length=64)
+
+
+class IntegrationPushRequest(BaseModel):
+    """Optional manual-push body; Dispatch ignores an empty selection."""
+
+    model_config = ConfigDict(extra="forbid", hide_input_in_errors=True)
+
+    selection: list[IntegrationPushSelection] = Field(default_factory=list, max_length=20)
+
+
 class IntegrationPushResponse(BaseModel):
     """Accepted manual-push delivery (202)."""
 
     delivery_id: int
     correlation_id: str
+
+
+class IntegrationPreviewCandidate(BaseModel):
+    """One Lidarr lookup candidate."""
+
+    foreign_artist_id: str
+    artist_name: str
+    disambiguation: str | None = None
+    in_lidarr: bool = False
+
+
+class IntegrationPreviewArtist(BaseModel):
+    """One unmatched local artist with its Lidarr match classification."""
+
+    artist_key: str
+    artist_display: str
+    track_count: int
+    match_state: str
+    candidates: list[IntegrationPreviewCandidate] = Field(default_factory=list)
+    message: str | None = None
+
+
+class IntegrationPreviewResponse(BaseModel):
+    """Read-only unmatched-artist preview against Lidarr."""
+
+    items: list[IntegrationPreviewArtist] = Field(default_factory=list)
+    unmatched_count: int = 0
+    already_in_lidarr_count: int = 0
+    truncated: bool = False
 
 
 class IntegrationRetryResponse(BaseModel):

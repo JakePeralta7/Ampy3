@@ -34,6 +34,7 @@ interface UseConnectionActionsArgs {
   draft: ConnectionDraftState;
   onReload?: () => Promise<unknown>;
   messages?: Partial<ConnectionActionMessages>;
+  lockAutoPushOff?: boolean;
 }
 
 export function useConnectionActions({
@@ -42,6 +43,7 @@ export function useConnectionActions({
   draft,
   onReload,
   messages: messageOverrides,
+  lockAutoPushOff = false,
 }: UseConnectionActionsArgs) {
   const messages: ConnectionActionMessages = {
     ...DEFAULT_ACTION_MESSAGES,
@@ -77,7 +79,7 @@ export function useConnectionActions({
     setConflict(false);
     setError(null);
     invalidateDraftTestResult();
-    const config = validateAndBuild();
+    const config = validateAndBuild({ skipDraftTestOptionRequired: true });
     if (!config) return;
     setTesting(true);
     try {
@@ -109,7 +111,7 @@ export function useConnectionActions({
         targetId: connection.target_id,
         body: {
           enabled,
-          auto_push: autoPush,
+          auto_push: lockAutoPushOff ? false : autoPush,
           expected_revision: connection.revision,
           confirm_abandon: confirmAbandon,
           config,

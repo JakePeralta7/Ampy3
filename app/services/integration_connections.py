@@ -27,6 +27,11 @@ from app.core.errors import (
     NotFoundError,
     ValidationFailedError,
 )
+from app.core.integrations.base import (
+    GLOBAL_TARGET_ID,
+    GLOBAL_TARGET_NAME,
+    Capability,
+)
 from app.core.integrations.registry import IntegrationRegistry
 from app.models import (
     DispatchArtistTask,
@@ -36,9 +41,11 @@ from app.models import (
 )
 from app.services.crypto import DecryptionError, decrypt_token, encrypt_token
 from app.services.integration_domain import (
+    ArtistSelection,
     ConnectionUpdateCommand,
     ConnectionView,
     IntegrationMetadata,
+    LastAddRunView,
     LastReconcileView,
     PushAccepted,
     RetryReset,
@@ -58,7 +65,7 @@ from app.services.integration_service import (
     DELIVERY_STATE_PENDING,
     _integration,
     _registered_targets,
-    _require_target,
+    _target_name_for_connection,
 )
 
 
@@ -105,6 +112,7 @@ def list_integrations() -> list[IntegrationMetadata]:
                 display_name=integration.display_name,
                 capabilities=sorted(capability.value for capability in integration.capabilities),
                 config_fields=integration.config_fields(),
+                scope=getattr(integration, "scope", "target"),
             )
         )
     return payload
@@ -253,12 +261,28 @@ async def connection_to_out(
         last_error_summary=connection.last_error_summary,
         managed_task_counts=await _managed_task_counts(session, connection.id),
         last_reconcile=await _last_reconcile(session, connection.id),
+        last_add_run=await _last_add_run_for(session, integration, connection.id),
     )
 
 
+async def _last_add_run_for(
+    session: AsyncSession, integration: type | None, connection_id: int
+) -> LastAddRunView | None:
+    if integration is None:
+        return None
+    if not any(
+        getattr(capability, "value", capability) == Capability.PREVIEW_PUSH.value
+        for capability in getattr(integration, "capabilities", ())
+    ):
+        return None
+    from app.services import lidarr_service
+
+    return await lidarr_service.last_add_run_for_connection(session, connection_id)
+
+
 async def list_connections(session: AsyncSession, integration_id: str) -> list[ConnectionView]:
-    """One secret-free row per sync target, configured or not."""
-    _integration(integration_id)
+    """One secret-free row per sync target (or one global row), configured or not."""
+    integration = _integration(integration_id)
     rows = (
         (
             await session.execute(
@@ -271,6 +295,16 @@ async def list_connections(session: AsyncSession, integration_id: str) -> list[C
         .all()
     )
     by_target = {row.target_id: row for row in rows}
+    if getattr(integration, "scope", "target") == "global":
+        return [
+            await connection_to_out(
+                session,
+                by_target.get(GLOBAL_TARGET_ID),
+                integration_id=integration_id,
+                target_id=GLOBAL_TARGET_ID,
+                target_name=GLOBAL_TARGET_NAME,
+            )
+        ]
     names = _registered_targets()
     # Registered targets in registry order, then any orphaned connection rows
     # (target plugin removed) so saved settings never become invisible.
@@ -422,6 +456,15 @@ async def _abandon_managed_rows(
             updated_at=now,
         )
     )
+    from app.services import lidarr_service
+
+    await lidarr_service.retire_lidarr_rows(
+        session,
+        connection_id,
+        reason=reason,
+        summary="Connection disconnected or configuration changed; local Lidarr rows retired.",
+        now=now,
+    )
 
 
 async def save_connection(
@@ -441,7 +484,7 @@ async def save_connection(
     stored in plaintext.
     """
     integration = _integration(integration_id)
-    target_name = _require_target(target_id)
+    target_name = _target_name_for_connection(integration, target_id)
 
     connection = (
         await session.execute(
@@ -540,6 +583,7 @@ async def save_connection(
     credentials_replaced = bool(replaced_secrets)
     credentials_cleared = bool(cleared_secrets)
     previous_state = connection.state if connection is not None else None
+    previous_base_url = (connection.config or {}).get("base_url") if connection else None
     if connection is None:
         connection = IntegrationConnection(
             integration_id=integration_id,
@@ -576,12 +620,37 @@ async def save_connection(
         connection.last_error_code = None
         connection.last_error_summary = None
     reenqueue_ids: list[int] = []
+    lidarr_reenqueue_ids: list[int] = []
+    base_url_changed = (
+        connection is not None
+        and previous_base_url is not None
+        and "base_url" in validated_values
+        and validated_values["base_url"] != previous_base_url
+    )
     if project_changed:
         await session.flush()
         await _abandon_managed_rows(
             session, connection.id, reason="project_changed", include_dead=True
         )
-    elif credentials_replaced and connection.enabled:
+    elif base_url_changed:
+        from app.services import lidarr_service
+
+        await session.flush()
+        await lidarr_service.retire_lidarr_rows(
+            session,
+            connection.id,
+            reason="server_changed",
+            summary="Lidarr server URL changed; pending runs were retired.",
+            now=_now(),
+        )
+    if (credentials_replaced or credentials_cleared) and connection is not None:
+        from app.services import lidarr_service
+
+        if credentials_replaced and connection.enabled:
+            lidarr_reenqueue_ids = await lidarr_service.rearm_credential_failed_runs(
+                session, connection.id
+            )
+    if credentials_replaced and connection.enabled:
         # Updating a credential restores operation: reset dead credential rows
         # and re-arm any pending deliveries that were blocked by the circuit.
         now = _now()
@@ -623,6 +692,11 @@ async def save_connection(
     await session.refresh(connection)
     for delivery_id in reenqueue_ids:
         await _svc()._enqueue_delivery_async(delivery_id)
+    if lidarr_reenqueue_ids:
+        from app.services import lidarr_service
+
+        for run_id in lidarr_reenqueue_ids:
+            await lidarr_service._enqueue_lidarr_run_async(run_id)
 
     await _svc().log_event(
         f"integration.{integration_id}.saved",
@@ -735,7 +809,7 @@ async def test_connection(
 ) -> TestResultView:
     """Probe Dispatch with draft values merged over stored ones; persist nothing."""
     integration = _integration(integration_id)
-    _require_target(target_id)
+    _target_name_for_connection(integration, target_id)
     connection = await _connection(session, integration_id, target_id)
 
     sensitive_keys = set(integration.sensitive_keys)
@@ -768,7 +842,7 @@ async def test_connection(
             merged[key] = stored
 
     try:
-        validated = integration.config_model.model_validate(merged)
+        validated = integration.validate_test_draft(merged)
     except ValidationError as exc:
         raise _validation_error(exc) from exc
 
@@ -781,9 +855,15 @@ async def test_connection(
         statuses=list(result.get("statuses") or []),
         error_code=result.get("error_code"),
         error_message=result.get("error_message"),
+        server_version=result.get("server_version"),
+        instance_name=result.get("instance_name"),
+        root_folders=list(result.get("root_folders") or []),
+        quality_profiles=list(result.get("quality_profiles") or []),
+        metadata_profiles=list(result.get("metadata_profiles") or []),
     )
+    test_event = getattr(integration, "test_event", "tested")
     await _svc().log_event(
-        f"integration.{integration_id}.tested",
+        f"integration.{integration_id}.{test_event}",
         f"{integration.display_name} connection test for '{target_id}' completed",
         resource_type="integration_connection",
         resource_id=str(connection.id) if connection is not None else None,
@@ -802,14 +882,39 @@ async def test_connection(
 
 
 async def push_connection(
-    session: AsyncSession, *, integration_id: str, target_id: str
+    session: AsyncSession,
+    *,
+    integration_id: str,
+    target_id: str,
+    selection: list[ArtistSelection] | None = None,
+    actor_user_id: str | None = None,
 ) -> PushAccepted:
-    """Accept one manual reconcile delivery, deduped per connection-minute.
+    """Accept one manual push: Dispatch reconcile or Lidarr artist-add run.
 
-    The durable row is the stub: Task 9 adds the enqueue/processing that turns
-    it into Dispatch writes.
+    Dispatch keeps the per-connection-minute dedupe and ignores no body; a
+    Lidarr connection routes the approved artist selection to its durable,
+    capped add-run outbox.
     """
     integration = _integration(integration_id)
+    if any(
+        getattr(capability, "value", capability) == Capability.PREVIEW_PUSH.value
+        for capability in integration.capabilities
+    ):
+        from app.services import lidarr_service
+
+        return await lidarr_service.push_lidarr_selection(
+            session,
+            integration_id=integration_id,
+            target_id=target_id,
+            selection=selection or [],
+            actor_user_id=actor_user_id,
+        )
+    if selection:
+        raise ValidationFailedError(
+            f"Integration '{integration_id}' does not support artist selection.",
+            details={"selection": "Artist selection is not supported by this integration"},
+        )
+    _target_name_for_connection(integration, target_id)
     connection = await _require_connection(session, integration_id, target_id)
     if not connection.enabled or not _has_saved_secrets(integration, connection):
         credential_word = "token" if set(integration.sensitive_keys) == {"token"} else "credentials"

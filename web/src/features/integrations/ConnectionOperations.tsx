@@ -10,6 +10,8 @@ interface ConnectionOperationsProps {
   pushing: boolean;
   retrying: boolean;
   disconnecting: boolean;
+  showPushAction?: boolean;
+  showRetryAction?: boolean;
   onTest: () => void;
   onPush: () => void;
   onRetry: () => void;
@@ -26,6 +28,8 @@ export function ConnectionOperations({
   pushing,
   retrying,
   disconnecting,
+  showPushAction = true,
+  showRetryAction = true,
   onTest,
   onPush,
   onRetry,
@@ -44,7 +48,7 @@ export function ConnectionOperations({
           {testing ? "Testing…" : "Test connection"}
         </Button>
       )}
-      {hasCapability("manual_push") && (
+      {showPushAction && hasCapability("manual_push") && (
         <Button
           type="button"
           variant="secondary"
@@ -59,22 +63,23 @@ export function ConnectionOperations({
           {pushing ? "Pushing…" : "Push unmatched now"}
         </Button>
       )}
-      {(hasCapability("manual_push") || hasCapability("reconcile_after_sync")) && (
-        <Button
-          type="button"
-          variant="secondary"
-          icon={<RefreshCw size={14} />}
-          onClick={onRetry}
-          disabled={!canOperate || retrying || saving}
-          title={
-            canOperate
-              ? "Reset failed deliveries to pending"
-              : "Enable the connection and save required credentials before retrying"
-          }
-        >
-          {retrying ? "Retrying…" : "Retry"}
-        </Button>
-      )}
+      {showRetryAction &&
+        (hasCapability("manual_push") || hasCapability("reconcile_after_sync")) && (
+          <Button
+            type="button"
+            variant="secondary"
+            icon={<RefreshCw size={14} />}
+            onClick={onRetry}
+            disabled={!canOperate || retrying || saving}
+            title={
+              canOperate
+                ? "Reset failed deliveries to pending"
+                : "Enable the connection and save required credentials before retrying"
+            }
+          >
+            {retrying ? "Retrying…" : "Retry"}
+          </Button>
+        )}
       {configured && (
         <Button
           type="button"

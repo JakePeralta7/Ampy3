@@ -3,12 +3,16 @@ import { describe, expect, it } from "vitest";
 
 import {
   DISPATCH_INTEGRATION,
+  LIDARR_INTEGRATION,
   makeConnection,
+  makeLidarrConnection,
+  makeLidarrTestResponse,
   makeTestResponse,
 } from "../../test/integrations-api";
 import { useConnectionDraft } from "./useConnectionDraft";
 
 const fields = DISPATCH_INTEGRATION.config_fields;
+const lidarrFields = LIDARR_INTEGRATION.config_fields;
 
 function renderDraft(connection = makeConnection()) {
   return renderHook(({ conn }) => useConnectionDraft({ connection: conn, fields }), {
@@ -133,5 +137,92 @@ describe("useConnectionDraft", () => {
     );
     expect(result.current.draft.base_url).toBe("https://saved.example.test");
     expect(result.current.dirty).toBe(false);
+  });
+
+  it("auto-selects unique draft-test options and keeps them when picking another test option", () => {
+    const connection = makeLidarrConnection({
+      config: {
+        root_folder_path: "",
+        quality_profile_id: "",
+        metadata_profile_id: "",
+      },
+    });
+    const { result } = renderHook(
+      ({ conn }) => useConnectionDraft({ connection: conn, fields: lidarrFields }),
+      { initialProps: { conn: connection } },
+    );
+    expect(result.current.draft.root_folder_path).toBe("");
+    expect(result.current.draft.quality_profile_id).toBe("");
+
+    act(() =>
+      result.current.setTestResult(
+        makeLidarrTestResponse({
+          quality_profiles: [
+            { value: "2", label: "Any", detail: null },
+            { value: "4", label: "Lossless", detail: null },
+          ],
+        }),
+      ),
+    );
+    // Unique options are auto-selected; multiple options are never guessed.
+    expect(result.current.draft.root_folder_path).toBe("/music");
+    expect(result.current.draft.metadata_profile_id).toBe("3");
+    expect(result.current.draft.quality_profile_id).toBe("");
+
+    act(() => result.current.setDraftField("quality_profile_id", "4"));
+    expect(result.current.testResult).not.toBeNull();
+    expect(result.current.fieldErrors.quality_profile_id).toBeUndefined();
+
+    act(() => result.current.setDraftField("base_url", "https://other.example.test:8686"));
+    expect(result.current.testResult).toBeNull();
+  });
+
+  it("blocks saving a stale saved option against a fresh test and checks draft-test skips", () => {
+    const connection = makeLidarrConnection({ config: { root_folder_path: "/old-music" } });
+    const { result } = renderHook(
+      ({ conn }) => useConnectionDraft({ connection: conn, fields: lidarrFields }),
+      { initialProps: { conn: connection } },
+    );
+    act(() =>
+      result.current.setTestResult(
+        makeLidarrTestResponse({
+          root_folders: [{ value: "/new-music", label: "/new-music", detail: null }],
+        }),
+      ),
+    );
+
+    let built: Record<string, unknown> | null = null;
+    act(() => {
+      built = result.current.validateAndBuild();
+    });
+    expect(built).toBeNull();
+    expect(result.current.fieldErrors.root_folder_path).toBe(
+      "The saved value was not found on the server. Run Test connection and choose an available option.",
+    );
+
+    act(() => result.current.setDraftField("root_folder_path", "/new-music"));
+    act(() => {
+      built = result.current.validateAndBuild();
+    });
+    expect(built).toMatchObject({
+      root_folder_path: "/new-music",
+      quality_profile_id: "2",
+      metadata_profile_id: "3",
+    });
+
+    // Draft tests may omit required option fields and let the test discover them.
+    const blank = makeLidarrConnection({
+      config: { root_folder_path: "", quality_profile_id: "", metadata_profile_id: "" },
+    });
+    const draftHook = renderHook(
+      ({ conn }) => useConnectionDraft({ connection: conn, fields: lidarrFields }),
+      { initialProps: { conn: blank } },
+    );
+    act(() => {
+      built = draftHook.result.current.validateAndBuild({ skipDraftTestOptionRequired: true });
+    });
+    expect(built).toMatchObject({ base_url: "https://lidarr.example.test:8686" });
+    expect(built).not.toHaveProperty("root_folder_path");
+    expect(built).not.toHaveProperty("quality_profile_id");
   });
 });

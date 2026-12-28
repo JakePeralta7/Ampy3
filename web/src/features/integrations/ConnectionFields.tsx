@@ -9,9 +9,15 @@ import type {
   IntegrationConfigField,
   IntegrationConnection,
   IntegrationStatusOption,
+  IntegrationTestResponse,
 } from "../../api/integrations";
 import type { ConnectionDraft, SecretDraftState } from "./connectionDraft";
-import { fieldUsesDraftTestStatuses, isSecretConfigured } from "./connectionDraft";
+import {
+  draftSelectOptionsFromTest,
+  fieldUsesDraftTestSelectOptions,
+  fieldUsesDraftTestStatuses,
+  isSecretConfigured,
+} from "./connectionDraft";
 
 interface FieldSharedProps {
   connection: IntegrationConnection;
@@ -19,6 +25,8 @@ interface FieldSharedProps {
   secretDrafts: Record<string, SecretDraftState>;
   fieldErrors: Record<string, string>;
   statusOptions: IntegrationStatusOption[];
+  testResult: IntegrationTestResponse | null;
+  integrationName: string;
   saving: boolean;
   fieldDomId: (key: string) => string;
   onDraftFieldChange: (key: string, value: string | boolean) => void;
@@ -59,6 +67,7 @@ export function SecretConnectionField({
               ? "Leave blank to keep the stored value"
               : (field.placeholder ?? `Enter ${field.label.toLowerCase()}`)
           }
+          spellCheck={false}
           disabled={saving}
         />
       </Field>
@@ -95,6 +104,8 @@ export function ConnectionField({
   draft,
   fieldErrors,
   statusOptions,
+  testResult,
+  integrationName,
   saving,
   fieldDomId,
   onDraftFieldChange,
@@ -155,6 +166,45 @@ export function ConnectionField({
     );
   }
 
+  if (fieldUsesDraftTestSelectOptions(field)) {
+    const stringValue = typeof value === "string" ? value : "";
+    const options = draftSelectOptionsFromTest(field, testResult);
+    const hasCurrent = options.some((option) => option.value === stringValue);
+    const freshTest = Boolean(testResult?.ok);
+    const selectHint = [
+      field.hint,
+      options.length > 0
+        ? "Options loaded from the draft test."
+        : "Run Test connection to load options.",
+    ]
+      .filter(Boolean)
+      .join(" ");
+    return (
+      <Field id={id} label={field.label} hint={selectHint} error={error}>
+        <Select
+          id={id}
+          value={stringValue}
+          onChange={(event) => onDraftFieldChange(field.key, event.target.value)}
+          disabled={saving}
+        >
+          <option value="">Select a {field.label.toLowerCase()}</option>
+          {options.map((option) => (
+            <option key={option.value} value={option.value}>
+              {option.detail ? `${option.label} — ${option.detail}` : option.label}
+            </option>
+          ))}
+          {stringValue !== "" && !hasCurrent && (
+            <option value={stringValue}>
+              {freshTest
+                ? `Current saved value (not found in ${integrationName})`
+                : `Current saved value: ${stringValue}`}
+            </option>
+          )}
+        </Select>
+      </Field>
+    );
+  }
+
   if (field.type === "select") {
     const stringValue = typeof value === "string" ? value : "";
     const options = field.options ?? [];
@@ -168,7 +218,7 @@ export function ConnectionField({
         >
           {options.map((option) => (
             <option key={option} value={option}>
-              {option}
+              {field.option_labels?.[option] ?? option}
             </option>
           ))}
           {stringValue !== "" && !options.includes(stringValue) && (

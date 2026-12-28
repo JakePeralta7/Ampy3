@@ -347,11 +347,19 @@ def test_dispatch_integration_sweep_task_runs_sweep_and_retention(monkeypatch) -
         "run_dispatch_retention_sweep",
         lambda: {"artist_tasks": 2, "track_pointers": 3},
     )
+    from app.services import lidarr_service
+
+    monkeypatch.setattr(
+        lidarr_service,
+        "sweep_lidarr_add_runs",
+        lambda: {"recovered": 0, "due": 0, "outcomes": {}},
+    )
     result = integration_tasks.dispatch_integration_sweep_task.run()
     assert result == {
         "status": "SUCCESS",
         "sweep": {"recovered": 1, "due": 0, "outcomes": {}},
         "retention": {"artist_tasks": 2, "track_pointers": 3},
+        "lidarr": {"recovered": 0, "due": 0, "outcomes": {}},
     }
 
 

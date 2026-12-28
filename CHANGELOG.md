@@ -10,6 +10,22 @@ changes are recorded in git history and GitHub releases.
 
 ### Added
 
+- Optional **Lidarr** integration (`pyarr==7.0.1` `AsyncLidarr` behind a
+  hardened Ampy3 gateway with injected no-redirect/TLS-verified/DNS-pinned
+  httpx session, URL/SSRF guard and secret redaction): one global Lidarr
+  connection shared by all sync targets (`scope="global"`, reserved
+  `__global__` / `All sync targets`), draft connection test that discovers
+  Lidarr root folders, quality profiles and metadata profiles without
+  persistence, read-only unmatched-artist preview with exact/ambiguous/
+  no-exact-match/no-match/already-in-Lidarr classification, and an
+  operator-approved capped (20/run, 50/day) idempotent durable artist-add run
+  with bounded retries, 401 credential circuit re-armed on key edit, audit
+  events, and disconnect that leaves Lidarr artists untouched. Settings →
+  Connections gains a registered Lidarr renderer wrapping the generic card
+  with preview/approval UX, option warnings, stale-option blocking and a11y
+  coverage; automatic add after sync is deferred/off. Includes Alembic
+  migration `002_lidarr_integration`, OpenAPI/TS/client generated models,
+  docs (`docs/integrations/lidarr.md`) and hashed lockfile exports.
 - Unified release versioning across the app, `ampy3-client` and `ampy3-mcp`:
   all three share one version (`0.1.0` currently), `tools/bump_version.py`
   updates the five version files plus mcp's exact `ampy3-client==<version>`

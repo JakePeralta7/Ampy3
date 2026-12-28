@@ -27,26 +27,41 @@ root; the deployable app lives in flat `app/`.
   `@target_factory` in `app/core/targets/` and are cached with a config
   fingerprint. `get_sync_target("Plex")` returns an instance; a `config` table
   write invalidates cached instances.
-- **Optional Dispatch integration**: standalone-first and off by default; core
-  sync, Explore and health never depend on it. `app/core/integrations/` holds
-  the import-disciplined framework (`base.py`/`registry.py` import no services
-  and boot nothing; the Dispatch adapter under `dispatch/` imports
+- **Optional Dispatch and Lidarr integrations**: standalone-first and off by
+  default; core sync, Explore and health never depend on them.
+  `app/core/integrations/` holds the import-disciplined framework
+  (`base.py`/`registry.py` import no services and boot nothing; adapters import
   services/models/crypto/audit lazily — enforced by
-  `tests/test_architecture_layers.py`) plus grouping, managed-block, subtask,
-  reconcile and audit/correlation modules. `services/integration_service.py`
-  owns connection persistence and the durable delivery outbox (per-run/manual-
-  push deliveries, bounded retries, circuit breaker, `after_sync_completed`
-  hook; `worker/integration_tasks.py` runs it and the daily sweep),
+  `tests/test_architecture_layers.py`) plus shared grouping, managed-block,
+  subtask, reconcile and audit/correlation modules. `base.py` supports
+  target-scoped connections (Dispatch, one per Plex/Jellyfin target) and
+  `scope="global"` connections (Lidarr, one row under the reserved
+  `__global__` target, `All sync targets`). Dispatch lives under `dispatch/`
+  and Lidarr under `lidarr/`; `core/integrations/network.py` and
+  `lidarr/transport.py` provide the shared URL/SSRF guard and a hardened
+  DNS-pinned httpx session injected into pyarr 7.0.1 `AsyncLidarr` (no
+  redirects, TLS verification always on). `services/integration_service.py` /
+  `services/integration_connections.py` own connection persistence, the
+  Dispatch durable delivery outbox and configurable draft-test hooks;
+  `services/lidarr_service.py` owns the read-only unmatched-artist preview and
+  the durable `lidarr_add_run`/`lidarr_artist_add` outbox for capped,
+  idempotent manual artist adds (no auto-add after sync yet).
+  `worker/integration_tasks.py` runs both workers and the daily sweep
+  (`dispatch_integration_sweep_task` also sweeps due Lidarr runs), and
   `api/integrations.py` is the CSRF-protected UI-owned settings surface
-  (`Settings → Connections`), and `docs/integrations/dispatch.md` is the
-  operator documentation. The SPA consumes the generic integration metadata:
+  (`Settings → Connections`). Operator documentation lives in
+  `docs/integrations/dispatch.md` and `docs/integrations/lidarr.md`. The SPA
+  consumes the generic integration metadata:
   `web/src/features/integrations/rendererRegistry.ts` is an immutable
-  composition-root map of custom renderers by integration id (`dispatch`) and
-  `GenericConnectionCard` is the metadata/capability-driven fallback for unknown
-  ids. The backend projects declared `sensitive_keys` through `secrets_set`
-  (keeping `token_set` for Dispatch compatibility), encrypts arbitrary declared
-  secret fields in `integration_connection.secrets`, and never returns secret
-  values or ciphertext. The live smoke test is opt-in only
+  composition-root map of custom renderers by integration id (`dispatch`,
+  `lidarr`) and `GenericConnectionCard` is the metadata/capability-driven
+  fallback for unknown ids; draft-test select fields are sourced from test
+  response options via `options_source` (Lidarr root folders and profiles)
+  without integration-id branches in the page. The backend projects declared
+  `sensitive_keys` through `secrets_set` (keeping `token_set` for Dispatch
+  compatibility), encrypts arbitrary declared secret fields in
+  `integration_connection.secrets`, and never returns secret values or
+  ciphertext. The live smoke test is opt-in only
   (`tests/test_dispatch_live.py`, skipped without `DISPATCH_INTEGRATION=1`,
   `DISPATCH_TEST_URL` and `DISPATCH_TEST_TOKEN`); no hostnames, tokens or CA
   material are committed, and the measured pilot remains operator-gated rather

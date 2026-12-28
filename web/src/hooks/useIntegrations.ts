@@ -10,6 +10,7 @@ import {
   type IntegrationConnection,
   type IntegrationConnectionTestRequest,
   type IntegrationConnectionUpdate,
+  type IntegrationPushSelection,
   integrationsAPI,
 } from "../api/integrations";
 import { QUERY_KEYS } from "../api/query-keys";
@@ -81,10 +82,17 @@ export function useIntegrationConnectionMutations(integrationId: string) {
   });
 
   const push = useMutation({
-    mutationFn: (targetId: string) => integrationsAPI.pushConnection(integrationId, targetId),
+    mutationFn: (input: string | { targetId: string; selection?: IntegrationPushSelection[] }) => {
+      if (typeof input === "string") return integrationsAPI.pushConnection(integrationId, input);
+      return integrationsAPI.pushConnection(integrationId, input.targetId, input.selection);
+    },
     onSuccess: () => {
       void invalidateConnections();
     },
+  });
+
+  const preview = useMutation({
+    mutationFn: (targetId: string) => integrationsAPI.previewConnection(integrationId, targetId),
   });
 
   const retry = useMutation({
@@ -94,5 +102,11 @@ export function useIntegrationConnectionMutations(integrationId: string) {
     },
   });
 
-  return { save, disconnect, test, push, retry };
+  return { save, disconnect, test, push, preview, retry };
+}
+
+export function useLidarrPreview(integrationId: string) {
+  return useMutation({
+    mutationFn: (targetId: string) => integrationsAPI.previewConnection(integrationId, targetId),
+  });
 }

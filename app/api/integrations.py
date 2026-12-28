@@ -13,6 +13,7 @@ from app.api.presenters.integrations import (
     connection_out,
     integration_out,
     managed_task_out,
+    preview_out,
     push_out,
     retry_out,
     test_result_out,
@@ -24,12 +25,14 @@ from app.schemas.integrations import (
     IntegrationConnectionUpdate,
     IntegrationManagedTaskOut,
     IntegrationOut,
+    IntegrationPreviewResponse,
+    IntegrationPushRequest,
     IntegrationPushResponse,
     IntegrationRetryResponse,
     IntegrationTestResponse,
 )
 from app.services import integration_service
-from app.services.integration_domain import ConnectionUpdateCommand
+from app.services.integration_domain import ArtistSelection, ConnectionUpdateCommand
 
 router = APIRouter(prefix="/integrations", tags=["integrations"])
 
@@ -122,6 +125,27 @@ async def test_connection(
 
 
 @router.post(
+    "/{integration_id}/connections/{target_id}/preview",
+    response_model=IntegrationPreviewResponse,
+)
+async def preview_connection(
+    integration_id: str,
+    target_id: str,
+    db: DbSession,
+    _user: CurrentUserDep,
+):
+    """Preview unmatched local artists against Lidarr; read-only, persists nothing."""
+    return preview_out(
+        await integration_service.preview_connection(
+            db,
+            integration_id=integration_id,
+            target_id=target_id,
+            actor_user_id=_user.plex_user_id,
+        )
+    )
+
+
+@router.post(
     "/{integration_id}/connections/{target_id}/push",
     response_model=IntegrationPushResponse,
     status_code=202,
@@ -131,11 +155,27 @@ async def push_connection(
     target_id: str,
     db: DbSession,
     _user: CurrentUserDep,
+    body: IntegrationPushRequest | None = None,
 ):
-    """Accept one manual reconcile delivery (deduped per connection-minute)."""
+    """Accept one manual push (Dispatch reconcile or selected Lidarr artists)."""
+    selection = (
+        [
+            ArtistSelection(
+                artist_key=item.artist_key,
+                foreign_artist_id=item.foreign_artist_id,
+            )
+            for item in body.selection
+        ]
+        if body is not None
+        else None
+    )
     return push_out(
         await integration_service.push_connection(
-            db, integration_id=integration_id, target_id=target_id
+            db,
+            integration_id=integration_id,
+            target_id=target_id,
+            selection=selection,
+            actor_user_id=_user.plex_user_id,
         )
     )
 

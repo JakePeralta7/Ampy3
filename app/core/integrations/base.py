@@ -25,7 +25,14 @@ class Capability(StrEnum):
     TEST_CONNECTION = "test_connection"
     RECONCILE_AFTER_SYNC = "reconcile_after_sync"
     MANUAL_PUSH = "manual_push"
+    PREVIEW_PUSH = "preview_push"
     TRACK_TASKS = "track_tasks"
+
+
+#: Reserved connection target id for global-scope integrations (one server-wide
+#: connection, not one per sync target).
+GLOBAL_TARGET_ID = "__global__"
+GLOBAL_TARGET_NAME = "All sync targets"
 
 
 def _unwrap(annotation: Any) -> tuple[Any, ...]:
@@ -79,6 +86,9 @@ class BaseIntegration(ABC):
     display_name: ClassVar[str]
     """Human-readable name shown in Settings."""
 
+    scope: ClassVar[Literal["target", "global"]] = "target"
+    """Whether the connection is per sync target or one server-wide row."""
+
     config_model: ClassVar[type[BaseModel]]
     """Pydantic model validating one connection's configuration."""
 
@@ -87,6 +97,9 @@ class BaseIntegration(ABC):
 
     capabilities: ClassVar[frozenset[Capability]] = frozenset()
     """What the adapter implements; the API surfaces this to the frontend."""
+
+    test_event: ClassVar[str] = "tested"
+    """Audit event suffix emitted after a draft connection test."""
 
     @classmethod
     def config_fields(cls) -> list[dict[str, Any]]:
@@ -103,6 +116,10 @@ class BaseIntegration(ABC):
         fields: list[dict[str, Any]] = []
         for key, field in cls.config_model.model_fields.items():
             meta = presentation.get(key, {})
+            if meta.get("internal"):
+                # Model-internal defaults (for example Lidarr's monitored=True)
+                # still validate and persist but are not settings UI fields.
+                continue
             annotation = field.annotation
             options = meta.get("options")
             if options is None and get_origin(annotation) is Literal:
@@ -130,6 +147,11 @@ class BaseIntegration(ABC):
                     entry[name] = bounds[name]
             if options is not None:
                 entry["options"] = list(options)
+            option_labels = meta.get("option_labels")
+            if option_labels:
+                entry["option_labels"] = {
+                    str(option): str(label) for option, label in dict(option_labels).items()
+                }
             if meta.get("confirm_on_change"):
                 entry["confirm_on_change"] = True
             options_source = meta.get("options_source")
@@ -137,6 +159,16 @@ class BaseIntegration(ABC):
                 entry["options_source"] = str(options_source)
             fields.append(entry)
         return fields
+
+    @classmethod
+    def validate_test_draft(cls, merged: dict[str, Any]) -> BaseModel:
+        """Validate the merged draft config used by a connection test.
+
+        Adapters whose full config requires values discovered *by* the test
+        (for example Lidarr's profile/root-folder selections) can override
+        this to accept the testable subset while the saved model stays strict.
+        """
+        return cls.config_model.model_validate(merged)
 
     @classmethod
     @abstractmethod

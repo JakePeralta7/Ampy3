@@ -145,7 +145,7 @@ async def _row(session) -> IntegrationConnection:
 async def test_list_integrations_is_metadata_only() -> None:
     items = await integrations_api.list_integrations(_user=USER)
 
-    assert [item.id for item in items] == ["dispatch"]
+    assert [item.id for item in items] == ["dispatch", "lidarr"]
     dispatch = items[0]
     assert dispatch.display_name == "Dispatch"
     assert dispatch.capabilities == [

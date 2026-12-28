@@ -580,3 +580,73 @@ class DispatchDelivery(TimestampMixin, Base):
 
     def __repr__(self) -> str:
         return f"<DispatchDelivery(id={self.id}, kind='{self.kind}', state='{self.state}')>"
+
+
+# ─── Lidarr integration ──────────────────────────────────────────
+# Global-server integration tracking. Never holds secrets (the API key lives
+# in ``integration_connection.secrets``) and never mirrors Lidarr's library:
+# only local add-run bookkeeping keyed by MusicBrainz artist id.
+
+
+class LidarrArtistAdd(TimestampMixin, Base):
+    """Local idempotency/tracking row for one artist added to Lidarr."""
+
+    __tablename__ = "lidarr_artist_add"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    connection_id: Mapped[int] = mapped_column(
+        ForeignKey("integration_connection.id", ondelete="CASCADE"), nullable=False
+    )
+    artist_key: Mapped[str] = mapped_column(String(255), nullable=False)
+    artist_display: Mapped[str] = mapped_column(String(255), nullable=False)
+    foreign_artist_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    # pending -> added | exists | failed | skipped
+    state: Mapped[str] = mapped_column(String(16), default="pending", nullable=False)
+    attempts: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    last_error_code: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    last_error_summary: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+    __table_args__ = (
+        UniqueConstraint(
+            "connection_id",
+            "foreign_artist_id",
+            name="uq_lidarr_artist_add_foreign_id",
+        ),
+    )
+
+    def __repr__(self) -> str:
+        return (
+            f"<LidarrArtistAdd(id={self.id}, foreign_artist_id='{self.foreign_artist_id}', "
+            f"state='{self.state}')>"
+        )
+
+
+class LidarrAddRun(TimestampMixin, Base):
+    """Durable outbox row for one manual Lidarr artist-add run."""
+
+    __tablename__ = "lidarr_add_run"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    connection_id: Mapped[int] = mapped_column(
+        ForeignKey("integration_connection.id", ondelete="CASCADE"), nullable=False
+    )
+    correlation_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    # pending | in_flight | done | failed | dead
+    state: Mapped[str] = mapped_column(String(16), default="pending", nullable=False)
+    # Ids and display labels only; never credentials or provider payloads.
+    payload: Mapped[dict[str, Any]] = mapped_column(JsonB, default=dict, nullable=False)
+    counts: Mapped[dict[str, Any]] = mapped_column(JsonB, default=dict, nullable=False)
+    skipped: Mapped[dict[str, Any]] = mapped_column(JsonB, default=dict, nullable=False)
+    attempts: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    lease_token: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    lease_expires_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    next_attempt_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_error_code: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    last_error_summary: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+    __table_args__ = (Index("ix_lidarr_add_run_connection_state", "connection_id", "state"),)
+
+    def __repr__(self) -> str:
+        return f"<LidarrAddRun(id={self.id}, state='{self.state}', attempts={self.attempts})>"

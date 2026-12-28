@@ -9,6 +9,7 @@ from app.schemas.integrations import (
     IntegrationConnectionOut,
     IntegrationManagedTaskOut,
     IntegrationOut,
+    IntegrationPreviewResponse,
     IntegrationPushResponse,
     IntegrationRetryResponse,
     IntegrationTestResponse,
@@ -16,6 +17,7 @@ from app.schemas.integrations import (
 from app.services.integration_domain import (
     ConnectionView,
     IntegrationMetadata,
+    PreviewResultView,
     PushAccepted,
     RetryReset,
     TestResultView,
@@ -37,6 +39,10 @@ def test_result_out(view: TestResultView) -> IntegrationTestResponse:
 
 def push_out(accepted: PushAccepted) -> IntegrationPushResponse:
     return IntegrationPushResponse(**asdict(accepted))
+
+
+def preview_out(view: PreviewResultView) -> IntegrationPreviewResponse:
+    return IntegrationPreviewResponse(**asdict(view))
 
 
 def retry_out(reset: RetryReset) -> IntegrationRetryResponse:
