@@ -23,6 +23,7 @@ VERIFY_PATH = ROOT / "tools" / "verify.py"
 # CI-only steps with no local argv equivalent (rationale in tools/verify.py).
 EXCLUDED_STEP_NAMES = {
     "Verify pinned toolchain versions",
+    "Install PostgreSQL client (backup tests)",
     "Scan history for committed secrets",
     "Smoke test — built stack reports ready and worker starts",
     "Smoke test cleanup",

@@ -211,6 +211,29 @@ def test_postgres_image_is_pg19_and_digest_pinned_everywhere():
     assert len(set(images.values())) == 1, f"Postgres image drift across services: {images}"
 
 
+def test_ci_test_job_installs_matching_pg19_client_before_pytest():
+    # The backup round-trip test shells out to pg_dump/pg_restore; the
+    # ubuntu runner's preinstalled client can lag the postgres:19 service and
+    # fail with "server version mismatch". Pin the PGDG client before Pytest.
+    steps = _workflow_steps("ci.yml", "test")
+    names = [step.get("name", "") for step in steps]
+    install_name = "Install PostgreSQL client (backup tests)"
+    assert install_name in names, "CI test job lost the PostgreSQL client install"
+    install = steps[names.index(install_name)]
+    run = install["run"]
+    assert "postgresql-client-19" in run
+    assert "https://apt.postgresql.org/pub/repos/apt" in run
+    assert "ACCC4CF8.asc" in run
+    assert "/usr/share/postgresql-common/pgdg/apt.postgresql.org.asc" in run
+    assert "-pgdg main" in run
+    assert "/usr/lib/postgresql/19/bin" in run
+    assert 'echo "/usr/lib/postgresql/19/bin" >> "$GITHUB_PATH"' in run
+    assert 'export PATH="/usr/lib/postgresql/19/bin:$PATH"' in run
+    assert "pg_dump --version | grep -Eq ' 19\\.'" in run
+    assert "pg_restore --version | grep -Eq ' 19\\.'" in run
+    assert names.index(install_name) < names.index("Pytest")
+
+
 def test_app_image_installs_matching_pg19_client_from_pgdg():
     # Keep the backup tools' major in step with the pinned server major:
     # pg_dump/pg_restore refuse a newer server, and unversioned Debian

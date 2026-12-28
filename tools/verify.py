@@ -25,6 +25,9 @@ tests/test_ci_parity.py):
 
 - "Verify pinned toolchain versions": a bash heredoc piping a Python
   program to stdin; not expressible as an argv list cross-platform.
+- "Install PostgreSQL client (backup tests)": installs the PGDG
+  postgresql-client-19 apt package and PATH on the Ubuntu runner; locally the
+  backup test uses the host's matching pg_dump/pg_restore.
 - "Scan history for committed secrets": a docker run whose volume uses
   the shell's $PWD expansion.
 - "Smoke test ..." (docker-build job): bash loops driving a composed

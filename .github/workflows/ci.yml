@@ -192,6 +192,24 @@ jobs:
           pip install --require-hashes -r requirements-dev.lock
           pip install --no-deps -e .
 
+      - name: Install PostgreSQL client (backup tests)
+        # Pin the client to the PostgreSQL 19 server (service above,
+        # compose.yaml, Dockerfile): pg_dump/pg_restore must match the server
+        # major so the backup round-trip test does not fail with "server
+        # version mismatch" and restore emits settings a 19 server accepts.
+        run: |
+          . /etc/os-release
+          sudo install -d /usr/share/postgresql-common/pgdg
+          sudo curl -fsSL https://www.postgresql.org/media/keys/ACCC4CF8.asc -o /usr/share/postgresql-common/pgdg/apt.postgresql.org.asc
+          echo "deb [signed-by=/usr/share/postgresql-common/pgdg/apt.postgresql.org.asc] https://apt.postgresql.org/pub/repos/apt ${VERSION_CODENAME}-pgdg main" | sudo tee /etc/apt/sources.list.d/pgdg.list
+          sudo apt-get update
+          sudo apt-get install -y postgresql-client-19
+          if [ -n "${GITHUB_PATH:-}" ]; then echo "/usr/lib/postgresql/19/bin" >> "$GITHUB_PATH"; fi
+          export PATH="/usr/lib/postgresql/19/bin:$PATH"
+          pg_dump --version
+          pg_restore --version
+          pg_dump --version | grep -Eq ' 19\.'
+          pg_restore --version | grep -Eq ' 19\.'
       - name: Pytest
         # Coverage floor: measured 77.37% (2026-12-13, locked env); floor
         # sits just below measured so coverage can only ratchet up. Raise
