@@ -1271,6 +1271,8 @@ class IntegrationPreviewArtist(BaseModel):
 class IntegrationPreviewResponse(BaseModel):
     already_in_lidarr_count: Annotated[int | None, Field(title="Already In Lidarr Count")] = 0
     items: Annotated[list[IntegrationPreviewArtist] | None, Field(title="Items")] = None
+    offset: Annotated[int | None, Field(title="Offset")] = 0
+    page_size: Annotated[int | None, Field(title="Page Size")] = 20
     truncated: Annotated[bool | None, Field(title="Truncated")] = False
     unmatched_count: Annotated[int | None, Field(title="Unmatched Count")] = 0
 
