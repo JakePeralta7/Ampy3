@@ -17,3 +17,9 @@ d3f5f30fdeae0569d4d8365c0b94196c79095f10:.github/workflows/ci.yml:generic-api-ke
 #   history -- the e605f6d finding persists even if HEAD text changes.
 e605f6d5df30507a5fa73e5da31f1f10e9d60a16:alembic/migration_lint_exemptions.toml:generic-api-key:7
 e605f6d5df30507a5fa73e5da31f1f10e9d60a16:docs/development/architecture.md:generic-api-key:125
+# - tests/test_trusted_cas.py (commit 0653dae): deliberately malformed
+#   placeholder private-key blocks ("AAAA") used to assert the PEM parser
+#   rejects private keys; no key material. Fingerprints because gitleaks scans
+#   full history.
+0653dae596d8d2cae1b943741557958305f3c839:tests/test_trusted_cas.py:private-key:162
+0653dae596d8d2cae1b943741557958305f3c839:tests/test_trusted_cas.py:private-key:170
