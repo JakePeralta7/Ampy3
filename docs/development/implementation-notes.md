@@ -44,8 +44,9 @@ root; the deployable app lives in flat `app/`.
   `services/integration_connections.py` own connection persistence, the
   Dispatch durable delivery outbox and configurable draft-test hooks;
   `services/lidarr_service.py` owns the read-only unmatched-artist preview and
-  the durable `lidarr_add_run`/`lidarr_artist_add` outbox for capped,
-  idempotent manual artist adds (no auto-add after sync yet).
+  the durable `lidarr_add_run`/`lidarr_artist_add` outbox plus the
+  transactional `lidarr_add_attempt` daily-cap ledger for capped, idempotent,
+  lease-fenced manual artist adds (no auto-add after sync yet).
   `worker/integration_tasks.py` runs both workers and the daily sweep
   (`dispatch_integration_sweep_task` also sweeps due Lidarr runs), and
   `api/integrations.py` is the CSRF-protected UI-owned settings surface

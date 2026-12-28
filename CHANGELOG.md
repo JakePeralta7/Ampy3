@@ -18,9 +18,13 @@ changes are recorded in git history and GitHub releases.
   Lidarr root folders, quality profiles and metadata profiles without
   persistence, read-only unmatched-artist preview with exact/ambiguous/
   no-exact-match/no-match/already-in-Lidarr classification, and an
-  operator-approved capped (20/run, 50/day) idempotent durable artist-add run
-  with bounded retries, 401 credential circuit re-armed on key edit, audit
-  events, and disconnect that leaves Lidarr artists untouched. Settings →
+  operator-approved capped (20/run, 50 outbound attempts/day in a transactional
+  ledger) idempotent durable artist-add run with bounded retries, lease
+  fencing, atomic single-open-run enforcement, 401 credential circuit
+  re-armed on key edit and preserved across unrelated saves, re-attemptable
+  failed/retired rows on explicit reselection and history reset on Lidarr URL
+  change, audit events, and disconnect that leaves Lidarr artists untouched.
+  Settings →
   Connections gains a registered Lidarr renderer wrapping the generic card
   with preview/approval UX, option warnings, stale-option blocking and a11y
   coverage; automatic add after sync is deferred/off. Includes Alembic

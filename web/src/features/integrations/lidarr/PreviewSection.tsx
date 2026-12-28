@@ -5,7 +5,7 @@
  */
 import { Alert, Badge, Button, ConfirmDialog, Select, Skeleton } from "@ui";
 import { RefreshCw } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import type {
   IntegrationConnection,
@@ -51,14 +51,14 @@ function PreviewRow({
   row,
   selectedMbid,
   chosenCandidate,
-  pushing,
+  disabled,
   onToggle,
   onChooseCandidate,
 }: {
   row: IntegrationPreviewArtist;
   selectedMbid: string | undefined;
   chosenCandidate: string;
-  pushing: boolean;
+  disabled: boolean;
   onToggle: (checked: boolean) => void;
   onChooseCandidate: (foreignArtistId: string) => void;
 }) {
@@ -90,7 +90,7 @@ function PreviewRow({
             type="checkbox"
             aria-label={`Select ${row.artist_display}`}
             checked={checked}
-            disabled={!selectable || pushing}
+            disabled={!selectable || disabled}
             onChange={(event) => onToggle(event.target.checked)}
             className="size-4 accent-accent-500 focus-ring disabled:cursor-not-allowed disabled:opacity-50"
           />
@@ -113,7 +113,7 @@ function PreviewRow({
               aria-label={`Lidarr match for ${row.artist_display}`}
               value={chosenCandidate}
               onChange={(event) => onChooseCandidate(event.target.value)}
-              disabled={pushing}
+              disabled={disabled}
             >
               <option value="">Choose match</option>
               {candidates.map((candidate) => (
@@ -155,6 +155,10 @@ export function LidarrPreviewSection({
   const [pushing, setPushing] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [confirmOpen, setConfirmOpen] = useState(false);
+  const generation = useRef(0);
+  const savedBaseUrl = savedConfigString(connection, "base_url");
+  const connectionKey = `${connection.revision}|${connection.state}|${connection.enabled}|${savedBaseUrl}`;
+  const lastConnectionKey = useRef(connectionKey);
 
   const previewDisabled =
     !connection.configured ||
@@ -163,9 +167,36 @@ export function LidarrPreviewSection({
     draftState.dirty ||
     loading ||
     pushing;
+  const interactionDisabled =
+    !connection.configured ||
+    !connection.enabled ||
+    !canOperate ||
+    draftState.dirty ||
+    loading ||
+    pushing;
   const selectedCount = Object.keys(selected).length;
 
+  // Any saved connection change (save/reload/disconnect/base-URL change) makes
+  // the prior preview selection stale; drop it immediately and ignore an
+  // in-flight preview response from the previous connection.
+  useEffect(() => {
+    if (lastConnectionKey.current === connectionKey) return;
+    lastConnectionKey.current = connectionKey;
+    generation.current += 1;
+    setResult(null);
+    setSelected({});
+    setChosen({});
+    setError(null);
+    setConfirmOpen(false);
+    setLoading(false);
+  }, [connectionKey]);
+
+  useEffect(() => {
+    if (interactionDisabled) setConfirmOpen(false);
+  }, [interactionDisabled]);
+
   const handlePreview = async () => {
+    const requestGeneration = generation.current;
     setError(null);
     setResult(null);
     setSelected({});
@@ -173,15 +204,18 @@ export function LidarrPreviewSection({
     setLoading(true);
     try {
       const preview = await previewMutation.mutateAsync(connection.target_id);
+      if (requestGeneration !== generation.current) return;
       setResult(preview);
     } catch (err) {
+      if (requestGeneration !== generation.current) return;
       setError(getErrorMessage(err, "Failed to preview unmatched artists in Lidarr"));
     } finally {
-      setLoading(false);
+      if (requestGeneration === generation.current) setLoading(false);
     }
   };
 
   const handleToggle = (row: IntegrationPreviewArtist, checked: boolean) => {
+    if (interactionDisabled) return;
     const mbid =
       row.match_state === "ambiguous"
         ? chosen[row.artist_key]
@@ -196,6 +230,7 @@ export function LidarrPreviewSection({
   };
 
   const handleChooseCandidate = (row: IntegrationPreviewArtist, foreignArtistId: string) => {
+    if (interactionDisabled) return;
     setChosen((prev) => ({ ...prev, [row.artist_key]: foreignArtistId }));
     setSelected((prev) => {
       if (!(row.artist_key in prev)) return prev;
@@ -215,6 +250,7 @@ export function LidarrPreviewSection({
 
   const handleConfirmAdd = async () => {
     setConfirmOpen(false);
+    if (interactionDisabled) return;
     setError(null);
     const selection = Object.entries(selected).map(([artist_key, foreign_artist_id]) => ({
       artist_key,
@@ -341,7 +377,7 @@ export function LidarrPreviewSection({
                         row={row}
                         selectedMbid={selected[row.artist_key]}
                         chosenCandidate={chosen[row.artist_key] ?? ""}
-                        pushing={pushing}
+                        disabled={interactionDisabled}
                         onToggle={(checked) => handleToggle(row, checked)}
                         onChooseCandidate={(mbid) => handleChooseCandidate(row, mbid)}
                       />
@@ -353,8 +389,10 @@ export function LidarrPreviewSection({
                 <Button
                   type="button"
                   variant="primary"
-                  onClick={() => setConfirmOpen(true)}
-                  disabled={selectedCount === 0 || pushing}
+                  onClick={() => {
+                    if (!interactionDisabled) setConfirmOpen(true);
+                  }}
+                  disabled={selectedCount === 0 || interactionDisabled}
                 >
                   {pushing
                     ? "Adding…"
@@ -370,7 +408,7 @@ export function LidarrPreviewSection({
       )}
 
       <ConfirmDialog
-        open={confirmOpen}
+        open={confirmOpen && !interactionDisabled}
         onCancel={() => setConfirmOpen(false)}
         onConfirm={() => void handleConfirmAdd()}
         title={`Add ${selectedCount} ${selectedCount === 1 ? "artist" : "artists"} to Lidarr?`}

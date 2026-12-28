@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import ssl
 import uuid
@@ -12,6 +13,7 @@ import httpx
 import pytest
 from pydantic import ValidationError
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 
 from app.api import integrations as integrations_api
 from app.api.presenters.integrations import preview_out
@@ -47,6 +49,7 @@ from app.core.integrations.network import (
 from app.models import (
     DispatchDelivery,
     IntegrationConnection,
+    LidarrAddAttempt,
     LidarrAddRun,
     LidarrArtistAdd,
     PlaylistTrack,
@@ -89,6 +92,12 @@ def _base_config(**overrides: Any) -> dict[str, Any]:
         "api_key": API_KEY,
     }
     values.update(overrides)
+    return values
+
+
+def _base_config_without_api_key(**overrides: Any) -> dict[str, Any]:
+    values = _base_config(**overrides)
+    values.pop("api_key", None)
     return values
 
 
@@ -568,6 +577,7 @@ class FakeLidarrGateway:
     existing_mbids: ClassVar[set[str]] = set()
     add_outcomes: ClassVar[dict[str, Any]] = {}
     add_calls: ClassVar[list[tuple[str, str]]] = []
+    add_base_urls: ClassVar[list[str]] = []
     lookup_calls: ClassVar[list[str]] = []
     last_api_key: ClassVar[str | None] = None
 
@@ -599,6 +609,7 @@ class FakeLidarrGateway:
 
     async def add_artist(self, foreign_artist_id: str, artist_name: str) -> str:
         type(self).add_calls.append((foreign_artist_id, artist_name))
+        type(self).add_base_urls.append(str(self.config.base_url))
         outcome = type(self).add_outcomes.get(foreign_artist_id, "added")
         if isinstance(outcome, BaseException):
             raise outcome
@@ -610,6 +621,7 @@ class FakeLidarrGateway:
         cls.existing_mbids = set()
         cls.add_outcomes = {}
         cls.add_calls = []
+        cls.add_base_urls = []
         cls.lookup_calls = []
         cls.last_api_key = None
 
@@ -1568,7 +1580,11 @@ async def test_key_edit_rearms_credential_circuit_and_base_url_change_retires_ru
     assert add_row.attempts == 0
     assert enqueued_runs == [run.id]
 
-    # Changing the Lidarr URL retires open runs locally (never touches Lidarr).
+    # Changing the Lidarr URL retires open runs and clears old-server tracking
+    # so the same artists can be added to the new server.
+    run.state = "done"
+    run.lease_token = None
+    await session.commit()
     open_run = LidarrAddRun(
         connection_id=row.id,
         correlation_id="corr-old-server",
@@ -1588,6 +1604,8 @@ async def test_key_edit_rearms_credential_circuit_and_base_url_change_retires_ru
     await session.refresh(open_run)
     assert open_run.state == "dead"
     assert open_run.last_error_code == "server_changed"
+    assert (await session.execute(select(LidarrArtistAdd))).scalars().all() == []
+    assert (await session.execute(select(LidarrAddAttempt))).scalars().all() == []
 
 
 async def test_disconnect_retires_local_rows_and_clears_secret(
@@ -1674,3 +1692,655 @@ async def test_last_add_run_projection_and_connection_presenter(
         )
     )
     assert presented.items[0].artist_key == "artist:x"
+
+
+# ── Review follow-up regressions ────────────────────────────────
+
+
+async def test_preview_enforces_bounded_deadline(
+    session, fake_gateway, audit_events, enqueued_runs, monkeypatch
+) -> None:
+    await _seed_unmatched_tracks(session)
+    await _save_lidarr(session)
+
+    class SlowGateway(FakeLidarrGateway):
+        async def lookup_artist(self, term: str) -> list[dict[str, Any]]:
+            await asyncio.sleep(1)
+            return []
+
+    monkeypatch.setattr(lidarr_service, "LidarrGateway", SlowGateway)
+    monkeypatch.setattr(lidarr_service, "PREVIEW_DEADLINE_SECONDS", 0.01)
+    with pytest.raises(UpstreamUnavailableError, match="timed out"):
+        await integrations_api.preview_connection(
+            "lidarr", GLOBAL_TARGET_ID, db=session, _user=USER
+        )
+
+
+async def test_base_url_change_resets_history_and_re_adds_on_new_server(
+    tmp_path, fake_gateway, audit_events, enqueued_runs
+) -> None:
+    from sqlalchemy import create_engine
+    from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
+    from sqlalchemy.orm import sessionmaker
+
+    from app.db import Base
+
+    db_path = tmp_path / "lidarr-server-change.db"
+    async_engine = create_async_engine(f"sqlite+aiosqlite:///{db_path.as_posix()}")
+    async with async_engine.begin() as conn:
+        await conn.run_sync(Base.metadata.create_all)
+    async_factory = async_sessionmaker(async_engine, class_=AsyncSession, expire_on_commit=False)
+    sync_engine = create_engine(
+        f"sqlite:///{db_path.as_posix()}", connect_args={"check_same_thread": False}
+    )
+    sync_factory = sessionmaker(bind=sync_engine, expire_on_commit=False)
+    new_base = "https://lidarr-b.example.test:8686"
+    try:
+        async with async_factory() as session:
+            await _seed_unmatched_tracks(session)
+            await _save_lidarr(session)
+            _configure_fake_preview(fake_gateway)
+            preview = await integrations_api.preview_connection(
+                "lidarr", GLOBAL_TARGET_ID, db=session, _user=USER
+            )
+            radiohead_key = next(
+                item.artist_key for item in preview.items if item.artist_display == "Radiohead"
+            )
+            first = await integrations_api.push_connection(
+                "lidarr",
+                GLOBAL_TARGET_ID,
+                db=session,
+                _user=USER,
+                body=IntegrationPushRequest(
+                    selection=[{"artist_key": radiohead_key, "foreign_artist_id": MBID_RADIOHEAD}]
+                ),
+            )
+            assert (
+                await asyncio.to_thread(
+                    lidarr_service.process_lidarr_add_run,
+                    first.delivery_id,
+                    session_factory=sync_factory,
+                    gateway_cls=FakeLidarrGateway,
+                    sleep=lambda _: None,
+                )
+                == "done"
+            )
+            assert fake_gateway.add_base_urls == [BASE_URL]
+
+            row = (await session.execute(select(IntegrationConnection))).scalar_one()
+            session.add(
+                LidarrArtistAdd(
+                    connection_id=row.id,
+                    artist_key="artist:nirvana",
+                    artist_display="Nirvana",
+                    foreign_artist_id=MBID_NIRVANA_UK,
+                    state="pending",
+                    attempts=0,
+                )
+            )
+            pending_run = LidarrAddRun(
+                connection_id=row.id,
+                correlation_id="corr-pending-server-a",
+                state="pending",
+                payload={
+                    "connection_id": row.id,
+                    "target_id": GLOBAL_TARGET_ID,
+                    "items": [
+                        {
+                            "artist_key": "artist:nirvana",
+                            "artist_display": "Nirvana",
+                            "foreign_artist_id": MBID_NIRVANA_UK,
+                        }
+                    ],
+                },
+                counts={},
+                skipped={},
+                attempts=0,
+            )
+            session.add(pending_run)
+            await session.commit()
+            pending_run_id = pending_run.id
+
+            await _save_lidarr(
+                session,
+                config=_base_config(base_url=new_base),
+                enabled=True,
+                expected=1,
+            )
+            await session.refresh(pending_run)
+            assert pending_run.state == "dead"
+            assert pending_run.last_error_code == "server_changed"
+            assert (await session.execute(select(LidarrArtistAdd))).scalars().all() == []
+            assert (await session.execute(select(LidarrAddAttempt))).scalars().all() == []
+
+            preview_b = await integrations_api.preview_connection(
+                "lidarr", GLOBAL_TARGET_ID, db=session, _user=USER
+            )
+            radiohead_b_key = next(
+                item.artist_key for item in preview_b.items if item.artist_display == "Radiohead"
+            )
+            second = await integrations_api.push_connection(
+                "lidarr",
+                GLOBAL_TARGET_ID,
+                db=session,
+                _user=USER,
+                body=IntegrationPushRequest(
+                    selection=[{"artist_key": radiohead_b_key, "foreign_artist_id": MBID_RADIOHEAD}]
+                ),
+            )
+            assert second.delivery_id != pending_run_id
+            assert (
+                await asyncio.to_thread(
+                    lidarr_service.process_lidarr_add_run,
+                    second.delivery_id,
+                    session_factory=sync_factory,
+                    gateway_cls=FakeLidarrGateway,
+                    sleep=lambda _: None,
+                )
+                == "done"
+            )
+            assert fake_gateway.add_calls == [
+                (MBID_RADIOHEAD, "Radiohead"),
+                (MBID_RADIOHEAD, "Radiohead"),
+            ]
+            assert fake_gateway.add_base_urls == [BASE_URL, new_base]
+    finally:
+        await async_engine.dispose()
+        sync_engine.dispose()
+
+
+def test_worker_retries_failed_artist_after_config_fix_on_reselection(
+    sync_db_factory, audit_events, fake_gateway, monkeypatch
+) -> None:
+    monkeypatch.setattr(lidarr_service, "_enqueue_lidarr_run", lambda run_id, countdown=None: True)
+    connection_id = _seed_sync_connection(sync_db_factory)
+    item = {
+        "artist_key": "artist:radiohead",
+        "artist_display": "Radiohead",
+        "foreign_artist_id": MBID_RADIOHEAD,
+    }
+    run_id = _seed_run(sync_db_factory, connection_id, [item])
+    fake_gateway.add_outcomes = {
+        MBID_RADIOHEAD: LidarrGatewayError("validation_failed", "Lidarr rejected the payload.")
+    }
+    assert (
+        lidarr_service.process_lidarr_add_run(
+            run_id,
+            session_factory=sync_db_factory,
+            gateway_cls=FakeLidarrGateway,
+            sleep=lambda _: None,
+        )
+        == "failed"
+    )
+    with sync_db_factory() as db:
+        row = db.execute(select(LidarrArtistAdd)).scalar_one()
+        assert row.state == "failed"
+        assert row.last_error_code == "validation_failed"
+        assert row.attempts == 1
+
+    # The operator fixes the configuration and explicitly reselects the artist.
+    fake_gateway.add_calls.clear()
+    fake_gateway.add_outcomes = {MBID_RADIOHEAD: "added"}
+    retry_run = _seed_run(sync_db_factory, connection_id, [item])
+    assert (
+        lidarr_service.process_lidarr_add_run(
+            retry_run,
+            session_factory=sync_db_factory,
+            gateway_cls=FakeLidarrGateway,
+            sleep=lambda _: None,
+        )
+        == "done"
+    )
+    assert fake_gateway.add_calls == [(MBID_RADIOHEAD, "Radiohead")]
+    with sync_db_factory() as db:
+        row = db.execute(select(LidarrArtistAdd)).scalar_one()
+        assert row.state == "added"
+        assert row.attempts == 1
+        assert row.last_error_code is None
+
+
+def test_worker_retries_exhausted_transient_artist_on_reselection(
+    sync_db_factory, audit_events, fake_gateway, monkeypatch
+) -> None:
+    monkeypatch.setattr(lidarr_service, "_enqueue_lidarr_run", lambda run_id, countdown=None: True)
+    connection_id = _seed_sync_connection(sync_db_factory)
+    item = {
+        "artist_key": "artist:radiohead",
+        "artist_display": "Radiohead",
+        "foreign_artist_id": MBID_RADIOHEAD,
+    }
+    run_id = _seed_run(sync_db_factory, connection_id, [item])
+    fake_gateway.add_outcomes = {
+        MBID_RADIOHEAD: LidarrGatewayError("transient_error", "Lidarr is unavailable.")
+    }
+    clock = [datetime(2026, 12, 28, 12, 0, tzinfo=UTC)]
+    for expected, advance in (
+        ("pending_retry", timedelta(seconds=120)),
+        ("pending_retry", timedelta(seconds=600)),
+        ("failed", None),
+    ):
+        outcome = lidarr_service.process_lidarr_add_run(
+            run_id,
+            session_factory=sync_db_factory,
+            gateway_cls=FakeLidarrGateway,
+            now=lambda: clock[0],
+            sleep=lambda _: None,
+        )
+        assert outcome == expected
+        if advance is not None:
+            clock[0] += advance
+    with sync_db_factory() as db:
+        row = db.execute(select(LidarrArtistAdd)).scalar_one()
+        assert row.state == "failed"
+        assert row.attempts == 3
+    assert len(fake_gateway.add_calls) == 3
+
+    fake_gateway.add_outcomes = {MBID_RADIOHEAD: "added"}
+    retry_run = _seed_run(sync_db_factory, connection_id, [item])
+    assert (
+        lidarr_service.process_lidarr_add_run(
+            retry_run,
+            session_factory=sync_db_factory,
+            gateway_cls=FakeLidarrGateway,
+            now=lambda: clock[0],
+            sleep=lambda _: None,
+        )
+        == "done"
+    )
+    assert len(fake_gateway.add_calls) == 4
+    with sync_db_factory() as db:
+        row = db.execute(select(LidarrArtistAdd)).scalar_one()
+        assert row.state == "added"
+        assert row.attempts == 1
+
+
+def test_worker_lease_fencing_rejects_stale_token_and_refreshes_lease(
+    sync_db_factory, audit_events, fake_gateway, monkeypatch
+) -> None:
+    monkeypatch.setattr(lidarr_service, "_enqueue_lidarr_run", lambda run_id, countdown=None: True)
+    connection_id = _seed_sync_connection(sync_db_factory)
+    item = {
+        "artist_key": "artist:radiohead",
+        "artist_display": "Radiohead",
+        "foreign_artist_id": MBID_RADIOHEAD,
+    }
+    run_id = _seed_run(sync_db_factory, connection_id, [item])
+    now = datetime(2026, 12, 28, 12, 0, tzinfo=UTC)
+    with sync_db_factory() as db:
+        run = db.get(LidarrAddRun, run_id)
+        assert run is not None
+        run.state = "in_flight"
+        run.lease_token = "new-holder-token"
+        run.lease_expires_at = now + timedelta(minutes=1)
+        run.attempts = 1
+        db.commit()
+
+    prep = lidarr_service._prepare_attempt(
+        sync_db_factory,
+        run_id=run_id,
+        connection_id=connection_id,
+        item=item,
+        reference=now,
+        lease_token="stale-holder-token",
+    )
+    assert prep == {"action": "lease_lost"}
+    recorded = lidarr_service._record_outcome(
+        sync_db_factory,
+        run_id=run_id,
+        connection_id=connection_id,
+        row_id=1,
+        foreign_artist_id=MBID_RADIOHEAD,
+        artist_key="artist:radiohead",
+        outcome="added",
+        error=None,
+        reference=now,
+        lease_token="stale-holder-token",
+    )
+    assert recorded == {"lease_lost": True}
+    assert lidarr_service._finalize_run(
+        sync_db_factory,
+        run_id=run_id,
+        connection_id=connection_id,
+        payload={"items": [item]},
+        credential_error=False,
+        transient_error=None,
+        reference=now,
+        lease_token="stale-holder-token",
+    ) == ("skipped_lease_lost", None)
+    with sync_db_factory() as db:
+        run = db.get(LidarrAddRun, run_id)
+        assert run is not None
+        assert run.state == "in_flight"
+        assert run.lease_token == "new-holder-token"
+        assert db.execute(select(LidarrArtistAdd)).scalars().all() == []
+        assert db.execute(select(LidarrAddAttempt)).scalars().all() == []
+    assert fake_gateway.add_calls == []
+
+    later = now + timedelta(minutes=5)
+    prep = lidarr_service._prepare_attempt(
+        sync_db_factory,
+        run_id=run_id,
+        connection_id=connection_id,
+        item=item,
+        reference=later,
+        lease_token="new-holder-token",
+    )
+    assert prep["action"] == "attempt"
+    with sync_db_factory() as db:
+        run = db.get(LidarrAddRun, run_id)
+        assert run is not None
+        assert lidarr_service._ensure_utc(run.lease_expires_at) == (
+            later + lidarr_service.RUN_LEASE_DURATION
+        )
+        assert lidarr_service._ensure_utc(run.updated_at) == later
+        assert len(db.execute(select(LidarrAddAttempt)).scalars().all()) == 1
+
+
+def test_worker_takes_over_expired_lease_and_adds_once(
+    sync_db_factory, audit_events, fake_gateway, monkeypatch
+) -> None:
+    monkeypatch.setattr(lidarr_service, "_enqueue_lidarr_run", lambda run_id, countdown=None: True)
+    connection_id = _seed_sync_connection(sync_db_factory)
+    item = {
+        "artist_key": "artist:radiohead",
+        "artist_display": "Radiohead",
+        "foreign_artist_id": MBID_RADIOHEAD,
+    }
+    run_id = _seed_run(sync_db_factory, connection_id, [item])
+    now = datetime(2026, 12, 28, 12, 0, tzinfo=UTC)
+    with sync_db_factory() as db:
+        run = db.get(LidarrAddRun, run_id)
+        assert run is not None
+        run.state = "in_flight"
+        run.lease_token = "old-worker-token"
+        run.lease_expires_at = now - timedelta(seconds=1)
+        run.attempts = 1
+        run.updated_at = now - timedelta(minutes=30)
+        db.commit()
+    outcome = lidarr_service.process_lidarr_add_run(
+        run_id,
+        session_factory=sync_db_factory,
+        gateway_cls=FakeLidarrGateway,
+        now=lambda: now,
+        sleep=lambda _: None,
+    )
+    assert outcome == "done"
+    assert fake_gateway.add_calls == [(MBID_RADIOHEAD, "Radiohead")]
+
+
+async def test_open_run_partial_unique_index_maps_conflict(
+    session, fake_gateway, enqueued_runs
+) -> None:
+    await _seed_unmatched_tracks(session)
+    await _save_lidarr(session)
+    connection_id = (await session.execute(select(IntegrationConnection))).scalar_one().id
+    existing = LidarrAddRun(
+        connection_id=connection_id,
+        correlation_id="corr-open-1",
+        state="pending",
+        payload={},
+        counts={},
+        skipped={},
+        attempts=0,
+    )
+    session.add(existing)
+    await session.commit()
+    existing_id = existing.id
+
+    # The partial unique index rejects a second open run even without the
+    # service's advisory check (the two-writer race condition).
+    second = LidarrAddRun(
+        connection_id=connection_id,
+        correlation_id="corr-open-2",
+        state="in_flight",
+        payload={},
+        counts={},
+        skipped={},
+        attempts=1,
+    )
+    session.add(second)
+    with pytest.raises(IntegrityError):
+        await session.commit()
+    await session.rollback()
+
+    third = LidarrAddRun(
+        connection_id=connection_id,
+        correlation_id="corr-open-3",
+        state="pending",
+        payload={},
+        counts={},
+        skipped={},
+        attempts=0,
+    )
+    with pytest.raises(ConflictError) as excinfo:
+        await lidarr_service._persist_lidarr_run(session, third)
+    assert excinfo.value.details["code"] == "lidarr_run_in_progress"
+
+    existing = await session.get(LidarrAddRun, existing_id)
+    assert existing is not None
+    existing.state = "done"
+    await session.commit()
+    fourth = LidarrAddRun(
+        connection_id=connection_id,
+        correlation_id="corr-open-4",
+        state="pending",
+        payload={},
+        counts={},
+        skipped={},
+        attempts=0,
+    )
+    await lidarr_service._persist_lidarr_run(session, fourth)
+    assert fourth.id > existing_id
+
+
+@pytest.mark.parametrize(
+    ("circuit_state", "error_code"),
+    [("circuit_open", "credential_rejected"), ("half_open", "transient_error")],
+)
+async def test_unrelated_enabled_save_preserves_active_circuit(
+    session, enqueued_runs, circuit_state, error_code
+) -> None:
+    await _save_lidarr(session, enabled=True)
+    row = (await session.execute(select(IntegrationConnection))).scalar_one()
+    row.state = circuit_state
+    row.last_error_code = error_code
+    row.last_error_summary = "circuit open"
+    await session.commit()
+
+    saved = await _save_lidarr(
+        session,
+        config=_base_config_without_api_key(monitor_option="missing"),
+        enabled=True,
+        expected=1,
+    )
+    assert saved.state == circuit_state
+    assert saved.last_error_code == error_code
+    await session.refresh(row)
+    assert row.state == circuit_state
+    assert row.last_error_code == error_code
+    assert row.config["monitor_option"] == "missing"
+
+
+async def test_api_key_replacement_clears_credential_circuit(session, enqueued_runs) -> None:
+    await _save_lidarr(session, enabled=True)
+    row = (await session.execute(select(IntegrationConnection))).scalar_one()
+    row.state = "circuit_open"
+    row.last_error_code = "credential_rejected"
+    row.last_error_summary = "Lidarr rejected the API key (HTTP 401)."
+    await session.commit()
+
+    saved = await _save_lidarr(
+        session,
+        config=_base_config(api_key=NEW_KEY),
+        enabled=True,
+        expected=1,
+    )
+    assert saved.state == "ok"
+    assert saved.last_error_code is None
+    await session.refresh(row)
+    assert crypto.decrypt_token(row.secrets["api_key"]) == NEW_KEY
+
+
+async def test_key_replaced_while_disabled_rearms_then_enable_enqueues(
+    session, audit_events, enqueued_runs
+) -> None:
+    await _save_lidarr(session, enabled=False)
+    row = (await session.execute(select(IntegrationConnection))).scalar_one()
+    add_row = LidarrArtistAdd(
+        connection_id=row.id,
+        artist_key="artist:radiohead",
+        artist_display="Radiohead",
+        foreign_artist_id=MBID_RADIOHEAD,
+        state="failed",
+        attempts=1,
+        last_error_code="credential_rejected",
+    )
+    run = LidarrAddRun(
+        connection_id=row.id,
+        correlation_id="corr-disabled-cred",
+        state="failed",
+        payload={},
+        counts={},
+        skipped={},
+        attempts=1,
+        last_error_code="credential_rejected",
+    )
+    session.add_all([add_row, run])
+    await session.commit()
+
+    saved = await _save_lidarr(
+        session,
+        config=_base_config(api_key=NEW_KEY),
+        enabled=False,
+        expected=1,
+    )
+    assert saved.enabled is False
+    await session.refresh(add_row)
+    await session.refresh(run)
+    assert add_row.state == "pending"
+    assert add_row.attempts == 0
+    assert add_row.last_error_code is None
+    assert run.state == "pending"
+    assert run.attempts == 0
+    assert run.last_error_code is None
+    assert enqueued_runs == []
+
+    enabled = await _save_lidarr(
+        session,
+        config=_base_config_without_api_key(),
+        enabled=True,
+        expected=2,
+    )
+    assert enabled.enabled is True
+    assert enabled.state == "ok"
+    assert enqueued_runs == [run.id]
+
+
+def _seed_attempts(sync_db_factory: Any, connection_id: int, count: int, when: datetime) -> None:
+    with sync_db_factory() as db:
+        for _ in range(count):
+            db.add(
+                LidarrAddAttempt(
+                    connection_id=connection_id,
+                    foreign_artist_id=str(uuid.uuid4()),
+                    attempted_at=when,
+                )
+            )
+        db.commit()
+
+
+def test_daily_cap_counts_attempt_ledger_and_leaves_cap_skipped_row_untouched(
+    sync_db_factory, audit_events, fake_gateway, monkeypatch
+) -> None:
+    monkeypatch.setattr(lidarr_service, "_enqueue_lidarr_run", lambda run_id, countdown=None: True)
+    connection_id = _seed_sync_connection(sync_db_factory)
+    now = datetime(2026, 12, 28, 12, 0, tzinfo=UTC)
+    old_updated = datetime(2026, 12, 27, 12, 0, tzinfo=UTC)
+    _seed_attempts(sync_db_factory, connection_id, 50, now)
+    with sync_db_factory() as db:
+        db.add(
+            LidarrArtistAdd(
+                connection_id=connection_id,
+                artist_key="artist:radiohead",
+                artist_display="Radiohead",
+                foreign_artist_id=MBID_RADIOHEAD,
+                state="failed",
+                attempts=1,
+                last_error_code="validation_failed",
+                updated_at=old_updated,
+            )
+        )
+        db.commit()
+    item = {
+        "artist_key": "artist:radiohead",
+        "artist_display": "Radiohead",
+        "foreign_artist_id": MBID_RADIOHEAD,
+    }
+    run_id = _seed_run(sync_db_factory, connection_id, [item])
+    outcome = lidarr_service.process_lidarr_add_run(
+        run_id,
+        session_factory=sync_db_factory,
+        gateway_cls=FakeLidarrGateway,
+        now=lambda: now,
+        sleep=lambda _: None,
+    )
+    assert outcome == "done"
+    assert fake_gateway.add_calls == []
+    with sync_db_factory() as db:
+        run = db.get(LidarrAddRun, run_id)
+        assert run is not None
+        assert run.counts["skipped"] == 1
+        assert run.skipped == {"daily_cap": 1}
+        row = db.execute(select(LidarrArtistAdd)).scalar_one()
+        assert row.state == "failed"
+        assert row.last_error_code == "validation_failed"
+        assert row.attempts == 1
+        assert lidarr_service._ensure_utc(row.updated_at) == old_updated
+
+
+def test_daily_cap_counts_retried_attempts_in_ledger(
+    sync_db_factory, audit_events, fake_gateway, monkeypatch
+) -> None:
+    monkeypatch.setattr(lidarr_service, "_enqueue_lidarr_run", lambda run_id, countdown=None: True)
+    connection_id = _seed_sync_connection(sync_db_factory)
+    clock = [datetime(2026, 12, 28, 12, 0, tzinfo=UTC)]
+    _seed_attempts(sync_db_factory, connection_id, 49, clock[0])
+    item = {
+        "artist_key": "artist:radiohead",
+        "artist_display": "Radiohead",
+        "foreign_artist_id": MBID_RADIOHEAD,
+    }
+    run_id = _seed_run(sync_db_factory, connection_id, [item])
+    fake_gateway.add_outcomes = {
+        MBID_RADIOHEAD: LidarrGatewayError("transient_error", "Lidarr is unavailable.")
+    }
+    assert (
+        lidarr_service.process_lidarr_add_run(
+            run_id,
+            session_factory=sync_db_factory,
+            gateway_cls=FakeLidarrGateway,
+            now=lambda: clock[0],
+            sleep=lambda _: None,
+        )
+        == "pending_retry"
+    )
+    assert len(fake_gateway.add_calls) == 1
+    clock[0] += timedelta(seconds=120)
+    assert (
+        lidarr_service.process_lidarr_add_run(
+            run_id,
+            session_factory=sync_db_factory,
+            gateway_cls=FakeLidarrGateway,
+            now=lambda: clock[0],
+            sleep=lambda _: None,
+        )
+        == "done"
+    )
+    assert len(fake_gateway.add_calls) == 1
+    with sync_db_factory() as db:
+        run = db.get(LidarrAddRun, run_id)
+        assert run is not None
+        assert run.skipped == {"daily_cap": 1}
+        row = db.execute(select(LidarrArtistAdd)).scalar_one()
+        assert row.attempts == 1
+        assert row.state == "pending"

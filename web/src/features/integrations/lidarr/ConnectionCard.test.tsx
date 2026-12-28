@@ -43,6 +43,24 @@ const MBID_NIRVANA_US = "33333333-3333-4333-8333-333333333333";
 const MBID_ARTIST_X = "44444444-4444-4444-8444-444444444444";
 const MBID_KNOWN = "55555555-5555-4555-8555-555555555555";
 
+function CardHost({
+  client,
+  integration,
+  current,
+  onReload,
+}: {
+  client: QueryClient;
+  integration: IntegrationOut;
+  current: IntegrationConnection;
+  onReload?: () => Promise<unknown>;
+}) {
+  return (
+    <QueryClientProvider client={client}>
+      <ConnectionCard integration={integration} connection={current} onReload={onReload} />
+    </QueryClientProvider>
+  );
+}
+
 function renderCard({
   integration = LIDARR_INTEGRATION,
   connection = makeLidarrConnection(),
@@ -55,11 +73,16 @@ function renderCard({
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
   });
-  return render(
-    <QueryClientProvider client={client}>
-      <ConnectionCard integration={integration} connection={connection} onReload={onReload} />
-    </QueryClientProvider>,
+  const view = render(
+    <CardHost client={client} integration={integration} current={connection} onReload={onReload} />,
   );
+  return {
+    ...view,
+    rerenderConnection: (next: IntegrationConnection) =>
+      view.rerender(
+        <CardHost client={client} integration={integration} current={next} onReload={onReload} />,
+      ),
+  };
 }
 
 function installStatefulPut(initial: IntegrationConnection, bodies: PutBody[]) {
@@ -757,6 +780,111 @@ describe("Lidarr ConnectionCard", () => {
       ),
     ).toBeInTheDocument();
     expect(toast.success).not.toHaveBeenCalled();
+  });
+
+  it("disables preview selection and closes confirmation after a draft edit", async () => {
+    server.use(http.post(PREVIEW_PATH, () => HttpResponse.json(readyPreview())));
+    renderCard();
+
+    fireEvent.click(screen.getByRole("button", { name: "Preview unmatched artists" }));
+    expect(
+      await screen.findByText("5 unmatched artists · 1 already in Lidarr"),
+    ).toBeInTheDocument();
+    const radioheadCheckbox = screen.getByLabelText("Select Radiohead");
+    expect(radioheadCheckbox).toBeEnabled();
+    fireEvent.click(radioheadCheckbox);
+    fireEvent.click(screen.getByRole("button", { name: "Add 1 selected artist to Lidarr" }));
+    expect(await screen.findByText("Add 1 artist to Lidarr?")).toBeInTheDocument();
+
+    fireEvent.change(screen.getByLabelText("Monitor new artist albums"), {
+      target: { value: "all" },
+    });
+
+    expect(screen.queryByText("Add 1 artist to Lidarr?")).not.toBeInTheDocument();
+    expect(screen.getByLabelText("Select Radiohead")).toBeDisabled();
+    expect(screen.getByLabelText("Lidarr match for Nirvana")).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Add 1 selected artist to Lidarr" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Refresh" })).toBeDisabled();
+  });
+
+  it("clears preview results and selection after saving a changed connection", async () => {
+    const bodies: PutBody[] = [];
+    const connection = makeLidarrConnection({ revision: 1 });
+    const latest = installStatefulPut(connection, bodies);
+    server.use(http.post(PREVIEW_PATH, () => HttpResponse.json(readyPreview())));
+    const { rerenderConnection } = renderCard({ connection });
+
+    fireEvent.click(screen.getByRole("button", { name: "Preview unmatched artists" }));
+    expect(
+      await screen.findByText("5 unmatched artists · 1 already in Lidarr"),
+    ).toBeInTheDocument();
+    fireEvent.click(screen.getByLabelText("Select Radiohead"));
+    expect(screen.getByRole("button", { name: "Add 1 selected artist to Lidarr" })).toBeEnabled();
+
+    fireEvent.change(screen.getByLabelText("Lidarr URL"), {
+      target: { value: "https://lidarr-2.example.test:8686" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: /save changes/i }));
+    expect(await screen.findByText("Change Lidarr server?")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Change server and save" }));
+    await waitFor(() => expect(bodies).toHaveLength(1));
+    await screen.findByText(/Connection saved\./);
+
+    rerenderConnection(latest());
+    await waitFor(() =>
+      expect(
+        screen.queryByText("5 unmatched artists · 1 already in Lidarr"),
+      ).not.toBeInTheDocument(),
+    );
+    expect(screen.queryByLabelText("Select Radiohead")).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: /selected artists to lidarr/i }),
+    ).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Preview unmatched artists" })).toBeEnabled();
+  });
+
+  it("clears preview results and selection after disconnecting", async () => {
+    let deleteCalls = 0;
+    server.use(
+      http.delete(CARD_PATH, () => {
+        deleteCalls += 1;
+        return HttpResponse.json({ id: 1, success: true });
+      }),
+      http.post(PREVIEW_PATH, () => HttpResponse.json(readyPreview())),
+    );
+    const connection = makeLidarrConnection();
+    const { rerenderConnection } = renderCard({ connection });
+
+    fireEvent.click(screen.getByRole("button", { name: "Preview unmatched artists" }));
+    expect(
+      await screen.findByText("5 unmatched artists · 1 already in Lidarr"),
+    ).toBeInTheDocument();
+    fireEvent.click(screen.getByLabelText("Select Radiohead"));
+    expect(screen.getByRole("button", { name: "Add 1 selected artist to Lidarr" })).toBeEnabled();
+
+    fireEvent.click(screen.getByRole("button", { name: "Disconnect" }));
+    expect(await screen.findByText("Disconnect Lidarr?")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Disconnect connection" }));
+    await waitFor(() => expect(deleteCalls).toBe(1));
+
+    rerenderConnection({
+      ...connection,
+      enabled: false,
+      state: "disconnected",
+      configured: false,
+      secrets_set: { api_key: false },
+      revision: connection.revision + 1,
+    });
+    await waitFor(() =>
+      expect(
+        screen.queryByText("5 unmatched artists · 1 already in Lidarr"),
+      ).not.toBeInTheDocument(),
+    );
+    expect(screen.queryByLabelText("Select Radiohead")).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: /selected artists to lidarr/i }),
+    ).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Preview unmatched artists" })).toBeDisabled();
   });
 
   it("disables preview for a disabled connection and passes axe checks", async () => {

@@ -1721,6 +1721,7 @@ async def test_explicit_enable_or_disable_resets_circuit(session, monkeypatch) -
     session.add(conn)
     await session.commit()
 
+    # Saving the unchanged enabled flag must not clear an active circuit.
     await integration_service.save_connection(
         session,
         integration_id="dispatch",
@@ -1730,10 +1731,9 @@ async def test_explicit_enable_or_disable_resets_circuit(session, monkeypatch) -
         actor_user_id=USER,
     )
     await session.refresh(conn)
-    assert conn.state == "ok"
+    assert conn.state == "circuit_open"
 
-    conn.state = "circuit_open"
-    await session.commit()
+    # A real enabled -> disabled transition disables the connection.
     await integration_service.save_connection(
         session,
         integration_id="dispatch",
@@ -1744,6 +1744,20 @@ async def test_explicit_enable_or_disable_resets_circuit(session, monkeypatch) -
     )
     await session.refresh(conn)
     assert conn.state == "disabled"
+
+    # A real disabled -> enabled transition resets the circuit.
+    conn.state = "circuit_open"
+    await session.commit()
+    await integration_service.save_connection(
+        session,
+        integration_id="dispatch",
+        target_id=TARGET,
+        body=IntegrationConnectionUpdate(enabled=True, expected_revision=3),
+        if_match=None,
+        actor_user_id=USER,
+    )
+    await session.refresh(conn)
+    assert conn.state == "ok"
 
 
 async def test_token_clear_clears_stale_credential_error_and_token_replace_requeues_pending(

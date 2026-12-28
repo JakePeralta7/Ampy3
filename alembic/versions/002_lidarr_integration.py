@@ -97,9 +97,39 @@ def upgrade() -> None:
         ["connection_id", "state"],
         unique=False,
     )
+    op.create_index(
+        "uq_lidarr_add_run_open_connection",
+        "lidarr_add_run",
+        ["connection_id"],
+        unique=True,
+        postgresql_where=sa.text("state IN ('pending', 'in_flight')"),
+        sqlite_where=sa.text("state IN ('pending', 'in_flight')"),
+    )
+    op.create_table(
+        "lidarr_add_attempt",
+        sa.Column("id", sa.Integer(), nullable=False),
+        sa.Column("connection_id", sa.Integer(), nullable=False),
+        sa.Column("foreign_artist_id", sa.String(length=64), nullable=False),
+        sa.Column("attempted_at", sa.DateTime(timezone=True), nullable=False),
+        sa.ForeignKeyConstraint(
+            ["connection_id"],
+            ["integration_connection.id"],
+            ondelete="CASCADE",
+        ),
+        sa.PrimaryKeyConstraint("id"),
+    )
+    op.create_index(
+        "ix_lidarr_add_attempt_connection_time",
+        "lidarr_add_attempt",
+        ["connection_id", "attempted_at"],
+        unique=False,
+    )
 
 
 def downgrade() -> None:
+    op.drop_index("ix_lidarr_add_attempt_connection_time", table_name="lidarr_add_attempt")
+    op.drop_table("lidarr_add_attempt")
+    op.drop_index("uq_lidarr_add_run_open_connection", table_name="lidarr_add_run")
     op.drop_index("ix_lidarr_add_run_connection_state", table_name="lidarr_add_run")
     op.drop_table("lidarr_add_run")
     op.drop_table("lidarr_artist_add")

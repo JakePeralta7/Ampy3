@@ -61,8 +61,10 @@ configuration conflict and make no outbound requests.
    network flags invalidates the test result so you can test again.
 5. Choose the required options, enable **Enable connection**, and save.
    Changing the Lidarr URL on an existing connection asks for confirmation
-   because pending local artist-add runs belong to the previous server
-   (artists already in Lidarr are left untouched).
+   because pending local artist-add runs belong to the previous server; a
+   confirmed change retires open runs and clears local artist/attempt history
+   so artists can be added to the newly configured server (artists already in
+   Lidarr are left untouched).
 
 The connection is UI-owned: there are no Lidarr environment variables, and the
 saved configuration lives in Ampy3's database like other UI-owned settings
@@ -77,7 +79,9 @@ not change the connection revision.
 
 - Ampy3 groups local playlist tracks that are not matched for at least one
   active sync target by artist and asks Lidarr to look up each name (at most
-  20 artists per preview, bounded request spacing).
+  20 artists per preview, bounded request spacing and a bounded overall preview
+  deadline of 20 seconds; exceeding it returns an upstream timeout error
+  instead of holding the request open).
 - Each row shows a text **Match** badge and explanation:
 
   | State | Meaning | Selectable |
@@ -106,14 +110,23 @@ return a validation error asking you to refresh the preview.
 ## Caps, idempotency, retries and circuit behavior
 
 - **Bounded work:** at most 20 artists are selected/queued per run, only one
-  open add run is allowed per connection, and the worker makes at most 50
-  artist-add attempts per connection per local day. Lookups and adds are
-  spaced rather than fired in a burst.
+  open add run is allowed per connection (serialized per connection and
+  enforced by a database partial unique index on pending/in-flight runs), and
+  the worker makes at most 50 outbound artist-add attempts per connection per
+  local day. Each attempt is recorded in a transactional
+  `lidarr_add_attempt` ledger before the outbound call, so retries consume
+  daily slots and a cap-skipped artist is not counted or mutated. Lookups and
+  adds are spaced rather than fired in a burst. Runs carry a fenced lease
+  token that is validated and refreshed per item, so a stale worker cannot
+  continue or finalize a run after lease takeover.
 - **Idempotency:** the worker records one local `lidarr_artist_add` row per
   `(connection_id, foreign_artist_id)`. Before each add it re-reads Lidarr by
   MusicBrainz id; already-added artists become `exists` without another POST.
   A duplicate-add HTTP 400 ("This artist has already been added.") is also
-  treated as `exists`.
+  treated as `exists`. Locally `added` and `exists` rows are idempotent
+  terminals for that server; changing the Lidarr base URL clears the local
+  artist and attempt history so the same artists can be added to the new
+  server.
 - **Minimal payload:** the POST body contains sanitized `foreignArtistId` and
   `artistName` plus the configured root folder, quality/metadata profile ids,
   monitored flag and add options. Full lookup objects are not forwarded.
@@ -121,15 +134,25 @@ return a validation error asking you to refresh the preview.
   (up to 3 artist attempts and 3 run attempts). An uncertain POST failure is
   reconciled by re-reading Lidarr by MusicBrainz id before reporting a
   transient error. HTTP 409 is also re-read and retried as transient if the
-  artist is still absent.
+  artist is still absent. After a permanent failure (for example a fixed
+  config/setting) or exhausted transient attempts, explicitly previewing and
+  selecting the artist again in a new run resets its local `failed` row to
+  `pending` with fresh attempts/error state and retries it. Rows retired by a
+  disconnect or server change are likewise re-attemptable when selected again
+  (subject to the daily cap).
 - **Permanent failures:** HTTP 400 validation errors, 3xx redirects, TLS
   certificate verification failures and invalid saved configuration fail the
-  artist/run without endless retry and surface a visible error code/summary.
+  artist/run without endless retry and surface a visible error code/summary
+  until an operator explicitly reselects the artist after fixing the cause.
 - **Credential circuit:** HTTP 401 opens a `circuit_open` state with
   `credential_rejected` error. Preview and add requests are blocked with a
   configuration conflict, and no outbound calls are made until the operator
-  replaces the API key and saves; that re-arms locally failed
-  credential-rejected rows/runs for another attempt.
+  replaces/clears the API key, or disables and re-enables the connection. Saving
+  unrelated fields (including resending the unchanged `enabled` flag) preserves
+  an active `circuit_open`/`half_open` state. Replacing the key re-arms locally
+  failed credential-rejected rows/runs even while the connection is disabled
+  (without enqueuing until it is enabled), and enabling it later enqueues the
+  re-armed pending run.
 - **Audit:** events are logged with ids, counts and safe summaries only —
   `integration.lidarr.connection_tested`, `integration.lidarr.previewed`,
   `integration.lidarr.add_run_queued`, `integration.lidarr.artist_added`,
@@ -153,14 +176,15 @@ return a validation error asking you to refresh the preview.
   cannot redirect the request to a private address.
 - **Disconnect** asks for confirmation, clears the stored API key, disables
   the connection, marks local pending add rows/runs as retired and leaves
-  every artist in Lidarr untouched.
+  every artist in Lidarr untouched. Retired rows can be attempted again if the
+  same server is reconnected and the operator explicitly selects those artists.
 
 ## Troubleshooting
 
 | Error code | Meaning / action |
 | --- | --- |
 | `credential_rejected` | Lidarr rejected the API key (HTTP 401). Replace the API key and save; the circuit re-arms failed rows. |
-| `config_error` | Bad URL/network policy, redirect, TLS certificate failure, missing/unknown root folder or profile, or a rejected add payload. Fix the setting (re-run **Test connection**), then retry. |
+| `config_error` | Bad URL/network policy, redirect, TLS certificate failure, missing/unknown root folder or profile, or a rejected add payload. Fix the setting (re-run **Test connection**) and explicitly reselect the artists to retry. |
 | `rate_limited` | Lidarr answered HTTP 429. The bounded add retry handles it; wait before starting another run. |
 | `transient_error` | Timeout, connection failure or HTTP 5xx/503 (including Lidarr's metadata service being unavailable). Bounded retries/sweep reconcile uncertain adds by re-reading Lidarr. |
 | `connection_not_configured` | The connection is missing, disabled, or has no saved API key. Save an enabled connection with a key before previewing or adding. |

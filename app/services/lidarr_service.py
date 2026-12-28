@@ -18,7 +18,8 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from pydantic import ValidationError
-from sqlalchemy import and_, func, select
+from sqlalchemy import and_, delete, func, or_, select, update
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
@@ -35,6 +36,7 @@ from app.core.integrations.lidarr.matching import as_exists, classify_lookup
 from app.core.integrations.registry import IntegrationRegistry
 from app.models import (
     IntegrationConnection,
+    LidarrAddAttempt,
     LidarrAddRun,
     LidarrArtistAdd,
     PlaylistTrack,
@@ -65,6 +67,7 @@ MAX_RUN_ATTEMPTS = 3
 RUN_LEASE_DURATION = timedelta(minutes=15)
 RUN_BACKOFF_SECONDS: tuple[float, ...] = (60.0, 300.0, 900.0)
 PREVIEW_LOOKUP_SPACING_SECONDS = 0.2
+PREVIEW_DEADLINE_SECONDS = 20.0
 ADD_REQUEST_SPACING_SECONDS = 0.5
 
 CONNECTION_STATE_OK = "ok"
@@ -298,33 +301,39 @@ async def preview_connection(
     items: list[PreviewArtistView] = []
     try:
         async with LidarrGateway(config, api_key) as gateway:
-            for index, group in enumerate(selected_groups):
-                if index > 0 and PREVIEW_LOOKUP_SPACING_SECONDS > 0:
-                    await asyncio.sleep(PREVIEW_LOOKUP_SPACING_SECONDS)
-                results = await gateway.lookup_artist(group.artist_display)
-                classification = classify_lookup(group.artist_display, results)
-                if classification.state == "ready" and classification.candidates:
-                    chosen = classification.candidates[0]
-                    if await gateway.artist_exists(chosen.foreign_artist_id):
-                        classification = as_exists(classification)
-                items.append(
-                    PreviewArtistView(
-                        artist_key=group.artist_key,
-                        artist_display=group.artist_display,
-                        track_count=len(group.tracks),
-                        match_state=classification.state,
-                        candidates=[
-                            PreviewCandidateView(
-                                foreign_artist_id=candidate.foreign_artist_id,
-                                artist_name=candidate.artist_name,
-                                disambiguation=candidate.disambiguation,
-                                in_lidarr=candidate.in_lidarr,
-                            )
-                            for candidate in classification.candidates
-                        ],
-                        message=classification.message,
+            async with asyncio.timeout(PREVIEW_DEADLINE_SECONDS):
+                for index, group in enumerate(selected_groups):
+                    if index > 0 and PREVIEW_LOOKUP_SPACING_SECONDS > 0:
+                        await asyncio.sleep(PREVIEW_LOOKUP_SPACING_SECONDS)
+                    results = await gateway.lookup_artist(group.artist_display)
+                    classification = classify_lookup(group.artist_display, results)
+                    if classification.state == "ready" and classification.candidates:
+                        chosen = classification.candidates[0]
+                        if await gateway.artist_exists(chosen.foreign_artist_id):
+                            classification = as_exists(classification)
+                    items.append(
+                        PreviewArtistView(
+                            artist_key=group.artist_key,
+                            artist_display=group.artist_display,
+                            track_count=len(group.tracks),
+                            match_state=classification.state,
+                            candidates=[
+                                PreviewCandidateView(
+                                    foreign_artist_id=candidate.foreign_artist_id,
+                                    artist_name=candidate.artist_name,
+                                    disambiguation=candidate.disambiguation,
+                                    in_lidarr=candidate.in_lidarr,
+                                )
+                                for candidate in classification.candidates
+                            ],
+                            message=classification.message,
+                        )
                     )
-                )
+    except TimeoutError as exc:
+        raise UpstreamUnavailableError(
+            "Lidarr preview timed out. Try again with fewer unmatched artists "
+            "or a reachable server."
+        ) from exc
     except LidarrGatewayError as exc:
         raise UpstreamUnavailableError(exc.message) from exc
 
@@ -364,6 +373,25 @@ def _canonical_mbid(value: str) -> str:
             details={"foreign_artist_id": "Invalid MusicBrainz id"},
         ) from exc
     return str(parsed)
+
+
+def _run_in_progress_error() -> ConflictError:
+    return ConflictError(
+        "A Lidarr artist-add run is already queued or running. Wait for it to finish before "
+        "starting another.",
+        details={"code": "lidarr_run_in_progress"},
+    )
+
+
+async def _persist_lidarr_run(session: AsyncSession, run: LidarrAddRun) -> None:
+    """Insert one open run atomically; the partial unique index is the tiebreaker."""
+    session.add(run)
+    try:
+        await session.commit()
+    except IntegrityError as exc:
+        await session.rollback()
+        raise _run_in_progress_error() from exc
+    await session.refresh(run)
 
 
 async def push_lidarr_selection(
@@ -430,11 +458,33 @@ async def push_lidarr_selection(
             }
         )
 
+    # Serialize push per connection (PostgreSQL row lock) and rely on the
+    # partial unique index on open runs as the cross-dialect atomic tiebreaker.
+    locked_connection = (
+        await session.execute(
+            select(IntegrationConnection)
+            .where(IntegrationConnection.id == connection.id)
+            .with_for_update()
+        )
+    ).scalar_one_or_none()
+    if (
+        locked_connection is None
+        or not locked_connection.enabled
+        or locked_connection.state == CONNECTION_STATE_DISCONNECTED
+    ):
+        raise ConflictError(
+            f"The {integration.display_name} connection must be enabled with a saved API key "
+            "before continuing.",
+            details={"code": "connection_not_configured"},
+        )
+    connection = locked_connection
+    connection_id = connection.id
+    target_id_value = connection.target_id
     open_run = (
         await session.execute(
             select(LidarrAddRun)
             .where(
-                LidarrAddRun.connection_id == connection.id,
+                LidarrAddRun.connection_id == connection_id,
                 LidarrAddRun.state.in_(_OPEN_RUN_STATES),
             )
             .order_by(LidarrAddRun.id.desc())
@@ -442,38 +492,32 @@ async def push_lidarr_selection(
         )
     ).scalar_one_or_none()
     if open_run is not None:
-        raise ConflictError(
-            "A Lidarr artist-add run is already queued or running. Wait for it to finish before "
-            "starting another.",
-            details={"code": "lidarr_run_in_progress"},
-        )
+        raise _run_in_progress_error()
 
     run = LidarrAddRun(
-        connection_id=connection.id,
+        connection_id=connection_id,
         correlation_id=str(uuid.uuid4()),
         state=RUN_STATE_PENDING,
         payload={
-            "connection_id": connection.id,
-            "target_id": connection.target_id,
+            "connection_id": connection_id,
+            "target_id": target_id_value,
             "items": items,
         },
         counts=_empty_counts(),
         skipped={},
         attempts=0,
     )
-    session.add(run)
-    await session.commit()
-    await session.refresh(run)
+    await _persist_lidarr_run(session, run)
     await _enqueue_lidarr_run_async(run.id)
     await _svc().log_event(
         f"integration.{integration_id}.add_run_queued",
         f"{integration.display_name} artist-add run queued for {len(items)} artist(s)",
         resource_type="integration_connection",
-        resource_id=str(connection.id),
+        resource_id=str(connection_id),
         details={
             "integration_id": integration_id,
             "target_id": target_id,
-            "connection_id": connection.id,
+            "connection_id": connection_id,
             "run_id": run.id,
             "item_count": len(items),
         },
@@ -616,16 +660,17 @@ def _counts_from_rows(
     items: Sequence[dict[str, Any]],
     rows_by_mbid: dict[str, LidarrArtistAdd],
     *,
-    unprocessed: tuple[set[str], str] | None = None,
+    skipped_items: dict[str, str] | None = None,
 ) -> tuple[dict[str, int], dict[str, int]]:
     counts = _empty_counts()
     skipped: dict[str, int] = {}
-    unprocessed_mbids, unprocessed_reason = unprocessed if unprocessed is not None else (set(), "")
+    skipped_map = skipped_items or {}
     for item in items:
         mbid = str(item.get("foreign_artist_id") or "")
-        if mbid in unprocessed_mbids:
+        if mbid in skipped_map:
             counts["skipped"] += 1
-            skipped[unprocessed_reason] = skipped.get(unprocessed_reason, 0) + 1
+            reason = skipped_map[mbid] or "skipped"
+            skipped[reason] = skipped.get(reason, 0) + 1
             continue
         row = rows_by_mbid.get(mbid)
         if row is None:
@@ -650,7 +695,21 @@ def _counts_from_rows(
 
 
 def _daily_attempt_count(db: Any, connection_id: int, day_start: datetime) -> int:
-    return int(
+    """Count outbound add attempts today (transactional ledger, plus legacy rows)."""
+    ledger_count = int(
+        db.execute(
+            select(func.count())
+            .select_from(LidarrAddAttempt)
+            .where(
+                LidarrAddAttempt.connection_id == connection_id,
+                LidarrAddAttempt.attempted_at >= day_start,
+            )
+        ).scalar_one()
+        or 0
+    )
+    # Compatibility fallback for rows created before the attempt ledger: a
+    # distinct artist row with a recorded attempt today also consumes a slot.
+    row_count = int(
         db.execute(
             select(func.count())
             .select_from(LidarrArtistAdd)
@@ -662,6 +721,7 @@ def _daily_attempt_count(db: Any, connection_id: int, day_start: datetime) -> in
         ).scalar_one()
         or 0
     )
+    return max(ledger_count, row_count)
 
 
 def _prepare_attempt(
@@ -671,6 +731,7 @@ def _prepare_attempt(
     connection_id: int,
     item: dict[str, Any],
     reference: datetime,
+    lease_token: str,
 ) -> dict[str, Any]:
     """Decide whether one payload item needs an outbound add attempt."""
     with factory() as db:
@@ -679,7 +740,12 @@ def _prepare_attempt(
             .scalars()
             .first()
         )
-        if run is None or run.lease_token is None:
+        if (
+            run is None
+            or run.state != RUN_STATE_IN_FLIGHT
+            or run.lease_token is None
+            or run.lease_token != lease_token
+        ):
             return {"action": "lease_lost"}
         connection = (
             db.execute(
@@ -692,66 +758,47 @@ def _prepare_attempt(
         )
         if connection is None:
             return {"action": "lease_lost"}
+        # Refresh the lease per item so long runs never look stale to the sweep.
+        run.lease_expires_at = reference + RUN_LEASE_DURATION
+        run.updated_at = reference
         mbid = str(item["foreign_artist_id"])
         row = (
             db.execute(
-                select(LidarrArtistAdd).where(
+                select(LidarrArtistAdd)
+                .where(
                     LidarrArtistAdd.connection_id == connection_id,
                     LidarrArtistAdd.foreign_artist_id == mbid,
                 )
+                .with_for_update()
             )
             .scalars()
             .first()
         )
         if row is not None and row.state in _TERMINAL_ADD_STATES:
+            db.commit()
             return {"action": "local_terminal", "state": row.state}
-        if row is not None and row.state == ADD_STATE_FAILED:
-            if row.last_error_code in _PERMANENT_ADD_ERRORS:
-                return {"action": "local_failed", "error_code": row.last_error_code}
-            if row.attempts >= MAX_ARTIST_ATTEMPTS:
-                return {"action": "local_failed", "error_code": "max_attempts_exhausted"}
-            # Credential failures are retried only after the key changes
-            # (save_connection re-arms them); the circuit gate prevents
-            # outbound calls until then.
-            if (
-                row.last_error_code == "credential_rejected"
-                and connection.state == CONNECTION_STATE_CIRCUIT_OPEN
-            ):
-                return {"action": "skipped", "reason": "credential_rejected"}
         if (
             row is not None
-            and row.state == ADD_STATE_SKIPPED
-            and row.last_error_code != "daily_cap"
+            and row.state == ADD_STATE_FAILED
+            and row.last_error_code == "credential_rejected"
+            and connection.state == CONNECTION_STATE_CIRCUIT_OPEN
         ):
-            return {"action": "skipped", "reason": row.last_error_code or "skipped"}
-        if row is not None and row.attempts >= MAX_ARTIST_ATTEMPTS:
+            db.commit()
+            return {"action": "skipped", "reason": "credential_rejected"}
+        if (
+            row is not None
+            and row.state == ADD_STATE_PENDING
+            and row.attempts >= MAX_ARTIST_ATTEMPTS
+        ):
+            db.commit()
             return {"action": "local_failed", "error_code": "max_attempts_exhausted"}
 
         day_start = reference.replace(hour=0, minute=0, second=0, microsecond=0)
         if _daily_attempt_count(db, connection_id, day_start) >= MAX_ADDS_PER_CONNECTION_PER_DAY:
-            if row is None:
-                row = LidarrArtistAdd(
-                    connection_id=connection_id,
-                    artist_key=str(item["artist_key"])[:255],
-                    artist_display=str(item["artist_display"])[:255],
-                    foreign_artist_id=mbid,
-                    state=ADD_STATE_SKIPPED,
-                    attempts=0,
-                    last_error_code="daily_cap",
-                    last_error_summary="Daily Lidarr artist-add cap reached.",
-                )
-                db.add(row)
-                db.flush()
-                row_id = row.id
-                db.commit()
-            else:
-                row_id = row.id
-                row.state = ADD_STATE_SKIPPED
-                row.last_error_code = "daily_cap"
-                row.last_error_summary = "Daily Lidarr artist-add cap reached."
-                row.updated_at = reference
-                db.commit()
-            return {"action": "skipped", "reason": "daily_cap", "row_id": row_id}
+            # No outbound call is made, so leave existing artist rows untouched
+            # (their updated_at must not make a cap-skipped row look attempted).
+            db.commit()
+            return {"action": "skipped", "reason": "daily_cap"}
 
         if row is None:
             row = LidarrArtistAdd(
@@ -764,15 +811,26 @@ def _prepare_attempt(
             )
             db.add(row)
             db.flush()
-            row_id = row.id
-            db.commit()
         else:
-            row_id = row.id
+            if row.state in (ADD_STATE_FAILED, ADD_STATE_SKIPPED):
+                # Explicit re-selection retries an earlier failure (for example
+                # after a config fix or exhausted transient attempts).
+                row.attempts = 0
+                row.last_error_code = None
+                row.last_error_summary = None
             row.state = ADD_STATE_PENDING
             row.artist_key = str(item["artist_key"])[:255]
             row.artist_display = str(item["artist_display"])[:255]
             row.updated_at = reference
-            db.commit()
+        row_id = row.id
+        db.add(
+            LidarrAddAttempt(
+                connection_id=connection_id,
+                foreign_artist_id=mbid,
+                attempted_at=reference,
+            )
+        )
+        db.commit()
         return {"action": "attempt", "row_id": row_id}
 
 
@@ -787,6 +845,7 @@ def _record_outcome(
     outcome: str,
     error: LidarrGatewayError | None,
     reference: datetime,
+    lease_token: str,
 ) -> dict[str, Any]:
     """Persist one artist outcome and return a small result for finalization."""
     with factory() as db:
@@ -795,7 +854,12 @@ def _record_outcome(
             .scalars()
             .first()
         )
-        if run is None or run.state != RUN_STATE_IN_FLIGHT:
+        if (
+            run is None
+            or run.state != RUN_STATE_IN_FLIGHT
+            or run.lease_token is None
+            or run.lease_token != lease_token
+        ):
             return {"lease_lost": True}
         connection = (
             db.execute(
@@ -809,6 +873,8 @@ def _record_outcome(
         row = db.get(LidarrArtistAdd, row_id)
         if row is None or connection is None:
             return {"lease_lost": True}
+        run.lease_expires_at = reference + RUN_LEASE_DURATION
+        run.updated_at = reference
         row.attempts = int(row.attempts or 0) + 1
         row.updated_at = reference
         result: dict[str, Any] = {
@@ -859,7 +925,8 @@ def _finalize_run(
     credential_error: bool,
     transient_error: tuple[str, str] | None,
     reference: datetime,
-    unprocessed: tuple[set[str], str] | None = None,
+    lease_token: str,
+    skipped_items: dict[str, str] | None = None,
 ) -> tuple[str, float | None]:
     with factory() as db:
         run = (
@@ -869,7 +936,11 @@ def _finalize_run(
         )
         if run is None:
             return "missing", None
-        if run.state != RUN_STATE_IN_FLIGHT:
+        if (
+            run.state != RUN_STATE_IN_FLIGHT
+            or run.lease_token is None
+            or run.lease_token != lease_token
+        ):
             return "skipped_lease_lost", None
         connection = (
             db.execute(
@@ -895,7 +966,7 @@ def _finalize_run(
             else []
         )
         rows_by_mbid = {row.foreign_artist_id: row for row in rows}
-        counts, skipped = _counts_from_rows(items, rows_by_mbid, unprocessed=unprocessed)
+        counts, skipped = _counts_from_rows(items, rows_by_mbid, skipped_items=skipped_items)
         run.counts = counts
         run.skipped = skipped
         run.lease_token = None
@@ -915,10 +986,12 @@ def _finalize_run(
                 connection.last_error_summary = summary
             db.commit()
             return "failed_credential", None
+        skipped_mbids = set((skipped_items or {}).keys())
         pending_rows = [
             row
             for row in rows
-            if row.state == ADD_STATE_PENDING
+            if row.foreign_artist_id not in skipped_mbids
+            and row.state == ADD_STATE_PENDING
             and row.attempts < MAX_ARTIST_ATTEMPTS
             and row.last_error_code != "daily_cap"
         ]
@@ -945,7 +1018,7 @@ def _finalize_run(
             row.last_error_summary = row.last_error_summary or "Lidarr add attempts exhausted."
             row.updated_at = reference
         if pending_rows:
-            counts, skipped = _counts_from_rows(items, rows_by_mbid, unprocessed=unprocessed)
+            counts, skipped = _counts_from_rows(items, rows_by_mbid, skipped_items=skipped_items)
             run.counts = counts
             run.skipped = skipped
         if int(counts.get("failed", 0)) > 0:
@@ -992,8 +1065,13 @@ def process_lidarr_add_run(
     run attempt caps, and request spacing. Disabled, disconnected, keyless,
     circuit-open or misconfigured connections make zero outbound calls.
     """
-    reference = _ensure_utc(now()) if now is not None else _now()
-    assert reference is not None
+
+    def _current_reference() -> datetime:
+        value = _ensure_utc(now()) if now is not None else _now()
+        assert value is not None
+        return value
+
+    reference = _current_reference()
     factory = _svc()._sync_session_factory(session_factory)
     gateway_factory = gateway_cls or LidarrGateway
     sleeper = sleep if sleep is not None else _sleep
@@ -1097,22 +1175,23 @@ def process_lidarr_add_run(
     credential_error = False
     transient_error: tuple[str, str] | None = None
     attempted_any = False
-    unprocessed_mbids: set[str] = set()
-    unprocessed_reason = ""
+    skipped_items: dict[str, str] = {}
     for item in items:
+        item_reference = _current_reference()
+        mbid = str(item.get("foreign_artist_id") or "")
         if credential_error:
-            unprocessed_mbids.add(str(item.get("foreign_artist_id") or ""))
+            skipped_items[mbid] = "credential_rejected"
             continue
         prep = _prepare_attempt(
             factory,
             run_id=run_id,
             connection_id=connection_id,
             item=item,
-            reference=reference,
+            reference=item_reference,
+            lease_token=lease_token,
         )
         action = prep.get("action")
         artist_key = str(item.get("artist_key") or "")
-        mbid = str(item.get("foreign_artist_id") or "")
         if action == "lease_lost":
             return "skipped_lease_lost"
         if action == "local_terminal":
@@ -1145,6 +1224,7 @@ def process_lidarr_add_run(
             )
             continue
         if action == "skipped":
+            skipped_items[mbid] = str(prep.get("reason") or "skipped")
             events.append(
                 (
                     "integration.lidarr.artist_skipped",
@@ -1197,7 +1277,8 @@ def process_lidarr_add_run(
             artist_key=artist_key,
             outcome=outcome,
             error=error,
-            reference=reference,
+            reference=_current_reference(),
+            lease_token=lease_token,
         )
         if recorded.get("lease_lost"):
             return "skipped_lease_lost"
@@ -1245,7 +1326,6 @@ def process_lidarr_add_run(
             )
             if code == "credential_rejected":
                 credential_error = True
-                unprocessed_reason = "credential_rejected"
             elif code in _RETRYABLE_ADD_ERRORS:
                 transient_error = (code, str(recorded.get("error_summary") or ""))
     _emit_audit_events(events, actor=created_by)
@@ -1256,8 +1336,9 @@ def process_lidarr_add_run(
         payload=payload,
         credential_error=credential_error,
         transient_error=transient_error,
-        reference=reference,
-        unprocessed=(unprocessed_mbids, unprocessed_reason) if unprocessed_mbids else None,
+        reference=_current_reference(),
+        lease_token=lease_token,
+        skipped_items=skipped_items or None,
     )
     if outcome == "pending_retry":
         _enqueue_lidarr_run(run_id, countdown=delay)
@@ -1394,9 +1475,11 @@ async def retire_lidarr_rows(
     summary: str,
     now: datetime | None = None,
 ) -> None:
-    """Mark local open runs/pending adds retired; never touches Lidarr itself."""
-    from sqlalchemy import update
+    """Mark local open runs/pending adds retired; never touches Lidarr itself.
 
+    Retired ``skipped`` artist rows stay re-attemptable when an operator later
+    explicitly selects those artists again.
+    """
     reference = _ensure_utc(now) or _now()
     await session.execute(
         update(LidarrAddRun)
@@ -1427,3 +1510,49 @@ async def retire_lidarr_rows(
             updated_at=reference,
         )
     )
+
+
+async def reset_lidarr_server_history(
+    session: AsyncSession,
+    connection_id: int,
+    *,
+    reason: str,
+    summary: str,
+    now: datetime | None = None,
+) -> None:
+    """Retire open runs and clear local add/attempt history for a new server.
+
+    Local ``added``/``exists`` rows belong to the previous Lidarr server, so a
+    confirmed base-URL change drops them and the artist can be added to the
+    newly configured server. Ampy3 never deletes artists from either server.
+    """
+    reference = _ensure_utc(now) or _now()
+    await retire_lidarr_rows(session, connection_id, reason=reason, summary=summary, now=reference)
+    await session.execute(
+        delete(LidarrArtistAdd).where(LidarrArtistAdd.connection_id == connection_id)
+    )
+    await session.execute(
+        delete(LidarrAddAttempt).where(LidarrAddAttempt.connection_id == connection_id)
+    )
+
+
+async def pending_lidarr_run_ids(
+    session: AsyncSession, connection_id: int, *, now: datetime | None = None
+) -> list[int]:
+    """Return due pending run ids (used when a connection is enabled)."""
+    reference = _ensure_utc(now) or _now()
+    rows = (
+        await session.execute(
+            select(LidarrAddRun.id)
+            .where(
+                LidarrAddRun.connection_id == connection_id,
+                LidarrAddRun.state == RUN_STATE_PENDING,
+                or_(
+                    LidarrAddRun.next_attempt_at.is_(None),
+                    LidarrAddRun.next_attempt_at <= reference,
+                ),
+            )
+            .order_by(LidarrAddRun.id)
+        )
+    ).scalars()
+    return list(rows)

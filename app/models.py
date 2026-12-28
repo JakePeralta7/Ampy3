@@ -646,7 +646,43 @@ class LidarrAddRun(TimestampMixin, Base):
     last_error_code: Mapped[str | None] = mapped_column(String(64), nullable=True)
     last_error_summary: Mapped[str | None] = mapped_column(Text, nullable=True)
 
-    __table_args__ = (Index("ix_lidarr_add_run_connection_state", "connection_id", "state"),)
+    __table_args__ = (
+        Index("ix_lidarr_add_run_connection_state", "connection_id", "state"),
+        Index(
+            "uq_lidarr_add_run_open_connection",
+            "connection_id",
+            unique=True,
+            postgresql_where=text("state IN ('pending', 'in_flight')"),
+            sqlite_where=text("state IN ('pending', 'in_flight')"),
+        ),
+    )
 
     def __repr__(self) -> str:
         return f"<LidarrAddRun(id={self.id}, state='{self.state}', attempts={self.attempts})>"
+
+
+class LidarrAddAttempt(Base):
+    """Transactional ledger of outbound Lidarr artist-add attempts (daily cap)."""
+
+    __tablename__ = "lidarr_add_attempt"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    connection_id: Mapped[int] = mapped_column(
+        ForeignKey("integration_connection.id", ondelete="CASCADE"), nullable=False
+    )
+    foreign_artist_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    attempted_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+    __table_args__ = (
+        Index(
+            "ix_lidarr_add_attempt_connection_time",
+            "connection_id",
+            "attempted_at",
+        ),
+    )
+
+    def __repr__(self) -> str:
+        return (
+            f"<LidarrAddAttempt(id={self.id}, foreign_artist_id='{self.foreign_artist_id}', "
+            f"attempted_at={self.attempted_at!r})>"
+        )

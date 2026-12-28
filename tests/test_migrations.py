@@ -41,7 +41,7 @@ BASELINE = "001_orm_schema_baseline"
 LEGACY_REVISION = "010_api_tokens"
 # Tables added by migrations after the 001 baseline (used to simulate a
 # baseline-schema database when exercising migration/recovery paths).
-_POST_BASELINE_TABLES = frozenset({"lidarr_artist_add", "lidarr_add_run"})
+_POST_BASELINE_TABLES = frozenset({"lidarr_artist_add", "lidarr_add_run", "lidarr_add_attempt"})
 SKIP_REASON = (
     "AMPY3_TEST_DATABASE_URL not set: PostgreSQL migration tests run in the CI migration job"
 )

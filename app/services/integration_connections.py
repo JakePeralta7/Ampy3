@@ -583,6 +583,7 @@ async def save_connection(
     credentials_replaced = bool(replaced_secrets)
     credentials_cleared = bool(cleared_secrets)
     previous_state = connection.state if connection is not None else None
+    previous_enabled = bool(connection.enabled) if connection is not None else False
     previous_base_url = (connection.config or {}).get("base_url") if connection else None
     if connection is None:
         connection = IntegrationConnection(
@@ -600,23 +601,21 @@ async def save_connection(
         connection.enabled = body.enabled
     if body.auto_push is not None:
         connection.auto_push = body.auto_push
-    # Preserve an active delivery circuit for unrelated saves. Explicit
-    # enable/disable, secret replacement or secret clearing reset it; clearing
-    # a secret also drops a stale credential-rejected error.
-    if (
-        body.enabled is not None
-        or credentials_replaced
-        or credentials_cleared
-        or connection is None
-    ):
+    enabled_transition = bool(connection.enabled) != previous_enabled
+    # Preserve an active delivery circuit for unrelated saves (even when the
+    # UI resends the unchanged enabled flag). Credential replacement/clearing
+    # and a real disabled->enabled transition reset it.
+    if previous_state is None or credentials_replaced or credentials_cleared or enabled_transition:
         connection.state = CONNECTION_STATE_OK if connection.enabled else CONNECTION_STATE_DISABLED
     elif previous_state in ("circuit_open", "half_open"):
         connection.state = previous_state
     else:
         connection.state = CONNECTION_STATE_OK if connection.enabled else CONNECTION_STATE_DISABLED
-    if (credentials_replaced or credentials_cleared) and (
-        connection.last_error_code == "credential_rejected"
-    ):
+    if (
+        credentials_replaced
+        or credentials_cleared
+        or (enabled_transition and bool(connection.enabled))
+    ) and connection.last_error_code == "credential_rejected":
         connection.last_error_code = None
         connection.last_error_summary = None
     reenqueue_ids: list[int] = []
@@ -636,20 +635,22 @@ async def save_connection(
         from app.services import lidarr_service
 
         await session.flush()
-        await lidarr_service.retire_lidarr_rows(
+        await lidarr_service.reset_lidarr_server_history(
             session,
             connection.id,
             reason="server_changed",
-            summary="Lidarr server URL changed; pending runs were retired.",
+            summary="Lidarr server URL changed; local add history was reset and open runs retired.",
             now=_now(),
         )
-    if (credentials_replaced or credentials_cleared) and connection is not None:
+    if connection is not None and (
+        credentials_replaced or (enabled_transition and bool(connection.enabled))
+    ):
         from app.services import lidarr_service
 
-        if credentials_replaced and connection.enabled:
-            lidarr_reenqueue_ids = await lidarr_service.rearm_credential_failed_runs(
-                session, connection.id
-            )
+        rearmed_run_ids = await lidarr_service.rearm_credential_failed_runs(session, connection.id)
+        if connection.enabled:
+            pending_run_ids = await lidarr_service.pending_lidarr_run_ids(session, connection.id)
+            lidarr_reenqueue_ids = sorted(set(rearmed_run_ids) | set(pending_run_ids))
     if credentials_replaced and connection.enabled:
         # Updating a credential restores operation: reset dead credential rows
         # and re-arm any pending deliveries that were blocked by the circuit.
