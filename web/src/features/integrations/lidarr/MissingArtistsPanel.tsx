@@ -218,8 +218,10 @@ export function LidarrMissingArtistsPanel({ integrationId, connection }: Missing
   const loadingStatusRef = useRef<HTMLDivElement>(null);
   const pageRangeRef = useRef<HTMLParagraphElement>(null);
   const summaryStatusRef = useRef<HTMLParagraphElement>(null);
+  const retryButtonRef = useRef<HTMLButtonElement>(null);
   const retryFocusPending = useRef(false);
   const pageFocusPending = useRef(false);
+  const errorFocusPending = useRef(false);
 
   const savedBaseUrl = savedConfigString(connection, "base_url") || connection.base_url || "";
   const connectionKey = [
@@ -252,7 +254,9 @@ export function LidarrMissingArtistsPanel({ integrationId, connection }: Missing
       setOffset(preview.offset);
     } catch (err) {
       if (requestGeneration !== generation.current) return;
+      const restoreFocus = pageFocusPending.current;
       pageFocusPending.current = false;
+      if (restoreFocus) errorFocusPending.current = true;
       setError(getErrorMessage(err, "Failed to load unmatched artists from Lidarr"));
     } finally {
       if (requestGeneration === generation.current) setLoading(false);
@@ -267,6 +271,7 @@ export function LidarrMissingArtistsPanel({ integrationId, connection }: Missing
     if (lastConnectionKey.current === connectionKey) return;
     lastConnectionKey.current = connectionKey;
     pageFocusPending.current = false;
+    errorFocusPending.current = false;
     setSearchQuery("");
     setStatusFilter("all");
     setOffset(0);
@@ -294,6 +299,12 @@ export function LidarrMissingArtistsPanel({ integrationId, connection }: Missing
     const target = pageRangeRef.current ?? summaryStatusRef.current ?? refreshButtonRef.current;
     target?.focus();
   }, [loading, result]);
+
+  useEffect(() => {
+    if (loading || !error || !errorFocusPending.current) return;
+    errorFocusPending.current = false;
+    retryButtonRef.current?.focus();
+  }, [loading, error]);
 
   const handleRefresh = () => {
     void loadPreview(offset);
@@ -499,6 +510,7 @@ export function LidarrMissingArtistsPanel({ integrationId, connection }: Missing
           <p className="flex-1 text-sm">{error}</p>
           {!result && !loading && !pushing && (
             <Button
+              ref={retryButtonRef}
               type="button"
               variant="ghost"
               size="sm"

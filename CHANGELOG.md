@@ -38,7 +38,7 @@ changes are recorded in git history and GitHub releases.
   connection shared by all sync targets (`scope="global"`, reserved
   `__global__` / `All sync targets`), draft connection test that discovers
   Lidarr root folders, quality profiles and metadata profiles without
-  persistence, read-only unmatched-artist preview with exact/ambiguous/
+  persistence, read-only unmatched-artist listing/page with exact/ambiguous/
   no-exact-match/no-match/already-in-Lidarr classification, and an
   operator-approved capped (20/run, 50 outbound attempts/day in a transactional
   ledger) idempotent durable artist-add run with bounded retries, lease

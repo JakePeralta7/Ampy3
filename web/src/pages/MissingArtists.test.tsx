@@ -624,6 +624,7 @@ describe("MissingArtistsPage", () => {
     expect(await screen.findByText("Showing 1–20 of 25 unmatched artists.")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Next" }));
     expect(await screen.findByText("Lidarr is temporarily unavailable.")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Retry" })).toHaveFocus();
 
     fireEvent.click(screen.getByRole("button", { name: "Retry" }));
     expect(await screen.findByText("Showing 21–25 of 25 unmatched artists.")).toBeInTheDocument();
