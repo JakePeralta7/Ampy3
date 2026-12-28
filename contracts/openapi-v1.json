@@ -4722,6 +4722,95 @@
         "title": "TrackTestInput",
         "type": "object"
       },
+      "TrustedCACreate": {
+        "additionalProperties": false,
+        "description": "Add one trusted CA bundle: display name plus PEM certificate content.",
+        "properties": {
+          "content": {
+            "maxLength": 262144,
+            "minLength": 1,
+            "title": "Content",
+            "type": "string"
+          },
+          "name": {
+            "maxLength": 100,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "content"
+        ],
+        "title": "TrustedCACreate",
+        "type": "object"
+      },
+      "TrustedCADetailOut": {
+        "description": "Trusted CA detail including canonical PEM content.",
+        "properties": {
+          "content": {
+            "title": "Content",
+            "type": "string"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "fingerprint": {
+            "title": "Fingerprint",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "fingerprint",
+          "created_at",
+          "content"
+        ],
+        "title": "TrustedCADetailOut",
+        "type": "object"
+      },
+      "TrustedCAOut": {
+        "description": "Trusted CA list item (no certificate content).",
+        "properties": {
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "fingerprint": {
+            "title": "Fingerprint",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "fingerprint",
+          "created_at"
+        ],
+        "title": "TrustedCAOut",
+        "type": "object"
+      },
       "UnmatchedTrackOut": {
         "description": "An unmatched track from a recent sync.",
         "properties": {
@@ -7502,6 +7591,169 @@
           }
         },
         "summary": "Get Setup Status",
+        "tags": [
+          "settings"
+        ]
+      }
+    },
+    "/api/v1/settings/trusted-cas": {
+      "get": {
+        "description": "List configured custom CA certificates (metadata only, no content).",
+        "operationId": "list_trusted_cas",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/TrustedCAOut"
+                  },
+                  "title": "Response List Trusted Cas",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          }
+        ],
+        "summary": "List Trusted Cas",
+        "tags": [
+          "settings"
+        ]
+      },
+      "post": {
+        "description": "Validate and add one trusted CA bundle; applies to new TLS connections.",
+        "operationId": "create_trusted_ca",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TrustedCACreate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TrustedCAOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          }
+        ],
+        "summary": "Create Trusted Ca",
+        "tags": [
+          "settings"
+        ]
+      }
+    },
+    "/api/v1/settings/trusted-cas/{ca_id}": {
+      "delete": {
+        "description": "Delete one trusted CA; future connections stop trusting it.",
+        "operationId": "delete_trusted_ca",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "ca_id",
+            "required": true,
+            "schema": {
+              "title": "Ca Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          }
+        ],
+        "summary": "Delete Trusted Ca",
+        "tags": [
+          "settings"
+        ]
+      },
+      "get": {
+        "description": "Return one trusted CA including canonical PEM content.",
+        "operationId": "get_trusted_ca",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "ca_id",
+            "required": true,
+            "schema": {
+              "title": "Ca Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TrustedCADetailOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          }
+        ],
+        "summary": "Get Trusted Ca",
         "tags": [
           "settings"
         ]

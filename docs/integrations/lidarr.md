@@ -28,7 +28,14 @@ configuration conflict and make no outbound requests.
    Jellyfin target) and confirm your syncs work.
 2. Have a Lidarr instance and an API key from **Lidarr → Settings → General →
    Security → API Key**.
-3. In Ampy3 open **Settings → Connections**, find the **Lidarr** section, and
+3. If your Lidarr server presents a certificate from a private or self-signed
+   certificate authority, first add that CA under **Settings → Trusted CAs**
+   (see [Trusted CA certificates](#trusted-ca-certificates)). The CA is stored
+   in Ampy3's database and trusted in addition to the public root store; no
+   environment variable, bundle file or container restart is required. After
+   adding or removing a CA, re-run **Test connection** on the Lidarr card to
+   confirm the new trust state.
+4. In Ampy3 open **Settings → Connections**, find the **Lidarr** section, and
    fill in its single card:
 
    - **Lidarr URL** — base URL of your Lidarr instance, for example
@@ -51,7 +58,7 @@ configuration conflict and make no outbound requests.
    - Optional network controls: **Allow private network** and **Allow plain
      HTTP** (both off by default).
 
-4. Click **Test connection**. It probes Lidarr with the draft URL/key/network
+5. Click **Test connection**. It probes Lidarr with the draft URL/key/network
    flags (and the saved API key when no draft key is supplied) and **persists
    nothing** — not even the draft URL, key or profile selections. On success
    it reports the Lidarr version and counts of discovered root folders,
@@ -59,7 +66,7 @@ configuration conflict and make no outbound requests.
    unique option is selected automatically; multiple options are never
    guessed and show a warning until you choose one. Changing the URL, key or
    network flags invalidates the test result so you can test again.
-5. Choose the required options, enable **Enable connection**, and save.
+6. Choose the required options, enable **Enable connection**, and save.
    Changing the Lidarr URL on an existing connection asks for confirmation
    because pending local artist-add runs belong to the previous server; a
    confirmed change retires open runs and clears local artist/attempt history
@@ -70,6 +77,24 @@ The connection is UI-owned: there are no Lidarr environment variables, and the
 saved configuration lives in Ampy3's database like other UI-owned settings
 (ADR 0009). Settings routes use Ampy3's authenticated operator session and
 global CSRF protection.
+
+### Trusted CA certificates
+
+Ampy3 verifies inbound TLS for Lidarr (and OIDC, Plex and Jellyfin outbound
+connections) against certifi's public roots plus any certificate authorities
+added under **Settings → Trusted CAs**. Adding a CA through
+`POST /api/v1/settings/trusted-cas` (or the Settings page) takes effect for new
+connections; existing Lidarr connections only need **Test connection**, not a
+restart or re-save. Removing a CA stops new connections from trusting it; a
+failed verification remains a safe `config_error`. The web and worker
+processes load the trusted CA set from PostgreSQL at startup and refresh it on
+changes and before Lidarr operations, so there is no shared CA bundle file or
+extra Docker volume.
+
+Permanent `failed` artist rows (for example a TLS `config_error` from before
+the CA was trusted) are not reset automatically: fix the CA and re-run **Test
+connection**, then explicitly reselect those artists in a new preview/approval
+run. See [Trusted CAs troubleshooting](#troubleshooting).
 
 ## Preview and approval workflow
 
@@ -168,7 +193,9 @@ return a validation error asking you to refresh the preview.
 - The URL must be an absolute HTTP(S) URL with no userinfo, query string or
   fragment. Plain `http://` requires **Allow plain HTTP**.
 - TLS certificate verification is always on and is not configurable in the
-  UI. Redirects are never followed (a 3xx response is a configuration error).
+  UI. Trusted custom CAs added under **Settings → Trusted CAs** extend the
+  public root store; verification can never be disabled. Redirects are never
+  followed (a 3xx response is a configuration error).
 - Ampy3 resolves the configured hostname and refuses loopback, private,
   link-local, reserved and metadata addresses unless **Allow private network**
   is enabled for a local Lidarr. The resolved public address is pinned for the
@@ -184,7 +211,7 @@ return a validation error asking you to refresh the preview.
 | Error code | Meaning / action |
 | --- | --- |
 | `credential_rejected` | Lidarr rejected the API key (HTTP 401). Replace the API key and save; the circuit re-arms failed rows. |
-| `config_error` | Bad URL/network policy, redirect, TLS certificate failure, missing/unknown root folder or profile, or a rejected add payload. Fix the setting (re-run **Test connection**) and explicitly reselect the artists to retry. |
+| `config_error` | Bad URL/network policy, redirect, TLS certificate failure, missing/unknown root folder or profile, or a rejected add payload. For a private-CA TLS failure, add the CA under **Settings → Trusted CAs** and re-run **Test connection**; then fix the setting and explicitly reselect the artists to retry. |
 | `rate_limited` | Lidarr answered HTTP 429. The bounded add retry handles it; wait before starting another run. |
 | `transient_error` | Timeout, connection failure or HTTP 5xx/503 (including Lidarr's metadata service being unavailable). Bounded retries/sweep reconcile uncertain adds by re-reading Lidarr. |
 | `connection_not_configured` | The connection is missing, disabled, or has no saved API key. Save an enabled connection with a key before previewing or adding. |

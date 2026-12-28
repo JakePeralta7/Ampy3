@@ -189,7 +189,11 @@ single sync applies). The links contain ids only — never tokens or credentials
   **Allow plain HTTP** are explicit per-connection opt-ins for a local Dispatch
   test instance; leave them off for remote instances.
 - Redirects are not followed, and TLS certificate verification is always on
-  and cannot be disabled by configuration.
+  and cannot be disabled by configuration. Unlike Lidarr, OIDC, Plex server
+  and Jellyfin outbound TLS, Dispatch connections do not trust custom CAs
+  added under **Settings → Trusted CAs** yet and remain on the public root
+  store only: `dispatch-client` hardcodes `verify=True` upstream, so
+  private-CA Dispatch deployments remain a follow-up.
 - The token is write-only: it is encrypted at rest, never returned by GET
   endpoints or OpenAPI examples, scrubbed from errors/logs/audit records, sent
   only in the `Authorization` header, and never placed in query strings.

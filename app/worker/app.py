@@ -64,6 +64,15 @@ def _on_worker_init(sender: Any = None, **kwargs: Any) -> None:
 
         asyncio.run(upgrade_to_head())
 
+    # Load the trusted custom-CA bundle before integration tasks build outbound
+    # TLS clients. Best-effort and fail-closed to public roots on error.
+    try:
+        from app.services.trusted_cas import refresh_tls_context_sync
+
+        refresh_tls_context_sync()
+    except Exception as exc:  # pragma: no cover - best effort
+        logger.warning("Could not refresh trusted CA TLS context: %s", exc)
+
     # Apply the UI-owned startup-bound worker settings loaded from the config
     # table: logging level/format and worker concurrency (saved changes take
     # effect on the next worker restart). A concurrency value differing from

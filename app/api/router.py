@@ -29,6 +29,7 @@ from app.api.syncs import router as syncs_router
 from app.api.system import router as system_router
 from app.api.targets import router as targets_router
 from app.api.tokens import router as tokens_router
+from app.api.trusted_cas import router as trusted_cas_router
 from app.api.websocket import router as websocket_router
 
 __all__ = ["API_PREFIX", "api_router"]
@@ -42,6 +43,7 @@ api_router.include_router(integrations_router)
 api_router.include_router(match_rules_router)
 api_router.include_router(playlists_router)
 api_router.include_router(schedules_router)
+api_router.include_router(trusted_cas_router)
 api_router.include_router(settings_router)
 api_router.include_router(sources_router)
 api_router.include_router(syncs_router)

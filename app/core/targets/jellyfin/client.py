@@ -6,6 +6,7 @@ from typing import Any
 import httpx
 
 from app.core.targets.retry import call_with_retry
+from app.core.tls import tls_verify
 from app.core.urls import InvalidServerUrlError, validate_server_url
 
 logger = logging.getLogger(__name__)
@@ -33,7 +34,9 @@ class JellyfinClient:
         (see ``worker.session.run_async``) and FastAPI is single-loop.
         """
         if self._client is None:
-            self._client = httpx.AsyncClient(base_url=self._base_url, timeout=15.0)
+            self._client = httpx.AsyncClient(
+                base_url=self._base_url, timeout=15.0, verify=tls_verify()
+            )
             self._client.headers.update(
                 {
                     "Authorization": f'MediaBrowser Token="{self._api_key}"',

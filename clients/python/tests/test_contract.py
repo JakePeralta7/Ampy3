@@ -38,7 +38,7 @@ def test_the_registry_exactly_covers_the_bearer_surface() -> None:
     assert report.ok, module.format_report(report)
     assert report.registered == 44
     assert report.bearer_operations == 44
-    assert report.excluded_operations == 31
+    assert report.excluded_operations == 35
     assert report.typed == frozenset(default_registry().ids())
 
 
@@ -121,7 +121,7 @@ def test_report_format_summarizes_the_surface() -> None:
     module = _load()
     text = module.format_report(module.check_contract(default_registry(), _snapshot()))
     assert "bearer-reachable snapshot operations: 44" in text
-    assert "non-bearer operations excluded by policy: 31" in text
+    assert "non-bearer operations excluded by policy: 35" in text
     assert "0 failure(s)" in text
 
 

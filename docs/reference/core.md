@@ -22,6 +22,16 @@ Pure scoring helpers — no I/O. Used by both the legacy matcher and the rule-gr
     options:
       show_source: true
 
+## TLS trust and trusted CAs
+
+::: app.core.tls
+    options:
+      show_source: true
+
+::: app.core.trusted_ca
+    options:
+      show_source: true
+
 ## Registry
 
 `app.core.registry` holds the shared plugin machinery: [`TypeRegistry`][app.core.registry.TypeRegistry]

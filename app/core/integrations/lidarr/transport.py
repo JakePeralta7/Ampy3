@@ -12,6 +12,7 @@ connect (DNS rebinding).
 from __future__ import annotations
 
 import asyncio
+import ssl
 
 import httpx
 
@@ -22,6 +23,7 @@ from app.core.integrations.network import (
     Resolver,
     resolve_host_addresses,
 )
+from app.core.tls import tls_verify
 
 
 class RedirectBlockedError(ValueError):
@@ -38,12 +40,16 @@ class GuardedAsyncTransport(httpx.AsyncBaseTransport):
         allow_private_network: bool = False,
         resolver: Resolver | None = None,
         inner: httpx.AsyncBaseTransport | None = None,
+        verify: bool | ssl.SSLContext | None = None,
     ) -> None:
         self._base = base_url
         self._allow_private_network = allow_private_network
         self._resolver = resolver
+        resolved_verify = True if verify is None else verify
         self._inner: httpx.AsyncBaseTransport = (
-            inner if inner is not None else httpx.AsyncHTTPTransport(retries=0)
+            inner
+            if inner is not None
+            else httpx.AsyncHTTPTransport(retries=0, verify=resolved_verify)
         )
 
     @property
@@ -112,18 +118,21 @@ def build_session(
     allow_private_network: bool = False,
     resolver: Resolver | None = None,
     inner: httpx.AsyncBaseTransport | None = None,
+    verify: bool | ssl.SSLContext | None = None,
 ) -> httpx.AsyncClient:
     """Build the hardened async session injected into ``AsyncLidarr``."""
+    resolved_verify = tls_verify() if verify is None else verify
     transport = GuardedAsyncTransport(
         base_url,
         allow_private_network=allow_private_network,
         resolver=resolver,
         inner=inner,
+        verify=resolved_verify,
     )
     return httpx.AsyncClient(
         transport=transport,
         timeout=httpx.Timeout(connect=5.0, read=15.0, write=10.0, pool=5.0),
         follow_redirects=False,
-        verify=True,
+        verify=resolved_verify,
         trust_env=False,
     )

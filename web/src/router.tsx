@@ -1,7 +1,7 @@
 import { QueryClientProvider } from "@tanstack/react-query";
 import { FirstRunShell } from "@ui";
 import { ReactRouterUiProvider } from "@ui/adapters/react-router";
-import { SlidersHorizontal } from "lucide-react";
+import { Lock, SlidersHorizontal } from "lucide-react";
 import { lazy, Suspense } from "react";
 import { createBrowserRouter, Navigate, type RouteObject } from "react-router-dom";
 import { createQueryClient } from "./api/query-client";
@@ -21,7 +21,6 @@ import { ExploreYTMusicPage } from "./pages/ExploreYTMusicPage";
 import { HomePage } from "./pages/Home";
 import { InfrastructureSettingsPage } from "./pages/InfrastructureSettings";
 import { LoginPage } from "./pages/Login";
-import { MatchRulesPage } from "./pages/MatchRules";
 import { NetworkSettingsPage } from "./pages/NetworkSettings";
 import { SecuritySettingsPage } from "./pages/SecuritySettings";
 import { ServerSettingsPage } from "./pages/ServerSettings";
@@ -44,6 +43,15 @@ const RuleProgramPage = lazy(() =>
   import("./pages/RuleProgram").then((module) => ({ default: module.RuleProgramPage })),
 );
 
+// The Match Rules list page is lazy-loaded for the same entry-chunk budget:
+// it is the only consumer of RuleList/TestPanel (and its test-rules UI), and
+// the Trusted CAs route pushed the eager entry chunk just over 795 KB. The
+// settings shell (sidebar/selector) renders immediately; only the route body
+// waits on the chunk.
+const MatchRulesPage = lazy(() =>
+  import("./pages/MatchRules").then((module) => ({ default: module.MatchRulesPage })),
+);
+
 // The setup wizard route is lazy-loaded for the same reason: since the
 // RHF+zod pilot it is the only consumer of react-hook-form, zod, and
 // @hookform/resolvers, and statically importing it put all three in the
@@ -54,6 +62,15 @@ const RuleProgramPage = lazy(() =>
 // handler plus the routed Outlet boundary as for RuleProgram above.
 const UnifiedSetupPage = lazy(() =>
   import("./pages/UnifiedSetup").then((module) => ({ default: module.UnifiedSetupPage })),
+);
+
+// Trusted CA settings are lazy-loaded to keep the certificate form/upload
+// flow out of the entry chunk (which sits at the 795 KB budget). The page
+// keeps the standard SettingsPageLayout shell while its chunk loads.
+const TrustedCasSettingsPage = lazy(() =>
+  import("./pages/TrustedCasSettings").then((module) => ({
+    default: module.TrustedCasSettingsPage,
+  })),
 );
 
 /**
@@ -71,6 +88,32 @@ function UnifiedSetupLoadingFallback() {
     >
       <div className="min-h-40 border border-border bg-bg-muted" aria-hidden="true" />
     </FirstRunShell>
+  );
+}
+
+function MatchRulesLoadingFallback() {
+  return (
+    <SettingsPageLayout
+      title="Match Rules"
+      breadcrumbLabel="Match Rules"
+      icon={<SlidersHorizontal size={28} className="text-fg-muted" />}
+      subtitle="Configure matching rules"
+    >
+      <div className="min-h-40 border border-border bg-bg-muted" aria-hidden="true" />
+    </SettingsPageLayout>
+  );
+}
+
+function TrustedCasSettingsLoadingFallback() {
+  return (
+    <SettingsPageLayout
+      title="Trusted CAs"
+      breadcrumbLabel="Trusted CAs"
+      icon={<Lock size={28} className="text-fg-muted" />}
+      subtitle="Custom certificate authorities used for outbound TLS verification"
+    >
+      <div className="min-h-40 border border-border bg-bg-muted" aria-hidden="true" />
+    </SettingsPageLayout>
   );
 }
 
@@ -159,7 +202,14 @@ export const routes: RouteObject[] = [
       { index: true, element: <Navigate to="sources" replace /> },
       { path: "sources", element: <SourcesPage /> },
       { path: "targets", element: <TargetsPage /> },
-      { path: "matching", element: <MatchRulesPage /> },
+      {
+        path: "matching",
+        element: (
+          <Suspense fallback={<MatchRulesLoadingFallback />}>
+            <MatchRulesPage />
+          </Suspense>
+        ),
+      },
       {
         path: "matching/:ruleId",
         element: (
@@ -174,6 +224,14 @@ export const routes: RouteObject[] = [
       { path: "tokens", element: <ApiTokensSettingsPage /> },
       { path: "server", element: <ServerSettingsPage /> },
       { path: "connections", element: <ConnectionsSettingsPage /> },
+      {
+        path: "trusted-cas",
+        element: (
+          <Suspense fallback={<TrustedCasSettingsLoadingFallback />}>
+            <TrustedCasSettingsPage />
+          </Suspense>
+        ),
+      },
     ],
   },
 ];

@@ -19,6 +19,16 @@ def _refresh_integration_config() -> None:
         logger.warning("Dispatch integration config refresh failed", exc_info=True)
 
 
+def _refresh_tls_context() -> None:
+    """Best-effort per-process trusted-CA refresh before Lidarr outbound work."""
+    try:
+        from app.services.trusted_cas import refresh_tls_context_sync
+
+        refresh_tls_context_sync()
+    except Exception:
+        logger.warning("Trusted CA TLS context refresh failed", exc_info=True)
+
+
 @celery_app.task(bind=True, name="dispatch_reconcile_task", max_retries=0)
 def dispatch_reconcile_task(self, delivery_id: int):
     """Process one durable Dispatch delivery.
@@ -37,6 +47,7 @@ def dispatch_reconcile_task(self, delivery_id: int):
 def lidarr_add_task(self, run_id: int):
     """Process one durable Lidarr artist-add run (bounded retries live in DB)."""
     _refresh_integration_config()
+    _refresh_tls_context()
     from app.services import lidarr_service
 
     outcome = lidarr_service.process_lidarr_add_run(run_id)
@@ -47,6 +58,7 @@ def lidarr_add_task(self, run_id: int):
 def dispatch_integration_sweep_task(self):
     """Daily sweep: recover stale leases, process due rows and prune history."""
     _refresh_integration_config()
+    _refresh_tls_context()
     from app.services import integration_service, lidarr_service
 
     sweep = integration_service.sweep_dispatch_deliveries()

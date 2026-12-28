@@ -260,6 +260,7 @@ class LidarrGateway:
         *,
         resolver: Any = None,
         inner_transport: httpx.AsyncBaseTransport | None = None,
+        verify: bool | ssl.SSLContext | None = None,
     ) -> None:
         if not api_key:
             raise LidarrGatewayError("config_error", "A Lidarr API key is required.")
@@ -275,6 +276,7 @@ class LidarrGateway:
         self._api_key = api_key
         self._resolver = resolver
         self._inner_transport = inner_transport
+        self._verify = verify
         self._session: httpx.AsyncClient | None = None
         self._client: Any = None
 
@@ -287,6 +289,7 @@ class LidarrGateway:
                 allow_private_network=self._config.allow_private_network,
                 resolver=self._resolver,
                 inner=self._inner_transport,
+                verify=self._verify,
             )
             self._client = AsyncLidarr(
                 host=self._base.host,
@@ -402,6 +405,7 @@ async def build_gateway(
     *,
     resolver: Any = None,
     inner_transport: httpx.AsyncBaseTransport | None = None,
+    verify: bool | ssl.SSLContext | None = None,
 ) -> LidarrGateway:
     """Build and enter a gateway (caller must ``async with`` or close it)."""
     gateway = LidarrGateway(
@@ -409,5 +413,6 @@ async def build_gateway(
         api_key,
         resolver=resolver,
         inner_transport=inner_transport,
+        verify=verify,
     )
     return await gateway.__aenter__()

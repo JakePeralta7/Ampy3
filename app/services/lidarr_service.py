@@ -54,6 +54,7 @@ from app.services.integration_domain import (
     PushAccepted,
 )
 from app.services.integration_service import _target_name_for_connection
+from app.services.trusted_cas import refresh_tls_context, refresh_tls_context_sync
 
 logger = logging.getLogger(__name__)
 
@@ -294,6 +295,9 @@ async def preview_connection(
         )
     config = _connection_config(connection)
     api_key = _decrypt_connection_key(connection)
+    # Multi-replica freshness: pick up trusted CAs changed by another web
+    # replica before opening the Lidarr TLS session.
+    await refresh_tls_context(session)
     grouping = await load_unmatched_artist_groups(session)
     all_groups = list(grouping.artists)
     selected_groups = all_groups[:MAX_PREVIEW_CANDIDATES]
@@ -1075,6 +1079,8 @@ def process_lidarr_add_run(
     factory = _svc()._sync_session_factory(session_factory)
     gateway_factory = gateway_cls or LidarrGateway
     sleeper = sleep if sleep is not None else _sleep
+    # Ensure outbound Lidarr TLS uses the latest persisted trusted CAs.
+    refresh_tls_context_sync(factory)
 
     with factory() as db:
         run = (

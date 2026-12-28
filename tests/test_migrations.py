@@ -31,6 +31,7 @@ import pytest
 from alembic.config import Config
 from alembic.script import ScriptDirectory
 from sqlalchemy import create_engine, inspect, text
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import create_async_engine
 
 import app.models  # noqa: F401
@@ -41,7 +42,9 @@ BASELINE = "001_orm_schema_baseline"
 LEGACY_REVISION = "010_api_tokens"
 # Tables added by migrations after the 001 baseline (used to simulate a
 # baseline-schema database when exercising migration/recovery paths).
-_POST_BASELINE_TABLES = frozenset({"lidarr_artist_add", "lidarr_add_run", "lidarr_add_attempt"})
+_POST_BASELINE_TABLES = frozenset(
+    {"lidarr_artist_add", "lidarr_add_run", "lidarr_add_attempt", "trusted_cas"}
+)
 SKIP_REASON = (
     "AMPY3_TEST_DATABASE_URL not set: PostgreSQL migration tests run in the CI migration job"
 )
@@ -170,6 +173,45 @@ async def test_fresh_database_boot_matches_metadata_postgres(monkeypatch):
             ]
         assert versions == [head]
         _assert_schema_matches_metadata(engine)
+    finally:
+        engine.dispose()
+
+
+def test_trusted_ca_migration_unique_index_and_downgrade_postgres(monkeypatch):
+    sync_url = _pg_sync_url()
+    engine = create_engine(sync_url)
+    try:
+        _reset_engine(engine)
+        _create_baseline_schema(engine)
+        monkeypatch.setattr("app.settings.settings", SimpleNamespace(sync_database_url=sync_url))
+        from alembic import command
+
+        cfg = _alembic_config_for(sync_url)
+        command.upgrade(cfg, "head")
+        inspector = inspect(engine)
+        assert "trusted_cas" in inspector.get_table_names()
+        columns = {column["name"] for column in inspector.get_columns("trusted_cas")}
+        assert columns == {"id", "name", "content", "fingerprint", "created_at"}
+        indexes = {index["name"]: index for index in inspector.get_indexes("trusted_cas")}
+        assert indexes["ix_trusted_cas_fingerprint"]["unique"] is True
+        with engine.begin() as conn:
+            conn.execute(
+                text(
+                    "INSERT INTO trusted_cas (name, content, fingerprint) "
+                    "VALUES ('CA one', 'pem', 'a')"
+                )
+            )
+        with pytest.raises(IntegrityError), engine.begin() as conn:
+            conn.execute(
+                text(
+                    "INSERT INTO trusted_cas (name, content, fingerprint) "
+                    "VALUES ('CA two', 'pem', 'a')"
+                )
+            )
+        command.downgrade(cfg, "002_lidarr_integration")
+        assert "trusted_cas" not in inspect(engine).get_table_names()
+        command.upgrade(cfg, "head")
+        assert "trusted_cas" in inspect(engine).get_table_names()
     finally:
         engine.dispose()
 

@@ -39,6 +39,7 @@ All settings below live in the PostgreSQL `config` table and are edited in the S
 | **Sources** | YouTube Music authentication (write-only), fetch timeout | Credentials are stored encrypted; only a configured flag is exposed. |
 | **Targets** | Plex/Jellyfin server URL, credentials | Target credentials are write-only and stored encrypted. |
 | **Network** | Behind reverse proxy, trusted proxy CIDRs | Applied per request; no restart needed. |
+| **Trusted CAs** | Custom certificate authority PEM bundles (list/add/view/delete) | Stored in PostgreSQL and loaded into an in-memory TLS trust context at API/worker startup and on changes; no env var, bundle file or restart needed. Applies to Lidarr, OIDC, Plex and Jellyfin outbound TLS in addition to public roots; re-run **Test connection** after adding a CA. |
 
 ### Legacy environment import
 

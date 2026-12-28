@@ -987,6 +987,54 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/settings/trusted-cas": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Trusted Cas
+         * @description List configured custom CA certificates (metadata only, no content).
+         */
+        get: operations["list_trusted_cas"];
+        put?: never;
+        /**
+         * Create Trusted Ca
+         * @description Validate and add one trusted CA bundle; applies to new TLS connections.
+         */
+        post: operations["create_trusted_ca"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/settings/trusted-cas/{ca_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Trusted Ca
+         * @description Return one trusted CA including canonical PEM content.
+         */
+        get: operations["get_trusted_ca"];
+        put?: never;
+        post?: never;
+        /**
+         * Delete Trusted Ca
+         * @description Delete one trusted CA; future connections stop trusting it.
+         */
+        delete: operations["delete_trusted_ca"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/sources/": {
         parameters: {
             query?: never;
@@ -3226,6 +3274,52 @@ export interface components {
             title?: string | null;
         };
         /**
+         * TrustedCACreate
+         * @description Add one trusted CA bundle: display name plus PEM certificate content.
+         */
+        TrustedCACreate: {
+            /** Content */
+            content: string;
+            /** Name */
+            name: string;
+        };
+        /**
+         * TrustedCADetailOut
+         * @description Trusted CA detail including canonical PEM content.
+         */
+        TrustedCADetailOut: {
+            /** Content */
+            content: string;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Fingerprint */
+            fingerprint: string;
+            /** Id */
+            id: number;
+            /** Name */
+            name: string;
+        };
+        /**
+         * TrustedCAOut
+         * @description Trusted CA list item (no certificate content).
+         */
+        TrustedCAOut: {
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Fingerprint */
+            fingerprint: string;
+            /** Id */
+            id: number;
+            /** Name */
+            name: string;
+        };
+        /**
          * UnmatchedTrackOut
          * @description An unmatched track from a recent sync.
          */
@@ -4884,6 +4978,119 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SetupStatusResponse"];
+                };
+            };
+        };
+    };
+    list_trusted_cas: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TrustedCAOut"][];
+                };
+            };
+        };
+    };
+    create_trusted_ca: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TrustedCACreate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TrustedCAOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    get_trusted_ca: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                ca_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TrustedCADetailOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    delete_trusted_ca: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                ca_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
                 };
             };
         };

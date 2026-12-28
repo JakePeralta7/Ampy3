@@ -10,6 +10,7 @@ import httpx
 from app import __version__
 from app.core.targets.plex_errors import PlexErrorInfo, categorize_plex_error
 from app.core.targets.retry import call_with_retry, to_upstream_error
+from app.core.tls import tls_verify
 from app.core.urls import InvalidServerUrlError, validate_server_url
 
 logger = logging.getLogger(__name__)
@@ -75,7 +76,9 @@ class PlexClient:
         (see ``worker.session.run_async``) and FastAPI is single-loop.
         """
         if self._client is None:
-            self._client = httpx.AsyncClient(base_url=self._base_url, timeout=10.0)
+            self._client = httpx.AsyncClient(
+                base_url=self._base_url, timeout=10.0, verify=tls_verify()
+            )
             self._client.headers.update(
                 {
                     "X-Plex-Token": self._token,

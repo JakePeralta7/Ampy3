@@ -7,11 +7,14 @@ only the presentation and interaction surface is shared.
 
 ## Structure
 
-- Nine route-backed destinations under `/settings` (Sources, Targets, Match Rules,
-  Network, Infrastructure, Security, API Tokens, Server, Connections).
-  The desktop sidebar is the primary navigation; below `md` a section selector
-  (`SettingsNavSelect`) provides the same nine destinations. There is no second
-  Settings navigation level (no tab bar inside a page).
+- Ten route-backed destinations under `/settings` (Sources, Targets, Match Rules,
+  Network, Infrastructure, Security, API Tokens, Server, Connections, Trusted
+  CAs). The desktop sidebar is the primary navigation; below `md` a section
+  selector (`SettingsNavSelect`) provides the same ten destinations. There is no
+  second Settings navigation level (no tab bar inside a page). Trusted CAs is
+  lazy-loaded with a `SettingsPageLayout` suspense fallback, uses
+  `DataTable`/`renderCard` mobile reflow, dialogs and the shared `FileDropZone`,
+  and has axe/mobile-320 coverage.
 - Every Settings page renders `Settings > <page>` breadcrumbs, including the
   nested rule editor at `/settings/matching/:ruleId` (`Settings > Match rules > <rule>`).
 - Headings are `h2` under the page `h1` (group disclosures and section cards);

@@ -290,6 +290,25 @@ class ApiToken(TimestampMixin, Base):
         return f"<ApiToken(id={self.id}, name='{self.name}', owner='{self.owner_id}')>"
 
 
+class TrustedCA(CreatedAtMixin, Base):
+    """An operator-managed custom certificate authority for outbound TLS.
+
+    Rows are immutable after creation; ``content`` is canonical PEM and
+    ``fingerprint`` is the SHA-256 of that canonical bundle. Certificates are
+    public material, but ``__repr__`` never includes the content.
+    """
+
+    __tablename__ = "trusted_cas"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    name: Mapped[str] = mapped_column(String(100), nullable=False)
+    content: Mapped[str] = mapped_column(Text, nullable=False)
+    fingerprint: Mapped[str] = mapped_column(String(64), nullable=False, unique=True, index=True)
+
+    def __repr__(self) -> str:
+        return f"<TrustedCA(id={self.id}, name={self.name!r})>"
+
+
 class SyncRun(CreatedAtMixin, Base):
     __tablename__ = "sync_runs"
 

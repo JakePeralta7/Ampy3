@@ -988,6 +988,29 @@ class TrackTestInput(BaseModel):
     title: Annotated[Title | None, Field(title="Title")] = None
 
 
+class TrustedCACreate(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid",
+    )
+    content: Annotated[str, Field(max_length=262144, min_length=1, title="Content")]
+    name: Annotated[str, Field(max_length=100, min_length=1, title="Name")]
+
+
+class TrustedCADetailOut(BaseModel):
+    content: Annotated[str, Field(title="Content")]
+    created_at: Annotated[AwareDatetime, Field(title="Created At")]
+    fingerprint: Annotated[str, Field(title="Fingerprint")]
+    id: Annotated[int, Field(title="Id")]
+    name: Annotated[str, Field(title="Name")]
+
+
+class TrustedCAOut(BaseModel):
+    created_at: Annotated[AwareDatetime, Field(title="Created At")]
+    fingerprint: Annotated[str, Field(title="Fingerprint")]
+    id: Annotated[int, Field(title="Id")]
+    name: Annotated[str, Field(title="Name")]
+
+
 class UnmatchedTrackOut(BaseModel):
     source_album: Annotated[str | None, Field(title="Source Album")] = None
     source_artist: Annotated[str | None, Field(title="Source Artist")] = None
@@ -1115,6 +1138,10 @@ class ApiV1SchedulesGetResponse(RootModel[list[ScheduledSyncOut]]):
         list[ScheduledSyncOut],
         Field(title="Response List Scheduled Syncs Api V1 Schedules  Get"),
     ]
+
+
+class ApiV1SettingsTrustedCasGetResponse(RootModel[list[TrustedCAOut]]):
+    root: Annotated[list[TrustedCAOut], Field(title="Response List Trusted Cas")]
 
 
 class ApiV1SourcesGetResponse(RootModel[list[SourceInfo]]):
@@ -1379,6 +1406,7 @@ __all__ = [
     "ApiV1PlaylistsGetResponse",
     "ApiV1PlaylistsSourcesGetResponse",
     "ApiV1SchedulesGetResponse",
+    "ApiV1SettingsTrustedCasGetResponse",
     "ApiV1SourcesGetResponse",
     "ApiV1SyncsSyncIdHistoryGetResponse",
     "ApiV1SyncsUnmatchedTracksGetResponse",
@@ -1524,6 +1552,9 @@ __all__ = [
     "TrackSource",
     "TrackTarget",
     "TrackTestInput",
+    "TrustedCACreate",
+    "TrustedCADetailOut",
+    "TrustedCAOut",
     "TrustedProxies",
     "TrustedProxy",
     "UnmatchedTrackOut",

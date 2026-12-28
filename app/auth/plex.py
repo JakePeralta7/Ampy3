@@ -14,6 +14,8 @@ from urllib.parse import urljoin, urlsplit
 
 import httpx
 
+from app.core.tls import tls_verify
+
 logger = logging.getLogger(__name__)
 
 PLEX_TV_API = "https://plex.tv/api/v2"
@@ -102,7 +104,9 @@ class PlexAuthClient:
 
             # Follow redirects manually: httpx would attach X-Plex-Token to every
             # hop, including redirects to a different origin.
-            async with httpx.AsyncClient(timeout=15.0, follow_redirects=False) as client:
+            async with httpx.AsyncClient(
+                timeout=15.0, follow_redirects=False, verify=tls_verify()
+            ) as client:
                 for _ in range(6):
                     resp = await client.get(url, headers={"X-Plex-Token": access_token})
                     location = resp.headers.get("location")

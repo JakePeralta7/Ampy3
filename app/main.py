@@ -54,6 +54,7 @@ from app.services import get_sync_target
 from app.services.audit import log_security_event, set_audit_actor
 from app.services.crypto import get_session_signing_key
 from app.services.scheduler import SchedulerService
+from app.services.trusted_cas import refresh_tls_context
 from app.settings import settings, settings_snapshot
 from app.settings_context import current_settings
 from app.startup import enforce_startup_gate as _enforce_startup_gate
@@ -191,6 +192,15 @@ async def lifespan(app: FastAPI):
 
     # Validate CORS-related settings (require_auth + app_url) after DB overrides.
     validate_cors_settings()
+
+    # Load the trusted custom-CA bundle before outbound TLS clients (Plex,
+    # Lidarr, OIDC, ...) are constructed. Best-effort and fail-closed: on any
+    # error the process keeps public-root verification only.
+    try:
+        await refresh_tls_context()
+        logger.info("Trusted CA TLS context refreshed.")
+    except Exception as e:
+        logger.warning("Could not refresh trusted CA TLS context: %s", e)
 
     if configured:
         # A completed setup burns any bootstrap token minted while fresh.

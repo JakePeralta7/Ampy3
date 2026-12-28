@@ -28,6 +28,8 @@ const EVENT_LABELS: Record<
   "plex.playlist_items_added": { label: "Tracks Added to Plex", variant: "success" },
   "plex.server_saved": { label: "Plex Server Saved", variant: "success" },
   "settings.updated": { label: "Settings Updated", variant: "neutral" },
+  "settings.trusted_ca_created": { label: "Trusted CA Added", variant: "success" },
+  "settings.trusted_ca_deleted": { label: "Trusted CA Deleted", variant: "danger" },
   owner_registered: { label: "Owner Registered", variant: "success" },
   login: { label: "Login", variant: "neutral" },
   login_rejected: { label: "Login Rejected", variant: "danger" },

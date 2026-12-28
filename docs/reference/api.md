@@ -22,6 +22,7 @@ This page indexes the auto-generated reference for each router.
 | `playlists` | [`app.api.playlists`][app.api.playlists] | `/api/v1/playlists` | Source/target playlist listing and search |
 | `scheduled-syncs` | [`app.api.schedules`][app.api.schedules] | `/api/v1/schedules` | Scheduled sync CRUD + bulk actions + manual trigger |
 | `settings` | [`app.api.settings`][app.api.settings] | `/api/v1/settings` | Runtime configuration |
+| `settings` | [`app.api.trusted_cas`][app.api.trusted_cas] | `/api/v1/settings/trusted-cas` | Trusted custom CA certificate CRUD |
 | `syncs` | [`app.api.syncs`][app.api.syncs] | `/api/v1/syncs` | Manual sync trigger, status, history, diff |
 | `targets` | [`app.api.targets`][app.api.targets] | `/api/v1/targets` | Available sync target platforms |
 
@@ -117,6 +118,12 @@ The FastAPI app is mounted on `app = FastAPI(...)` inside [`app/main.py`](https:
 ### Settings
 
 ::: app.api.settings
+    options:
+      show_source: true
+
+### Trusted CAs
+
+::: app.api.trusted_cas
     options:
       show_source: true
 

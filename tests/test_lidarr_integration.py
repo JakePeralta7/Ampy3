@@ -300,6 +300,26 @@ def test_transport_rejects_origin_and_path_escape() -> None:
     asyncio.run(transport.aclose())
 
 
+async def test_build_session_propagates_custom_tls_context_and_keeps_hardening() -> None:
+    from app.core.tls import reset_tls_context, set_custom_ca_context
+
+    custom_context = ssl.create_default_context()
+    reset_tls_context()
+    set_custom_ca_context(custom_context)
+    session = build_session(normalize_service_url(BASE_URL))
+    try:
+        assert session.follow_redirects is False
+        assert session.timeout.connect == 5.0
+        assert session.timeout.read == 15.0
+        assert session.timeout.write == 10.0
+        assert session.timeout.pool == 5.0
+        assert isinstance(session._transport, GuardedAsyncTransport)
+        assert session._transport.inner._pool._ssl_context is custom_context
+    finally:
+        await session.aclose()
+        reset_tls_context()
+
+
 async def test_gateway_probe_and_hardened_payload_against_fake_http() -> None:
     requests: list[httpx.Request] = []
 

@@ -40,7 +40,9 @@ from app.db import Base
 
 DELETED_REVISION = "002_sync_run_execution_id"
 # Tables added by migrations after the 001 baseline (simulates a baseline DB).
-_POST_BASELINE_TABLES = frozenset({"lidarr_artist_add", "lidarr_add_run", "lidarr_add_attempt"})
+_POST_BASELINE_TABLES = frozenset(
+    {"lidarr_artist_add", "lidarr_add_run", "lidarr_add_attempt", "trusted_cas"}
+)
 
 
 def _repo_root() -> Path:

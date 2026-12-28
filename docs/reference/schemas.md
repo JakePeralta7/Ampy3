@@ -38,6 +38,10 @@ Pydantic request/response models. Each router in [`app.api`][app.api] has a corr
     options:
       show_source: true
 
+::: app.schemas.trusted_cas
+    options:
+      show_source: true
+
 ::: app.schemas.explore
     options:
       show_source: true

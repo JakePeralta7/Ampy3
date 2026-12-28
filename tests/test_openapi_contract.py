@@ -78,6 +78,14 @@ def test_forbidden_families_never_advertise_bearer(spec):
         # is cookie-only. Neither may advertise bearerAuth.
         assert operation.get("security") in (None, [{"cookieAuth": []}]), path
     assert spec["paths"]["/api/v1/settings/"]["get"]["security"] == [{"cookieAuth": []}]
+    for method in ("get", "post"):
+        assert spec["paths"]["/api/v1/settings/trusted-cas"][method]["security"] == [
+            {"cookieAuth": []}
+        ]
+    for method in ("get", "delete"):
+        assert spec["paths"]["/api/v1/settings/trusted-cas/{ca_id}"][method]["security"] == [
+            {"cookieAuth": []}
+        ]
     assert spec["paths"]["/api/auth/me"]["get"]["security"] == [
         {"cookieAuth": []},
         {"bearerAuth": []},

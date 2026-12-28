@@ -50,6 +50,7 @@ The manifest records the dump SHA-256 and byte size, a UTC timestamp, the databa
 | YouTube Music auth (`ytmusic_auth`) | Yes — in the dump | Encrypted at rest; see the pair rule below |
 | Encrypted credentials (`plex_token`, `jellyfin_api_key`, target secrets) | Yes — in the dump | Ciphertext only; decryptable only with the master key |
 | Stored master key (`secret_key` config row) | Yes — in the dump | Wrapped (`wrapped:v1:`) or legacy plaintext, per below |
+| Trusted custom CA certificates (`trusted_cas`) | Yes — in the dump | Canonical PEM rows; the in-memory TLS trust context is derived and rebuilt at startup |
 | `AMPY3_SECRET_WRAP_KEY` | **No — separate custody** | Env-only by design; the producer never reads or copies it. Back it up separately from the dump |
 | Database credentials for the restored instance | No | Operator connection config (`DATABASE_*` env), set again on the restored instance |
 | Valkey broker/cache state | No | Tasks re-enqueue on the next scheduler tick; caches rebuild |
@@ -162,6 +163,7 @@ The regular backup producer above is also usable before a major-version migratio
 |------|-------|---------------|
 | Sync state, match rules, schedules, audit log, sessions, owner token | Postgres | Backup producer (`python -m app.backup`) above |
 | YouTube Music auth | Postgres `Config` table (`ytmusic_auth`) | Covered by the dump |
+| Trusted custom CA certificates | Postgres `trusted_cas` table | Covered by the dump; the derived in-memory TLS context is rebuilt from the table on startup |
 | Plex SSO owner token | Postgres `Config` table | Covered by the dump — *but rotating your Plex password invalidates it* |
 | Wrap key (`AMPY3_SECRET_WRAP_KEY`) | Deployment environment | **Separate custody** — backed up independently of the dump, never inside it |
 | Custom node handlers / source adapters | Source code in this repo | Git, not Postgres |

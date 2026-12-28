@@ -847,6 +847,9 @@ async def test_connection(
     except ValidationError as exc:
         raise _validation_error(exc) from exc
 
+    from app.services.trusted_cas import refresh_tls_context
+
+    await refresh_tls_context(session)
     result = await integration.test_connection(validated)
     response = TestResultView(
         ok=bool(result.get("ok")),

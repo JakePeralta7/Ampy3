@@ -148,6 +148,9 @@ def test_bearer_parsing():
         ("/api/auth/oidc/callback", "GET", True),
         ("/api/v1/settings/", "GET", True),
         ("/api/v1/settings/setup-status", "GET", True),
+        ("/api/v1/settings/trusted-cas", "GET", True),
+        ("/api/v1/settings/trusted-cas", "POST", True),
+        ("/api/v1/settings/trusted-cas/7", "DELETE", True),
         ("/api/v1/integrations", "GET", True),
         ("/api/v1/sources/test", "POST", True),
         ("/api/v1/targets/test", "POST", True),
@@ -471,6 +474,7 @@ async def test_valid_bearer_on_forbidden_paths_is_403(monkeypatch, auth_on):
     monkeypatch.setattr(main, "authenticate_bearer", AsyncMock(return_value=_principal(["write"])))
     for path in (
         "/api/v1/settings/",
+        "/api/v1/settings/trusted-cas",
         "/api/v1/integrations",
         "/api/v1/tokens",
         "/api/v1/sources/test",
@@ -483,6 +487,7 @@ async def test_valid_bearer_on_forbidden_paths_is_403(monkeypatch, auth_on):
             if path
             not in (
                 "/api/v1/settings/",
+                "/api/v1/settings/trusted-cas",
                 "/api/v1/integrations",
                 "/api/v1/tokens",
                 "/api/auth/plex/login",

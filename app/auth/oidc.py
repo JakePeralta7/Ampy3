@@ -61,6 +61,8 @@ from joserfc.errors import (
     UnsupportedAlgorithmError,
 )
 
+from app.core.tls import tls_verify
+
 OIDC_STATE_COOKIE = "ampy3_oidc_state"
 STATE_MAX_AGE_SECONDS = 300
 SCOPES = "openid profile email"
@@ -272,6 +274,7 @@ def _make_client(
         token=dict(token) if token is not None else None,
         transport=_make_transport(),
         timeout=_HTTP_TIMEOUT_SECONDS,
+        verify=tls_verify(),
     )
 
 

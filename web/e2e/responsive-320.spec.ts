@@ -109,6 +109,15 @@ const settingsResponse = {
   restart_required: [],
 };
 
+const trustedCasResponse = [
+  {
+    id: 1,
+    name: "Internal Lidarr CA",
+    fingerprint: "abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789",
+    created_at: "2026-01-01T00:00:00Z",
+  },
+];
+
 const tracksResponse = {
   playlist_id: "playlist-1",
   source: "youtube_music",
@@ -185,6 +194,9 @@ async function mockApi(page: Page) {
     if (path.endsWith("/v1/settings/setup-status")) return json({ secret_key_set: true });
     if (path === "/api/v1/settings/" && route.request().method() === "GET") {
       return json(settingsResponse);
+    }
+    if (path === "/api/v1/settings/trusted-cas" && route.request().method() === "GET") {
+      return json(trustedCasResponse);
     }
     if (path === "/api/auth/oidc/config") return json({ enabled: false });
     if (path === "/api/auth/me") {
@@ -313,6 +325,7 @@ test("settings pages fit at 320px without horizontal scroll", async ({ page }, t
     ["/settings/security", "Security"],
     ["/settings/server", "Server Settings"],
     ["/settings/network", "Network"],
+    ["/settings/trusted-cas", "Trusted CAs"],
   ];
   for (const [path, heading] of pages) {
     await page.goto(path);
@@ -334,6 +347,13 @@ test("settings pages fit at 320px without horizontal scroll", async ({ page }, t
         const secretInput = page.getByLabel("Client Secret", { exact: true });
         await expect(secretInput).toHaveValue("");
         await expect(secretInput).toHaveAttribute("type", "password");
+      }
+      if (path === "/settings/trusted-cas") {
+        await expect(page.getByText("Internal Lidarr CA")).toBeVisible();
+        await expect(page.getByRole("table")).toBeHidden();
+        await expectTouchTarget(
+          page.getByRole("button", { name: "View Internal Lidarr CA certificate" }),
+        );
       }
       await expectNoSeriousAxe(page);
       await shot(page, path.replaceAll("/", "-").replace(/^-/, ""));

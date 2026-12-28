@@ -54,6 +54,10 @@ describe("SettingsLayout", () => {
       .map((path) => `/settings/${path}`)
       .sort();
     expect(routedPaths).toEqual(SETTINGS_SECTIONS.map((section) => section.path).sort());
+    expect(SETTINGS_SECTIONS).toHaveLength(10);
+    expect(SETTINGS_SECTIONS).toContainEqual(
+      expect.objectContaining({ path: "/settings/trusted-cas", label: "Trusted CAs" }),
+    );
   });
 
   it("offers every Settings destination in the mobile selector and navigates between them", () => {
@@ -63,6 +67,7 @@ describe("SettingsLayout", () => {
     expect([...select.options].map((option) => option.value)).toEqual(
       SETTINGS_SECTIONS.map((section) => section.path),
     );
+    expect([...select.options].map((option) => option.text)).toContain("Trusted CAs");
     expect(select.value).toBe("/settings/network");
 
     fireEvent.change(select, { target: { value: "/settings/server" } });

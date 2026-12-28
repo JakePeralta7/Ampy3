@@ -75,6 +75,12 @@ The pattern is implemented in [`ServiceBase`][app.services.base.ServiceBase].
         - get_active_rules
         - get_active_rules_sync
 
+### Trusted CAs
+
+::: app.services.trusted_cas
+    options:
+      show_source: true
+
 ### Base
 
 ::: app.services.base

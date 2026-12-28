@@ -10,6 +10,19 @@ changes are recorded in git history and GitHub releases.
 
 ### Added
 
+- **Trusted CAs** settings page and custom-CA outbound TLS trust: add, list,
+  view and delete PEM certificate authorities under **Settings → Trusted CAs**
+  (`/api/v1/settings/trusted-cas`, admin session + CSRF, API-token/MCP
+  excluded), strict cryptography-backed X.509 validation/canonicalisation with
+  deterministic SHA-256 bundle fingerprints, duplicate/validation ProblemDetails
+  errors and content-free audit events. Certifi public roots plus custom CAs are
+  loaded into an in-memory `ssl.SSLContext` refreshed at web/worker startup,
+  on changes and before Lidarr operations (no host bundle file or new volume);
+  Lidarr hardened sessions, OIDC (Authlib), Plex and Jellyfin clients honor the
+  trusted set while public-cloud clients stay on default roots and SSRF/DNS
+  pinning/SNI/redirect hardening is preserved. Includes Alembic migration
+  `003_trusted_ca` (expand-only), `certifi` direct dependency and refreshed
+  lockfile exports, OpenAPI/TS/client generated artifacts, tests and docs.
 - Optional **Lidarr** integration (`pyarr==7.0.1` `AsyncLidarr` behind a
   hardened Ampy3 gateway with injected no-redirect/TLS-verified/DNS-pinned
   httpx session, URL/SSRF guard and secret redaction): one global Lidarr
