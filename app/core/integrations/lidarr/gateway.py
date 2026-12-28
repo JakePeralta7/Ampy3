@@ -264,6 +264,8 @@ class LidarrGateway:
     ) -> None:
         if not api_key:
             raise LidarrGatewayError("config_error", "A Lidarr API key is required.")
+        if verify is not None and verify is not True and not isinstance(verify, ssl.SSLContext):
+            raise LidarrGatewayError("config_error", "TLS verification cannot be disabled.")
         try:
             self._base = normalize_service_url(
                 config.base_url,

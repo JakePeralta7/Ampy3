@@ -60,7 +60,7 @@ Every service has a Docker-level healthcheck:
 
 There is **no cookie volume mount** — YouTube Music authentication is pasted in via Settings → Sources and persisted in the Postgres `config` table.
 
-Trusted custom CA certificates (**Settings → Trusted CAs**) are likewise stored in the PostgreSQL `trusted_cas` table, not a host file or shared volume. `web` and `worker` each build an in-memory TLS trust context from the table at startup and refresh it on changes/before Lidarr operations, so no new volume or restart is required.
+Trusted custom CA certificates (**Settings → Trusted CAs**) are likewise stored in the PostgreSQL `trusted_cas` table, not a host file or shared volume. `web` and `worker` each build an in-memory TLS trust context from the table at startup and refresh it on changes and before outbound target operations/sync tasks (invalidating cached Plex/Jellyfin clients when trust changes; Lidarr refreshes before its operations), so no new volume or restart is required.
 
 !!! warning "Major PostgreSQL upgrades are not in-place"
     The stack pins PostgreSQL 19, whose official entrypoint refuses to start on an existing PostgreSQL 18 volume carrying data under `/var/lib/postgresql/18/docker` (guarded old-data paths; earlier majors are likewise not usable in place). Before switching images, take a `pg_dumpall` backup with the matching client and back up the entire `postgres_data` volume. Restore the SQL dump into a fresh PostgreSQL 19 cluster on an empty volume, run `pg_upgrade`, or relocate the old data out of the guarded `/var/lib/postgresql/*/docker` paths before starting PG19. Do not treat a `pull`/`up` as a drop-in database major upgrade; see [Backup & restore](backup-restore.md#major-postgresql-upgrades).

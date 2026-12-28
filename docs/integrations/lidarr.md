@@ -80,16 +80,18 @@ global CSRF protection.
 
 ### Trusted CA certificates
 
-Ampy3 verifies inbound TLS for Lidarr (and OIDC, Plex and Jellyfin outbound
-connections) against certifi's public roots plus any certificate authorities
-added under **Settings → Trusted CAs**. Adding a CA through
-`POST /api/v1/settings/trusted-cas` (or the Settings page) takes effect for new
-connections; existing Lidarr connections only need **Test connection**, not a
-restart or re-save. Removing a CA stops new connections from trusting it; a
-failed verification remains a safe `config_error`. The web and worker
-processes load the trusted CA set from PostgreSQL at startup and refresh it on
-changes and before Lidarr operations, so there is no shared CA bundle file or
-extra Docker volume.
+Ampy3 verifies outbound TLS for Lidarr, OIDC, Plex and Jellyfin connections
+against certifi's public roots plus any certificate authorities added under
+**Settings → Trusted CAs**. Adding or removing a CA through
+`POST /api/v1/settings/trusted-cas` (or the Settings page) takes effect without
+a restart or re-save: the web process refreshes its in-memory trust context
+and invalidates cached target clients, and the worker refreshes it at task
+entry (dropping cached Plex/Jellyfin target clients when trust changed) and
+before Lidarr operations. Existing Lidarr connections should still be retried
+with **Test connection** after a trust change; a failed verification remains a
+safe `config_error`. The web and worker processes load the trusted CA set from
+PostgreSQL at startup and refresh it on changes and before outbound target
+operations, so there is no shared CA bundle file or extra Docker volume.
 
 Permanent `failed` artist rows (for example a TLS `config_error` from before
 the CA was trusted) are not reset automatically: fix the CA and re-run **Test

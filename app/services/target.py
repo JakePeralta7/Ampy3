@@ -112,10 +112,14 @@ class TargetService(ServiceBase):
 
         Uses the target registry's factory to construct the target from DB config.
         Returns a :class:`BaseTarget` implementation (e.g. ``PlexTarget``).
-        A cached instance is validated against the config fingerprint
-        (see :meth:`_self_check_fingerprint`) so config changes made
-        without an explicit :meth:`reset` are still picked up.
+        Refreshes the trusted-CA TLS context first (dropping cached targets
+        when it changed), then validates a cached instance against the config
+        fingerprint (see :meth:`_self_check_fingerprint`) so config changes
+        made without an explicit :meth:`reset` are still picked up.
         """
+        from app.services.trusted_cas import refresh_tls_context_and_reset_targets
+
+        await refresh_tls_context_and_reset_targets()
         if target_id in cls._instances:
             await cls._self_check_fingerprint()
             if target_id in cls._instances:
@@ -185,6 +189,10 @@ class TargetService(ServiceBase):
         if factory is None:
             return False, f"Target '{target_id}' does not expose a configurable factory"
 
+        from app.services.trusted_cas import refresh_tls_context_and_reset_targets
+
+        await refresh_tls_context_and_reset_targets()
+
         # Shared loader: DB fallback + decrypt, with provided values winning.
         # Decryption/missing-config failures are reported as a failed test
         # (False, message), never raised as a 500.
@@ -214,6 +222,41 @@ class TargetService(ServiceBase):
                     logger.debug("Failed to close test target %s", target_id, exc_info=True)
 
     @classmethod
+    async def _close_instances(cls, instances: list[Any]) -> None:
+        for instance in instances:
+            close = getattr(instance, "close", None)
+            if close is None:
+                continue
+            try:
+                await close()
+            except Exception:
+                logger.exception(
+                    "Failed to close cached target instance: %s",
+                    getattr(instance, "target_id", "?"),
+                )
+
+    @classmethod
+    async def areset_instances(cls) -> None:
+        """Drop and await-close cached target instances (TLS trust change)."""
+        async with cls._lock:
+            instances = list(cls._instances.values())
+            cls._instances.clear()
+        if not instances:
+            return
+        await cls._close_instances(instances)
+        logger.info("Invalidated %d target instance(s) after TLS trust change", len(instances))
+
+    @classmethod
+    def reset_instances(cls) -> None:
+        """Drop cached target instances synchronously (worker TLS refresh)."""
+        instances = list(cls._instances.values())
+        cls._instances.clear()
+        if not instances:
+            return
+        run_coroutine(cls._close_instances(instances))
+        logger.info("Invalidated %d target instance(s) after TLS trust change", len(instances))
+
+    @classmethod
     def reset(cls) -> None:
         """Close cached target instances and clear the cache.
 
@@ -221,24 +264,10 @@ class TargetService(ServiceBase):
         running the cleanup is scheduled in the background; otherwise it runs
         on the worker's persistent loop.
         """
-        instances = list(cls._instances.values())
-        cls._instances.clear()
+        cls.reset_instances()
         cls._processed_fp = None
         cls._cached_fp = None
         cls._fp_last_checked = 0.0
-
-        async def _close_all() -> None:
-            for instance in instances:
-                close = getattr(instance, "close", None)
-                if close is None:
-                    continue
-                try:
-                    await close()
-                except Exception:
-                    logger.exception(
-                        "Failed to close cached target instance: %s",
-                        getattr(instance, "target_id", "?"),
-                    )
 
         # NOTE (Task 13): reset no longer writes a Valkey
         # ``config:fingerprint`` key — nothing ever read it (the worker
@@ -249,6 +278,3 @@ class TargetService(ServiceBase):
         #
         # The event-loop bridge is services.async_bridge, not this service:
         # TargetService only states that the closes must run on *some* loop.
-        run_coroutine(_close_all())
-
-        logger.info("Reset %d target instance(s)", len(instances))

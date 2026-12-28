@@ -122,10 +122,26 @@ def _record_failed_run(ctx: SyncContext, error: str) -> None:
         logger.warning("Failed to record failed SyncRun", exc_info=True)
 
 
+def _refresh_tls_if_changed() -> None:
+    """Best-effort trusted-CA refresh before worker sync/target work.
+
+    Resets cached target instances (Plex, Jellyfin, ...) when the effective
+    TLS verify context changed so a CA add/delete applies without a restart.
+    """
+    try:
+        from app.services.trusted_cas import refresh_tls_context_sync_and_reset_targets
+
+        refresh_tls_context_sync_and_reset_targets()
+    except Exception:
+        logger.warning("Trusted CA TLS context refresh failed", exc_info=True)
+
+
 def _refresh_config_if_changed() -> None:
     """Reload DB settings/crypto when the config fingerprint changed.
 
-    Per-process check run before a task uses target credentials. The
+    Per-process check run before a task uses target credentials. Always
+    refreshes the in-memory trusted-CA TLS context first (independent of the
+    config-fingerprint TTL) so cached target clients trust CA changes. The
     fingerprint is derived from the DB itself (target-relevant keys only —
     see ``services/config_fingerprint.py``) and compared against the last
     fingerprint this process already reloaded for, so the next task after
@@ -144,6 +160,7 @@ def _refresh_config_if_changed() -> None:
     this module): a module-global of the same name, when set, takes
     precedence over the canonical import.
     """
+    _refresh_tls_if_changed()
     global _fp_check_cache
     from app.services.crypto import reset_crypto_caches as _reset_crypto
     from app.services.target import TargetService as _TargetService

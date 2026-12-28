@@ -320,6 +320,19 @@ async def test_build_session_propagates_custom_tls_context_and_keeps_hardening()
         reset_tls_context()
 
 
+async def test_explicit_verify_false_is_rejected() -> None:
+    base = normalize_service_url(BASE_URL)
+    with pytest.raises(ValueError, match="verification cannot be disabled"):
+        GuardedAsyncTransport(base, resolver=lambda _: [PUBLIC_IP], verify=False)
+    with pytest.raises(ValueError, match="verification cannot be disabled"):
+        build_session(base, resolver=lambda _: [PUBLIC_IP], verify=False)
+    config = LidarrConnectionConfig(**_base_config())
+    with pytest.raises(LidarrGatewayError) as excinfo:
+        LidarrGateway(config, API_KEY, verify=False)
+    assert excinfo.value.code == "config_error"
+    assert "verification cannot be disabled" in excinfo.value.message
+
+
 async def test_gateway_probe_and_hardened_payload_against_fake_http() -> None:
     requests: list[httpx.Request] = []
 

@@ -30,6 +30,17 @@ class RedirectBlockedError(ValueError):
     """The peer answered with a 3xx redirect, which is never followed."""
 
 
+def _resolve_verify(
+    verify: bool | ssl.SSLContext | None, *, default: bool | ssl.SSLContext
+) -> bool | ssl.SSLContext:
+    """Resolve the httpx verify argument while refusing to disable TLS checks."""
+    if verify is None:
+        return default
+    if verify is True or isinstance(verify, ssl.SSLContext):
+        return verify
+    raise ValueError("TLS verification cannot be disabled")
+
+
 class GuardedAsyncTransport(httpx.AsyncBaseTransport):
     """Validate, resolve-pin and forward requests to the Lidarr origin."""
 
@@ -45,7 +56,7 @@ class GuardedAsyncTransport(httpx.AsyncBaseTransport):
         self._base = base_url
         self._allow_private_network = allow_private_network
         self._resolver = resolver
-        resolved_verify = True if verify is None else verify
+        resolved_verify = _resolve_verify(verify, default=True)
         self._inner: httpx.AsyncBaseTransport = (
             inner
             if inner is not None
@@ -121,7 +132,7 @@ def build_session(
     verify: bool | ssl.SSLContext | None = None,
 ) -> httpx.AsyncClient:
     """Build the hardened async session injected into ``AsyncLidarr``."""
-    resolved_verify = tls_verify() if verify is None else verify
+    resolved_verify = _resolve_verify(verify, default=tls_verify())
     transport = GuardedAsyncTransport(
         base_url,
         allow_private_network=allow_private_network,

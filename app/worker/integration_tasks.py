@@ -20,11 +20,11 @@ def _refresh_integration_config() -> None:
 
 
 def _refresh_tls_context() -> None:
-    """Best-effort per-process trusted-CA refresh before Lidarr outbound work."""
+    """Best-effort per-process trusted-CA refresh before outbound integration work."""
     try:
-        from app.services.trusted_cas import refresh_tls_context_sync
+        from app.services.trusted_cas import refresh_tls_context_sync_and_reset_targets
 
-        refresh_tls_context_sync()
+        refresh_tls_context_sync_and_reset_targets()
     except Exception:
         logger.warning("Trusted CA TLS context refresh failed", exc_info=True)
 

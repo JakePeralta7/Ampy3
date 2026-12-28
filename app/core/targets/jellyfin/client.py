@@ -1,6 +1,8 @@
 """Jellyfin HTTP client management and connection handling."""
 
+import asyncio
 import logging
+import ssl
 from typing import Any
 
 import httpx
@@ -24,25 +26,54 @@ class JellyfinClient:
         self._base_url = base_url.rstrip("/")
         self._user_id = user_id
         self._client: httpx.AsyncClient | None = None
+        self._client_verify: bool | ssl.SSLContext | None = None
+        self._retired_clients: list[httpx.AsyncClient] = []
+
+    def _build_client(self, verify: bool | ssl.SSLContext) -> httpx.AsyncClient:
+        client = httpx.AsyncClient(base_url=self._base_url, timeout=15.0, verify=verify)
+        client.headers.update(
+            {
+                "Authorization": f'MediaBrowser Token="{self._api_key}"',
+                "Content-Type": "application/json",
+            }
+        )
+        return client
+
+    @staticmethod
+    def _retire_client(client: httpx.AsyncClient) -> bool:
+        """Best-effort close of a stale client when an event loop is running."""
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            return False
+        task = loop.create_task(client.aclose())
+        task.add_done_callback(lambda t: None if t.cancelled() else t.exception())
+        return True
 
     @property
     def client(self) -> httpx.AsyncClient:
         """Return the lazily-created httpx.AsyncClient.
 
-        The client is created once per target instance and reused for its
-        lifetime. Safe because workers run on a single persistent event loop
-        (see ``worker.session.run_async``) and FastAPI is single-loop.
+        Rebuilt when the process TLS trust context changes (custom CA
+        added/removed), so a long-lived target or client picks up the new
+        trust state without a restart. The old client is retired/closed.
+        Safe because workers run on a single persistent event loop (see
+        ``worker.session.run_async``) and FastAPI is single-loop.
         """
+        verify = tls_verify()
+        if (
+            self._client is not None
+            and self._client_verify is not None
+            and self._client_verify is not verify
+        ):
+            retired = self._client
+            self._client = None
+            self._client_verify = None
+            if not self._retire_client(retired):
+                self._retired_clients.append(retired)
         if self._client is None:
-            self._client = httpx.AsyncClient(
-                base_url=self._base_url, timeout=15.0, verify=tls_verify()
-            )
-            self._client.headers.update(
-                {
-                    "Authorization": f'MediaBrowser Token="{self._api_key}"',
-                    "Content-Type": "application/json",
-                }
-            )
+            self._client = self._build_client(verify)
+            self._client_verify = verify
         return self._client
 
     @property
@@ -185,6 +216,12 @@ class JellyfinClient:
     # ─── Lifecycle ────────────────────────────────────────────────
 
     async def close(self) -> None:
+        clients: list[httpx.AsyncClient] = []
         if self._client is not None:
-            await self._client.aclose()
+            clients.append(self._client)
             self._client = None
+            self._client_verify = None
+        clients.extend(self._retired_clients)
+        self._retired_clients.clear()
+        for client in clients:
+            await client.aclose()
