@@ -1,16 +1,16 @@
 /**
  * Lidarr's registered integration renderer: the shared metadata-driven
  * connection card with Lidarr-specific copy, draft-test option warnings,
- * validation summary and the unmatched-artist preview/approval section.
+ * validation summary and a link to the dedicated Missing Artists page.
  */
-import { Alert, fieldErrorsToSummaryItems } from "@ui";
+import { Alert, buttonVariants, fieldErrorsToSummaryItems } from "@ui";
+import { Link } from "react-router-dom";
 import { SettingsErrorSummary } from "../../../components/Settings/SettingsErrorSummary";
 import { draftSelectOptionsFromTest, fieldUsesDraftTestSelectOptions } from "../connectionDraft";
 import type { ConnectionCardDetailsContext } from "../GenericConnectionCard";
 import { type ConnectionCardCopy, GenericConnectionCard } from "../GenericConnectionCard";
 import type { IntegrationRendererProps } from "../rendererRegistry";
 import { LIDARR_CONNECTION_MESSAGES, lidarrConnectionNextStep } from "./connectionPresentation";
-import { LidarrPreviewSection } from "./PreviewSection";
 
 const LIDARR_CONNECTION_COPY: ConnectionCardCopy = {
   changeTitle: (integrationName) => `Change ${integrationName} server?`,
@@ -30,11 +30,9 @@ const OPTION_UNITS: Record<string, { singular: string; plural: string }> = {
 
 function LidarrDetails({
   integration,
-  connection,
   statusOptions: _statusOptions,
   hasCapability,
   draftState,
-  canOperate,
   fieldDomId,
 }: ConnectionCardDetailsContext) {
   const fields = integration.config_fields;
@@ -67,12 +65,24 @@ function LidarrDetails({
         </Alert>
       ))}
       {hasCapability("preview_push") && (
-        <LidarrPreviewSection
-          integrationId={integration.id}
-          connection={connection}
-          draftState={draftState}
-          canOperate={canOperate}
-        />
+        <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border pt-4">
+          <div className="min-w-0">
+            <h4 className="text-sm font-medium text-fg">Missing artists</h4>
+            <p className="mt-1 text-xs text-fg-muted">
+              Preview unmatched artists and add them to Lidarr from the Missing Artists page.
+            </p>
+          </div>
+          <Link
+            to="/missing-artists"
+            className={buttonVariants({
+              variant: "secondary",
+              size: "sm",
+              className: "pointer-coarse:touch-target",
+            })}
+          >
+            Open Missing Artists
+          </Link>
+        </div>
       )}
     </div>
   );

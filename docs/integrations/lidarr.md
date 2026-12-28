@@ -13,7 +13,14 @@ configuration conflict and make no outbound requests.
 
 - **One global Lidarr server**, shared by all sync targets. Settings →
   Connections renders a single **Lidarr** card (`All sync targets`) instead of
-  duplicating a card per Plex/Jellyfin target.
+  duplicating a card per Plex/Jellyfin target, with a link to the dedicated
+  **Missing Artists** page.
+- **Missing Artists page.** The top-level **Missing Artists** navigation item
+  (`/missing-artists`) is always visible. Before Lidarr is configured it shows
+  setup guidance and a link to **Settings → Connections**; once an enabled
+  connection is saved it auto-loads unmatched artists and exposes the preview,
+  filter/search, selection and add tools. The Settings card no longer embeds
+  the preview table.
 - **Manual preview and approval only.** Ampy3 previews unmatched local artists,
   classifies Lidarr lookup matches, and adds only the artists an operator
   explicitly selects and confirms. **Automatic add after sync is not available
@@ -67,6 +74,7 @@ configuration conflict and make no outbound requests.
    guessed and show a warning until you choose one. Changing the URL, key or
    network flags invalidates the test result so you can test again.
 6. Choose the required options, enable **Enable connection**, and save.
+   Open **Missing Artists** in the main navigation to preview and add artists.
    Changing the Lidarr URL on an existing connection asks for confirmation
    because pending local artist-add runs belong to the previous server; a
    confirmed change retires open runs and clears local artist/attempt history
@@ -100,9 +108,13 @@ run. See [Trusted CAs troubleshooting](#troubleshooting).
 
 ## Preview and approval workflow
 
-Once the connection is saved and enabled, use **Preview unmatched artists** in
-the Lidarr card. The preview is read-only: it persists no artist rows and does
-not change the connection revision.
+Once the connection is saved and enabled, open **Missing Artists** in the main
+navigation. The page automatically loads the preview when it opens (use
+**Refresh** to reload both the preview and the connection status/last add run)
+and shows summary tiles, search by artist or match name,
+a match-status filter, bulk **Select exact matches**, and per-row selection.
+The preview is read-only: it persists no artist rows and does not change the
+connection revision.
 
 - Ampy3 groups local playlist tracks that are not matched for at least one
   active sync target by artist and asks Lidarr to look up each name (at most
@@ -125,9 +137,10 @@ not change the connection revision.
   that the action adds artists only; files are downloaded only when **Start
   search for missing albums** was enabled.
 - On confirmation Ampy3 queues one durable, idempotent artist-add run and
-  shows a toast. The preview closes and the connection refreshes; **Last add
-  run** in the status banner shows the queued/running/finished run id, state
-  and counts.
+  shows a toast and an inline queued notice. The preview and selection clear;
+  use **Refresh** to check remaining artists. **Last add run** on the Missing
+  Artists server card and in the Settings status banner shows the
+  queued/running/finished run id, state and counts.
 
 The selection sent to the API is `{selection: [{artist_key,
 foreign_artist_id}]}`. The server re-validates that each artist is still an

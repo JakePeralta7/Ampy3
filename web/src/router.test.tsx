@@ -73,6 +73,7 @@ describe("app router", () => {
     const childPaths = root?.children?.map((child) => child.path) ?? [];
     expect(childPaths).toContain("/settings");
     expect(childPaths).toContain("/login");
+    expect(childPaths).toContain("/missing-artists");
   });
 
   it("fresh install (no session, setup incomplete) lands on /setup through the shipped guard order", async () => {

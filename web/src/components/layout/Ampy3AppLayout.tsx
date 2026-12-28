@@ -18,6 +18,7 @@ import {
   RefreshCw,
   ScrollText,
   Sun,
+  UserRound,
 } from "lucide-react";
 import { Outlet, useLocation, useNavigate } from "react-router-dom";
 import { useAuth } from "../../contexts/AuthContext";
@@ -31,6 +32,7 @@ import { DeezerIcon, YouTubeMusicIcon } from "../ui/SourceIcon";
 const NAV_ITEMS: NavItem[] = [
   { path: "/", label: "Dashboard", icon: LayoutDashboard },
   { path: "/syncs", label: "Syncs", icon: Music2 },
+  { path: "/missing-artists", label: "Missing Artists", icon: UserRound },
   {
     path: "/explore",
     label: "Explore",

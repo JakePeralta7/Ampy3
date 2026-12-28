@@ -79,7 +79,7 @@ Ampy3 turns YouTube Music playlists into first-class playlists in your self-host
 ![Settings — API tokens](assets/screenshots/settings-tokens.png)
 ![Settings on mobile](assets/screenshots/mobile-settings-network.png)
 
-On first launch Ampy3 walks you through selecting your Plex or Jellyfin server. Other pages (Dashboard, Syncs, Explore, Audit Log, Settings) unlock once a target server is configured.
+On first launch Ampy3 walks you through selecting your Plex or Jellyfin server. Other pages (Dashboard, Syncs, Missing Artists, Explore, Audit Log, Settings) unlock once a target server is configured.
 
 ## Stack
 

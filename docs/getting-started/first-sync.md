@@ -9,7 +9,7 @@ Open `http://localhost:8000`. The first page is the **Setup wizard**.
 - **Plex:** click *Connect Plex*. Ampy3 uses Plex's server discovery — pick your server from the list. A long-lived token is stored in the database (`app/api/targets.py`).
 - **Jellyfin:** enter your base URL and an API key.
 
-The Dashboard, Syncs, Explore, Audit Log, and Settings pages unlock once a target server is configured.
+The Dashboard, Syncs, Missing Artists, Explore, Audit Log, and Settings pages unlock once a target server is configured.
 
 ![Plex server setup](../assets/screenshots/plex-setup.png)
 

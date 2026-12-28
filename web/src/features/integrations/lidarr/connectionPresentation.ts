@@ -20,20 +20,20 @@ export function lidarrConnectionNextStep(
   }
   switch (connection.state) {
     case "disabled":
-      return "The connection is disabled. Enable it and save to preview unmatched artists and add them to Lidarr.";
+      return "The connection is disabled. Enable it and save to use Missing Artists and add artists to Lidarr.";
     case "disconnected":
       return "The connection was disconnected and its stored API key was cleared. Re-enter the API key and enable the connection to reconnect.";
     case "circuit_open":
       if (connection.last_error_code === "credential_rejected") {
-        return "Lidarr rejected the API key. Update the API key and save, then preview unmatched artists again.";
+        return "Lidarr rejected the API key. Update the API key and save, then reload Missing Artists.";
       }
       return "Lidarr operations are paused by the circuit breaker. Review the last error and update the connection before trying again.";
     case "half_open":
       return "The connection is half-open; the next request probes Lidarr to confirm recovery.";
     default:
       if (connection.last_error_code || connection.last_error_summary) {
-        return "Review the last error, fix the cause, then preview unmatched artists again.";
+        return "Review the last error, fix the cause, then reload Missing Artists.";
       }
-      return "The connection is healthy. Preview unmatched artists to add missing artists to Lidarr.";
+      return "The connection is healthy. Open Missing Artists to add missing artists to Lidarr.";
   }
 }

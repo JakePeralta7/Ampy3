@@ -118,6 +118,131 @@ const trustedCasResponse = [
   },
 ];
 
+const lidarrIntegrationResponse = {
+  id: "lidarr",
+  display_name: "Lidarr",
+  scope: "global",
+  capabilities: ["manual_push", "preview_push", "test_connection"],
+  config_fields: [
+    {
+      key: "base_url",
+      label: "Lidarr URL",
+      type: "url",
+      secret: false,
+      required: true,
+      confirm_on_change: true,
+    },
+    {
+      key: "api_key",
+      label: "API key",
+      type: "password",
+      secret: true,
+      required: false,
+      confirm_on_change: false,
+    },
+    {
+      key: "root_folder_path",
+      label: "Root folder",
+      type: "select",
+      secret: false,
+      required: true,
+      confirm_on_change: false,
+    },
+    {
+      key: "quality_profile_id",
+      label: "Quality profile",
+      type: "select",
+      secret: false,
+      required: true,
+      confirm_on_change: false,
+    },
+    {
+      key: "metadata_profile_id",
+      label: "Metadata profile",
+      type: "select",
+      secret: false,
+      required: true,
+      confirm_on_change: false,
+    },
+  ],
+};
+
+const lidarrConnectionResponse = {
+  integration_id: "lidarr",
+  target_id: "__global__",
+  target_name: "All sync targets",
+  configured: true,
+  enabled: true,
+  auto_push: false,
+  state: "ok",
+  revision: 2,
+  config: {
+    base_url: "https://lidarr.internal.example.test:8686",
+    root_folder_path: "/music",
+    quality_profile_id: 2,
+    metadata_profile_id: 3,
+    monitor_option: "future",
+    search_for_missing_albums: false,
+    allow_private_network: false,
+    allow_insecure_http: false,
+  },
+  secrets_set: { api_key: true },
+  token_set: false,
+  created_by: "owner",
+  last_used_at: null,
+  last_success_at: "2026-01-01T00:00:00Z",
+  last_error_code: null,
+  last_error_summary: null,
+  managed_task_counts: {},
+  last_reconcile: null,
+  last_add_run: null,
+};
+
+const lidarrPreviewResponse = {
+  items: [
+    {
+      artist_key: "artist:very-long-example-artist",
+      artist_display: "The Very Long Example Artist Name That Should Wrap Cleanly At Narrow Widths",
+      track_count: 3,
+      match_state: "ready",
+      candidates: [
+        {
+          foreign_artist_id: "11111111-1111-4111-8111-111111111111",
+          artist_name:
+            "The Very Long Example Artist Name That Should Wrap Cleanly At Narrow Widths",
+          disambiguation: null,
+          in_lidarr: false,
+        },
+      ],
+      message: null,
+    },
+    {
+      artist_key: "artist:ambiguous-example",
+      artist_display: "Another Example Artist",
+      track_count: 1,
+      match_state: "ambiguous",
+      candidates: [
+        {
+          foreign_artist_id: "22222222-2222-4222-8222-222222222222",
+          artist_name: "Another Example Artist",
+          disambiguation: "UK",
+          in_lidarr: false,
+        },
+        {
+          foreign_artist_id: "33333333-3333-4333-8333-333333333333",
+          artist_name: "Another Example Artist",
+          disambiguation: "US",
+          in_lidarr: false,
+        },
+      ],
+      message: "Multiple Lidarr artists share this name; choose one.",
+    },
+  ],
+  unmatched_count: 2,
+  already_in_lidarr_count: 0,
+  truncated: false,
+};
+
 const tracksResponse = {
   playlist_id: "playlist-1",
   source: "youtube_music",
@@ -197,6 +322,24 @@ async function mockApi(page: Page) {
     }
     if (path === "/api/v1/settings/trusted-cas" && route.request().method() === "GET") {
       return json(trustedCasResponse);
+    }
+    if (path === "/api/v1/integrations" && route.request().method() === "GET") {
+      return json([lidarrIntegrationResponse]);
+    }
+    if (path === "/api/v1/integrations/lidarr/connections" && route.request().method() === "GET") {
+      return json([lidarrConnectionResponse]);
+    }
+    if (
+      path === "/api/v1/integrations/lidarr/connections/__global__/preview" &&
+      route.request().method() === "POST"
+    ) {
+      return json(lidarrPreviewResponse);
+    }
+    if (
+      path === "/api/v1/integrations/lidarr/connections/__global__/push" &&
+      route.request().method() === "POST"
+    ) {
+      return json({ delivery_id: 42, correlation_id: "corr-lidarr" });
     }
     if (path === "/api/auth/oidc/config") return json({ enabled: false });
     if (path === "/api/auth/me") {
@@ -304,6 +447,43 @@ test("audit log reflows to cards at 320px and keeps the table on desktop", async
     await expect(page.getByRole("cell", { name: AUDIT_SUMMARY })).toBeVisible();
   }
   await expectNoHorizontalScroll(page);
+});
+
+test("missing artists page fits before Lidarr is configured", async ({ page }, testInfo) => {
+  const is320 = testInfo.project.name === "chromium-mobile-320";
+  await page.route("**/api/v1/integrations/lidarr/connections", (route) =>
+    route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify([]),
+    }),
+  );
+  await page.goto("/missing-artists");
+  await expect(page.getByRole("heading", { name: "Missing Artists", level: 1 })).toBeVisible();
+  await expect(page.getByText("Lidarr isn't configured yet")).toBeVisible();
+  const configureLink = page.getByRole("link", { name: "Configure Lidarr" });
+  await expect(configureLink).toBeVisible();
+  await expectNoHorizontalScroll(page);
+  if (is320) {
+    await expectTouchTarget(configureLink);
+    await shot(page, "missing-artists-not-configured");
+    await expectNoSeriousAxe(page);
+  }
+});
+
+test("missing artists page fits when Lidarr preview is ready", async ({ page }, testInfo) => {
+  const is320 = testInfo.project.name === "chromium-mobile-320";
+  await page.goto("/missing-artists");
+  await expect(page.getByRole("heading", { name: "Missing Artists", level: 1 })).toBeVisible();
+  await expect(page.getByText("2 unmatched artists · 0 already in Lidarr")).toBeVisible();
+  await expect(page.getByRole("list", { name: "Artists missing from Lidarr" })).toBeVisible();
+  await expectNoHorizontalScroll(page);
+  if (is320) {
+    await expectTouchTarget(page.getByRole("button", { name: "Refresh" }));
+    await expectTouchTarget(page.getByRole("button", { name: "Add 0 selected artists to Lidarr" }));
+    await shot(page, "missing-artists");
+    await expectNoSeriousAxe(page);
+  }
 });
 
 test("dashboard and login have no horizontal scroll at 320px", async ({ page }, testInfo) => {

@@ -78,8 +78,8 @@ connection-defining fields invalidates the test result. Integration ids are
 open strings; custom presentation (for example
 `dispatch/ConnectionCard`, which adds Dispatch copy, project/resolve-status
 test details and track-tasks management, and `lidarr/ConnectionCard`, which
-adds Lidarr copy, draft-test option warnings and the unmatched-artist
-preview/approval table) is wired at the registry composition root, not in the
+adds Lidarr copy, draft-test option warnings and a link to the dedicated
+`/missing-artists` page) is wired at the registry composition root, not in the
 page. The page must not import `features/integrations/dispatch/*` or
 `features/integrations/lidarr/*` directly; a source-scan test enforces that
 boundary. Lidarr's draft-test selects only need URL/key/network flags before

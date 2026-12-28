@@ -4,6 +4,7 @@ import { resolve } from "node:path";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { HttpResponse, http } from "msw";
+import { MemoryRouter } from "react-router-dom";
 import { beforeEach, describe, expect, it } from "vitest";
 
 import type { IntegrationOut } from "../api/integrations";
@@ -34,7 +35,9 @@ function renderPage(rendererRegistry?: IntegrationRendererRegistry) {
   });
   return render(
     <QueryClientProvider client={client}>
-      <ConnectionsSettingsPage rendererRegistry={rendererRegistry} />
+      <MemoryRouter>
+        <ConnectionsSettingsPage rendererRegistry={rendererRegistry} />
+      </MemoryRouter>
     </QueryClientProvider>,
   );
 }
@@ -267,7 +270,13 @@ describe("ConnectionsSettingsPage", () => {
     ).toBeInTheDocument();
     expect(await screen.findByRole("heading", { name: "Lidarr server" })).toBeInTheDocument();
     expect(screen.getAllByLabelText("Lidarr URL")).toHaveLength(1);
-    expect(screen.getByRole("button", { name: "Preview unmatched artists" })).toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "Preview unmatched artists" }),
+    ).not.toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Open Missing Artists" })).toHaveAttribute(
+      "href",
+      "/missing-artists",
+    );
   });
 
   it("renders a custom renderer supplied by the composition registry without editing the page", async () => {

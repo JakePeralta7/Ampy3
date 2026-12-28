@@ -1,7 +1,7 @@
 import { QueryClientProvider } from "@tanstack/react-query";
-import { FirstRunShell } from "@ui";
+import { FirstRunShell, PageLayout, Skeleton } from "@ui";
 import { ReactRouterUiProvider } from "@ui/adapters/react-router";
-import { Lock, SlidersHorizontal } from "lucide-react";
+import { Lock, SlidersHorizontal, UserRound } from "lucide-react";
 import { lazy, Suspense } from "react";
 import { createBrowserRouter, Navigate, type RouteObject } from "react-router-dom";
 import { createQueryClient } from "./api/query-client";
@@ -73,6 +73,15 @@ const TrustedCasSettingsPage = lazy(() =>
   })),
 );
 
+// Missing Artists is lazy-loaded to keep the preview workspace and its stats
+// out of the entry chunk (which sits at the 795 KB budget). The page opens
+// with the shared PageLayout shell while its chunk loads.
+const MissingArtistsPage = lazy(() =>
+  import("./pages/MissingArtists").then((module) => ({
+    default: module.MissingArtistsPage,
+  })),
+);
+
 /**
  * Route-level loading fallback for the lazy setup chunk: the real
  * first-run shell (same brand row, title, and footer the wizard renders)
@@ -114,6 +123,26 @@ function TrustedCasSettingsLoadingFallback() {
     >
       <div className="min-h-40 border border-border bg-bg-muted" aria-hidden="true" />
     </SettingsPageLayout>
+  );
+}
+
+function MissingArtistsLoadingFallback() {
+  return (
+    <PageLayout
+      title="Missing Artists"
+      subtitle="Preview unmatched artists from your synced playlists and add them to Lidarr"
+      icon={<UserRound size={28} className="text-fg-muted" aria-hidden="true" />}
+    >
+      <div className="space-y-4" aria-hidden="true">
+        <Skeleton className="h-28" />
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
+          <Skeleton className="h-24" />
+          <Skeleton className="h-24" />
+          <Skeleton className="h-24" />
+          <Skeleton className="h-24" />
+        </div>
+      </div>
+    </PageLayout>
   );
 }
 
@@ -175,6 +204,14 @@ export const routes: RouteObject[] = [
   {
     path: "/syncs",
     element: protectedServer(<SyncsPage />),
+  },
+  {
+    path: "/missing-artists",
+    element: protectedServer(
+      <Suspense fallback={<MissingArtistsLoadingFallback />}>
+        <MissingArtistsPage />
+      </Suspense>,
+    ),
   },
   {
     path: "/explore",

@@ -10,6 +10,14 @@ changes are recorded in git history and GitHub releases.
 
 ### Added
 
+- Dedicated top-level **Missing Artists** page (`/missing-artists`): always
+  visible with setup/connection guidance when Lidarr is not configured,
+  disabled, disconnected or paused by the credential circuit; when Lidarr is
+  ready it auto-loads unmatched artists and adds summary tiles, search and
+  match-status filters, bulk exact-match selection, responsive artist rows,
+  confirmation and post-queue feedback. The Lidarr Settings card now links to
+  the page instead of embedding the preview/approval table; docs and tests
+  updated.
 - **Trusted CAs** settings page and custom-CA outbound TLS trust: add, list,
   view and delete PEM certificate authorities under **Settings → Trusted CAs**
   (`/api/v1/settings/trusted-cas`, admin session + CSRF, API-token/MCP
@@ -41,8 +49,8 @@ changes are recorded in git history and GitHub releases.
   change, audit events, and disconnect that leaves Lidarr artists untouched.
   Settings →
   Connections gains a registered Lidarr renderer wrapping the generic card
-  with preview/approval UX, option warnings, stale-option blocking and a11y
-  coverage; automatic add after sync is deferred/off. Includes Alembic
+  with option warnings, stale-option blocking, a link to the Missing Artists
+  page and a11y coverage; automatic add after sync is deferred/off. Includes Alembic
   migration `002_lidarr_integration`, OpenAPI/TS/client generated models,
   docs (`docs/integrations/lidarr.md`) and hashed lockfile exports.
 - Unified release versioning across the app, `ampy3-client` and `ampy3-mcp`:
