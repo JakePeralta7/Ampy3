@@ -237,8 +237,10 @@ function PreviewRow({
           <div className="flex items-center justify-between gap-2 border-t border-border/60 pt-2 lg:block lg:border-0 lg:pt-0">
             <span className="text-caption font-medium text-fg-muted lg:hidden">Tracks</span>
             <span
+              role="note"
               className="text-sm tabular-nums text-fg"
               title={`${row.track_count} ${trackLabel}`}
+              aria-label={`${row.track_count} ${trackLabel}`}
             >
               {row.track_count}
             </span>
@@ -246,8 +248,10 @@ function PreviewRow({
           <div className="flex items-center justify-between gap-2 border-t border-border/60 pt-2 lg:block lg:border-0 lg:pt-0">
             <span className="text-caption font-medium text-fg-muted lg:hidden">Playlists</span>
             <span
+              role="note"
               className="text-sm tabular-nums text-fg"
               title={`${row.playlist_count} ${playlistLabel}`}
+              aria-label={`${row.playlist_count} ${playlistLabel}`}
             >
               {row.playlist_count}
             </span>

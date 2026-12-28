@@ -293,21 +293,21 @@ def _sort_artist_groups(
         return sorted(
             groups,
             key=lambda group: (
-                len(group.tracks),
+                -len(group.tracks) if reverse else len(group.tracks),
                 group.artist_display.casefold(),
                 group.artist_key,
             ),
-            reverse=reverse,
         )
     if sort_by == "playlists":
         return sorted(
             groups,
             key=lambda group: (
-                playlist_counts.get(group.artist_key, 0),
+                -playlist_counts.get(group.artist_key, 0)
+                if reverse
+                else playlist_counts.get(group.artist_key, 0),
                 group.artist_display.casefold(),
                 group.artist_key,
             ),
-            reverse=reverse,
         )
     return sorted(
         groups,
@@ -388,25 +388,21 @@ async def preview_connection(
     misses = [group for group in selected_groups if group.artist_key not in lookup_by_key]
 
     if selected_groups:
+        fresh_lookups: dict[str, list[dict[str, Any]]] = {}
+        fetched_existing_ids: frozenset[str] | None = None
         try:
             if existing_ids is None or misses:
                 async with LidarrGateway(config, api_key) as gateway:
                     async with asyncio.timeout(PREVIEW_DEADLINE_SECONDS):
                         if existing_ids is None:
                             existing_ids = await gateway.list_artist_foreign_ids()
-                            await lidarr_cache.set_existing_artist_ids(
-                                connection.id, connection.revision, existing_ids
-                            )
+                            fetched_existing_ids = existing_ids
                         for index, group in enumerate(misses):
                             if index > 0 and PREVIEW_LOOKUP_SPACING_SECONDS > 0:
                                 await asyncio.sleep(PREVIEW_LOOKUP_SPACING_SECONDS)
                             results = await gateway.lookup_artist(group.artist_display)
                             lookup_by_key[group.artist_key] = results
-                            await lidarr_cache.set_lookup_results(
-                                connection.id,
-                                connection.revision,
-                                {group.artist_key: results},
-                            )
+                            fresh_lookups[group.artist_key] = results
         except TimeoutError as exc:
             raise UpstreamUnavailableError(
                 "Loading missing artists from Lidarr timed out. Check that Lidarr is reachable "
@@ -414,6 +410,14 @@ async def preview_connection(
             ) from exc
         except LidarrGatewayError as exc:
             raise UpstreamUnavailableError(exc.message) from exc
+        # Cache writes are best-effort and bounded independently, so a slow
+        # Valkey cannot consume the Lidarr request deadline.
+        if fetched_existing_ids is not None:
+            await lidarr_cache.set_existing_artist_ids(
+                connection.id, connection.revision, fetched_existing_ids
+            )
+        if fresh_lookups:
+            await lidarr_cache.set_lookup_results(connection.id, connection.revision, fresh_lookups)
         assert existing_ids is not None
     else:
         existing_ids = frozenset()

@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import ssl
+import time
 import uuid
 from datetime import UTC, datetime, timedelta
 from typing import Any, ClassVar
@@ -1367,11 +1368,11 @@ async def test_preview_counts_playlists_and_sorts_before_paginating(
         sort_order="desc",
     )
     assert [item.artist_display for item in tracks_desc.items] == [
-        "Radiohead",
         "Artist X",
-        "Nobody",
-        "Nirvana",
+        "Radiohead",
         "Known Artist",
+        "Nirvana",
+        "Nobody",
     ]
     assert [item.track_count for item in tracks_desc.items] == [2, 2, 1, 1, 1]
 
@@ -1384,10 +1385,10 @@ async def test_preview_counts_playlists_and_sorts_before_paginating(
         sort_order="desc",
     )
     assert [item.artist_display for item in playlists_desc.items] == [
-        "Radiohead",
-        "Nirvana",
-        "Known Artist",
         "Artist X",
+        "Known Artist",
+        "Nirvana",
+        "Radiohead",
         "Nobody",
     ]
     assert [item.playlist_count for item in playlists_desc.items] == [2, 2, 2, 2, 1]
@@ -1448,6 +1449,36 @@ async def test_preview_cache_failures_are_fail_open(
     assert response.unmatched_count == 5
     assert len(fake_gateway.lookup_calls) == 5
     assert fake_gateway.existing_list_calls == 1
+
+
+async def test_preview_slow_cache_is_bounded_and_fail_open(
+    session, fake_gateway, audit_events, enqueued_runs, listing_cache, monkeypatch
+) -> None:
+    monkeypatch.setattr(lidarr_service, "PREVIEW_LOOKUP_SPACING_SECONDS", 0.0)
+    monkeypatch.setattr(lidarr_cache, "CACHE_OPERATION_TIMEOUT_SECONDS", 0.02)
+
+    def slow_get(_key: str) -> str | None:
+        time.sleep(0.5)
+        return None
+
+    def slow_setex(_key: str, _ttl: int, _value: str) -> None:
+        time.sleep(0.5)
+
+    monkeypatch.setattr(listing_cache, "get", slow_get)
+    monkeypatch.setattr(listing_cache, "setex", slow_setex)
+    await _seed_unmatched_tracks(session)
+    await _save_lidarr(session)
+    _configure_fake_preview(fake_gateway)
+
+    started = time.monotonic()
+    response = await integrations_api.preview_connection(
+        "lidarr", GLOBAL_TARGET_ID, db=session, _user=USER
+    )
+    elapsed = time.monotonic() - started
+    assert response.unmatched_count == 5
+    assert len(fake_gateway.lookup_calls) == 5
+    assert fake_gateway.existing_list_calls == 1
+    assert elapsed < 0.4
 
 
 # ── Push validation / worker tests ──────────────────────────────

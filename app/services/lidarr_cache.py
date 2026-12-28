@@ -25,6 +25,7 @@ logger = logging.getLogger(__name__)
 
 LOOKUP_CACHE_TTL_SECONDS = 1800
 EXISTING_ARTIST_IDS_CACHE_TTL_SECONDS = 300
+CACHE_OPERATION_TIMEOUT_SECONDS = 0.5
 _CACHE_ROOT = "ampy3:lidarr:listing:v1"
 
 
@@ -112,7 +113,8 @@ async def get_lookup_results(
         return [client.get(cache_key) for cache_key in cache_keys]
 
     try:
-        raw_values = await asyncio.to_thread(_read)
+        async with asyncio.timeout(CACHE_OPERATION_TIMEOUT_SECONDS):
+            raw_values = await asyncio.to_thread(_read)
     except Exception as exc:  # noqa: BLE001 - cache must never block the listing
         logger.debug("Lidarr lookup cache read failed (non-fatal): %s", exc)
         return {}
@@ -146,7 +148,8 @@ async def set_lookup_results(
             client.setex(cache_key, LOOKUP_CACHE_TTL_SECONDS, payload)
 
     try:
-        await asyncio.to_thread(_write)
+        async with asyncio.timeout(CACHE_OPERATION_TIMEOUT_SECONDS):
+            await asyncio.to_thread(_write)
     except Exception as exc:  # noqa: BLE001 - cache must never block the listing
         logger.debug("Lidarr lookup cache write failed (non-fatal): %s", exc)
 
@@ -158,7 +161,8 @@ async def get_existing_artist_ids(
     """Return the cached Lidarr artist MusicBrainz ID set, or ``None`` on miss."""
     cache_key = existing_artist_ids_cache_key(connection_id, revision)
     try:
-        raw = await asyncio.to_thread(_sync_client().get, cache_key)
+        async with asyncio.timeout(CACHE_OPERATION_TIMEOUT_SECONDS):
+            raw = await asyncio.to_thread(_sync_client().get, cache_key)
     except Exception as exc:  # noqa: BLE001 - cache must never block the listing
         logger.debug("Lidarr existing-artist cache read failed (non-fatal): %s", exc)
         return None
@@ -186,7 +190,8 @@ async def set_existing_artist_ids(
         _sync_client().setex(cache_key, EXISTING_ARTIST_IDS_CACHE_TTL_SECONDS, payload)
 
     try:
-        await asyncio.to_thread(_write)
+        async with asyncio.timeout(CACHE_OPERATION_TIMEOUT_SECONDS):
+            await asyncio.to_thread(_write)
     except Exception as exc:  # noqa: BLE001 - cache must never block the listing
         logger.debug("Lidarr existing-artist cache write failed (non-fatal): %s", exc)
 
