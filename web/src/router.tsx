@@ -73,7 +73,7 @@ const TrustedCasSettingsPage = lazy(() =>
   })),
 );
 
-// Missing Artists is lazy-loaded to keep the preview workspace and its stats
+// Missing Artists is lazy-loaded to keep the listing workspace and its stats
 // out of the entry chunk (which sits at the 795 KB budget). The page opens
 // with the shared PageLayout shell while its chunk loads.
 const MissingArtistsPage = lazy(() =>
@@ -130,7 +130,7 @@ function MissingArtistsLoadingFallback() {
   return (
     <PageLayout
       title="Missing Artists"
-      subtitle="Preview unmatched artists from your synced playlists and add them to Lidarr"
+      subtitle="Find unmatched artists from your synced playlists and add them to Lidarr"
       icon={<UserRound size={28} className="text-fg-muted" aria-hidden="true" />}
     >
       <div className="space-y-4" aria-hidden="true">

@@ -224,7 +224,7 @@ class IntegrationPreviewArtist(BaseModel):
 
 
 class IntegrationPreviewResponse(BaseModel):
-    """Read-only unmatched-artist preview against Lidarr."""
+    """Read-only page of unmatched artists classified against Lidarr."""
 
     items: list[IntegrationPreviewArtist] = Field(default_factory=list)
     unmatched_count: int = 0

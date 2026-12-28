@@ -471,7 +471,7 @@ test("missing artists page fits before Lidarr is configured", async ({ page }, t
   }
 });
 
-test("missing artists page fits when Lidarr preview is ready", async ({ page }, testInfo) => {
+test("missing artists page fits when Lidarr results are ready", async ({ page }, testInfo) => {
   const is320 = testInfo.project.name === "chromium-mobile-320";
   await page.goto("/missing-artists");
   await expect(page.getByRole("heading", { name: "Missing Artists", level: 1 })).toBeVisible();

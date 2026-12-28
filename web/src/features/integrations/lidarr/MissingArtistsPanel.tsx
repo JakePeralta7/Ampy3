@@ -210,6 +210,7 @@ export function LidarrMissingArtistsPanel({ integrationId, connection }: Missing
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
   const [statusFilter, setStatusFilter] = useState("all");
+  const [offset, setOffset] = useState(0);
   const generation = useRef(0);
   const lastConnectionKey = useRef<string | null>(null);
   const refreshButtonRef = useRef<HTMLButtonElement>(null);
@@ -228,7 +229,7 @@ export function LidarrMissingArtistsPanel({ integrationId, connection }: Missing
   ].join("|");
   const interactionDisabled = pushing;
 
-  const loadPreview = async () => {
+  const loadPreview = async (nextOffset = offset) => {
     generation.current += 1;
     const requestGeneration = generation.current;
     setError(null);
@@ -239,7 +240,10 @@ export function LidarrMissingArtistsPanel({ integrationId, connection }: Missing
     setConfirmOpen(false);
     setLoading(true);
     try {
-      const preview = await previewMutation.mutateAsync(connection.target_id);
+      const preview = await previewMutation.mutateAsync({
+        targetId: connection.target_id,
+        offset: nextOffset,
+      });
       if (requestGeneration !== generation.current) return;
       setResult(preview);
     } catch (err) {
@@ -251,7 +255,7 @@ export function LidarrMissingArtistsPanel({ integrationId, connection }: Missing
   };
 
   // Auto-load whenever the saved connection becomes ready or changes
-  // (save/reload/disconnect/base-URL change). Any in-flight preview from the
+  // (save/reload/disconnect/base-URL change). Any in-flight request from the
   // previous connection is ignored by the generation guard.
   // biome-ignore lint/correctness/useExhaustiveDependencies: connectionKey captures connection changes; loadPreview uses the latest render closure
   useEffect(() => {
@@ -259,7 +263,8 @@ export function LidarrMissingArtistsPanel({ integrationId, connection }: Missing
     lastConnectionKey.current = connectionKey;
     setSearchQuery("");
     setStatusFilter("all");
-    void loadPreview();
+    setOffset(0);
+    void loadPreview(0);
   }, [connectionKey]);
 
   useEffect(() => {
@@ -278,10 +283,19 @@ export function LidarrMissingArtistsPanel({ integrationId, connection }: Missing
   }, [loading]);
 
   const handleRefresh = () => {
-    void loadPreview();
+    void loadPreview(offset);
     void queryClient.invalidateQueries({
       queryKey: QUERY_KEYS.integrationConnections(integrationId),
     });
+  };
+
+  const handlePageChange = (nextOffset: number) => {
+    if (loading || pushing || nextOffset < 0) return;
+    retryFocusPending.current = true;
+    setSearchQuery("");
+    setStatusFilter("all");
+    setOffset(nextOffset);
+    void loadPreview(nextOffset);
   };
 
   const items = result?.items ?? [];
@@ -388,6 +402,7 @@ export function LidarrMissingArtistsPanel({ integrationId, connection }: Missing
       setResult(null);
       setSelected({});
       setChosen({});
+      setOffset(0);
       setSuccessMessage(
         `Queued ${selection.length} ${selection.length === 1 ? "artist" : "artists"} to add to Lidarr. Lidarr will process the request in the background; refresh to see what remains.`,
       );
@@ -403,6 +418,12 @@ export function LidarrMissingArtistsPanel({ integrationId, connection }: Missing
   const metadataProfile = savedConfigString(connection, "metadata_profile_id") || "saved";
   const confirmMessage = `Root folder: ${rootFolder}; quality profile: #${qualityProfile}; metadata profile: #${metadataProfile}. This adds artists only. Files are downloaded only if you enabled Start search for missing albums.`;
   const lastRun = lastAddRunText(connection);
+  const pageStart = items.length > 0 ? offset + 1 : 0;
+  const pageEnd = offset + items.length;
+  const hasPreviousPage = offset > 0;
+  const hasNextPage = Boolean(result?.truncated);
+  const showPager = hasPreviousPage || hasNextPage;
+  const pageHint = result && (result.truncated || offset > 0) ? "On this page" : undefined;
 
   return (
     <div className="space-y-6">
@@ -526,27 +547,58 @@ export function LidarrMissingArtistsPanel({ integrationId, connection }: Missing
             <StatCard
               label="Ready to add"
               value={readyCount}
-              hint={result.truncated ? "In this preview" : undefined}
+              hint={pageHint}
               icon={<CheckCircle2 size={18} aria-hidden="true" />}
               iconClassName="bg-success-500/10 text-success-500"
             />
             <StatCard
               label="Choose a match"
               value={ambiguousCount}
-              hint={result.truncated ? "In this preview" : undefined}
+              hint={pageHint}
               icon={<AlertCircle size={18} aria-hidden="true" />}
               iconClassName="bg-warning-50/10 text-warning-700"
             />
             <StatCard
               label="Already in Lidarr"
               value={result.already_in_lidarr_count}
+              hint={pageHint}
               icon={<ListMusic size={18} aria-hidden="true" />}
             />
           </div>
 
-          {result.truncated && (
-            <Alert variant="warning" role="status">
-              <p className="text-sm">Showing the first 20 unmatched artists.</p>
+          {(result.truncated || offset > 0) && (
+            <Alert
+              variant="warning"
+              role="status"
+              className="flex flex-wrap items-center justify-between gap-3"
+            >
+              <p className="text-sm">
+                Showing {pageStart}–{pageEnd} of {result.unmatched_count} unmatched artists.
+              </p>
+              {showPager && (
+                <div className="flex flex-wrap items-center gap-2">
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    size="sm"
+                    onClick={() => handlePageChange(Math.max(0, offset - 20))}
+                    disabled={!hasPreviousPage || loading || pushing}
+                    className="pointer-coarse:touch-target"
+                  >
+                    Previous
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    size="sm"
+                    onClick={() => handlePageChange(offset + 20)}
+                    disabled={!hasNextPage || loading || pushing}
+                    className="pointer-coarse:touch-target"
+                  >
+                    Next
+                  </Button>
+                </div>
+              )}
             </Alert>
           )}
 

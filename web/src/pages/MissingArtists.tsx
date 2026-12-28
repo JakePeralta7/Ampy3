@@ -2,7 +2,7 @@
  * Top-level Missing Artists workspace. Always visible so operators can
  * discover the Lidarr workflow before configuring a connection; once Lidarr is
  * configured and enabled it auto-loads unmatched artists and exposes the
- * preview/approval/add tools.
+ * matching/approval/add tools.
  */
 import { buttonVariants, Card, EmptyState, PageLayout, Skeleton } from "@ui";
 import { Plug, UserRound } from "lucide-react";
@@ -21,7 +21,7 @@ function PageShell({ children }: { children: React.ReactNode }) {
   return (
     <PageLayout
       title="Missing Artists"
-      subtitle="Preview unmatched artists from your synced playlists and add them to Lidarr"
+      subtitle="Find unmatched artists from your synced playlists and add them to Lidarr"
       icon={<UserRound size={28} className="text-fg-muted" aria-hidden="true" />}
     >
       {children}
@@ -119,7 +119,7 @@ export function MissingArtistsPage() {
   if (!integration || !connection || !operable) {
     let title = "Lidarr isn't configured yet";
     let description =
-      "Missing Artists compares artists from your synced playlists with Lidarr and lets you preview and add them. Configure your Lidarr server in Settings → Connections to get started.";
+      "Missing Artists compares artists from your synced playlists with Lidarr and lets you add them. Configure your Lidarr server in Settings → Connections to get started.";
     let cta = "Configure Lidarr";
 
     if (connection && state === "disconnected") {

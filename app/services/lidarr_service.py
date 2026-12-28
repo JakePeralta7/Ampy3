@@ -1,6 +1,6 @@
-"""Lidarr integration services: unmatched preview and durable manual artist adds.
+"""Lidarr integration services: unmatched-artist listing and durable manual artist adds.
 
-The preview path is read-only (persists nothing). The add path writes a
+The listing path is read-only (persists nothing). The add path writes a
 durable ``lidarr_add_run`` outbox row plus per-artist ``lidarr_artist_add``
 idempotency rows keyed by ``(connection_id, foreign_artist_id)``. Secret
 material (the decrypted API key) never leaves this module's local call frames
@@ -67,7 +67,7 @@ MAX_RUN_ATTEMPTS = 3
 RUN_LEASE_DURATION = timedelta(minutes=15)
 RUN_BACKOFF_SECONDS: tuple[float, ...] = (60.0, 300.0, 900.0)
 PREVIEW_LOOKUP_SPACING_SECONDS = 0.2
-PREVIEW_DEADLINE_SECONDS = 20.0
+PREVIEW_DEADLINE_SECONDS = 55.0
 ADD_REQUEST_SPACING_SECONDS = 0.5
 
 CONNECTION_STATE_OK = "ok"
@@ -150,7 +150,7 @@ def _integration_class(integration_id: str) -> type:
 def _require_preview_integration(integration_id: str) -> type:
     integration = _integration_class(integration_id)
     if not any(capability.value == "preview_push" for capability in integration.capabilities):
-        raise NotFoundError(f"Integration '{integration_id}' does not support unmatched previews.")
+        raise NotFoundError(f"Integration '{integration_id}' does not support unmatched artists.")
     return integration
 
 
@@ -274,8 +274,9 @@ async def preview_connection(
     integration_id: str,
     target_id: str,
     actor_user_id: str | None = None,
+    offset: int = 0,
 ) -> PreviewResultView:
-    """Read-only Lidarr lookup/classification preview for unmatched local artists."""
+    """Read-only Lidarr lookup/classification page for unmatched local artists."""
     integration = _require_preview_integration(integration_id)
     connection = await _require_enabled_connection(
         session, integration=integration, integration_id=integration_id, target_id=target_id
@@ -286,7 +287,7 @@ async def preview_connection(
     ):
         raise ConflictError(
             "Lidarr rejected the API key (HTTP 401). "
-            "Update the API key and save before previewing.",
+            "Update the API key and save before loading Missing Artists.",
             details={"code": "credential_circuit_open"},
         )
     config = _connection_config(connection)
@@ -296,7 +297,8 @@ async def preview_connection(
     await refresh_tls_context(session)
     grouping = await load_unmatched_artist_groups(session)
     all_groups = list(grouping.artists)
-    selected_groups = all_groups[:MAX_PREVIEW_CANDIDATES]
+    page_offset = max(0, int(offset))
+    selected_groups = all_groups[page_offset : page_offset + MAX_PREVIEW_CANDIDATES]
 
     items: list[PreviewArtistView] = []
     try:
@@ -331,8 +333,8 @@ async def preview_connection(
                     )
     except TimeoutError as exc:
         raise UpstreamUnavailableError(
-            "Lidarr preview timed out. Try again with fewer unmatched artists "
-            "or a reachable server."
+            "Loading missing artists from Lidarr timed out. Check that Lidarr is reachable "
+            "and try Refresh."
         ) from exc
     except LidarrGatewayError as exc:
         raise UpstreamUnavailableError(exc.message) from exc
@@ -342,7 +344,7 @@ async def preview_connection(
         counts[item.match_state] = counts.get(item.match_state, 0) + 1
     await _svc().log_event(
         f"integration.{integration_id}.previewed",
-        f"{integration.display_name} unmatched-artist preview completed",
+        f"{integration.display_name} unmatched-artist lookup completed",
         resource_type="integration_connection",
         resource_id=str(connection.id),
         details={
@@ -351,7 +353,8 @@ async def preview_connection(
             "connection_id": connection.id,
             "unmatched_count": len(all_groups),
             "item_count": len(items),
-            "truncated": len(all_groups) > len(items),
+            "offset": page_offset,
+            "truncated": page_offset + len(items) < len(all_groups),
             **counts,
         },
         actor_user_id=actor_user_id,
@@ -360,7 +363,7 @@ async def preview_connection(
         items=items,
         unmatched_count=len(all_groups),
         already_in_lidarr_count=counts.get("exists", 0),
-        truncated=len(all_groups) > len(items),
+        truncated=page_offset + len(items) < len(all_groups),
     )
 
 
@@ -447,8 +450,9 @@ async def push_lidarr_selection(
         group = groups_by_key.get(artist_key)
         if group is None:
             raise ValidationFailedError(
-                "A selected artist is no longer an unmatched local artist. Refresh the preview.",
-                details={"selection": "Stale artist selection; refresh the preview"},
+                "A selected artist is no longer an unmatched local artist. "
+                "Refresh Missing Artists.",
+                details={"selection": "Stale artist selection; refresh Missing Artists"},
             )
         items.append(
             {

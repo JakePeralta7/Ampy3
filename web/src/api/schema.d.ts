@@ -408,7 +408,7 @@ export interface paths {
         put?: never;
         /**
          * Preview Connection
-         * @description Preview unmatched local artists against Lidarr; read-only, persists nothing.
+         * @description Load a page of unmatched local artists against Lidarr; read-only, persists nothing.
          */
         post: operations["preview_connection_api_v1_integrations__integration_id__connections__target_id__preview_post"];
         delete?: never;
@@ -2115,7 +2115,7 @@ export interface components {
         };
         /**
          * IntegrationPreviewResponse
-         * @description Read-only unmatched-artist preview against Lidarr.
+         * @description Read-only page of unmatched artists classified against Lidarr.
          */
         IntegrationPreviewResponse: {
             /**
@@ -3987,7 +3987,10 @@ export interface operations {
     };
     preview_connection_api_v1_integrations__integration_id__connections__target_id__preview_post: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Zero-based unmatched-artist page offset */
+                offset?: number;
+            };
             header?: never;
             path: {
                 integration_id: string;

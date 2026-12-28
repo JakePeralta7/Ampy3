@@ -1665,7 +1665,7 @@
         "type": "object"
       },
       "IntegrationPreviewResponse": {
-        "description": "Read-only unmatched-artist preview against Lidarr.",
+        "description": "Read-only page of unmatched artists classified against Lidarr.",
         "properties": {
           "already_in_lidarr_count": {
             "default": 0,
@@ -5960,7 +5960,7 @@
     },
     "/api/v1/integrations/{integration_id}/connections/{target_id}/preview": {
       "post": {
-        "description": "Preview unmatched local artists against Lidarr; read-only, persists nothing.",
+        "description": "Load a page of unmatched local artists against Lidarr; read-only, persists nothing.",
         "operationId": "preview_connection_api_v1_integrations__integration_id__connections__target_id__preview_post",
         "parameters": [
           {
@@ -5979,6 +5979,19 @@
             "schema": {
               "title": "Target Id",
               "type": "string"
+            }
+          },
+          {
+            "description": "Zero-based unmatched-artist page offset",
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "description": "Zero-based unmatched-artist page offset",
+              "minimum": 0,
+              "title": "Offset",
+              "type": "integer"
             }
           }
         ],

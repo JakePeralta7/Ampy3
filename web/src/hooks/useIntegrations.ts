@@ -107,6 +107,7 @@ export function useIntegrationConnectionMutations(integrationId: string) {
 
 export function useLidarrPreview(integrationId: string) {
   return useMutation({
-    mutationFn: (targetId: string) => integrationsAPI.previewConnection(integrationId, targetId),
+    mutationFn: ({ targetId, offset = 0 }: { targetId: string; offset?: number }) =>
+      integrationsAPI.previewConnection(integrationId, targetId, offset),
   });
 }

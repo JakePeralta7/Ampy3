@@ -6,8 +6,8 @@ targets, sync schedules, Explore and audit views first. Nothing in the core
 sync path requires Lidarr, and no Lidarr service is started by Ampy3.
 
 The integration is off until an operator saves an **enabled** global Lidarr
-connection. With no enabled connection, preview and add endpoints return a
-configuration conflict and make no outbound requests.
+connection. With no enabled connection, Missing Artists and add endpoints
+return a configuration conflict and make no outbound requests.
 
 ## Scope and current limits
 
@@ -18,12 +18,12 @@ configuration conflict and make no outbound requests.
 - **Missing Artists page.** The top-level **Missing Artists** navigation item
   (`/missing-artists`) is always visible. Before Lidarr is configured it shows
   setup guidance and a link to **Settings → Connections**; once an enabled
-  connection is saved it auto-loads unmatched artists and exposes the preview,
-  filter/search, selection and add tools. The Settings card no longer embeds
-  the preview table.
-- **Manual preview and approval only.** Ampy3 previews unmatched local artists,
-  classifies Lidarr lookup matches, and adds only the artists an operator
-  explicitly selects and confirms. **Automatic add after sync is not available
+  connection is saved it auto-loads unmatched artists and exposes the paged
+  list, filter/search, selection and add tools. The Settings card no longer
+  embeds the artist list.
+- **Manual approval only.** Ampy3 lists unmatched local artists, classifies
+  Lidarr lookup matches, and adds only the artists an operator explicitly
+  selects and confirms. **Automatic add after sync is not available
   yet**: the connection card hides the auto-push switch and always saves
   `auto_push=false`; a few capabilities are reserved for a later release.
 - Ampy3 never deletes artists from Lidarr. Disconnecting clears the stored API
@@ -74,7 +74,7 @@ configuration conflict and make no outbound requests.
    guessed and show a warning until you choose one. Changing the URL, key or
    network flags invalidates the test result so you can test again.
 6. Choose the required options, enable **Enable connection**, and save.
-   Open **Missing Artists** in the main navigation to preview and add artists.
+   Open **Missing Artists** in the main navigation to find and add artists.
    Changing the Lidarr URL on an existing connection asks for confirmation
    because pending local artist-add runs belong to the previous server; a
    confirmed change retires open runs and clears local artist/attempt history
@@ -103,26 +103,26 @@ operations, so there is no shared CA bundle file or extra Docker volume.
 
 Permanent `failed` artist rows (for example a TLS `config_error` from before
 the CA was trusted) are not reset automatically: fix the CA and re-run **Test
-connection**, then explicitly reselect those artists in a new preview/approval
+connection**, then explicitly reselect those artists in a new missing-artists
 run. See [Trusted CAs troubleshooting](#troubleshooting).
 
-## Preview and approval workflow
+## Missing Artists workflow
 
 Once the connection is saved and enabled, open **Missing Artists** in the main
-navigation. The page automatically loads the preview when it opens (use
-**Refresh** to reload both the preview and the connection status/last add run)
-and shows summary tiles, search by artist or match name,
-a match-status filter, bulk **Select exact matches**, and per-row selection.
-The preview is read-only: it persists no artist rows and does not change the
-connection revision.
+navigation. The page automatically loads unmatched artists when it opens (use
+**Refresh** to reload both the listing and the connection status/last add run)
+and shows summary tiles, search by artist or match name, a match-status
+filter, bulk **Select exact matches**, per-row selection and Previous/Next
+pagination. Loading and listing are read-only: they persist no artist rows and
+do not change the connection revision.
 
 - Ampy3 groups every local playlist track that is not matched for at least one
   active sync target by artist, across all active syncs, and asks Lidarr to
-  look up each name (at most 20 artists per preview, bounded request spacing
-  and a bounded overall preview deadline of 20 seconds; exceeding it returns an
-  upstream timeout error instead of holding the request open). The unmatched
-  count covers all active unmatched tracks even when the preview list is
-  truncated to 20 artists.
+  look up each name. Results are returned in pages of 20 artists with bounded
+  request spacing and a 55-second overall lookup deadline; exceeding it returns
+  an upstream timeout error instead of holding the request open. The unmatched
+  artist count covers all active unmatched tracks, and Previous/Next pages let
+  you browse them without changing the 20-artist outbound lookup bound.
 - Each row shows a text **Match** badge and explanation:
 
   | State | Meaning | Selectable |
@@ -139,7 +139,7 @@ connection revision.
   that the action adds artists only; files are downloaded only when **Start
   search for missing albums** was enabled.
 - On confirmation Ampy3 queues one durable, idempotent artist-add run and
-  shows a toast and an inline queued notice. The preview and selection clear;
+  shows a toast and an inline queued notice. The listing and selection clear;
   use **Refresh** to check remaining artists. **Last add run** on the Missing
   Artists server card and in the Settings status banner shows the
   queued/running/finished run id, state and counts.
@@ -147,7 +147,7 @@ connection revision.
 The selection sent to the API is `{selection: [{artist_key,
 foreign_artist_id}]}`. The server re-validates that each artist is still an
 unmatched local artist and that each selection appears once; stale selections
-return a validation error asking you to refresh the preview.
+return a validation error asking you to refresh Missing Artists.
 
 ## Caps, idempotency, retries and circuit behavior
 
@@ -177,7 +177,7 @@ return a validation error asking you to refresh the preview.
   reconciled by re-reading Lidarr by MusicBrainz id before reporting a
   transient error. HTTP 409 is also re-read and retried as transient if the
   artist is still absent. After a permanent failure (for example a fixed
-  config/setting) or exhausted transient attempts, explicitly previewing and
+  config/setting) or exhausted transient attempts, explicitly reloading and
   selecting the artist again in a new run resets its local `failed` row to
   `pending` with fresh attempts/error state and retries it. Rows retired by a
   disconnect or server change are likewise re-attemptable when selected again
@@ -187,7 +187,7 @@ return a validation error asking you to refresh the preview.
   artist/run without endless retry and surface a visible error code/summary
   until an operator explicitly reselects the artist after fixing the cause.
 - **Credential circuit:** HTTP 401 opens a `circuit_open` state with
-  `credential_rejected` error. Preview and add requests are blocked with a
+  `credential_rejected` error. Missing Artists and add requests are blocked with a
   configuration conflict, and no outbound calls are made until the operator
   replaces/clears the API key, or disables and re-enables the connection. Saving
   unrelated fields (including resending the unchanged `enabled` flag) preserves
@@ -196,7 +196,8 @@ return a validation error asking you to refresh the preview.
   (without enqueuing until it is enabled), and enabling it later enqueues the
   re-armed pending run.
 - **Audit:** events are logged with ids, counts and safe summaries only —
-  `integration.lidarr.connection_tested`, `integration.lidarr.previewed`,
+  `integration.lidarr.connection_tested`, `integration.lidarr.previewed` (the
+  read-only unmatched-artist lookup audit event),
   `integration.lidarr.add_run_queued`, `integration.lidarr.artist_added`,
   `integration.lidarr.artist_exists`, `integration.lidarr.artist_skipped`
   and `integration.lidarr.add_failed`. The API key is never logged, stored in
@@ -231,7 +232,7 @@ return a validation error asking you to refresh the preview.
 | `config_error` | Bad URL/network policy, redirect, TLS certificate failure, missing/unknown root folder or profile, or a rejected add payload. For a private-CA TLS failure, add the CA under **Settings → Trusted CAs** and re-run **Test connection**; then fix the setting and explicitly reselect the artists to retry. |
 | `rate_limited` | Lidarr answered HTTP 429. The bounded add retry handles it; wait before starting another run. |
 | `transient_error` | Timeout, connection failure or HTTP 5xx/503 (including Lidarr's metadata service being unavailable). Bounded retries/sweep reconcile uncertain adds by re-reading Lidarr. |
-| `connection_not_configured` | The connection is missing, disabled, or has no saved API key. Save an enabled connection with a key before previewing or adding. |
-| `credential_circuit_open` | The credential circuit is open after a 401. Update the API key and save before previewing or adding. |
+| `connection_not_configured` | The connection is missing, disabled, or has no saved API key. Save an enabled connection with a key before loading Missing Artists or adding. |
+| `credential_circuit_open` | The credential circuit is open after a 401. Update the API key and save before loading Missing Artists or adding. |
 | `lidarr_run_in_progress` | Another add run is queued or running for this connection. Wait for it to finish before starting another. |
-| `validation_failed` | The selection was empty, stale or invalid (for example not a MusicBrainz id or artist no longer unmatched). Refresh the preview and reselect. |
+| `validation_failed` | The selection was empty, stale or invalid (for example not a MusicBrainz id or artist no longer unmatched). Refresh Missing Artists and reselect. |

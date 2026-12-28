@@ -271,7 +271,7 @@ describe("ConnectionsSettingsPage", () => {
     expect(await screen.findByRole("heading", { name: "Lidarr server" })).toBeInTheDocument();
     expect(screen.getAllByLabelText("Lidarr URL")).toHaveLength(1);
     expect(
-      screen.queryByRole("button", { name: "Preview unmatched artists" }),
+      screen.queryByRole("button", { name: "Find unmatched artists" }),
     ).not.toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Open Missing Artists" })).toHaveAttribute(
       "href",

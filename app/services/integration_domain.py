@@ -135,7 +135,7 @@ class PreviewArtistView:
 
 @dataclass(slots=True)
 class PreviewResultView:
-    """Read-only Lidarr preview: unmatched artists and match options."""
+    """Read-only Lidarr listing page: unmatched artists and match options."""
 
     items: list[PreviewArtistView] = field(default_factory=list)
     unmatched_count: int = 0

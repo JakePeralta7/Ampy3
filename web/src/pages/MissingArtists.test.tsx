@@ -118,6 +118,36 @@ function readyPreview(): IntegrationPreviewResponse {
   });
 }
 
+function paginatedPreview(total: number, offset: number): IntegrationPreviewResponse {
+  const start = offset + 1;
+  const end = Math.min(offset + 20, total);
+  const items = Array.from({ length: Math.max(0, end - start + 1) }, (_, index) => {
+    const number = start + index;
+    const padded = String(number).padStart(2, "0");
+    return {
+      artist_key: `artist:${number}`,
+      artist_display: `Artist ${padded}`,
+      track_count: 1,
+      match_state: "ready",
+      candidates: [
+        {
+          foreign_artist_id: `00000000-0000-4000-8000-${String(number).padStart(12, "0")}`,
+          artist_name: `Artist ${padded}`,
+          disambiguation: null,
+          in_lidarr: false,
+        },
+      ],
+      message: null,
+    };
+  });
+  return makePreviewResponse({
+    items,
+    unmatched_count: total,
+    already_in_lidarr_count: 0,
+    truncated: end < total,
+  });
+}
+
 function renderPage() {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
@@ -414,7 +444,7 @@ describe("MissingArtistsPage", () => {
     expect(screen.getByRole("button", { name: "Refresh" })).toHaveFocus();
   });
 
-  it("renders truncated and empty preview states", async () => {
+  it("renders paginated cutoff and empty states", async () => {
     installLidarr();
     server.use(
       http.post(PREVIEW_PATH, () =>
@@ -445,7 +475,7 @@ describe("MissingArtistsPage", () => {
       ),
     );
     const first = renderPage();
-    expect(await screen.findByText("Showing the first 20 unmatched artists.")).toBeInTheDocument();
+    expect(await screen.findByText("Showing 1–1 of 25 unmatched artists.")).toBeInTheDocument();
     expect(screen.getByText("25 unmatched artists · 0 already in Lidarr")).toBeInTheDocument();
     await expectNoSeriousAxeViolations(first.container);
     first.unmount();
@@ -461,7 +491,37 @@ describe("MissingArtistsPage", () => {
     await expectNoSeriousAxeViolations(empty.container);
   });
 
-  it("shows a preview failure with a retry that reloads the preview", async () => {
+  it("pages through unmatched artists without horizontal overflow", async () => {
+    const requestedOffsets: number[] = [];
+    installLidarr();
+    server.use(
+      http.post(PREVIEW_PATH, ({ request }) => {
+        const offset = Number(new URL(request.url).searchParams.get("offset") ?? "0");
+        requestedOffsets.push(offset);
+        return HttpResponse.json(paginatedPreview(25, offset));
+      }),
+    );
+    const { container } = renderPage();
+
+    expect(await screen.findByText("Showing 1–20 of 25 unmatched artists.")).toBeInTheDocument();
+    expect(requestedOffsets).toEqual([0]);
+    expect(screen.getByRole("button", { name: "Previous" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Next" })).toBeEnabled();
+    await expectNoSeriousAxeViolations(container);
+
+    fireEvent.click(screen.getByRole("button", { name: "Next" }));
+    expect(await screen.findByText("Showing 21–25 of 25 unmatched artists.")).toBeInTheDocument();
+    expect(requestedOffsets).toEqual([0, 20]);
+    expect(screen.getByRole("button", { name: "Previous" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Next" })).toBeDisabled();
+    await expectNoSeriousAxeViolations(container);
+
+    fireEvent.click(screen.getByRole("button", { name: "Previous" }));
+    expect(await screen.findByText("Showing 1–20 of 25 unmatched artists.")).toBeInTheDocument();
+    expect(requestedOffsets).toEqual([0, 20, 0]);
+  });
+
+  it("shows a loading failure with a retry that reloads the listing", async () => {
     installLidarr();
     let attempts = 0;
     server.use(
@@ -495,7 +555,7 @@ describe("MissingArtistsPage", () => {
         HttpResponse.json(
           {
             detail:
-              "A selected artist is no longer an unmatched local artist. Refresh the preview.",
+              "A selected artist is no longer an unmatched local artist. Refresh Missing Artists.",
           },
           { status: 422 },
         ),
@@ -512,7 +572,7 @@ describe("MissingArtistsPage", () => {
     fireEvent.click(screen.getByRole("button", { name: "Add artists" }));
     expect(
       await screen.findByText(
-        "A selected artist is no longer an unmatched local artist. Refresh the preview.",
+        "A selected artist is no longer an unmatched local artist. Refresh Missing Artists.",
       ),
     ).toBeInTheDocument();
     expect(toast.success).not.toHaveBeenCalled();

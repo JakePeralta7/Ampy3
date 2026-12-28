@@ -59,8 +59,14 @@ export const integrationsAPI = {
       config,
     }),
 
-  previewConnection: (integrationId: string, targetId: string) =>
-    apiPost<IntegrationPreviewResponse>(`${connectionPath(integrationId, targetId)}/preview`),
+  previewConnection: (integrationId: string, targetId: string, offset = 0) => {
+    const query = offset > 0 ? `?offset=${offset}` : "";
+    return apiPost<IntegrationPreviewResponse>(
+      `${connectionPath(integrationId, targetId)}/preview${query}`,
+      undefined,
+      { timeout: 65000 },
+    );
+  },
 
   pushConnection: (
     integrationId: string,

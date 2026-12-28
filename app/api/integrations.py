@@ -6,6 +6,8 @@ HTTP surface (status codes, ``If-Match``, query parameters). Mutating routes are
 CSRF-protected by the application-wide session middleware.
 """
 
+from typing import Annotated
+
 from fastapi import APIRouter, Header, Query
 
 from app.api.deps import CurrentUserDep, DbSession
@@ -133,14 +135,16 @@ async def preview_connection(
     target_id: str,
     db: DbSession,
     _user: CurrentUserDep,
+    offset: Annotated[int, Query(ge=0, description="Zero-based unmatched-artist page offset")] = 0,
 ):
-    """Preview unmatched local artists against Lidarr; read-only, persists nothing."""
+    """Load a page of unmatched local artists against Lidarr; read-only, persists nothing."""
     return preview_out(
         await integration_service.preview_connection(
             db,
             integration_id=integration_id,
             target_id=target_id,
             actor_user_id=_user.plex_user_id,
+            offset=offset,
         )
     )
 

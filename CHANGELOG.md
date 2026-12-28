@@ -16,8 +16,7 @@ changes are recorded in git history and GitHub releases.
   ready it auto-loads unmatched artists and adds summary tiles, search and
   match-status filters, bulk exact-match selection, responsive artist rows,
   confirmation and post-queue feedback. The Lidarr Settings card now links to
-  the page instead of embedding the preview/approval table; docs and tests
-  updated.
+  the page instead of embedding the artist list; docs and tests updated.
 - **Trusted CAs** settings page and custom-CA outbound TLS trust: add, list,
   view and delete PEM certificate authorities under **Settings → Trusted CAs**
   (`/api/v1/settings/trusted-cas`, admin session + CSRF, API-token/MCP
@@ -114,9 +113,12 @@ changes are recorded in git history and GitHub releases.
 
 ### Fixed
 
-- Lidarr **Missing Artists** now counts and previews unmatched artists from all
-  active syncs instead of stopping after the first 100 unmatched playlist-track
-  rows, which could hide artists from newly added or later syncs.
+- Lidarr **Missing Artists** now counts unmatched artists from all active syncs
+  instead of stopping after the first 100 unmatched playlist-track rows, which
+  could hide artists from newly added or later syncs. The page is a paged
+  artist listing (20 per page with Previous/Next) rather than a single
+  "preview" slice, allows a 55-second lookup deadline with a matching browser
+  request timeout, and drops preview wording from its UI and timeout guidance.
 
 ## [0.1.0] - 2026-12-24
 

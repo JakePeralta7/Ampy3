@@ -153,7 +153,7 @@ describe("Lidarr ConnectionCard", () => {
     expect(screen.queryByRole("button", { name: /^retry$/i })).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Test connection" })).toBeEnabled();
     expect(
-      screen.queryByRole("button", { name: "Preview unmatched artists" }),
+      screen.queryByRole("button", { name: "Find unmatched artists" }),
     ).not.toBeInTheDocument();
     expect(
       screen.queryByRole("list", { name: "Artists missing from Lidarr" }),

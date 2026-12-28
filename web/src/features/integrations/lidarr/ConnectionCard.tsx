@@ -69,7 +69,7 @@ function LidarrDetails({
           <div className="min-w-0">
             <h4 className="text-sm font-medium text-fg">Missing artists</h4>
             <p className="mt-1 text-xs text-fg-muted">
-              Preview unmatched artists and add them to Lidarr from the Missing Artists page.
+              Find unmatched artists and add them to Lidarr from the Missing Artists page.
             </p>
           </div>
           <Link

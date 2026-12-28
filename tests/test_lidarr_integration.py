@@ -1013,8 +1013,9 @@ async def test_preview_caps_and_requires_enabled_configured_connection(
 
 
 async def test_preview_truncates_to_twenty_and_reports_error(
-    session, fake_gateway, audit_events, enqueued_runs
+    session, fake_gateway, audit_events, enqueued_runs, monkeypatch
 ) -> None:
+    monkeypatch.setattr(lidarr_service, "PREVIEW_LOOKUP_SPACING_SECONDS", 0.0)
     now = datetime.now(UTC)
     session.add(
         UserSession(
@@ -1060,6 +1061,22 @@ async def test_preview_truncates_to_twenty_and_reports_error(
     assert response.truncated is True
     assert len(fake_gateway.lookup_calls) == 20
     assert fake_gateway.lookup_calls == sorted(fake_gateway.lookup_calls)
+
+    second = await integrations_api.preview_connection(
+        "lidarr", GLOBAL_TARGET_ID, db=session, _user=USER, offset=20
+    )
+    assert len(second.items) == 5
+    assert second.unmatched_count == 25
+    assert second.truncated is False
+    assert len(fake_gateway.lookup_calls) == 25
+    preview_details = [
+        event["details"]
+        for event in audit_events
+        if event["event_type"] == "integration.lidarr.previewed"
+    ]
+    assert preview_details[0]["offset"] == 0
+    assert preview_details[-1]["offset"] == 20
+    assert preview_details[-1]["truncated"] is False
 
     class FailingGateway(FakeLidarrGateway):
         async def lookup_artist(self, term: str) -> list[dict[str, Any]]:
@@ -1845,10 +1862,14 @@ async def test_preview_enforces_bounded_deadline(
 
     monkeypatch.setattr(lidarr_service, "LidarrGateway", SlowGateway)
     monkeypatch.setattr(lidarr_service, "PREVIEW_DEADLINE_SECONDS", 0.01)
-    with pytest.raises(UpstreamUnavailableError, match="timed out"):
+    with pytest.raises(UpstreamUnavailableError, match="timed out") as excinfo:
         await integrations_api.preview_connection(
             "lidarr", GLOBAL_TARGET_ID, db=session, _user=USER
         )
+    message = str(excinfo.value)
+    assert "missing artists" in message
+    assert "preview" not in message.lower()
+    assert "fewer unmatched" not in message.lower()
 
 
 async def test_base_url_change_resets_history_and_re_adds_on_new_server(
