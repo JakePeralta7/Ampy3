@@ -1089,6 +1089,17 @@ class ApiV1IntegrationsGetResponse(RootModel[list[IntegrationOut]]):
     ]
 
 
+class SortBy(StrEnum):
+    artist = "artist"
+    tracks = "tracks"
+    playlists = "playlists"
+
+
+class SortOrder(StrEnum):
+    asc = "asc"
+    desc = "desc"
+
+
 class State(RootModel[str]):
     root: Annotated[str, Field(max_length=32, title="State")]
 
@@ -1265,6 +1276,7 @@ class IntegrationPreviewArtist(BaseModel):
     )
     match_state: Annotated[str, Field(title="Match State")]
     message: Annotated[str | None, Field(title="Message")] = None
+    playlist_count: Annotated[int | None, Field(title="Playlist Count")] = 0
     track_count: Annotated[int, Field(title="Track Count")]
 
 
@@ -1523,6 +1535,8 @@ __all__ = [
     "SetupResponse",
     "SetupStatusResponse",
     "SetupToken",
+    "SortBy",
+    "SortOrder",
     "SourceId",
     "SourceInfo",
     "SourcePlaylistCacheTtlSeconds",

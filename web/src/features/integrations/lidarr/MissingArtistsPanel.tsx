@@ -21,7 +21,16 @@ import {
   StatCard,
   StatusBadge,
 } from "@ui";
-import { AlertCircle, CheckCircle2, ListMusic, RefreshCw, UserRound } from "lucide-react";
+import {
+  AlertCircle,
+  ArrowDown,
+  ArrowUp,
+  ArrowUpDown,
+  CheckCircle2,
+  ListMusic,
+  RefreshCw,
+  UserRound,
+} from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { toast } from "sonner";
@@ -29,6 +38,8 @@ import type {
   IntegrationConnection,
   IntegrationPreviewArtist,
   IntegrationPreviewResponse,
+  IntegrationPreviewSortField,
+  IntegrationPreviewSortOrder,
 } from "../../../api/integrations";
 import { QUERY_KEYS } from "../../../api/query-keys";
 import {
@@ -96,6 +107,41 @@ function lastAddRunText(connection: IntegrationConnection): string | null {
     .join(" · ");
 }
 
+function SortHeader({
+  field,
+  label,
+  sortBy,
+  sortOrder,
+  onSort,
+  disabled,
+}: {
+  field: IntegrationPreviewSortField;
+  label: string;
+  sortBy: IntegrationPreviewSortField;
+  sortOrder: IntegrationPreviewSortOrder;
+  onSort: (field: IntegrationPreviewSortField) => void;
+  disabled: boolean;
+}) {
+  const active = sortBy === field;
+  const orderLabel = sortOrder === "asc" ? "ascending" : "descending";
+  const Icon = active ? (sortOrder === "asc" ? ArrowUp : ArrowDown) : ArrowUpDown;
+  return (
+    <Button
+      type="button"
+      variant="ghost"
+      size="sm"
+      onClick={() => onSort(field)}
+      disabled={disabled}
+      aria-label={`Sort by ${label.toLowerCase()}${active ? `, currently ${orderLabel}` : ""}`}
+      title={`Sort by ${label.toLowerCase()}`}
+      className="pointer-coarse:touch-target -ml-2 justify-start gap-1 px-2 text-caption font-medium lg:ml-0"
+    >
+      {label}
+      <Icon size={14} aria-hidden="true" />
+    </Button>
+  );
+}
+
 function PreviewRow({
   row,
   selectedMbid,
@@ -127,6 +173,7 @@ function PreviewRow({
   const checked = selectable && selectedMbid === selectedCandidate?.foreign_artist_id;
   const checkboxId = `lidarr-select-${row.artist_key.replace(/[^a-zA-Z0-9_-]/g, "-")}`;
   const trackLabel = row.track_count === 1 ? "track" : "tracks";
+  const playlistLabel = row.playlist_count === 1 ? "playlist" : "playlists";
 
   return (
     <li className="border-t border-border first:border-t-0">
@@ -145,7 +192,7 @@ function PreviewRow({
             className="size-4 accent-accent-500 focus-ring disabled:cursor-not-allowed disabled:opacity-50"
           />
         </label>
-        <div className="grid min-w-0 flex-1 gap-3 sm:grid-cols-[minmax(0,1fr)_16rem] sm:items-start">
+        <div className="grid min-w-0 flex-1 gap-3 lg:grid-cols-[minmax(0,1fr)_minmax(0,14rem)_5.5rem_5.5rem] lg:items-start">
           <div className="min-w-0 space-y-1.5">
             <div className="flex flex-wrap items-center gap-2">
               <span className="text-sm font-semibold break-words text-fg">
@@ -153,10 +200,7 @@ function PreviewRow({
               </span>
               <Badge variant={badge.variant}>{badge.label}</Badge>
             </div>
-            <p className="text-caption text-fg-muted">
-              {row.track_count} {trackLabel}
-              {row.message ? ` · ${row.message}` : ""}
-            </p>
+            {row.message && <p className="text-caption text-fg-muted">{row.message}</p>}
           </div>
           <div className="min-w-0">
             {isAmbiguous ? (
@@ -190,6 +234,24 @@ function PreviewRow({
               <span className="text-sm text-fg-faint">—</span>
             )}
           </div>
+          <div className="flex items-center justify-between gap-2 border-t border-border/60 pt-2 lg:block lg:border-0 lg:pt-0">
+            <span className="text-caption font-medium text-fg-muted lg:hidden">Tracks</span>
+            <span
+              className="text-sm tabular-nums text-fg"
+              title={`${row.track_count} ${trackLabel}`}
+            >
+              {row.track_count}
+            </span>
+          </div>
+          <div className="flex items-center justify-between gap-2 border-t border-border/60 pt-2 lg:block lg:border-0 lg:pt-0">
+            <span className="text-caption font-medium text-fg-muted lg:hidden">Playlists</span>
+            <span
+              className="text-sm tabular-nums text-fg"
+              title={`${row.playlist_count} ${playlistLabel}`}
+            >
+              {row.playlist_count}
+            </span>
+          </div>
         </div>
       </div>
     </li>
@@ -211,6 +273,8 @@ export function LidarrMissingArtistsPanel({ integrationId, connection }: Missing
   const [searchQuery, setSearchQuery] = useState("");
   const [statusFilter, setStatusFilter] = useState("all");
   const [offset, setOffset] = useState(0);
+  const [sortBy, setSortBy] = useState<IntegrationPreviewSortField>("artist");
+  const [sortOrder, setSortOrder] = useState<IntegrationPreviewSortOrder>("asc");
   const generation = useRef(0);
   const lastConnectionKey = useRef<string | null>(null);
   const refreshButtonRef = useRef<HTMLButtonElement>(null);
@@ -234,9 +298,18 @@ export function LidarrMissingArtistsPanel({ integrationId, connection }: Missing
   ].join("|");
   const interactionDisabled = pushing;
 
-  const loadPreview = async (nextOffset = offset) => {
+  const loadPreview = async (
+    nextOffset = offset,
+    options: {
+      refresh?: boolean;
+      sortBy?: IntegrationPreviewSortField;
+      sortOrder?: IntegrationPreviewSortOrder;
+    } = {},
+  ) => {
     generation.current += 1;
     const requestGeneration = generation.current;
+    const requestSortBy = options.sortBy ?? sortBy;
+    const requestSortOrder = options.sortOrder ?? sortOrder;
     setError(null);
     setSuccessMessage(null);
     setResult(null);
@@ -248,6 +321,9 @@ export function LidarrMissingArtistsPanel({ integrationId, connection }: Missing
       const preview = await previewMutation.mutateAsync({
         targetId: connection.target_id,
         offset: nextOffset,
+        sortBy: requestSortBy,
+        sortOrder: requestSortOrder,
+        refresh: options.refresh ?? false,
       });
       if (requestGeneration !== generation.current) return;
       setResult(preview);
@@ -274,8 +350,10 @@ export function LidarrMissingArtistsPanel({ integrationId, connection }: Missing
     errorFocusPending.current = false;
     setSearchQuery("");
     setStatusFilter("all");
+    setSortBy("artist");
+    setSortOrder("asc");
     setOffset(0);
-    void loadPreview(0);
+    void loadPreview(0, { sortBy: "artist", sortOrder: "asc" });
   }, [connectionKey]);
 
   useEffect(() => {
@@ -307,7 +385,7 @@ export function LidarrMissingArtistsPanel({ integrationId, connection }: Missing
   }, [loading, error]);
 
   const handleRefresh = () => {
-    void loadPreview(offset);
+    void loadPreview(offset, { refresh: true });
     void queryClient.invalidateQueries({
       queryKey: QUERY_KEYS.integrationConnections(integrationId),
     });
@@ -321,6 +399,20 @@ export function LidarrMissingArtistsPanel({ integrationId, connection }: Missing
     setStatusFilter("all");
     setOffset(nextOffset);
     void loadPreview(nextOffset);
+  };
+
+  const handleSort = (field: IntegrationPreviewSortField) => {
+    if (loading || pushing) return;
+    const nextOrder: IntegrationPreviewSortOrder =
+      sortBy === field && sortOrder === "asc" ? "desc" : "asc";
+    retryFocusPending.current = true;
+    pageFocusPending.current = true;
+    setSearchQuery("");
+    setStatusFilter("all");
+    setSortBy(field);
+    setSortOrder(nextOrder);
+    setOffset(0);
+    void loadPreview(0, { sortBy: field, sortOrder: nextOrder });
   };
 
   const items = result?.items ?? [];
@@ -735,19 +827,53 @@ export function LidarrMissingArtistsPanel({ integrationId, connection }: Missing
                   }
                 />
               ) : (
-                <ul aria-label="Artists missing from Lidarr">
-                  {filteredItems.map((row) => (
-                    <PreviewRow
-                      key={row.artist_key}
-                      row={row}
-                      selectedMbid={selected[row.artist_key]}
-                      chosenCandidate={chosen[row.artist_key] ?? ""}
-                      disabled={interactionDisabled}
-                      onToggle={(checked) => handleToggle(row, checked)}
-                      onChooseCandidate={(mbid) => handleChooseCandidate(row, mbid)}
-                    />
-                  ))}
-                </ul>
+                <>
+                  <div className="flex items-center gap-3 border-b border-border bg-bg-muted/20 px-4 py-2 sm:gap-4">
+                    <span className="min-w-11 shrink-0" aria-hidden="true" />
+                    <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-1 lg:grid lg:grid-cols-[minmax(0,1fr)_minmax(0,14rem)_5.5rem_5.5rem] lg:gap-3">
+                      <SortHeader
+                        field="artist"
+                        label="Artist"
+                        sortBy={sortBy}
+                        sortOrder={sortOrder}
+                        onSort={handleSort}
+                        disabled={loading || pushing}
+                      />
+                      <span className="hidden text-caption font-medium text-fg-muted lg:block">
+                        Lidarr match
+                      </span>
+                      <SortHeader
+                        field="tracks"
+                        label="Tracks"
+                        sortBy={sortBy}
+                        sortOrder={sortOrder}
+                        onSort={handleSort}
+                        disabled={loading || pushing}
+                      />
+                      <SortHeader
+                        field="playlists"
+                        label="Playlists"
+                        sortBy={sortBy}
+                        sortOrder={sortOrder}
+                        onSort={handleSort}
+                        disabled={loading || pushing}
+                      />
+                    </div>
+                  </div>
+                  <ul aria-label="Artists missing from Lidarr">
+                    {filteredItems.map((row) => (
+                      <PreviewRow
+                        key={row.artist_key}
+                        row={row}
+                        selectedMbid={selected[row.artist_key]}
+                        chosenCandidate={chosen[row.artist_key] ?? ""}
+                        disabled={interactionDisabled}
+                        onToggle={(checked) => handleToggle(row, checked)}
+                        onChooseCandidate={(mbid) => handleChooseCandidate(row, mbid)}
+                      />
+                    ))}
+                  </ul>
+                </>
               )}
 
               <div className="flex flex-col gap-3 border-t border-border p-4 sm:flex-row sm:items-center sm:justify-between">

@@ -350,6 +350,16 @@ class LidarrGateway:
         data = await self._request(lambda: self._client.artist.lookup(term))
         return _sanitize_lookup_results(data)
 
+    async def list_artist_foreign_ids(self) -> frozenset[str]:
+        """Return MusicBrainz IDs for every artist already in Lidarr."""
+        data = await self._request(lambda: self._client.artist.get())
+        foreign_ids: set[str] = set()
+        for item in _as_list(data):
+            foreign = str(item.get("foreignArtistId") or item.get("mbId") or "").strip()
+            if foreign:
+                foreign_ids.add(foreign[:64])
+        return frozenset(foreign_ids)
+
     async def artist_exists(self, foreign_artist_id: str) -> bool:
         data = await self._request(lambda: self._client.artist.get(mb_id=foreign_artist_id))
         return _artist_present(data)
@@ -374,7 +384,7 @@ class LidarrGateway:
                 root_dir=config.root_folder_path,
                 quality_profile_id=config.quality_profile_id,
                 metadata_profile_id=config.metadata_profile_id,
-                monitored=config.monitored,
+                monitored=True,
                 artist_monitor=config.monitor_option,
                 search_for_missing_albums=config.search_for_missing_albums,
             )

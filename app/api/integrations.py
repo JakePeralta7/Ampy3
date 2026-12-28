@@ -34,7 +34,12 @@ from app.schemas.integrations import (
     IntegrationTestResponse,
 )
 from app.services import integration_service
-from app.services.integration_domain import ArtistSelection, ConnectionUpdateCommand
+from app.services.integration_domain import (
+    ArtistSelection,
+    ConnectionUpdateCommand,
+    PreviewSortField,
+    PreviewSortOrder,
+)
 
 router = APIRouter(prefix="/integrations", tags=["integrations"])
 
@@ -136,6 +141,18 @@ async def preview_connection(
     db: DbSession,
     _user: CurrentUserDep,
     offset: Annotated[int, Query(ge=0, description="Zero-based unmatched-artist page offset")] = 0,
+    sort_by: Annotated[
+        PreviewSortField,
+        Query(description="Sort unmatched artists by artist, tracks or playlists"),
+    ] = "artist",
+    sort_order: Annotated[
+        PreviewSortOrder,
+        Query(description="Sort direction: asc or desc"),
+    ] = "asc",
+    refresh: Annotated[
+        bool,
+        Query(description="Bypass cached Lidarr lookup results for this request"),
+    ] = False,
 ):
     """Load a page of unmatched local artists against Lidarr; read-only, persists nothing."""
     return preview_out(
@@ -145,6 +162,9 @@ async def preview_connection(
             target_id=target_id,
             actor_user_id=_user.plex_user_id,
             offset=offset,
+            sort_by=sort_by,
+            sort_order=sort_order,
+            refresh=refresh,
         )
     )
 

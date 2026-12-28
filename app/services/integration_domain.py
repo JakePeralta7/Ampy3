@@ -8,7 +8,10 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from datetime import datetime
-from typing import Any
+from typing import Any, Literal
+
+PreviewSortField = Literal["artist", "tracks", "playlists"]
+PreviewSortOrder = Literal["asc", "desc"]
 
 
 @dataclass(slots=True)
@@ -129,6 +132,7 @@ class PreviewArtistView:
     artist_display: str
     track_count: int
     match_state: str
+    playlist_count: int = 0
     candidates: list[PreviewCandidateView] = field(default_factory=list)
     message: str | None = None
 

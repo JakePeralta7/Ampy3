@@ -32,7 +32,7 @@ from app.core.errors import (
 from app.core.integrations.grouping import TrackEntry, group_unmatched_tracks
 from app.core.integrations.lidarr.config import LidarrConnectionConfig
 from app.core.integrations.lidarr.gateway import LidarrGateway, LidarrGatewayError
-from app.core.integrations.lidarr.matching import as_exists, classify_lookup
+from app.core.integrations.lidarr.matching import classify_lookup
 from app.core.integrations.registry import IntegrationRegistry
 from app.models import (
     IntegrationConnection,
@@ -44,6 +44,7 @@ from app.models import (
     ScheduledPlaylistSync,
     ScheduleTarget,
 )
+from app.services import lidarr_cache
 from app.services.crypto import DecryptionError, decrypt_token
 from app.services.integration_domain import (
     ArtistSelection,
@@ -51,6 +52,8 @@ from app.services.integration_domain import (
     PreviewArtistView,
     PreviewCandidateView,
     PreviewResultView,
+    PreviewSortField,
+    PreviewSortOrder,
     PushAccepted,
 )
 from app.services.integration_service import _target_name_for_connection
@@ -268,6 +271,51 @@ async def load_unmatched_artist_groups(session: AsyncSession) -> Any:
     return group_unmatched_tracks(entries)
 
 
+def _artist_playlist_count(group: Any) -> int:
+    """Distinct playlists (sync schedules) featuring any unmatched track of an artist."""
+    playlist_ids = {
+        occurrence.sync_id for track in group.tracks for occurrence in track.occurrences
+    }
+    if not playlist_ids:
+        playlist_ids = {track.sync_id for track in group.tracks}
+    return len(playlist_ids)
+
+
+def _sort_artist_groups(
+    groups: list[Any],
+    *,
+    sort_by: PreviewSortField,
+    sort_order: PreviewSortOrder,
+    playlist_counts: dict[str, int],
+) -> list[Any]:
+    reverse = sort_order == "desc"
+    if sort_by == "tracks":
+        return sorted(
+            groups,
+            key=lambda group: (
+                len(group.tracks),
+                group.artist_display.casefold(),
+                group.artist_key,
+            ),
+            reverse=reverse,
+        )
+    if sort_by == "playlists":
+        return sorted(
+            groups,
+            key=lambda group: (
+                playlist_counts.get(group.artist_key, 0),
+                group.artist_display.casefold(),
+                group.artist_key,
+            ),
+            reverse=reverse,
+        )
+    return sorted(
+        groups,
+        key=lambda group: (group.artist_display.casefold(), group.artist_key),
+        reverse=reverse,
+    )
+
+
 async def preview_connection(
     session: AsyncSession,
     *,
@@ -275,6 +323,9 @@ async def preview_connection(
     target_id: str,
     actor_user_id: str | None = None,
     offset: int = 0,
+    sort_by: PreviewSortField = "artist",
+    sort_order: PreviewSortOrder = "asc",
+    refresh: bool = False,
 ) -> PreviewResultView:
     """Read-only Lidarr lookup/classification page for unmatched local artists."""
     integration = _require_preview_integration(integration_id)
@@ -297,7 +348,14 @@ async def preview_connection(
     await refresh_tls_context(session)
     grouping = await load_unmatched_artist_groups(session)
     all_groups = list(grouping.artists)
-    total_artists = len(all_groups)
+    playlist_counts = {group.artist_key: _artist_playlist_count(group) for group in all_groups}
+    ordered_groups = _sort_artist_groups(
+        all_groups,
+        sort_by=sort_by,
+        sort_order=sort_order,
+        playlist_counts=playlist_counts,
+    )
+    total_artists = len(ordered_groups)
     requested_offset = max(0, int(offset))
     if total_artists == 0:
         page_offset = 0
@@ -307,46 +365,92 @@ async def preview_connection(
         page_offset = ((total_artists - 1) // MAX_PREVIEW_CANDIDATES) * MAX_PREVIEW_CANDIDATES
     else:
         page_offset = requested_offset
-    selected_groups = all_groups[page_offset : page_offset + MAX_PREVIEW_CANDIDATES]
+    selected_groups = ordered_groups[page_offset : page_offset + MAX_PREVIEW_CANDIDATES]
+    selected_keys = [group.artist_key for group in selected_groups]
 
+    existing_ids = (
+        None
+        if refresh
+        else await lidarr_cache.get_existing_artist_ids(connection.id, connection.revision)
+    )
+    cached_lookups = (
+        {}
+        if refresh
+        else await lidarr_cache.get_lookup_results(
+            connection.id, connection.revision, selected_keys
+        )
+    )
+    lookup_by_key: dict[str, list[dict[str, Any]]] = {
+        group.artist_key: cached_lookups[group.artist_key]
+        for group in selected_groups
+        if group.artist_key in cached_lookups
+    }
+    misses = [group for group in selected_groups if group.artist_key not in lookup_by_key]
+
+    if selected_groups:
+        try:
+            if existing_ids is None or misses:
+                async with LidarrGateway(config, api_key) as gateway:
+                    async with asyncio.timeout(PREVIEW_DEADLINE_SECONDS):
+                        if existing_ids is None:
+                            existing_ids = await gateway.list_artist_foreign_ids()
+                            await lidarr_cache.set_existing_artist_ids(
+                                connection.id, connection.revision, existing_ids
+                            )
+                        for index, group in enumerate(misses):
+                            if index > 0 and PREVIEW_LOOKUP_SPACING_SECONDS > 0:
+                                await asyncio.sleep(PREVIEW_LOOKUP_SPACING_SECONDS)
+                            results = await gateway.lookup_artist(group.artist_display)
+                            lookup_by_key[group.artist_key] = results
+                            await lidarr_cache.set_lookup_results(
+                                connection.id,
+                                connection.revision,
+                                {group.artist_key: results},
+                            )
+        except TimeoutError as exc:
+            raise UpstreamUnavailableError(
+                "Loading missing artists from Lidarr timed out. Check that Lidarr is reachable "
+                "and try Refresh."
+            ) from exc
+        except LidarrGatewayError as exc:
+            raise UpstreamUnavailableError(exc.message) from exc
+        assert existing_ids is not None
+    else:
+        existing_ids = frozenset()
     items: list[PreviewArtistView] = []
-    try:
-        async with LidarrGateway(config, api_key) as gateway:
-            async with asyncio.timeout(PREVIEW_DEADLINE_SECONDS):
-                for index, group in enumerate(selected_groups):
-                    if index > 0 and PREVIEW_LOOKUP_SPACING_SECONDS > 0:
-                        await asyncio.sleep(PREVIEW_LOOKUP_SPACING_SECONDS)
-                    results = await gateway.lookup_artist(group.artist_display)
-                    classification = classify_lookup(group.artist_display, results)
-                    if classification.state == "ready" and classification.candidates:
-                        chosen = classification.candidates[0]
-                        if await gateway.artist_exists(chosen.foreign_artist_id):
-                            classification = as_exists(classification)
-                    items.append(
-                        PreviewArtistView(
-                            artist_key=group.artist_key,
-                            artist_display=group.artist_display,
-                            track_count=len(group.tracks),
-                            match_state=classification.state,
-                            candidates=[
-                                PreviewCandidateView(
-                                    foreign_artist_id=candidate.foreign_artist_id,
-                                    artist_name=candidate.artist_name,
-                                    disambiguation=candidate.disambiguation,
-                                    in_lidarr=candidate.in_lidarr,
-                                )
-                                for candidate in classification.candidates
-                            ],
-                            message=classification.message,
-                        )
+    for group in selected_groups:
+        results = [
+            {
+                **result,
+                "in_lidarr": bool(result.get("in_lidarr"))
+                or result.get("foreign_artist_id") in existing_ids,
+            }
+            for result in lookup_by_key[group.artist_key]
+        ]
+        classification = classify_lookup(
+            group.artist_display,
+            results,
+            existing_foreign_ids=existing_ids,
+        )
+        items.append(
+            PreviewArtistView(
+                artist_key=group.artist_key,
+                artist_display=group.artist_display,
+                track_count=len(group.tracks),
+                playlist_count=playlist_counts.get(group.artist_key, 0),
+                match_state=classification.state,
+                candidates=[
+                    PreviewCandidateView(
+                        foreign_artist_id=candidate.foreign_artist_id,
+                        artist_name=candidate.artist_name,
+                        disambiguation=candidate.disambiguation,
+                        in_lidarr=candidate.in_lidarr,
                     )
-    except TimeoutError as exc:
-        raise UpstreamUnavailableError(
-            "Loading missing artists from Lidarr timed out. Check that Lidarr is reachable "
-            "and try Refresh."
-        ) from exc
-    except LidarrGatewayError as exc:
-        raise UpstreamUnavailableError(exc.message) from exc
+                    for candidate in classification.candidates
+                ],
+                message=classification.message,
+            )
+        )
 
     counts = {key: 0 for key in ("ready", "ambiguous", "low_confidence", "not_found", "exists")}
     for item in items:
@@ -1186,6 +1290,7 @@ def process_lidarr_add_run(
         run.updated_at = reference
         connection.last_used_at = reference
         connection_id = connection.id
+        connection_revision = int(connection.revision)
         created_by = connection.created_by
         db.commit()
 
@@ -1358,6 +1463,7 @@ def process_lidarr_add_run(
         lease_token=lease_token,
         skipped_items=skipped_items or None,
     )
+    lidarr_cache.invalidate_listing_cache_sync(connection_id, connection_revision)
     if outcome == "pending_retry":
         _enqueue_lidarr_run(run_id, countdown=delay)
     return outcome

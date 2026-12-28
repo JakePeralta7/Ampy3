@@ -59,7 +59,8 @@ class LidarrConnectionConfig(BaseModel):
     metadata_profile_id: int = Field(gt=0)
     monitor_option: MonitorOption = "future"
     search_for_missing_albums: bool = False
-    # Internal default (never a UI field): Lidarr creates monitored artists.
+    # Always monitored (internal invariant, never a UI field): Lidarr creates
+    # monitored artists so missing album monitoring works after an add.
     monitored: bool = True
     allow_private_network: bool = False
     allow_insecure_http: bool = False
@@ -140,6 +141,12 @@ class LidarrConnectionConfig(BaseModel):
         if not stripped:
             raise ValueError("root folder must not be blank")
         return stripped
+
+    @field_validator("monitored", mode="before")
+    @classmethod
+    def _force_monitored(cls, _value: object) -> bool:
+        # Older/API-submitted configs cannot turn off the monitored invariant.
+        return True
 
     @model_validator(mode="after")
     def _validate_base_url(self) -> LidarrConnectionConfig:

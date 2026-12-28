@@ -2093,6 +2093,11 @@ export interface components {
             match_state: string;
             /** Message */
             message?: string | null;
+            /**
+             * Playlist Count
+             * @default 0
+             */
+            playlist_count: number;
             /** Track Count */
             track_count: number;
         };
@@ -4000,6 +4005,12 @@ export interface operations {
             query?: {
                 /** @description Zero-based unmatched-artist page offset */
                 offset?: number;
+                /** @description Sort unmatched artists by artist, tracks or playlists */
+                sort_by?: "artist" | "tracks" | "playlists";
+                /** @description Sort direction: asc or desc */
+                sort_order?: "asc" | "desc";
+                /** @description Bypass cached Lidarr lookup results for this request */
+                refresh?: boolean;
             };
             header?: never;
             path: {

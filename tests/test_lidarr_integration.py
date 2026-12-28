@@ -64,8 +64,9 @@ from app.schemas.integrations import (
     IntegrationConnectionUpdate,
     IntegrationPushRequest,
 )
-from app.services import crypto, integration_service, lidarr_service
+from app.services import crypto, integration_service, lidarr_cache, lidarr_service
 from app.services.integration_domain import ArtistSelection
+from app.services.valkey import ValkeyService
 
 BASE_URL = "https://lidarr.example.test:8686"
 PUBLIC_IP = "93.184.216.34"
@@ -173,6 +174,7 @@ def test_lidarr_config_defaults_bounds_and_secret_safety() -> None:
         LidarrConnectionConfig(**_base_config(monitor_option="unknown"))
     with pytest.raises(ValidationError, match="Extra inputs are not permitted"):
         LidarrConnectionConfig(**_base_config(password="nope"))
+    assert LidarrConnectionConfig(**_base_config(monitored=False)).monitored is True
     # Secret input must not be echoed in the validation error summary.
     with pytest.raises(ValidationError) as excinfo:
         LidarrConnectionConfig(
@@ -560,6 +562,38 @@ async def test_gateway_add_payload_is_sanitized_duplicate_400_and_uncertain_post
     assert API_KEY not in ssrf_exc.value.message
 
 
+async def test_gateway_lists_existing_artist_musicbrainz_ids() -> None:
+    requests: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        requests.append(request)
+        return httpx.Response(
+            200,
+            json=[
+                {"id": 1, "foreignArtistId": MBID_RADIOHEAD},
+                {"id": 2, "mbId": MBID_NIRVANA_UK},
+                {"id": 3, "artistName": "Missing id"},
+                {"id": 4, "foreignArtistId": "  "},
+            ],
+            request=request,
+        )
+
+    config = LidarrConnectionConfig(**_base_config())
+    async with LidarrGateway(
+        config,
+        API_KEY,
+        resolver=lambda _: [PUBLIC_IP],
+        inner_transport=httpx.MockTransport(handler),
+    ) as gateway:
+        foreign_ids = await gateway.list_artist_foreign_ids()
+
+    assert foreign_ids == frozenset({MBID_RADIOHEAD, MBID_NIRVANA_UK})
+    assert len(requests) == 1
+    assert requests[0].url.path == "/api/v1/artist"
+    assert "mbId" not in requests[0].url.params
+    assert requests[0].headers["x-api-key"] == API_KEY
+
+
 # ── Pure matching ───────────────────────────────────────────────
 
 
@@ -613,6 +647,7 @@ class FakeLidarrGateway:
     add_calls: ClassVar[list[tuple[str, str]]] = []
     add_base_urls: ClassVar[list[str]] = []
     lookup_calls: ClassVar[list[str]] = []
+    existing_list_calls: ClassVar[int] = 0
     last_api_key: ClassVar[str | None] = None
 
     def __init__(self, config: Any, api_key: str) -> None:
@@ -638,6 +673,10 @@ class FakeLidarrGateway:
         type(self).lookup_calls.append(term)
         return list(type(self).lookup_results.get(term, []))
 
+    async def list_artist_foreign_ids(self) -> frozenset[str]:
+        type(self).existing_list_calls += 1
+        return frozenset(type(self).existing_mbids)
+
     async def artist_exists(self, foreign_artist_id: str) -> bool:
         return foreign_artist_id in type(self).existing_mbids
 
@@ -657,7 +696,41 @@ class FakeLidarrGateway:
         cls.add_calls = []
         cls.add_base_urls = []
         cls.lookup_calls = []
+        cls.existing_list_calls = 0
         cls.last_api_key = None
+
+
+class FakeListingValkey:
+    """In-memory sync Valkey double for the Lidarr listing cache."""
+
+    def __init__(self) -> None:
+        self.store: dict[str, tuple[int, str]] = {}
+        self.get_error: Exception | None = None
+        self.set_error: Exception | None = None
+        self.delete_error: Exception | None = None
+
+    def get(self, key: str) -> str | None:
+        if self.get_error is not None:
+            raise self.get_error
+        entry = self.store.get(key)
+        return entry[1] if entry else None
+
+    def setex(self, key: str, ttl: int, value: str) -> None:
+        if self.set_error is not None:
+            raise self.set_error
+        self.store[key] = (ttl, value)
+
+    def delete(self, key: str) -> int:
+        if self.delete_error is not None:
+            raise self.delete_error
+        return 1 if self.store.pop(key, None) is not None else 0
+
+
+@pytest.fixture(autouse=True)
+def listing_cache(monkeypatch):
+    instance = FakeListingValkey()
+    monkeypatch.setattr(ValkeyService, "get_sync_instance", classmethod(lambda cls: instance))
+    return instance
 
 
 @pytest.fixture
@@ -961,6 +1034,7 @@ async def test_preview_classifies_candidates_without_persisting(
     by_name = {item.artist_display: item for item in response.items}
     assert by_name["Radiohead"].match_state == "ready"
     assert by_name["Radiohead"].track_count == 2
+    assert by_name["Radiohead"].playlist_count == 1
     assert by_name["Radiohead"].candidates[0].foreign_artist_id == MBID_RADIOHEAD
     assert by_name["Nirvana"].match_state == "ambiguous"
     assert len(by_name["Nirvana"].candidates) == 2
@@ -1112,7 +1186,7 @@ async def test_preview_truncates_to_twenty_and_reports_error(
     try:
         with pytest.raises(UpstreamUnavailableError, match="Lidarr could not be reached"):
             await integrations_api.preview_connection(
-                "lidarr", GLOBAL_TARGET_ID, db=session, _user=USER
+                "lidarr", GLOBAL_TARGET_ID, db=session, _user=USER, refresh=True
             )
     finally:
         lidarr_service.LidarrGateway = fake_gateway  # type: ignore[misc]
@@ -1218,6 +1292,162 @@ async def test_preview_counts_and_selects_artists_beyond_first_100_unmatched_row
     )
     assert accepted.delivery_id > 0
     assert enqueued_runs == [accepted.delivery_id]
+
+
+async def test_preview_counts_playlists_and_sorts_before_paginating(
+    session, fake_gateway, audit_events, enqueued_runs, monkeypatch
+) -> None:
+    monkeypatch.setattr(lidarr_service, "PREVIEW_LOOKUP_SPACING_SECONDS", 0.0)
+    await _seed_unmatched_tracks(session)
+    now = datetime.now(UTC)
+    second_sync = ScheduledPlaylistSync(
+        user_id=USER.plex_user_id,
+        source="deezer",
+        source_url="https://www.deezer.com/playlist/2",
+        target_playlist_name="Second Mix",
+        schedule_interval="daily",
+        is_active=True,
+        next_sync_at=now + timedelta(days=1),
+        last_synced_at=now,
+    )
+    session.add(second_sync)
+    await session.flush()
+    session.add(ScheduleTarget(sync_id=second_sync.id, target_id="Plex"))
+    for position, (artist, title, album, item_id) in enumerate(
+        [
+            ("Radiohead", "Creep", "Pablo Honey", "t1"),
+            ("Nirvana", "Smells Like Teen Spirit", "Nevermind", "t3"),
+            ("Artist X", "Song X 2", "Album X", "t4b"),
+            ("Known Artist", "Known Song", "Known Album", "t6"),
+        ],
+        start=1,
+    ):
+        session.add(
+            PlaylistTrack(
+                sync_id=second_sync.id,
+                position=position,
+                source_title=title,
+                source_artist=artist,
+                source_album=album,
+                source_duration_ms=180_000,
+                item_id=item_id,
+            )
+        )
+    await session.commit()
+    await _save_lidarr(session)
+    _configure_fake_preview(fake_gateway)
+
+    by_artist = await integrations_api.preview_connection(
+        "lidarr", GLOBAL_TARGET_ID, db=session, _user=USER
+    )
+    assert [item.artist_display for item in by_artist.items] == [
+        "Artist X",
+        "Known Artist",
+        "Nirvana",
+        "Nobody",
+        "Radiohead",
+    ]
+    counts = {
+        item.artist_display: (item.track_count, item.playlist_count) for item in by_artist.items
+    }
+    assert counts == {
+        "Artist X": (2, 2),
+        "Known Artist": (1, 2),
+        "Nirvana": (1, 2),
+        "Nobody": (1, 1),
+        "Radiohead": (2, 2),
+    }
+
+    tracks_desc = await integrations_api.preview_connection(
+        "lidarr",
+        GLOBAL_TARGET_ID,
+        db=session,
+        _user=USER,
+        sort_by="tracks",
+        sort_order="desc",
+    )
+    assert [item.artist_display for item in tracks_desc.items] == [
+        "Radiohead",
+        "Artist X",
+        "Nobody",
+        "Nirvana",
+        "Known Artist",
+    ]
+    assert [item.track_count for item in tracks_desc.items] == [2, 2, 1, 1, 1]
+
+    playlists_desc = await integrations_api.preview_connection(
+        "lidarr",
+        GLOBAL_TARGET_ID,
+        db=session,
+        _user=USER,
+        sort_by="playlists",
+        sort_order="desc",
+    )
+    assert [item.artist_display for item in playlists_desc.items] == [
+        "Radiohead",
+        "Nirvana",
+        "Known Artist",
+        "Artist X",
+        "Nobody",
+    ]
+    assert [item.playlist_count for item in playlists_desc.items] == [2, 2, 2, 2, 1]
+
+
+async def test_preview_caches_lidarr_lookups_and_refresh_bypasses(
+    session, fake_gateway, audit_events, enqueued_runs, listing_cache, monkeypatch
+) -> None:
+    monkeypatch.setattr(lidarr_service, "PREVIEW_LOOKUP_SPACING_SECONDS", 0.0)
+    await _seed_unmatched_tracks(session)
+    await _save_lidarr(session)
+    _configure_fake_preview(fake_gateway)
+    row = (await session.execute(select(IntegrationConnection))).scalar_one()
+
+    first = await integrations_api.preview_connection(
+        "lidarr", GLOBAL_TARGET_ID, db=session, _user=USER
+    )
+    assert len(fake_gateway.lookup_calls) == 5
+    assert fake_gateway.existing_list_calls == 1
+
+    cached = await integrations_api.preview_connection(
+        "lidarr", GLOBAL_TARGET_ID, db=session, _user=USER
+    )
+    assert cached.model_dump() == first.model_dump()
+    assert len(fake_gateway.lookup_calls) == 5
+    assert fake_gateway.existing_list_calls == 1
+
+    existing_key = lidarr_cache.existing_artist_ids_cache_key(row.id, row.revision)
+    assert listing_cache.store[existing_key][0] == (
+        lidarr_cache.EXISTING_ARTIST_IDS_CACHE_TTL_SECONDS
+    )
+    radiohead = next(item for item in first.items if item.artist_display == "Radiohead")
+    lookup_key = lidarr_cache.lookup_cache_key(row.id, row.revision, radiohead.artist_key)
+    assert listing_cache.store[lookup_key][0] == lidarr_cache.LOOKUP_CACHE_TTL_SECONDS
+    assert all(API_KEY not in payload for _ttl, payload in listing_cache.store.values())
+
+    refreshed = await integrations_api.preview_connection(
+        "lidarr", GLOBAL_TARGET_ID, db=session, _user=USER, refresh=True
+    )
+    assert refreshed.model_dump() == first.model_dump()
+    assert len(fake_gateway.lookup_calls) == 10
+    assert fake_gateway.existing_list_calls == 2
+
+
+async def test_preview_cache_failures_are_fail_open(
+    session, fake_gateway, audit_events, enqueued_runs, listing_cache, monkeypatch
+) -> None:
+    monkeypatch.setattr(lidarr_service, "PREVIEW_LOOKUP_SPACING_SECONDS", 0.0)
+    listing_cache.get_error = ConnectionError("valkey down")
+    listing_cache.set_error = ConnectionError("valkey down")
+    await _seed_unmatched_tracks(session)
+    await _save_lidarr(session)
+    _configure_fake_preview(fake_gateway)
+
+    response = await integrations_api.preview_connection(
+        "lidarr", GLOBAL_TARGET_ID, db=session, _user=USER
+    )
+    assert response.unmatched_count == 5
+    assert len(fake_gateway.lookup_calls) == 5
+    assert fake_gateway.existing_list_calls == 1
 
 
 # ── Push validation / worker tests ──────────────────────────────
@@ -1410,6 +1640,35 @@ def test_worker_adds_artists_idempotently_and_audits_without_secrets(
         e["event_type"] == "integration.lidarr.artist_exists" and e["details"]["run_id"] == run2
         for e in audit_events
     )
+
+
+def test_worker_add_invalidates_cached_lidarr_artist_ids(
+    sync_db_factory, audit_events, fake_gateway, listing_cache
+) -> None:
+    connection_id = _seed_sync_connection(sync_db_factory)
+    cache_key = lidarr_cache.existing_artist_ids_cache_key(connection_id, 1)
+    listing_cache.store[cache_key] = (
+        lidarr_cache.EXISTING_ARTIST_IDS_CACHE_TTL_SECONDS,
+        "[]",
+    )
+    run_id = _seed_run(
+        sync_db_factory,
+        connection_id,
+        [
+            {
+                "artist_key": "artist:radiohead",
+                "artist_display": "Radiohead",
+                "foreign_artist_id": MBID_RADIOHEAD,
+            }
+        ],
+    )
+
+    outcome = lidarr_service.process_lidarr_add_run(
+        run_id, session_factory=sync_db_factory, gateway_cls=FakeLidarrGateway, sleep=lambda _: None
+    )
+
+    assert outcome == "done"
+    assert cache_key not in listing_cache.store
 
 
 def test_worker_transient_retries_bounded_then_succeeds(

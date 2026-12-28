@@ -119,6 +119,12 @@ changes are recorded in git history and GitHub releases.
   artist listing (20 per page with Previous/Next) rather than a single
   "preview" slice, allows a 55-second lookup deadline with a matching browser
   request timeout, and drops preview wording from its UI and timeout guidance.
+  Lidarr lookup results and the existing-artist ID set are cached in Valkey
+  per connection revision (30-minute/5-minute TTLs, fail-open, invalidated
+  after add runs, bypassed by **Refresh**), replacing per-row existence calls
+  with one cached list read. The listing shows sortable **Tracks** and
+  **Playlists** columns (server-side sort before pagination), and every added
+  artist is explicitly monitored.
 
 ## [0.1.0] - 2026-12-24
 

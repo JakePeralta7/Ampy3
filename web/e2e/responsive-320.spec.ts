@@ -204,6 +204,7 @@ const lidarrPreviewResponse = {
       artist_key: "artist:very-long-example-artist",
       artist_display: "The Very Long Example Artist Name That Should Wrap Cleanly At Narrow Widths",
       track_count: 3,
+      playlist_count: 4,
       match_state: "ready",
       candidates: [
         {
@@ -220,6 +221,7 @@ const lidarrPreviewResponse = {
       artist_key: "artist:ambiguous-example",
       artist_display: "Another Example Artist",
       track_count: 1,
+      playlist_count: 2,
       match_state: "ambiguous",
       candidates: [
         {
@@ -257,6 +259,7 @@ function lidarrPagedPreview(offset: number) {
       artist_key: `artist:${number}`,
       artist_display: `Paged Artist ${padded}`,
       track_count: 1,
+      playlist_count: 2,
       match_state: "ready",
       candidates: [
         {
@@ -541,6 +544,7 @@ test("missing artists page paginates at 320px without horizontal scroll", async 
   await expect(page.getByRole("list", { name: "Artists missing from Lidarr" })).toBeVisible();
   await expectNoHorizontalScroll(page);
   if (is320) {
+    await expectTouchTarget(page.getByRole("button", { name: /sort by tracks/i }));
     await expectTouchTarget(page.getByRole("button", { name: "Next" }));
     await shot(page, "missing-artists-paged");
     await expectNoSeriousAxe(page);

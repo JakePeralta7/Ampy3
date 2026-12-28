@@ -107,7 +107,24 @@ export function useIntegrationConnectionMutations(integrationId: string) {
 
 export function useLidarrPreview(integrationId: string) {
   return useMutation({
-    mutationFn: ({ targetId, offset = 0 }: { targetId: string; offset?: number }) =>
-      integrationsAPI.previewConnection(integrationId, targetId, offset),
+    mutationFn: ({
+      targetId,
+      offset = 0,
+      sortBy = "artist",
+      sortOrder = "asc",
+      refresh = false,
+    }: {
+      targetId: string;
+      offset?: number;
+      sortBy?: "artist" | "tracks" | "playlists";
+      sortOrder?: "asc" | "desc";
+      refresh?: boolean;
+    }) =>
+      integrationsAPI.previewConnection(integrationId, targetId, {
+        offset,
+        sortBy,
+        sortOrder,
+        refresh,
+      }),
   });
 }

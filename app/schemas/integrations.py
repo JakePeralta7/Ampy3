@@ -218,6 +218,7 @@ class IntegrationPreviewArtist(BaseModel):
     artist_key: str
     artist_display: str
     track_count: int
+    playlist_count: int = 0
     match_state: str
     candidates: list[IntegrationPreviewCandidate] = Field(default_factory=list)
     message: str | None = None

@@ -41,6 +41,7 @@ function readyPreview(): IntegrationPreviewResponse {
         artist_key: "artist:radiohead",
         artist_display: "Radiohead",
         track_count: 2,
+        playlist_count: 3,
         match_state: "ready",
         candidates: [
           {
@@ -56,6 +57,7 @@ function readyPreview(): IntegrationPreviewResponse {
         artist_key: "artist:nirvana",
         artist_display: "Nirvana",
         track_count: 1,
+        playlist_count: 2,
         match_state: "ambiguous",
         candidates: [
           {
@@ -77,6 +79,7 @@ function readyPreview(): IntegrationPreviewResponse {
         artist_key: "artist:artist-x",
         artist_display: "Artist X",
         track_count: 1,
+        playlist_count: 1,
         match_state: "low_confidence",
         candidates: [
           {
@@ -92,6 +95,7 @@ function readyPreview(): IntegrationPreviewResponse {
         artist_key: "artist:nobody",
         artist_display: "Nobody",
         track_count: 1,
+        playlist_count: 1,
         match_state: "not_found",
         candidates: [],
         message: "No Lidarr match found.",
@@ -100,6 +104,7 @@ function readyPreview(): IntegrationPreviewResponse {
         artist_key: "artist:known",
         artist_display: "Known Artist",
         track_count: 3,
+        playlist_count: 4,
         match_state: "exists",
         candidates: [
           {
@@ -131,6 +136,7 @@ function paginatedPreview(total: number, requestedOffset: number): IntegrationPr
       artist_key: `artist:${number}`,
       artist_display: `Artist ${padded}`,
       track_count: 1,
+      playlist_count: 1,
       match_state: "ready",
       candidates: [
         {
@@ -460,6 +466,7 @@ describe("MissingArtistsPage", () => {
                 artist_key: "artist:radiohead",
                 artist_display: "Radiohead",
                 track_count: 2,
+                playlist_count: 3,
                 match_state: "ready",
                 candidates: [
                   {
@@ -676,6 +683,53 @@ describe("MissingArtistsPage", () => {
     expect(requestedOffsets).toEqual([0, 20, 0]);
   });
 
+  it("renders track and playlist columns and requests server-side sorting", async () => {
+    const requests: string[] = [];
+    installLidarr();
+    server.use(
+      http.post(PREVIEW_PATH, ({ request }) => {
+        requests.push(request.url);
+        return HttpResponse.json(readyPreview());
+      }),
+    );
+    const { container } = renderPage();
+
+    expect(
+      await screen.findByText("5 unmatched artists · 1 already in Lidarr"),
+    ).toBeInTheDocument();
+    const radioheadRow = screen.getByLabelText("Select Radiohead").closest("li");
+    expect(radioheadRow).not.toBeNull();
+    expect(within(radioheadRow as HTMLElement).getByText("2")).toBeInTheDocument();
+    expect(within(radioheadRow as HTMLElement).getByText("3")).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: /sort by artist, currently ascending/i }),
+    ).toBeInTheDocument();
+    await expectNoSeriousAxeViolations(container);
+
+    fireEvent.click(screen.getByRole("button", { name: /sort by tracks/i }));
+    await waitFor(() => expect(requests).toHaveLength(2));
+    const tracksAsc = new URL(requests[1], "http://test.local");
+    expect(tracksAsc.searchParams.get("offset")).toBeNull();
+    expect(tracksAsc.searchParams.get("sort_by")).toBe("tracks");
+    expect(tracksAsc.searchParams.get("sort_order")).toBeNull();
+    expect(
+      await screen.findByRole("button", { name: /sort by tracks, currently ascending/i }),
+    ).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: /sort by tracks/i }));
+    await waitFor(() => expect(requests).toHaveLength(3));
+    expect(new URL(requests[2], "http://test.local").searchParams.get("sort_order")).toBe("desc");
+    expect(
+      await screen.findByRole("button", { name: /sort by tracks, currently descending/i }),
+    ).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: /sort by playlists/i }));
+    await waitFor(() => expect(requests).toHaveLength(4));
+    const playlistsAsc = new URL(requests[3], "http://test.local");
+    expect(playlistsAsc.searchParams.get("sort_by")).toBe("playlists");
+    expect(playlistsAsc.searchParams.get("sort_order")).toBeNull();
+  });
+
   it("shows a loading failure with a retry that reloads the listing", async () => {
     installLidarr();
     let attempts = 0;
@@ -800,11 +854,13 @@ describe("MissingArtistsPage", () => {
   it("refreshes connection metadata and the last add run when Refresh is clicked", async () => {
     let current = makeLidarrConnection();
     let previewCalls = 0;
+    const previewUrls: string[] = [];
     server.use(
       http.get("/api/v1/integrations", () => HttpResponse.json([LIDARR_INTEGRATION])),
       http.get(CONNECTIONS_PATH, () => HttpResponse.json([current])),
-      http.post(PREVIEW_PATH, () => {
+      http.post(PREVIEW_PATH, ({ request }) => {
         previewCalls += 1;
+        previewUrls.push(request.url);
         return HttpResponse.json(readyPreview());
       }),
     );
@@ -833,5 +889,7 @@ describe("MissingArtistsPage", () => {
       await screen.findByText("Last add run: #9 · running · added: 1, failed: 0"),
     ).toBeInTheDocument();
     await waitFor(() => expect(previewCalls).toBe(2));
+    expect(new URL(previewUrls[0], "http://test.local").searchParams.get("refresh")).toBeNull();
+    expect(new URL(previewUrls[1], "http://test.local").searchParams.get("refresh")).toBe("true");
   });
 });

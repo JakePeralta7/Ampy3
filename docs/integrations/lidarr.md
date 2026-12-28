@@ -110,21 +110,35 @@ run. See [Trusted CAs troubleshooting](#troubleshooting).
 
 Once the connection is saved and enabled, open **Missing Artists** in the main
 navigation. The page automatically loads unmatched artists when it opens (use
-**Refresh** to reload both the listing and the connection status/last add run)
-and shows summary tiles, search by artist or match name, a match-status
-filter, bulk **Select exact matches**, per-row selection and Previous/Next
-pagination. Loading and listing are read-only: they persist no artist rows and
-do not change the connection revision.
+**Refresh** to bypass cached Lidarr lookups and reload the listing plus the
+connection status/last add run) and shows summary tiles, search by artist or
+match name, a match-status filter, bulk **Select exact matches**, per-row
+selection, sortable **Artist**, **Tracks** and **Playlists** columns, and
+Previous/Next pagination. Loading and listing are read-only: they persist no
+artist rows and do not change the connection revision.
 
 - Ampy3 groups every local playlist track that is not matched for at least one
   active sync target by artist, across all active syncs, and asks Lidarr to
   look up each name. Results are returned in pages of 20 artists; the response
   echoes the effective `offset` and `page_size` (clamping a stale out-of-range
-  offset to the last valid page). Lookup uses bounded request spacing and a
-  55-second overall deadline; exceeding it returns an upstream timeout error
-  instead of holding the request open. The unmatched artist count covers all
-  active unmatched tracks, and Previous/Next pages let you browse them without
-  changing the 20-artist outbound lookup bound.
+  offset to the last valid page). `sort_by` (`artist`, `tracks` or `playlists`)
+  and `sort_order` (`asc` or `desc`) apply to the full unmatched list before
+  pagination, so sorting is not limited to the current page. Each row includes
+  the artist's unique unmatched track count and the number of distinct
+  playlists featuring those tracks.
+- Lidarr lookups and the existing Lidarr artist-ID set are cached in Valkey
+  per connection revision (30-minute lookup TTL and 5-minute artist-ID TTL,
+  fail-open when Valkey is unavailable). An add run invalidates the cached
+  artist-ID set so newly added artists classify as already in Lidarr; saving
+  or reconnecting a connection changes its revision and naturally starts a
+  fresh cache namespace. **Refresh** passes `refresh=true` to bypass cached
+  reads for that request. Cache values contain only sanitized public artist
+  metadata, never API keys or local track details.
+- Lookup uses bounded request spacing and a 55-second overall deadline;
+  exceeding it returns an upstream timeout error instead of holding the
+  request open. The unmatched artist count covers all active unmatched tracks,
+  and Previous/Next pages let you browse them without changing the 20-artist
+  outbound lookup bound.
 - Each row shows a text **Match** badge and explanation:
 
   | State | Meaning | Selectable |
@@ -171,9 +185,13 @@ return a validation error asking you to refresh Missing Artists.
   terminals for that server; changing the Lidarr base URL clears the local
   artist and attempt history so the same artists can be added to the new
   server.
-- **Minimal payload:** the POST body contains sanitized `foreignArtistId` and
-  `artistName` plus the configured root folder, quality/metadata profile ids,
-  monitored flag and add options. Full lookup objects are not forwarded.
+- **Minimal payload and monitoring:** the POST body contains sanitized
+  `foreignArtistId` and `artistName` plus the configured root folder,
+  quality/metadata profile ids, `monitored: true` and add options. Every added
+  artist is explicitly monitored (this is not configurable and can never be
+  saved as false); the configured **Monitor new artist albums** choice
+  controls which of that artist's albums are monitored. Full lookup objects
+  are not forwarded.
 - **Retries:** timeouts and HTTP 429/5xx failures retry with bounded backoff
   (up to 3 artist attempts and 3 run attempts). An uncertain POST failure is
   reconciled by re-reading Lidarr by MusicBrainz id before reporting a

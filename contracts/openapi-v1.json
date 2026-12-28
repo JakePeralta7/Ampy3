@@ -1615,6 +1615,11 @@
             ],
             "title": "Message"
           },
+          "playlist_count": {
+            "default": 0,
+            "title": "Playlist Count",
+            "type": "integer"
+          },
           "track_count": {
             "title": "Track Count",
             "type": "integer"
@@ -6002,6 +6007,51 @@
               "minimum": 0,
               "title": "Offset",
               "type": "integer"
+            }
+          },
+          {
+            "description": "Sort unmatched artists by artist, tracks or playlists",
+            "in": "query",
+            "name": "sort_by",
+            "required": false,
+            "schema": {
+              "default": "artist",
+              "description": "Sort unmatched artists by artist, tracks or playlists",
+              "enum": [
+                "artist",
+                "tracks",
+                "playlists"
+              ],
+              "title": "Sort By",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Sort direction: asc or desc",
+            "in": "query",
+            "name": "sort_order",
+            "required": false,
+            "schema": {
+              "default": "asc",
+              "description": "Sort direction: asc or desc",
+              "enum": [
+                "asc",
+                "desc"
+              ],
+              "title": "Sort Order",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Bypass cached Lidarr lookup results for this request",
+            "in": "query",
+            "name": "refresh",
+            "required": false,
+            "schema": {
+              "default": false,
+              "description": "Bypass cached Lidarr lookup results for this request",
+              "title": "Refresh",
+              "type": "boolean"
             }
           }
         ],

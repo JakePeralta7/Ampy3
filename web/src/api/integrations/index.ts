@@ -23,6 +23,14 @@ export type IntegrationLastAddRun = components["schemas"]["IntegrationLastAddRun
 export type IntegrationPreviewResponse = components["schemas"]["IntegrationPreviewResponse"];
 export type IntegrationPreviewArtist = components["schemas"]["IntegrationPreviewArtist"];
 export type IntegrationPreviewCandidate = components["schemas"]["IntegrationPreviewCandidate"];
+export type IntegrationPreviewSortField = "artist" | "tracks" | "playlists";
+export type IntegrationPreviewSortOrder = "asc" | "desc";
+export interface IntegrationPreviewOptions {
+  offset?: number;
+  sortBy?: IntegrationPreviewSortField;
+  sortOrder?: IntegrationPreviewSortOrder;
+  refresh?: boolean;
+}
 export type IntegrationPushRequest = components["schemas"]["IntegrationPushRequest"];
 export type IntegrationPushSelection = components["schemas"]["IntegrationPushSelection"];
 export type IntegrationManagedTask = components["schemas"]["IntegrationManagedTaskOut"];
@@ -59,8 +67,20 @@ export const integrationsAPI = {
       config,
     }),
 
-  previewConnection: (integrationId: string, targetId: string, offset = 0) => {
-    const query = offset > 0 ? `?offset=${offset}` : "";
+  previewConnection: (
+    integrationId: string,
+    targetId: string,
+    options: IntegrationPreviewOptions = {},
+  ) => {
+    const params = new URLSearchParams();
+    const offset = options.offset ?? 0;
+    if (offset > 0) params.set("offset", String(offset));
+    if (options.sortBy && options.sortBy !== "artist") params.set("sort_by", options.sortBy);
+    if (options.sortOrder && options.sortOrder !== "asc") {
+      params.set("sort_order", options.sortOrder);
+    }
+    if (options.refresh) params.set("refresh", "true");
+    const query = params.toString() ? `?${params.toString()}` : "";
     return apiPost<IntegrationPreviewResponse>(
       `${connectionPath(integrationId, targetId)}/preview${query}`,
       undefined,

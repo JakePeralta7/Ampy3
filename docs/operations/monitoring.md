@@ -153,7 +153,16 @@ docker compose exec worker celery -A app.worker.app control revoke <task_id> --t
 
 ## Valkey cache
 
-Upstream platform data is cached inside the shared clients in `app.core.clients` (used by both syncs and Explore): playlist fetches for `SOURCE_PLAYLIST_CACHE_TTL_SECONDS` (default 300s) and Explore content for `EXPLORE_CACHE_TTL_SECONDS` (default 900s). Keys look like `youtube_music:get_playlist:PL…:session:…:limit:None`, `youtube_music:get_home:session:…`, `deezer:get_moods`. Clear if you've changed a playlist on the source and want a fresh fetch *now*:
+Upstream platform data is cached inside the shared clients in `app.core.clients` (used by both syncs and Explore): playlist fetches for `SOURCE_PLAYLIST_CACHE_TTL_SECONDS` (default 300s) and Explore content for `EXPLORE_CACHE_TTL_SECONDS` (default 900s). Keys look like `youtube_music:get_playlist:PL…:session:…:limit:None`, `youtube_music:get_home:session:…`, `deezer:get_moods`.
+
+Missing Artists caches sanitized Lidarr lookup results for 1800s and the existing Lidarr artist MusicBrainz ID set for 300s under `ampy3:lidarr:listing:v1:{lookup,existing}:<connection_id>:<revision>:…`; a successful artist-add worker run invalidates the artist-ID key, and **Refresh** bypasses cached reads. Clear a namespace if you need a fresh lookup outside the UI:
+
+```bash
+docker compose exec valkey redis-cli --scan --pattern 'ampy3:lidarr:listing:v1:*'
+docker compose exec valkey redis-cli DEL <key>
+```
+
+Clear upstream source caches if you've changed a playlist on the source and want a fresh fetch *now*:
 
 ```bash
 docker compose exec valkey redis-cli FLUSHDB
