@@ -297,7 +297,16 @@ async def preview_connection(
     await refresh_tls_context(session)
     grouping = await load_unmatched_artist_groups(session)
     all_groups = list(grouping.artists)
-    page_offset = max(0, int(offset))
+    total_artists = len(all_groups)
+    requested_offset = max(0, int(offset))
+    if total_artists == 0:
+        page_offset = 0
+    elif requested_offset >= total_artists:
+        # Clamp a stale page offset to the last page when the unmatched count
+        # shrinks between page requests instead of returning an empty page.
+        page_offset = ((total_artists - 1) // MAX_PREVIEW_CANDIDATES) * MAX_PREVIEW_CANDIDATES
+    else:
+        page_offset = requested_offset
     selected_groups = all_groups[page_offset : page_offset + MAX_PREVIEW_CANDIDATES]
 
     items: list[PreviewArtistView] = []
@@ -351,19 +360,22 @@ async def preview_connection(
             "integration_id": integration_id,
             "target_id": target_id,
             "connection_id": connection.id,
-            "unmatched_count": len(all_groups),
+            "unmatched_count": total_artists,
             "item_count": len(items),
             "offset": page_offset,
-            "truncated": page_offset + len(items) < len(all_groups),
+            "page_size": MAX_PREVIEW_CANDIDATES,
+            "truncated": page_offset + len(items) < total_artists,
             **counts,
         },
         actor_user_id=actor_user_id,
     )
     return PreviewResultView(
         items=items,
-        unmatched_count=len(all_groups),
+        unmatched_count=total_artists,
         already_in_lidarr_count=counts.get("exists", 0),
-        truncated=page_offset + len(items) < len(all_groups),
+        truncated=page_offset + len(items) < total_artists,
+        offset=page_offset,
+        page_size=MAX_PREVIEW_CANDIDATES,
     )
 
 

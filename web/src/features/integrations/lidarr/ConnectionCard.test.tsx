@@ -165,6 +165,12 @@ describe("Lidarr ConnectionCard", () => {
     expect(
       screen.getByText("#9 · done · added: 2, ambiguous: 0, existing: 1, failed: 0, skipped: 0"),
     ).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        "Enable connection turns on the Missing Artists listing and artist-add operations. Automatic Lidarr adds after sync are not available yet.",
+      ),
+    ).toBeInTheDocument();
+    expect(container.textContent?.toLowerCase()).not.toContain("preview");
     expect(container.textContent).not.toContain("Lidarr API key");
   });
 

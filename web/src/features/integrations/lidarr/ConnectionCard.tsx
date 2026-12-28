@@ -20,6 +20,8 @@ const LIDARR_CONNECTION_COPY: ConnectionCardCopy = {
   disconnectTitle: () => "Disconnect Lidarr?",
   disconnectMessage: (integrationName) =>
     `Disconnecting clears the stored API key, disables the ${integrationName} connection, and stops future artist adds. Artists already added in ${integrationName} are not removed.`,
+  previewPushDescription: (integrationName) =>
+    `Enable connection turns on the Missing Artists listing and artist-add operations. Automatic ${integrationName} adds after sync are not available yet.`,
 };
 
 const OPTION_UNITS: Record<string, { singular: string; plural: string }> = {

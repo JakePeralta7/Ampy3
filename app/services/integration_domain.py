@@ -141,6 +141,8 @@ class PreviewResultView:
     unmatched_count: int = 0
     already_in_lidarr_count: int = 0
     truncated: bool = False
+    offset: int = 0
+    page_size: int = 20
 
 
 @dataclass(slots=True)

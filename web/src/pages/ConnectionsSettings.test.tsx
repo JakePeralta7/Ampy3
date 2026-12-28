@@ -277,6 +277,7 @@ describe("ConnectionsSettingsPage", () => {
       "href",
       "/missing-artists",
     );
+    expect(document.body.textContent?.toLowerCase()).not.toContain("preview");
   });
 
   it("renders a custom renderer supplied by the composition registry without editing the page", async () => {

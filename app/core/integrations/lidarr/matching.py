@@ -103,7 +103,7 @@ def classify_lookup(
     return MatchClassification(
         state="low_confidence",
         candidates=tuple(ordered[:MAX_MATCH_CANDIDATES]),
-        message="No exact name match was found; this artist cannot be selected from the preview.",
+        message="No exact name match was found; this artist cannot be selected.",
     )
 
 

@@ -118,9 +118,12 @@ function readyPreview(): IntegrationPreviewResponse {
   });
 }
 
-function paginatedPreview(total: number, offset: number): IntegrationPreviewResponse {
+function paginatedPreview(total: number, requestedOffset: number): IntegrationPreviewResponse {
+  const pageSize = 20;
+  const lastPageOffset = total > 0 ? Math.floor((total - 1) / pageSize) * pageSize : 0;
+  const offset = Math.min(Math.max(0, requestedOffset), lastPageOffset);
   const start = offset + 1;
-  const end = Math.min(offset + 20, total);
+  const end = Math.min(offset + pageSize, total);
   const items = Array.from({ length: Math.max(0, end - start + 1) }, (_, index) => {
     const number = start + index;
     const padded = String(number).padStart(2, "0");
@@ -145,6 +148,8 @@ function paginatedPreview(total: number, offset: number): IntegrationPreviewResp
     unmatched_count: total,
     already_in_lidarr_count: 0,
     truncated: end < total,
+    offset,
+    page_size: pageSize,
   });
 }
 
@@ -510,13 +515,162 @@ describe("MissingArtistsPage", () => {
     await expectNoSeriousAxeViolations(container);
 
     fireEvent.click(screen.getByRole("button", { name: "Next" }));
-    expect(await screen.findByText("Showing 21–25 of 25 unmatched artists.")).toBeInTheDocument();
+    const secondPageRange = await screen.findByText("Showing 21–25 of 25 unmatched artists.");
+    expect(secondPageRange).toBeInTheDocument();
+    expect(secondPageRange).toHaveFocus();
+    const secondPageStatus = secondPageRange.closest('[role="status"]');
+    expect(
+      within(secondPageStatus as HTMLElement).queryByRole("button", { name: "Next" }),
+    ).not.toBeInTheDocument();
     expect(requestedOffsets).toEqual([0, 20]);
     expect(screen.getByRole("button", { name: "Previous" })).toBeEnabled();
     expect(screen.getByRole("button", { name: "Next" })).toBeDisabled();
     await expectNoSeriousAxeViolations(container);
 
     fireEvent.click(screen.getByRole("button", { name: "Previous" }));
+    const firstPageRange = await screen.findByText("Showing 1–20 of 25 unmatched artists.");
+    expect(firstPageRange).toHaveFocus();
+    expect(requestedOffsets).toEqual([0, 20, 0]);
+  });
+
+  it("refreshes the current page and falls back to the first page when the total shrinks", async () => {
+    let total = 25;
+    const requestedOffsets: number[] = [];
+    installLidarr();
+    server.use(
+      http.post(PREVIEW_PATH, ({ request }) => {
+        const offset = Number(new URL(request.url).searchParams.get("offset") ?? "0");
+        requestedOffsets.push(offset);
+        return HttpResponse.json(paginatedPreview(total, offset));
+      }),
+    );
+    renderPage();
+
+    expect(await screen.findByText("Showing 1–20 of 25 unmatched artists.")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Next" }));
+    expect(await screen.findByText("Showing 21–25 of 25 unmatched artists.")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+    await waitFor(() => expect(requestedOffsets).toEqual([0, 20, 20]));
+    expect(await screen.findByText("Showing 21–25 of 25 unmatched artists.")).toBeInTheDocument();
+
+    total = 5;
+    fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+    await waitFor(() => expect(requestedOffsets).toEqual([0, 20, 20, 20]));
+    expect(await screen.findByLabelText("Select Artist 01")).toBeInTheDocument();
+    expect(screen.getByText(/5 unmatched artists/)).toBeInTheDocument();
+    expect(screen.queryByText(/Showing 0–20 of 5/)).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Previous" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Next" })).not.toBeInTheDocument();
+  });
+
+  it("shows an out-of-range state when a response has no artists for a stale offset", async () => {
+    let total = 25;
+    const requestedOffsets: number[] = [];
+    installLidarr();
+    server.use(
+      http.post(PREVIEW_PATH, ({ request }) => {
+        const offset = Number(new URL(request.url).searchParams.get("offset") ?? "0");
+        requestedOffsets.push(offset);
+        if (offset >= 20) {
+          return HttpResponse.json(
+            makePreviewResponse({
+              items: [],
+              unmatched_count: 5,
+              offset: 20,
+              page_size: 20,
+            }),
+          );
+        }
+        return HttpResponse.json(paginatedPreview(total, offset));
+      }),
+    );
+    renderPage();
+
+    expect(await screen.findByText("Showing 1–20 of 25 unmatched artists.")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Next" }));
+
+    const staleMessage = await screen.findByText(/No unmatched artists are on this page/);
+    expect(staleMessage).toHaveFocus();
+    expect(screen.queryByText("No unmatched artists found")).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Go to first page" })).toBeEnabled();
+
+    total = 5;
+    fireEvent.click(screen.getByRole("button", { name: "Go to first page" }));
+    expect(await screen.findByLabelText("Select Artist 01")).toBeInTheDocument();
+    expect(requestedOffsets).toEqual([0, 20, 0]);
+  });
+
+  it("keeps the requested page offset when Next fails and Retry succeeds", async () => {
+    const requestedOffsets: number[] = [];
+    let failNext = true;
+    installLidarr();
+    server.use(
+      http.post(PREVIEW_PATH, ({ request }) => {
+        const offset = Number(new URL(request.url).searchParams.get("offset") ?? "0");
+        requestedOffsets.push(offset);
+        if (offset === 20 && failNext) {
+          failNext = false;
+          return HttpResponse.json(
+            { detail: "Lidarr is temporarily unavailable." },
+            { status: 503 },
+          );
+        }
+        return HttpResponse.json(paginatedPreview(25, offset));
+      }),
+    );
+    renderPage();
+
+    expect(await screen.findByText("Showing 1–20 of 25 unmatched artists.")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Next" }));
+    expect(await screen.findByText("Lidarr is temporarily unavailable.")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    expect(await screen.findByText("Showing 21–25 of 25 unmatched artists.")).toBeInTheDocument();
+    expect(requestedOffsets).toEqual([0, 20, 20]);
+  });
+
+  it("resets to the first page after queuing an add from a later page", async () => {
+    const requestedOffsets: number[] = [];
+    const pushes: unknown[] = [];
+    installLidarr();
+    server.use(
+      http.post(PREVIEW_PATH, ({ request }) => {
+        const offset = Number(new URL(request.url).searchParams.get("offset") ?? "0");
+        requestedOffsets.push(offset);
+        return HttpResponse.json(paginatedPreview(25, offset));
+      }),
+      http.post(PUSH_PATH, async ({ request }) => {
+        pushes.push(await request.json());
+        return HttpResponse.json(
+          { delivery_id: 42, correlation_id: "corr-lidarr" },
+          { status: 202 },
+        );
+      }),
+    );
+    renderPage();
+
+    expect(await screen.findByText("Showing 1–20 of 25 unmatched artists.")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Next" }));
+    expect(await screen.findByText("Showing 21–25 of 25 unmatched artists.")).toBeInTheDocument();
+    fireEvent.click(await screen.findByLabelText("Select Artist 21"));
+    fireEvent.click(screen.getByRole("button", { name: "Add 1 selected artist to Lidarr" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Add artists" }));
+
+    await waitFor(() => expect(pushes).toHaveLength(1));
+    expect(pushes[0]).toEqual({
+      selection: [
+        {
+          artist_key: "artist:21",
+          foreign_artist_id: "00000000-0000-4000-8000-000000000021",
+        },
+      ],
+    });
+    expect(
+      await screen.findByText(/Queued 1 artist to add to Lidarr\. Lidarr will process/),
+    ).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
     expect(await screen.findByText("Showing 1–20 of 25 unmatched artists.")).toBeInTheDocument();
     expect(requestedOffsets).toEqual([0, 20, 0]);
   });

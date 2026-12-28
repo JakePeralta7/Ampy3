@@ -482,6 +482,8 @@ export function makePreviewResponse(
     unmatched_count: 0,
     already_in_lidarr_count: 0,
     truncated: false,
+    offset: 0,
+    page_size: 20,
     ...overrides,
   };
 }

@@ -241,7 +241,43 @@ const lidarrPreviewResponse = {
   unmatched_count: 2,
   already_in_lidarr_count: 0,
   truncated: false,
+  offset: 0,
+  page_size: 20,
 };
+
+function lidarrPagedPreview(offset: number) {
+  const pageSize = 20;
+  const total = 25;
+  const start = offset + 1;
+  const end = Math.min(offset + pageSize, total);
+  const items = Array.from({ length: Math.max(0, end - start + 1) }, (_, index) => {
+    const number = start + index;
+    const padded = String(number).padStart(2, "0");
+    return {
+      artist_key: `artist:${number}`,
+      artist_display: `Paged Artist ${padded}`,
+      track_count: 1,
+      match_state: "ready",
+      candidates: [
+        {
+          foreign_artist_id: `00000000-0000-4000-8000-${String(number).padStart(12, "0")}`,
+          artist_name: `Paged Artist ${padded}`,
+          disambiguation: null,
+          in_lidarr: false,
+        },
+      ],
+      message: null,
+    };
+  });
+  return {
+    items,
+    unmatched_count: total,
+    already_in_lidarr_count: 0,
+    truncated: end < total,
+    offset,
+    page_size: pageSize,
+  };
+}
 
 const tracksResponse = {
   playlist_id: "playlist-1",
@@ -484,6 +520,42 @@ test("missing artists page fits when Lidarr results are ready", async ({ page },
     await shot(page, "missing-artists");
     await expectNoSeriousAxe(page);
   }
+});
+
+test("missing artists page paginates at 320px without horizontal scroll", async ({
+  page,
+}, testInfo) => {
+  const is320 = testInfo.project.name === "chromium-mobile-320";
+  const requestedOffsets: number[] = [];
+  await page.route("**/api/v1/integrations/lidarr/connections/__global__/preview*", (route) => {
+    const offset = Number(new URL(route.request().url()).searchParams.get("offset") ?? "0");
+    requestedOffsets.push(offset);
+    return route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify(lidarrPagedPreview(offset)),
+    });
+  });
+  await page.goto("/missing-artists");
+  await expect(page.getByText("Showing 1–20 of 25 unmatched artists.")).toBeVisible();
+  await expect(page.getByRole("list", { name: "Artists missing from Lidarr" })).toBeVisible();
+  await expectNoHorizontalScroll(page);
+  if (is320) {
+    await expectTouchTarget(page.getByRole("button", { name: "Next" }));
+    await shot(page, "missing-artists-paged");
+    await expectNoSeriousAxe(page);
+  }
+
+  await page.getByRole("button", { name: "Next" }).click();
+  await expect(page.getByText("Showing 21–25 of 25 unmatched artists.")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Next" })).toBeDisabled();
+  await expect(page.getByRole("button", { name: "Previous" })).toBeEnabled();
+  await expectNoHorizontalScroll(page);
+  if (is320) {
+    await expectTouchTarget(page.getByRole("button", { name: "Previous" }));
+    await expectNoSeriousAxe(page);
+  }
+  expect(requestedOffsets).toEqual([0, 20]);
 });
 
 test("dashboard and login have no horizontal scroll at 320px", async ({ page }, testInfo) => {

@@ -38,6 +38,7 @@ export interface ConnectionCardCopy {
   changeConfirmLabel: string;
   disconnectTitle: (targetName: string) => string;
   disconnectMessage: (integrationName: string, targetName: string) => string;
+  previewPushDescription?: (integrationName: string) => string;
 }
 
 const DEFAULT_COPY: ConnectionCardCopy = {
@@ -48,6 +49,8 @@ const DEFAULT_COPY: ConnectionCardCopy = {
   disconnectTitle: (targetName) => `Disconnect ${targetName}?`,
   disconnectMessage: (integrationName, targetName) =>
     `Disconnecting clears any stored credentials and disables the ${integrationName} connection for ${targetName}.`,
+  previewPushDescription: (integrationName) =>
+    `Enable connection turns on ${integrationName} unmatched-artist lookups and artist-add operations. Automatic ${integrationName} adds after sync are not available yet.`,
 };
 
 export interface ConnectionCardDetailsContext {
@@ -172,7 +175,8 @@ export function GenericConnectionCard({
         <p className="text-xs text-fg-muted">
           {showAutoPush
             ? "Enable connection turns on deliveries for this target. Auto-push queues a delivery after each completed sync when enabled."
-            : `Enable connection turns on ${integration.display_name} preview and artist-add operations. Automatic ${integration.display_name} adds after sync are not available yet.`}
+            : (resolvedCopy.previewPushDescription?.(integration.display_name) ??
+              DEFAULT_COPY.previewPushDescription?.(integration.display_name))}
         </p>
 
         <div className="space-y-5">

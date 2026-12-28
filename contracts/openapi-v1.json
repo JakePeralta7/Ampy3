@@ -1679,6 +1679,16 @@
             "title": "Items",
             "type": "array"
           },
+          "offset": {
+            "default": 0,
+            "title": "Offset",
+            "type": "integer"
+          },
+          "page_size": {
+            "default": 20,
+            "title": "Page Size",
+            "type": "integer"
+          },
           "truncated": {
             "default": false,
             "title": "Truncated",

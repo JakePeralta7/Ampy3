@@ -589,6 +589,7 @@ def test_matching_classifies_ready_ambiguous_low_confidence_not_found_exists() -
         [{"foreign_artist_id": MBID_ARTIST_X, "artist_name": "Artist Y"}],
     )
     assert low.state == "low_confidence"
+    assert "preview" not in (low.message or "").lower()
 
     none = classify_lookup("Nobody", [])
     assert none.state == "not_found"
@@ -964,12 +965,15 @@ async def test_preview_classifies_candidates_without_persisting(
     assert by_name["Nirvana"].match_state == "ambiguous"
     assert len(by_name["Nirvana"].candidates) == 2
     assert by_name["Artist X"].match_state == "low_confidence"
+    assert "preview" not in (by_name["Artist X"].message or "").lower()
     assert by_name["Nobody"].match_state == "not_found"
     assert by_name["Known Artist"].match_state == "exists"
     assert by_name["Known Artist"].candidates[0].in_lidarr is True
     assert response.unmatched_count == 5
     assert response.already_in_lidarr_count == 1
     assert response.truncated is False
+    assert response.offset == 0
+    assert response.page_size == 20
 
     assert (await session.execute(select(LidarrAddRun))).scalars().all() == []
     assert (await session.execute(select(LidarrArtistAdd))).scalars().all() == []
@@ -982,8 +986,18 @@ async def test_preview_classifies_candidates_without_persisting(
     details = preview_events[0]["details"]
     assert details["unmatched_count"] == 5
     assert details["ready"] == 1
+    assert details["offset"] == 0
+    assert details["page_size"] == 20
     assert API_KEY not in json.dumps(audit_events, default=str)
     assert "Radiohead" not in json.dumps(details)
+
+    stale = await integrations_api.preview_connection(
+        "lidarr", GLOBAL_TARGET_ID, db=session, _user=USER, offset=20
+    )
+    assert stale.offset == 0
+    assert stale.page_size == 20
+    assert len(stale.items) == 5
+    assert stale.truncated is False
 
 
 async def test_preview_caps_and_requires_enabled_configured_connection(
@@ -1059,6 +1073,8 @@ async def test_preview_truncates_to_twenty_and_reports_error(
     assert len(response.items) == 20
     assert response.unmatched_count == 25
     assert response.truncated is True
+    assert response.offset == 0
+    assert response.page_size == 20
     assert len(fake_gateway.lookup_calls) == 20
     assert fake_gateway.lookup_calls == sorted(fake_gateway.lookup_calls)
 
@@ -1068,6 +1084,8 @@ async def test_preview_truncates_to_twenty_and_reports_error(
     assert len(second.items) == 5
     assert second.unmatched_count == 25
     assert second.truncated is False
+    assert second.offset == 20
+    assert second.page_size == 20
     assert len(fake_gateway.lookup_calls) == 25
     preview_details = [
         event["details"]
@@ -1077,6 +1095,14 @@ async def test_preview_truncates_to_twenty_and_reports_error(
     assert preview_details[0]["offset"] == 0
     assert preview_details[-1]["offset"] == 20
     assert preview_details[-1]["truncated"] is False
+
+    clamped = await integrations_api.preview_connection(
+        "lidarr", GLOBAL_TARGET_ID, db=session, _user=USER, offset=999
+    )
+    assert clamped.offset == 20
+    assert clamped.page_size == 20
+    assert len(clamped.items) == 5
+    assert clamped.truncated is False
 
     class FailingGateway(FakeLidarrGateway):
         async def lookup_artist(self, term: str) -> list[dict[str, Any]]:

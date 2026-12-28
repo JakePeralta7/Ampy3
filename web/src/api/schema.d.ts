@@ -2126,6 +2126,16 @@ export interface components {
             /** Items */
             items?: components["schemas"]["IntegrationPreviewArtist"][];
             /**
+             * Offset
+             * @default 0
+             */
+            offset: number;
+            /**
+             * Page Size
+             * @default 20
+             */
+            page_size: number;
+            /**
              * Truncated
              * @default false
              */

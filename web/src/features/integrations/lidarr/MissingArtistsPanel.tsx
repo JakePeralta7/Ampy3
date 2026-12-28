@@ -216,7 +216,10 @@ export function LidarrMissingArtistsPanel({ integrationId, connection }: Missing
   const refreshButtonRef = useRef<HTMLButtonElement>(null);
   const searchInputRef = useRef<HTMLInputElement>(null);
   const loadingStatusRef = useRef<HTMLDivElement>(null);
+  const pageRangeRef = useRef<HTMLParagraphElement>(null);
+  const summaryStatusRef = useRef<HTMLParagraphElement>(null);
   const retryFocusPending = useRef(false);
+  const pageFocusPending = useRef(false);
 
   const savedBaseUrl = savedConfigString(connection, "base_url") || connection.base_url || "";
   const connectionKey = [
@@ -246,8 +249,10 @@ export function LidarrMissingArtistsPanel({ integrationId, connection }: Missing
       });
       if (requestGeneration !== generation.current) return;
       setResult(preview);
+      setOffset(preview.offset);
     } catch (err) {
       if (requestGeneration !== generation.current) return;
+      pageFocusPending.current = false;
       setError(getErrorMessage(err, "Failed to load unmatched artists from Lidarr"));
     } finally {
       if (requestGeneration === generation.current) setLoading(false);
@@ -261,6 +266,7 @@ export function LidarrMissingArtistsPanel({ integrationId, connection }: Missing
   useEffect(() => {
     if (lastConnectionKey.current === connectionKey) return;
     lastConnectionKey.current = connectionKey;
+    pageFocusPending.current = false;
     setSearchQuery("");
     setStatusFilter("all");
     setOffset(0);
@@ -282,6 +288,13 @@ export function LidarrMissingArtistsPanel({ integrationId, connection }: Missing
     }
   }, [loading]);
 
+  useEffect(() => {
+    if (loading || !result || !pageFocusPending.current) return;
+    pageFocusPending.current = false;
+    const target = pageRangeRef.current ?? summaryStatusRef.current ?? refreshButtonRef.current;
+    target?.focus();
+  }, [loading, result]);
+
   const handleRefresh = () => {
     void loadPreview(offset);
     void queryClient.invalidateQueries({
@@ -292,6 +305,7 @@ export function LidarrMissingArtistsPanel({ integrationId, connection }: Missing
   const handlePageChange = (nextOffset: number) => {
     if (loading || pushing || nextOffset < 0) return;
     retryFocusPending.current = true;
+    pageFocusPending.current = true;
     setSearchQuery("");
     setStatusFilter("all");
     setOffset(nextOffset);
@@ -418,12 +432,17 @@ export function LidarrMissingArtistsPanel({ integrationId, connection }: Missing
   const metadataProfile = savedConfigString(connection, "metadata_profile_id") || "saved";
   const confirmMessage = `Root folder: ${rootFolder}; quality profile: #${qualityProfile}; metadata profile: #${metadataProfile}. This adds artists only. Files are downloaded only if you enabled Start search for missing albums.`;
   const lastRun = lastAddRunText(connection);
-  const pageStart = items.length > 0 ? offset + 1 : 0;
-  const pageEnd = offset + items.length;
-  const hasPreviousPage = offset > 0;
+  const pageOffset = result?.offset ?? offset;
+  const pageSize = result?.page_size ?? 20;
+  const outOfRange = Boolean(result && result.unmatched_count > 0 && items.length === 0);
+  const pageStart = items.length > 0 ? pageOffset + 1 : 0;
+  const pageEnd = items.length > 0 ? pageOffset + items.length : 0;
+  const hasPreviousPage = pageOffset > 0;
   const hasNextPage = Boolean(result?.truncated);
-  const showPager = hasPreviousPage || hasNextPage;
-  const pageHint = result && (result.truncated || offset > 0) ? "On this page" : undefined;
+  const showPageRange = Boolean(result && items.length > 0 && (result.truncated || pageOffset > 0));
+  const showPager = !outOfRange && (hasPreviousPage || hasNextPage);
+  const pageHint =
+    result && items.length > 0 && (result.truncated || pageOffset > 0) ? "On this page" : undefined;
 
   return (
     <div className="space-y-6">
@@ -486,6 +505,7 @@ export function LidarrMissingArtistsPanel({ integrationId, connection }: Missing
               className="pointer-coarse:touch-target"
               onClick={() => {
                 retryFocusPending.current = true;
+                pageFocusPending.current = true;
                 void loadPreview();
               }}
             >
@@ -566,22 +586,20 @@ export function LidarrMissingArtistsPanel({ integrationId, connection }: Missing
             />
           </div>
 
-          {(result.truncated || offset > 0) && (
-            <Alert
-              variant="warning"
-              role="status"
-              className="flex flex-wrap items-center justify-between gap-3"
-            >
-              <p className="text-sm">
-                Showing {pageStart}–{pageEnd} of {result.unmatched_count} unmatched artists.
-              </p>
+          {showPageRange && (
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <Alert variant="warning" role="status" className="min-w-0 flex-1">
+                <p ref={pageRangeRef} tabIndex={-1} className="text-sm focus-ring">
+                  Showing {pageStart}–{pageEnd} of {result.unmatched_count} unmatched artists.
+                </p>
+              </Alert>
               {showPager && (
                 <div className="flex flex-wrap items-center gap-2">
                   <Button
                     type="button"
                     variant="secondary"
                     size="sm"
-                    onClick={() => handlePageChange(Math.max(0, offset - 20))}
+                    onClick={() => handlePageChange(Math.max(0, pageOffset - pageSize))}
                     disabled={!hasPreviousPage || loading || pushing}
                     className="pointer-coarse:touch-target"
                   >
@@ -591,7 +609,7 @@ export function LidarrMissingArtistsPanel({ integrationId, connection }: Missing
                     type="button"
                     variant="secondary"
                     size="sm"
-                    onClick={() => handlePageChange(offset + 20)}
+                    onClick={() => handlePageChange(pageOffset + pageSize)}
                     disabled={!hasNextPage || loading || pushing}
                     className="pointer-coarse:touch-target"
                   >
@@ -599,10 +617,29 @@ export function LidarrMissingArtistsPanel({ integrationId, connection }: Missing
                   </Button>
                 </div>
               )}
-            </Alert>
+            </div>
           )}
 
-          {items.length === 0 ? (
+          {outOfRange ? (
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <Alert variant="warning" role="status" className="min-w-0 flex-1">
+                <p ref={pageRangeRef} tabIndex={-1} className="text-sm focus-ring">
+                  No unmatched artists are on this page. Return to the first page or refresh the
+                  listing.
+                </p>
+              </Alert>
+              <Button
+                type="button"
+                variant="secondary"
+                size="sm"
+                onClick={() => handlePageChange(0)}
+                disabled={loading || pushing}
+                className="pointer-coarse:touch-target"
+              >
+                Go to first page
+              </Button>
+            </div>
+          ) : items.length === 0 ? (
             <EmptyState
               icon={<CheckCircle2 size={20} aria-hidden="true" />}
               title="No unmatched artists found"
@@ -651,7 +688,12 @@ export function LidarrMissingArtistsPanel({ integrationId, connection }: Missing
               </div>
 
               <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-bg-muted/30 px-4 py-2.5">
-                <p className="text-sm text-fg-muted" role="status">
+                <p
+                  ref={summaryStatusRef}
+                  tabIndex={-1}
+                  className="text-sm text-fg-muted focus-ring"
+                  role="status"
+                >
                   {result.unmatched_count} unmatched{" "}
                   {result.unmatched_count === 1 ? "artist" : "artists"} ·{" "}
                   {result.already_in_lidarr_count} already in Lidarr

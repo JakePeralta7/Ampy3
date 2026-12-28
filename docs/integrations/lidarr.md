@@ -118,11 +118,13 @@ do not change the connection revision.
 
 - Ampy3 groups every local playlist track that is not matched for at least one
   active sync target by artist, across all active syncs, and asks Lidarr to
-  look up each name. Results are returned in pages of 20 artists with bounded
-  request spacing and a 55-second overall lookup deadline; exceeding it returns
-  an upstream timeout error instead of holding the request open. The unmatched
-  artist count covers all active unmatched tracks, and Previous/Next pages let
-  you browse them without changing the 20-artist outbound lookup bound.
+  look up each name. Results are returned in pages of 20 artists; the response
+  echoes the effective `offset` and `page_size` (clamping a stale out-of-range
+  offset to the last valid page). Lookup uses bounded request spacing and a
+  55-second overall deadline; exceeding it returns an upstream timeout error
+  instead of holding the request open. The unmatched artist count covers all
+  active unmatched tracks, and Previous/Next pages let you browse them without
+  changing the 20-artist outbound lookup bound.
 - Each row shows a text **Match** badge and explanation:
 
   | State | Meaning | Selectable |
