@@ -3,9 +3,7 @@
 [![CI](https://github.com/JakePeralta7/Ampy3/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/JakePeralta7/Ampy3/actions/workflows/ci.yml)
 [![Read the Docs](https://img.shields.io/readthedocs/ampy3)](https://ampy3.readthedocs.io/)
 
-[![Ampy3 hero animation](docs/assets/animations/ampy3-hero-poster.png)](docs/assets/animations/ampy3-hero.mp4)
-
-*Click the preview to watch the Ampy3 hero animation* ([MP4](docs/assets/animations/ampy3-hero.mp4) · [WebM](docs/assets/animations/ampy3-hero.webm)).
+https://github.com/user-attachments/assets/c15afe30-600b-4d02-92e1-33c8f1b0768f
 
 Syncs YouTube Music playlists to Plex or Jellyfin by matching each track
 against your own library with configurable rule graphs.
