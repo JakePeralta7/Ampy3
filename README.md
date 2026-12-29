@@ -3,9 +3,9 @@
 [![CI](https://github.com/JakePeralta7/Ampy3/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/JakePeralta7/Ampy3/actions/workflows/ci.yml)
 [![Read the Docs](https://img.shields.io/readthedocs/ampy3)](https://ampy3.readthedocs.io/)
 
-[![Ampy3 hero animation](docs/assets/animations/ampy3-hero.webp)](docs/assets/animations/ampy3-hero.mp4)
-
 Syncs playlists from YouTube Music or Deezer to Plex and/or Jellyfin by matching each track against your library with configurable rule graphs.
+
+[![Ampy3 hero animation](docs/assets/animations/ampy3-hero.webp)](docs/assets/animations/ampy3-hero.mp4)
 
 ## Quick Start
 
