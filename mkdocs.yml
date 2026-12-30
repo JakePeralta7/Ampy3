@@ -129,7 +129,6 @@ nav:
       - development/lint-format-test.md
       - development/contributing.md
       - development/settings-ux.md
-      - decisions/0001-api-access-tokens.md
   - Reference:
       - reference/api.md
       - reference/services.md

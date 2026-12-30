@@ -54,7 +54,7 @@ value aborts startup naming the variable. `.env.example` is the canonical list.
   token still fails closed at the API with `403 insufficient_scope`, mapped to
   the `FORBIDDEN` tool error. The server logs a startup warning when writes are
   enabled because the scope is unattested; server-side enforcement remains the
-  boundary (recorded in `docs/decisions/0001-api-access-tokens.md`). Never set
+  boundary (hub ADR 0022; Ampy3 profile in hub ADR 0033). Never set
   `AMPY3_READ_ONLY=false` with a read-only token.
 - **Annotations.** Every tool is `READ_ONLY`, `WRITE_SAFE` or
   `WRITE_DESTRUCTIVE`. Destructive tools (`delete_schedule`,

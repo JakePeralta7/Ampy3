@@ -149,8 +149,8 @@ def main() -> None:
     if not settings.read_only:
         # The token's scope cannot be attested at startup: GET /api/auth/me
         # returns identity only and there is no introspection endpoint. The
-        # Ampy3 API's server-side scope check remains the boundary (ADR 0022);
-        # see docs/decisions/0001-api-access-tokens.md.
+        # Ampy3 API's server-side scope check remains the boundary (hub
+        # ADR 0022); see hub ADR 0033 for the Ampy3 access profile.
         logger.warning(
             "write tools enabled; token scope cannot be attested - "
             "the Ampy3 API enforces scope server-side",

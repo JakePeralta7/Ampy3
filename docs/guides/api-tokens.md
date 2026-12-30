@@ -2,12 +2,15 @@
 
 Ampy3 can issue bearer API tokens for scripts, CLI tools and other clients that
 cannot hold a browser session. Tokens live on the existing versioned `/api/v1`
-contract; session-only routes keep working exactly as before.
+contract; there is no second API major or parallel token-only namespace, and
+session-only routes keep working exactly as before. Each token is a
+single-owner credential with coarse scopes, matching Ampy3's personal
+single-owner deployment model; there is no role model.
 
 ## Managing tokens
 
 Open **Settings -> API Tokens** in the web UI. Management is deliberately
-limited to a real owner session:
+limited to a real owner session with CSRF protection:
 
 - API tokens can never list, mint, rotate or revoke tokens.
 - When `require_auth=false` the management page and `/api/v1/tokens` are
@@ -46,7 +49,8 @@ documents the schemes for clients but is not the enforcement point.
 - The token list flags rotation when a token is older than 90 days, expires
   within 30 days, or has already expired.
 - **Rotate** mints a replacement with the same name and scopes and revokes the
-  old token atomically; the new plaintext is shown once.
+  old token atomically via `POST /api/v1/tokens/{id}/rotate`; the new plaintext
+  is shown once. Create-new-then-revoke-old remains available as well.
 - **Revoke** takes effect immediately on the next request. Expired and revoked
   tokens stay listed for audit but can no longer authenticate.
 
@@ -94,8 +98,12 @@ When `require_auth=false`:
 
 The committed OpenAPI snapshot (`contracts/openapi-v1.json`, exported by
 `tools/export_openapi.py`) declares `bearerAuth` and `cookieAuth` security
-schemes. Public operations have stable operation IDs; token operations are
+schemes, stable operation IDs and typed 2xx responses. Token operations are
 `list_api_tokens`, `create_api_token`, `rotate_api_token` and
 `revoke_api_token`.
 
-See also: [Auth](auth.md), [API access decision record](../decisions/0001-api-access-tokens.md).
+The shared ecosystem contract is hub ADR 0022; Ampy3's implementation profile
+is hub ADR 0033 (both live in the master hub). Ampy3-specific usage remains in
+this guide.
+
+See also: [Auth](auth.md).

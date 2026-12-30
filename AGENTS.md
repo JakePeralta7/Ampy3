@@ -88,7 +88,9 @@ One shared release version (five version files plus mcp's exact `ampy3-client` p
   12.21.0 (CI + Dockerfiles). Dependabot covers uv (root/clients/python/mcp), npm (`/web`),
   Docker/compose and Actions. Exceptions: [`docs/development/implementation-notes.md#toolchain-baseline-and-exceptions`](docs/development/implementation-notes.md#toolchain-baseline-and-exceptions).
 - **Docs:** longer product docs stay under `docs/`; keep README/AGENTS concise maps linking there.
-  Ecosystem ADRs live only in the hub; only the local API-token decision note is under `docs/decisions/`.
+  Ecosystem ADRs live only in the master hub; Ampy3 keeps no repo-local ADRs under `docs/decisions/`.
+  Ampy3-specific API-token usage stays in [`docs/guides/api-tokens.md`](docs/guides/api-tokens.md)
+  under hub ADR 0022 and Ampy3's implementation profile in hub ADR 0033.
 - **Change hygiene:** use `git mv` for moves, update all references atomically, keep behavior changes
   out of file moves, and commit generated freshness outputs with their source.
 
