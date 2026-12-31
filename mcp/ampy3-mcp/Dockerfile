@@ -4,7 +4,7 @@
 # Dependencies, including the exact shared ampy3-client pin, resolve from PyPI
 # through the committed uv.lock export; the build context needs only mcp/ampy3-mcp.
 
-FROM python:3.15-slim@sha256:b70a7fb3e60ceaf202ec9643be7d05cfddd334840ec58c54cda64242d743e41d AS builder
+FROM python:3.15-slim@sha256:0f67aa500f18586fe4e9bb124c4431661e28e5254fddab76027fc8b8fc751b8a AS builder
 WORKDIR /app
 
 # Build dependencies for wheels without a manylinux build of their own.
@@ -26,7 +26,7 @@ RUN --mount=type=cache,target=/root/.cache/uv \
     uv pip install --no-deps --target=/install .
 
 
-FROM python:3.15-slim@sha256:b70a7fb3e60ceaf202ec9643be7d05cfddd334840ec58c54cda64242d743e41d
+FROM python:3.15-slim@sha256:0f67aa500f18586fe4e9bb124c4431661e28e5254fddab76027fc8b8fc751b8a
 LABEL org.opencontainers.image.title="ampy3-mcp" \
       org.opencontainers.image.description="MCP server (stdio) for the Ampy3 sync API." \
       org.opencontainers.image.licenses="MIT"
