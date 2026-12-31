@@ -6,6 +6,28 @@ import { apiGet } from "./api/client";
 import { createAppBrowserRouter, routes } from "./router";
 import { makeApiError } from "./test/apiError";
 
+class MockWebSocket {
+  static instances: MockWebSocket[] = [];
+  static readonly CONNECTING = 0;
+  static readonly OPEN = 1;
+  static readonly CLOSING = 2;
+  static readonly CLOSED = 3;
+  url: string;
+  readyState = MockWebSocket.CONNECTING;
+  onopen: ((event: Event) => void) | null = null;
+  onmessage: ((event: MessageEvent<string>) => void) | null = null;
+  onerror: ((event: Event) => void) | null = null;
+  onclose: ((event: CloseEvent) => void) | null = null;
+  constructor(url: string) {
+    this.url = url;
+    MockWebSocket.instances.push(this);
+  }
+  close() {
+    this.readyState = MockWebSocket.CLOSED;
+  }
+  send() {}
+}
+
 vi.mock("./api/client", async (importOriginal) => {
   const actual = await importOriginal<typeof import("./api/client")>();
   return { ...actual, apiGet: vi.fn() };
@@ -58,6 +80,8 @@ function renderAppAtRoot() {
 describe("app router", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    MockWebSocket.instances = [];
+    vi.stubGlobal("WebSocket", MockWebSocket as unknown as typeof WebSocket);
     // Fresh routers below each build a fresh QueryClient, so probe
     // caches never leak between tests.
   });
@@ -96,14 +120,15 @@ describe("app router", () => {
     expect(apiGetMock).not.toHaveBeenCalledWith("/v1/sources/");
   });
 
-  it("loads the source catalog once the authenticated layout mounts", async () => {
+  it("loads dashboard data from the realtime websocket once the authenticated layout mounts", async () => {
     stubAuthenticated();
 
     renderAppAtRoot();
 
-    await waitFor(() => expect(apiGetMock).toHaveBeenCalledWith("/v1/sources/"));
-    expect(apiGetMock.mock.calls.filter(([endpoint]) => endpoint === "/v1/sources/")).toHaveLength(
-      1,
-    );
+    await waitFor(() => expect(MockWebSocket.instances.length).toBeGreaterThan(0));
+    expect(MockWebSocket.instances[0]?.url).toContain("/api/v1/ws/dashboard");
+    // Dashboard display data comes from the websocket snapshot, not REST.
+    expect(apiGetMock).not.toHaveBeenCalledWith("/v1/sources/");
+    expect(apiGetMock.mock.calls.some(([endpoint]) => endpoint === "/v1/schedules/")).toBe(false);
   });
 });

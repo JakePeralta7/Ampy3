@@ -564,10 +564,37 @@ test("missing artists page paginates at 320px without horizontal scroll", async 
 
 test("dashboard and login have no horizontal scroll at 320px", async ({ page }, testInfo) => {
   const is320 = testInfo.project.name === "chromium-mobile-320";
+
+  await page.routeWebSocket(/\/api\/v1\/ws\/dashboard$/, (ws) => {
+    ws.onMessage(() => {
+      // Dashboard display is server-push only; ignore any client frames.
+    });
+    ws.send(
+      JSON.stringify({
+        v: 1,
+        type: "dashboard.snapshot",
+        topic: "dashboard",
+        ts: "2026-01-01T00:00:00+00:00",
+        data: {
+          schedules: syncs,
+          sources: [
+            { id: "youtube_music", name: "YouTube Music" },
+            { id: "deezer", name: "Deezer" },
+          ],
+          generated_at: "2026-01-01T00:00:00+00:00",
+        },
+      }),
+    );
+  });
+
   await page.goto("/");
-  await expect(page.getByText("Total Syncs")).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Dashboard" })).toBeVisible();
+  await expect(page.getByText("Total schedules")).toBeVisible();
+  await expect(page.getByText("Live", { exact: true }).first()).toBeVisible();
+  await expect(page.getByText(LONG_NAME).first()).toBeVisible();
   await expectNoHorizontalScroll(page);
   if (is320) await shot(page, "dashboard");
+
   await page.goto("/login");
   await expect(page.getByRole("button", { name: /sign in with plex/i })).toBeVisible();
   await expectNoHorizontalScroll(page);

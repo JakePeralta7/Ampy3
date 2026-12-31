@@ -31,6 +31,10 @@ changes are recorded in git history and GitHub releases.
   fail open. REST schedule endpoints/protocols and `/ws/syncs` /
   `/ws/pipeline/{id}` are unchanged. Protocol docs:
   `docs/guides/realtime-dashboard.md`.
+- Frontend realtime dashboard: the Home dashboard now renders from the
+  `/api/v1/ws/dashboard` snapshot/delta/heartbeat feed (no REST/polling for
+  display data), with live connection status, reconnect/resync handling, and a
+  richer status/source/schedule visualization.
 - Dedicated top-level **Missing Artists** page (`/missing-artists`): always
   visible with setup/connection guidance when Lidarr is not configured,
   disabled, disconnected or paused by the credential circuit; when Lidarr is

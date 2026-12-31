@@ -184,19 +184,21 @@ and web-process direct events continue to work. Web-process direct mutations
 broadcast locally and do not publish to the bridge channel, so the same
 mutation is not delivered twice.
 
-## Frontend integration notes (future)
+## Frontend integration
 
-- Use one dashboard WebSocket for display state; do not fetch
-  `/api/v1/schedules` or poll it for dashboard rendering. Mutations can remain
-  REST calls (their responses/contracts are unchanged) and the authoritative
-  dashboard state will arrive via the socket snapshot/delta protocol.
+- The Home dashboard consumes this one dashboard WebSocket for all display
+  state (schedules, source catalog, derived stats/charts); it does not fetch
+  `/api/v1/schedules` or poll REST for dashboard rendering. The hook lives in
+  `web/src/hooks/useDashboardRealtime.ts`. Mutations can remain REST calls
+  (their responses/contracts are unchanged); the authoritative dashboard state
+  arrives via the socket snapshot/delta protocol.
 - Reconnect on close/heartbeat timeout and replace state from the fresh
-  snapshot.
-- **Dev proxy:** the Vite dev server proxies `/api` to the backend. WebSocket
-  upgrades under `/api/v1/ws/dashboard` need proxy WebSocket support (for
-  example `ws: true` on the `/api` proxy, or a dedicated `/ws` proxy to the
-  backend). The current factory config only proxies HTTP `/api`, so the
-  frontend wiring task must enable the upgrade path.
+  snapshot. Terminal close codes (`4001`, `4004`, `4005`) clear the stale
+  snapshot and surface an error instead of reconnect-looping.
+- **Dev proxy:** the Vite dev server proxies `/api` to the backend with
+  WebSocket upgrades enabled (`ws: true`) so `/api/v1/ws/dashboard` works in
+  local dev the same as production. Keep this enabled if the proxy config
+  changes.
 - **Reverse proxy:** forward `Upgrade` and `Connection: upgrade` headers for
   `/api/v1/ws/` and avoid response buffering/idle timeouts shorter than the
   heartbeat interval. Cookies are same-origin; no special token query

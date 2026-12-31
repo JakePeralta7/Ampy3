@@ -33,11 +33,13 @@
  *    reserved for load failures).
  * 5. No devtools: neither Gateway, Dispatch, nor Plogger ships
  *    @tanstack/react-query-devtools, so Ampy3 does not either.
- * 6. Polling (Ampy3 has no WebSockets; realtime refresh is HTTP polling):
- *    a migrated query preserves its cadence via refetchInterval
- *    (POLLING_CONFIG values), including dynamic windows such as the
- *    syncs fast poll after "sync now". Do not add component-level
- *    setInterval polling for a resource a query already owns.
+ * 6. Polling and realtime: most resources still use HTTP polling via
+ *    refetchInterval (POLLING_CONFIG values), including dynamic windows
+ *    such as the syncs fast poll after "sync now". The Home dashboard is
+ *    the exception: it consumes the realtime `/api/v1/ws/dashboard`
+ *    WebSocket (snapshot + deltas + heartbeat) and must not poll REST for
+ *    display data. Do not add component-level setInterval polling for a
+ *    resource a query/WebSocket channel already owns.
  *
  * Migration coverage (completed Wave 4; every T38 inventory row landed):
  * - ScheduledSyncs (pilot, T38): list query + 8 mutations; 30s poll and

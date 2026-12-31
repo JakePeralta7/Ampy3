@@ -21,8 +21,8 @@ const nodeModulesDir = fileURLToPath(new URL("./node_modules", import.meta.url))
  * Ampy3 special cases are factory parameters, not forks:
  * - env proxy: the factory reads no env, so this config resolves
  *   loadEnv(mode, process.cwd(), "").VITE_PROXY_TARGET (falling back to
- *   http://localhost:8000) and passes proxyTarget (single /api,
- *   changeOrigin: true) exactly as before.
+ *   http://localhost:8000) and passes a /api proxy map with changeOrigin:
+ *   true plus ws: true so the realtime dashboard socket upgrades in dev.
  * - theme.js: theme.fileName "theme.js" keeps the existing
  *   <script src="/theme.js"> tag/URL unchanged; the plugin detects the
  *   tag, emits dist/theme.js and serves it in dev. The script stays an
@@ -39,12 +39,21 @@ const nodeModulesDir = fileURLToPath(new URL("./node_modules", import.meta.url))
  */
 export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, process.cwd(), "");
+  const proxyTarget = env.VITE_PROXY_TARGET || "http://localhost:8000";
+
   return createHostViteConfig({
     iconsDir,
     publicDir,
     nodeModulesDir,
     theme: { storageKey: "ui-components:theme", fileName: "theme.js" },
-    proxyTarget: env.VITE_PROXY_TARGET || "http://localhost:8000",
+    // The dashboard uses /api/v1/ws/dashboard; WebSocket upgrades need ws:true.
+    proxy: {
+      "/api": {
+        target: proxyTarget,
+        changeOrigin: true,
+        ws: true,
+      },
+    },
     server: { port: 5173 },
     plugins: [...tailwindcss(), ...react()],
     aliasStyle: "regex",

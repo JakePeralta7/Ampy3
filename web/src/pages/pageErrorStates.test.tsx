@@ -5,7 +5,7 @@ import { MemoryRouter } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { useAuditLogs } from "../hooks/useAuditLogs";
-import { useScheduledSyncs } from "../hooks/useScheduledSyncs";
+import { useDashboardRealtime } from "../hooks/useDashboardRealtime";
 import { useSources } from "../hooks/useSources";
 import { useTargets } from "../hooks/useTargets";
 import { AuditLogPage } from "./AuditLog";
@@ -23,12 +23,12 @@ function Wrapper({ children }: { children: ReactNode }) {
 
 vi.mock("../hooks/useTargets", () => ({ useTargets: vi.fn() }));
 vi.mock("../hooks/useSources", () => ({ useSources: vi.fn() }));
-vi.mock("../hooks/useScheduledSyncs", () => ({ useScheduledSyncs: vi.fn() }));
+vi.mock("../hooks/useDashboardRealtime", () => ({ useDashboardRealtime: vi.fn() }));
 vi.mock("../hooks/useAuditLogs", () => ({ useAuditLogs: vi.fn() }));
 
 const useTargetsMock = vi.mocked(useTargets);
 const useSourcesMock = vi.mocked(useSources);
-const useScheduledSyncsMock = vi.mocked(useScheduledSyncs);
+const useDashboardRealtimeMock = vi.mocked(useDashboardRealtime);
 const useAuditLogsMock = vi.mocked(useAuditLogs);
 
 describe("page error states (inline banner + retry)", () => {
@@ -90,29 +90,26 @@ describe("page error states (inline banner + retry)", () => {
     expect(refresh).toHaveBeenCalledTimes(1);
   });
 
-  it("Home surfaces the syncs load error with a retry that refetches", () => {
-    const refetch = vi.fn(async () => {});
-    useScheduledSyncsMock.mockReturnValue({
-      syncs: [],
-      loading: false,
-      error: "Failed to load syncs",
-      refreshing: false,
-      refetch,
-      createSync: vi.fn(),
-      updateSync: vi.fn(),
-      deleteSync: vi.fn(),
-      triggerSyncNow: vi.fn(),
-      bulkSyncNow: vi.fn(),
-      bulkToggleActive: vi.fn(),
-      bulkDelete: vi.fn(),
-      lastUpdated: null,
+  it("Home surfaces the realtime dashboard error with a retry that reconnects", () => {
+    const reconnect = vi.fn();
+    useDashboardRealtimeMock.mockReturnValue({
+      schedules: [],
+      sources: [],
+      generatedAt: null,
+      status: "error",
+      error: "The realtime dashboard connection was interrupted.",
+      lastMessageAt: null,
+      lastHeartbeatAt: null,
+      reconnect,
     } as never);
 
     render(<HomePage />, { wrapper: Wrapper });
 
-    expect(screen.getByText("Failed to load syncs")).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: /retry/i }));
-    expect(refetch).toHaveBeenCalledWith(true);
+    expect(
+      screen.getByText("The realtime dashboard connection was interrupted."),
+    ).toBeInTheDocument();
+    fireEvent.click(screen.getAllByRole("button", { name: /reconnect/i })[0]);
+    expect(reconnect).toHaveBeenCalledTimes(1);
   });
 
   it("Audit Log surfaces the load error with a retry that refreshes", () => {
