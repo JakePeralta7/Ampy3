@@ -51,7 +51,7 @@ def test_postgres_database_delegates_with_ampy3_config(monkeypatch: pytest.Monke
         host="127.0.0.1",
         port=5433,
         user="ci_test",
-        database="ampy3",
+        database="ampy3_test",
         password="local-secret",
         scheme="postgresql+psycopg",
     )
@@ -72,7 +72,7 @@ def test_postgres_database_delegates_with_ampy3_config(monkeypatch: pytest.Monke
     assert captured == {
         "image": image,
         "user": "ci_test",
-        "database": "ampy3",
+        "database": "ampy3_test",
         "scheme": "postgresql+psycopg",
         "env_var": "AMPY3_TEST_DATABASE_URL",
         "container_prefix": "ampy3-test-postgres",
@@ -85,7 +85,7 @@ def test_postgres_database_delegates_with_ampy3_config(monkeypatch: pytest.Monke
 def test_pg_env_mirrors_the_ci_job_environment(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("UNRELATED_SETTING", "keep")
     monkeypatch.delenv("AMPY3_TEST_DATABASE_URL", raising=False)
-    url = "postgresql+psycopg://ci_test:pa%40ss@db.example:6543/ampy3"
+    url = "postgresql+psycopg://ci_test:pa%40ss@db.example:6543/ampy3_test"
     env = verify_tool._pg_env(PostgresDatabase.from_url(url))
 
     assert env["AMPY3_TEST_DATABASE_URL"] == url
@@ -94,7 +94,7 @@ def test_pg_env_mirrors_the_ci_job_environment(monkeypatch: pytest.MonkeyPatch) 
     assert env["DATABASE_PASSWORD"] == "pa@ss"
     assert env["DATABASE_HOST"] == "db.example"
     assert env["DATABASE_PORT"] == "6543"
-    assert env["DATABASE_NAME"] == "ampy3"
+    assert env["DATABASE_NAME"] == "ampy3_test"
     assert env["UNRELATED_SETTING"] == "keep"
 
 
@@ -107,7 +107,7 @@ def test_pg_env_preserves_ampy3_fallbacks_for_a_sparse_url() -> None:
     assert env["DATABASE_PASSWORD"] == ""
     assert env["DATABASE_HOST"] == "localhost"
     assert env["DATABASE_PORT"] == "5432"
-    assert env["DATABASE_NAME"] == "ampy3"
+    assert env["DATABASE_NAME"] == "ampy3_test"
 
 
 def test_main_fails_closed_without_url_or_docker(
@@ -131,7 +131,7 @@ def test_main_provisions_postgres_once_reuses_env_and_cleans_up(
         host="127.0.0.1",
         port=54329,
         user="ci_test",
-        database="ampy3",
+        database="ampy3_test",
         password="local-secret",
         scheme="postgresql+psycopg",
     )
@@ -203,7 +203,7 @@ def test_main_provisions_postgres_once_reuses_env_and_cleans_up(
     assert pg_env["DATABASE_PASSWORD"] == "local-secret"
     assert pg_env["DATABASE_HOST"] == "127.0.0.1"
     assert pg_env["DATABASE_PORT"] == "54329"
-    assert pg_env["DATABASE_NAME"] == "ampy3"
+    assert pg_env["DATABASE_NAME"] == "ampy3_test"
     assert pg_env["UNRELATED_SETTING"] == "keep"
 
 
@@ -222,7 +222,7 @@ def test_main_stops_at_the_first_failing_step(
         [("First step", "first"), ("Second step", "second")],
     )
     monkeypatch.setattr(verify_tool, "run_step", fake_run_step)
-    monkeypatch.setenv("AMPY3_TEST_DATABASE_URL", "postgresql://ci_test@localhost/ampy3")
+    monkeypatch.setenv("AMPY3_TEST_DATABASE_URL", "postgresql://ci_test@localhost/ampy3_test")
 
     assert verify_tool.main() == 7
     assert seen == ["First step"]
@@ -244,7 +244,7 @@ def test_main_reports_postgres_provisioning_failure(
         "run_step",
         lambda step, **kwargs: pytest.fail("run_step must not run without a database"),
     )
-    monkeypatch.setenv("AMPY3_TEST_DATABASE_URL", "postgresql://ci_test@localhost/ampy3")
+    monkeypatch.setenv("AMPY3_TEST_DATABASE_URL", "postgresql://ci_test@localhost/ampy3_test")
 
     assert verify_tool.main() == 1
     captured = capsys.readouterr()

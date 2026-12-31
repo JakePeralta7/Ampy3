@@ -198,7 +198,7 @@ _READY_TIMEOUT_SECONDS = 90
 # The CI service container (ci.yml test/migration-tests jobs): user and
 # database names below must stay in step with its env block.
 _TEST_DB_USER = "ci_test"
-_TEST_DB_NAME = "ampy3"
+_TEST_DB_NAME = "ampy3_test"
 
 _NO_DATABASE_MESSAGE = (
     f"Cannot run the PostgreSQL test steps: {TEST_DATABASE_URL_ENV} is not set and Docker "

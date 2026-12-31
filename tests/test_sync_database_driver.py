@@ -13,6 +13,7 @@ def _settings() -> Settings:
         database_password="p",
         database_host="postgres",
         database_port=5432,
+        database_name="ampy3",
     )
 
 

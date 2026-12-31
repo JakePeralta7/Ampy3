@@ -8,8 +8,6 @@ run, while an explicit checkpoint commit (the MatchPhase batch-promotion
 and FinalizePhase auditable-counts idiom) is durable by design.
 """
 
-import os
-
 import pytest
 from sqlalchemy import create_engine, func, select, text
 from sqlalchemy.orm import sessionmaker
@@ -24,6 +22,7 @@ from app.worker.session import (
     pipeline_uow,
     unit_of_work,
 )
+from tests.postgres import is_configured, require_sync_database_url
 
 
 def _run_row(execution_id: str) -> SyncRun:
@@ -137,14 +136,12 @@ class TestPipelineUOWMechanics:
 
 
 def _pg_url() -> str:
-    return os.environ["AMPY3_TEST_DATABASE_URL"].replace(
-        "postgresql://", "postgresql+psycopg://", 1
-    )
+    return require_sync_database_url()
 
 
 @pytest.fixture
 def pg_uow_factory(monkeypatch):  # noqa: ANN001, ANN202
-    if not os.environ.get("AMPY3_TEST_DATABASE_URL"):
+    if not is_configured():
         pytest.skip("AMPY3_TEST_DATABASE_URL not set: PG-gated UoW pipeline test")
     from app.db import Base
 

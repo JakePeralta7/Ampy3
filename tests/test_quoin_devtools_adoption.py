@@ -4,12 +4,14 @@ Ampy3 keeps host-owned configuration (its migration exemption registry and
 repo-root-anchored paths, verify COMMANDS table, CI-only step exclusions,
 PostgreSQL image/credential config and DATABASE_* environment mapping,
 OpenAPI bootstrap/catch-all filter and committed target path, version target
-map/CLI rules, and the client generator/contract/wheel policies); the generic
-AST lint rules, waivers/exemptions, CLI, workflow parsing and parity
-comparison, argv step runner and PostgreSQL container/database context,
-OpenAPI JSON render/check/export, version target/check/bump/atomic-rollback
-helpers, and client codegen/contract/distribution helpers come from the
-exact-pinned package.
+map/CLI rules, test-database env names/scratch-database lifecycle, and the
+client generator/contract/wheel policies); the generic AST lint rules,
+waivers/exemptions, CLI, workflow parsing and parity comparison, argv step
+runner and PostgreSQL container/database context, OpenAPI JSON
+render/check/export, version target/check/bump/atomic-rollback helpers,
+PostgreSQL test-database URL normalization/destructive-name guard/quoting, and
+client codegen/contract/distribution helpers come from the exact-pinned
+package.
 """
 
 from __future__ import annotations
@@ -18,11 +20,15 @@ import tomllib
 from pathlib import Path
 
 import pytest
+import yaml
 from quoin_devtools import migration_lint as shared_migration_lint
+from quoin_devtools import pytest_helpers as shared_pytest_helpers
+from quoin_devtools import testing as shared_testing
 from quoin_devtools import verify as shared_verify
 from quoin_devtools import versioning as shared_versioning
 
 import scripts.migration_lint as ampy3_migration_lint
+from tests import postgres as ampy3_postgres
 from tools import bump_version as ampy3_bump_version
 from tools import verify as ampy3_verify
 
@@ -31,6 +37,21 @@ MIGRATION_LINT_SCRIPT = ROOT / "scripts" / "migration_lint.py"
 CI_PARITY_TEST = ROOT / "tests" / "test_ci_parity.py"
 VERIFY_SCRIPT = ROOT / "tools" / "verify.py"
 BUMP_VERSION_SCRIPT = ROOT / "tools" / "bump_version.py"
+POSTGRES_HELPER = ROOT / "tests" / "postgres.py"
+CONFTEST_PATH = ROOT / "tests" / "conftest.py"
+CI_WORKFLOW = ROOT / ".github" / "workflows" / "ci.yml"
+PG_TEST_MODULES = (
+    "test_backup.py",
+    "test_celery_e2e.py",
+    "test_migrations.py",
+    "test_phase0_bulk_expire_probe.py",
+    "test_phase0_deleted_revision_probe.py",
+    "test_pipeline_uow.py",
+    "test_service_uow.py",
+    "test_task7_dispatch.py",
+    "test_task8_matching.py",
+    "test_task13_performance.py",
+)
 EXPORT_OPENAPI_SCRIPT = ROOT / "tools" / "export_openapi.py"
 CLIENT_DIR = ROOT / "clients" / "python"
 GENERATE_MODELS_SCRIPT = CLIENT_DIR / "scripts" / "generate_models.py"
@@ -582,3 +603,126 @@ def test_check_wheel_script_delegates_distribution_checks_to_package() -> None:
     assert "def main() -> int:" in source
     assert "distribution check failed:" in source
     assert "wheel OK:" in source
+
+
+def test_test_database_helpers_delegate_guard_normalization_and_quoting() -> None:
+    source = POSTGRES_HELPER.read_text(encoding="utf-8")
+    assert "from quoin_devtools.pytest_helpers import require_destructive_database_url" in source
+    assert "from quoin_devtools.testing import" in source
+    for symbol in (
+        "ensure_destructive_database_name(",
+        "normalize_postgres_url(",
+        "quote_identifier",
+        "require_destructive_database_url(",
+        "driver=driver",
+        "replace_driver=True",
+    ):
+        assert symbol in source, symbol
+    assert ampy3_postgres.quote_identifier is shared_testing.quote_identifier
+    assert shared_pytest_helpers.__name__ == "quoin_devtools.pytest_helpers"
+    assert shared_testing.__name__ == "quoin_devtools.testing"
+    for duplicate in (
+        "from urllib.parse import",
+        "urlparse(",
+        "urlsplit(",
+        "def _destructive_database",
+        "CREATE DATABASE",
+        "DROP DATABASE",
+    ):
+        assert duplicate not in source, duplicate
+
+
+def test_test_database_helper_keeps_ampy3_env_names_and_host_lifecycle() -> None:
+    source = POSTGRES_HELPER.read_text(encoding="utf-8")
+    for host_owned in (
+        'TEST_DATABASE_URL_ENV = "AMPY3_TEST_DATABASE_URL"',
+        'FALLBACK_TEST_DATABASE_URL_ENV = "TEST_DATABASE_URL"',
+        'DESTRUCTIVE_OVERRIDE_ENV = "AMPY3_TEST_ALLOW_DESTRUCTIVE"',
+        'DATABASE_NAME_MARKER = "_test"',
+        'match="contains"',
+        "def is_configured(",
+        "def database_url(",
+        "def sync_database_url(",
+        "def async_database_url(",
+        "def require_sync_database_url(",
+        "def require_async_database_url(",
+        "def guard_database_name(",
+    ):
+        assert host_owned in source, host_owned
+
+    conftest = CONFTEST_PATH.read_text(encoding="utf-8")
+    for host_owned in (
+        "tests/postgres.py",
+        "AMPY3_TEST_DATABASE_URL",
+        "AMPY3_TEST_ALLOW_DESTRUCTIVE",
+        "def session(",
+        "def session_factory(",
+        "def sync_db_factory(",
+        'os.environ.setdefault("DATABASE_USERNAME", "ampy3-test")',
+        '_settings.secret_key = "ampy3-test-secret-key-for-tests-only"',
+    ):
+        assert host_owned in conftest, host_owned
+
+
+def test_test_modules_do_not_read_raw_test_database_env() -> None:
+    env_names = (
+        ampy3_postgres.TEST_DATABASE_URL_ENV,
+        ampy3_postgres.FALLBACK_TEST_DATABASE_URL_ENV,
+    )
+    offenders: list[str] = []
+    self_path = Path(__file__).resolve()
+    for path in sorted((ROOT / "tests").glob("*.py")):
+        if path.resolve() in {
+            POSTGRES_HELPER.resolve(),
+            self_path,
+            (ROOT / "tests" / "test_postgres.py").resolve(),
+        }:
+            continue
+        source = path.read_text(encoding="utf-8")
+        for name in env_names:
+            raw_reads = (
+                f'os.environ.get("{name}"',
+                f'os.environ["{name}"]',
+                f'os.getenv("{name}"',
+                f'environ.get("{name}"',
+                f'environ["{name}"]',
+            )
+            if any(marker in source for marker in raw_reads):
+                offenders.append(str(path.relative_to(ROOT)))
+                break
+    assert offenders == []
+
+
+def test_postgres_gated_tests_use_the_shared_helper() -> None:
+    for filename in PG_TEST_MODULES:
+        source = (ROOT / "tests" / filename).read_text(encoding="utf-8")
+        assert "from tests.postgres import" in source, filename
+        for local_normalization in (
+            'replace("postgresql://"',
+            'replace("postgres://"',
+            'replace("postgresql+psycopg://"',
+            'replace("postgresql+asyncpg://"',
+        ):
+            assert local_normalization not in source, (filename, local_normalization)
+    celery = (ROOT / "tests" / "test_celery_e2e.py").read_text(encoding="utf-8")
+    assert "guard_database_name(TEST_DB_NAME)" in celery
+    assert "quote_identifier(TEST_DB_NAME)" in celery
+    backup = (ROOT / "tests" / "test_backup.py").read_text(encoding="utf-8")
+    assert 'src_db = f"ampy3_test_bk_src_{suffix}"' in backup
+    assert "guard_database_name(src_db)" in backup
+    assert "quote_identifier(src_db)" in backup
+
+
+def test_ci_and_verify_use_a_disposable_test_database_name() -> None:
+    assert ampy3_verify._TEST_DB_NAME == "ampy3_test"
+    ci = yaml.safe_load(CI_WORKFLOW.read_text(encoding="utf-8"))
+    for job_name, step_name in (
+        ("test", "Pytest"),
+        ("migration-tests", "Migration tests against PostgreSQL"),
+    ):
+        job = ci["jobs"][job_name]
+        assert job["services"]["postgres"]["env"]["POSTGRES_DB"] == "ampy3_test"
+        step = next(step for step in job["steps"] if step.get("name") == step_name)
+        env = step["env"]
+        assert env["DATABASE_NAME"] == "ampy3_test"
+        assert env["AMPY3_TEST_DATABASE_URL"].endswith("/ampy3_test")

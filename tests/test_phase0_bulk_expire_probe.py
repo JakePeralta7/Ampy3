@@ -22,7 +22,6 @@ PostgreSQL enforces the ``scheduled_playlist_syncs.user_id`` FK, so the PG
 variant seeds the owning user row first.
 """
 
-import os
 from datetime import UTC, datetime
 
 import pytest
@@ -35,6 +34,7 @@ from app.db import AsyncSessionLocal, Base
 from app.models import ScheduledPlaylistSync, ScheduleTarget, UserSession
 from app.schemas.schedules import BulkDeleteInput, BulkToggleActiveInput
 from app.services import schedule_service
+from tests.postgres import is_configured, require_async_database_url
 
 
 @pytest.fixture
@@ -145,16 +145,12 @@ async def test_bulk_delete_endpoint_survives_expire_on_commit(prod_session, audi
     assert remaining == []
 
 
-def _pg_async_url() -> str | None:
-    raw = os.environ.get("AMPY3_TEST_DATABASE_URL") or os.environ.get("TEST_DATABASE_URL")
-    if not raw:
-        return None
-    url = raw.replace("postgresql+psycopg://", "postgresql+asyncpg://", 1)
-    return url.replace("postgresql://", "postgresql+asyncpg://", 1)
+def _pg_async_url() -> str:
+    return require_async_database_url()
 
 
 @pytest.mark.skipif(
-    _pg_async_url() is None,
+    not is_configured(),
     reason=(
         "AMPY3_TEST_DATABASE_URL not set: PostgreSQL bulk-toggle variant "
         "runs in the CI migration job"

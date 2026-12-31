@@ -167,7 +167,13 @@ root; the deployable app lives in flat `app/`.
   `test_schedule_service.py`), `session_factory` (FK-enforcing async, from
   `test_session_revocation.py`, also points `auth.tokens` at the test engine),
   and `sync_db_factory` (sync SQLite for worker paths). PostgreSQL-gated tests
-  (migrations, Celery E2E) key off `AMPY3_TEST_DATABASE_URL`.
+  (migrations, Celery E2E, PG-gated service/worker/backup probes) key off
+  `AMPY3_TEST_DATABASE_URL` (legacy `TEST_DATABASE_URL` fallback) through
+  `tests/postgres.py`, which delegates PostgreSQL URL normalization and the
+  fail-closed destructive-name guard to the exact-pinned `quoin-devtools`
+  package: the target database must be named with `_test` (CI and
+  `tools/verify.py` use `ampy3_test`) unless `AMPY3_TEST_ALLOW_DESTRUCTIVE=1`
+  explicitly acknowledges destruction.
 
 ## Lint / format / test configuration
 

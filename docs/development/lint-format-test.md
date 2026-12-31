@@ -69,7 +69,14 @@ pytest --co                  # collect-only, no run
 ```
 
 PostgreSQL-gated tests (migrations, the Celery E2E) skip with a reason unless
-`AMPY3_TEST_DATABASE_URL` is set; CI's migration-tests job sets it.
+`AMPY3_TEST_DATABASE_URL` is set; CI's `test`/`migration-tests` jobs set it to
+the disposable `ampy3_test` service database and `tools/verify.py` provisions
+the same name. `tests/postgres.py` normalizes the URL for `psycopg`/`asyncpg`
+and fails closed through exact-pinned `quoin-devtools`: non-PostgreSQL schemes
+are rejected without echoing credentials, and the database name must contain
+`_test` unless `AMPY3_TEST_ALLOW_DESTRUCTIVE=1` explicitly acknowledges
+destruction (for example a throwaway local database with another name). Never
+point the tests at a live deployment database (`ampy3`).
 
 `asyncio_mode = "auto"` is set in `pyproject.toml` - async tests don't need
 `@pytest.mark.asyncio`.

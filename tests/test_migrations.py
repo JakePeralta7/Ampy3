@@ -20,7 +20,6 @@ is unsupported by design (001 is a no-op baseline, fresh databases are
 
 import ast
 import asyncio
-import os
 import threading
 import time
 from datetime import UTC, datetime
@@ -37,6 +36,7 @@ from sqlalchemy.ext.asyncio import create_async_engine
 import app.models  # noqa: F401
 from app import db as dbmod
 from app.db import Base
+from tests.postgres import require_async_database_url, sync_database_url
 
 BASELINE = "001_orm_schema_baseline"
 LEGACY_REVISION = "010_api_tokens"
@@ -69,15 +69,14 @@ def _head_revision(url: str) -> str:
 
 
 def _pg_sync_url() -> str:
-    raw = os.environ.get("AMPY3_TEST_DATABASE_URL") or os.environ.get("TEST_DATABASE_URL")
-    if not raw:
+    url = sync_database_url()
+    if url is None:
         pytest.skip(SKIP_REASON)
-    url = raw.replace("postgresql://", "postgresql+psycopg://", 1)
-    return url.replace("postgres://", "postgresql+psycopg://", 1)
+    return url
 
 
-def _pg_async_url(sync_url: str) -> str:
-    return sync_url.replace("postgresql+psycopg://", "postgresql+asyncpg://", 1)
+def _pg_async_url() -> str:
+    return require_async_database_url()
 
 
 def _reset_engine(engine) -> None:
@@ -152,7 +151,7 @@ def _patch_init_db_for_pg(monkeypatch, sync_url: str, async_engine) -> None:
 
 
 async def _init_db_against_pg(monkeypatch, sync_url: str) -> None:
-    async_engine = create_async_engine(_pg_async_url(sync_url))
+    async_engine = create_async_engine(_pg_async_url())
     _patch_init_db_for_pg(monkeypatch, sync_url, async_engine)
     try:
         await dbmod.init_db()
@@ -283,7 +282,7 @@ async def test_concurrent_init_db_serializes_on_migration_lock_postgres(monkeypa
     sync_url = _pg_sync_url()
     head = _head_revision(sync_url)
     engine = create_engine(sync_url)
-    async_engine = create_async_engine(_pg_async_url(sync_url))
+    async_engine = create_async_engine(_pg_async_url())
     try:
         _reset_engine(engine)
         _create_baseline_schema(engine)
@@ -338,7 +337,7 @@ async def test_concurrent_init_db_serializes_on_migration_lock_postgres(monkeypa
 async def test_migration_lock_released_after_upgrade_failure_postgres(monkeypatch):
     sync_url = _pg_sync_url()
     engine = create_engine(sync_url)
-    async_engine = create_async_engine(_pg_async_url(sync_url))
+    async_engine = create_async_engine(_pg_async_url())
     try:
         _reset_engine(engine)
         Base.metadata.create_all(engine)

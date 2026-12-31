@@ -20,6 +20,7 @@ from app.worker import match_persist, phases
 from app.worker.matcher import TrackMatcher
 from app.worker.phases import FinalizePhase, MatchPhase
 from app.worker.playlist_sync import PlaylistSync
+from tests.postgres import is_configured, require_sync_database_url
 
 
 class _FakeResult:
@@ -473,12 +474,10 @@ def _pg_batch_test(monkeypatch) -> None:  # noqa: ANN001
     # dedicated loop thread in worker/session.run_async instead.)  Keeping
     # this harness sync runs the phase exactly as the worker would, outside
     # any event loop, so the PG durability assertions genuinely execute.
-    import os
-
     from sqlalchemy import create_engine, text
     from sqlalchemy.orm import sessionmaker
 
-    url = os.environ["AMPY3_TEST_DATABASE_URL"].replace("postgresql://", "postgresql+psycopg://", 1)
+    url = require_sync_database_url()
     from app.db import Base
 
     engine = create_engine(url)
@@ -571,9 +570,7 @@ def _pg_batch_test(monkeypatch) -> None:  # noqa: ANN001
 
 
 def test_match_phase_durability_postgres(monkeypatch):
-    import os
-
-    if not os.environ.get("AMPY3_TEST_DATABASE_URL"):
+    if not is_configured():
         pytest.skip("AMPY3_TEST_DATABASE_URL not set: PG-gated durability test")
     _pg_batch_test(monkeypatch)
 

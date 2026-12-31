@@ -37,7 +37,8 @@ uv sync --frozen --extra dev
 uv run --frozen --extra dev ruff check app/ tests/ scripts/ tools/ migrate.py docker/
 uv run --frozen --extra dev ruff format --check app/ tests/ scripts/ tools/ migrate.py docker/
 uv run --frozen --extra dev ruff format app/ tests/ scripts/ tools/ migrate.py docker/
-# Tests (bare pytest works from root; PG-gated tests skip unless AMPY3_TEST_DATABASE_URL)
+# Tests (bare pytest works from root; PG-gated tests skip unless AMPY3_TEST_DATABASE_URL
+# names a disposable `_test` database; AMPY3_TEST_ALLOW_DESTRUCTIVE=1 overrides the name guard)
 uv run --frozen --extra dev pytest
 # Canonical verifier (mirrors CI; needs Docker or AMPY3_TEST_DATABASE_URL)
 uv run --frozen --extra dev python tools/verify.py
@@ -79,6 +80,11 @@ helper); bump/lock/OpenAPI refresh and `vX.Y.Z` tag workflows are in
   when absent, then ignored. No `.env` committed or read. See [`docs/getting-started/configuration.md`](docs/getting-started/configuration.md).
 - **Secrets:** never commit tokens/keys/credentials; sensitive config values are Fernet-encrypted at
   rest and write-only in the UI. Secret scanning and dependency audit run in CI.
+- **PostgreSQL test database guard:** PG-gated tests build sync/async URLs through `tests/postgres.py`,
+  which delegates URL normalization and the fail-closed destructive-name guard to exact-pinned
+  `quoin-devtools`; the target database name must contain `_test` unless
+  `AMPY3_TEST_ALLOW_DESTRUCTIVE=1` explicitly acknowledges destruction. CI and `tools/verify.py` use
+  `ampy3_test`; never point the tests at a live deployment database.
 - **Generated artifacts:** never hand-edit `contracts/openapi-v1.json`, `web/src/api/schema.d.ts`,
   `clients/python/src/ampy3_client/models/_generated.py` or
   `web/src/features/rules/nodeTypes.snapshot.json`; regenerate with `tools/export_openapi.py`,

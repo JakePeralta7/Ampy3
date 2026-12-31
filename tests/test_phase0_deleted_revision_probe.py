@@ -23,7 +23,6 @@ Two facts shape the harness:
   dynamically via ScriptDirectory.
 """
 
-import os
 from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace
@@ -37,6 +36,11 @@ from sqlalchemy.ext.asyncio import create_async_engine
 import app.models  # noqa: F401
 from app import db as dbmod
 from app.db import Base
+from tests.postgres import (
+    is_configured,
+    require_async_database_url,
+    require_sync_database_url,
+)
 
 DELETED_REVISION = "002_sync_run_execution_id"
 # Tables added by migrations after the 001 baseline (simulates a baseline DB).
@@ -63,15 +67,9 @@ def _head_revision(url: str) -> str:
     return heads[0]
 
 
-def _pg_urls() -> tuple[str, str] | None:
-    """Return ``(sync_url, async_url)`` for the configured test database."""
-    raw = os.environ.get("AMPY3_TEST_DATABASE_URL") or os.environ.get("TEST_DATABASE_URL")
-    if not raw:
-        return None
-    sync_url = raw.replace("postgresql://", "postgresql+psycopg://", 1)
-    sync_url = sync_url.replace("postgres://", "postgresql+psycopg://", 1)
-    async_url = sync_url.replace("postgresql+psycopg://", "postgresql+asyncpg://", 1)
-    return sync_url, async_url
+def _pg_urls() -> tuple[str, str]:
+    """Return guarded ``(sync_url, async_url)`` for the configured test database."""
+    return require_sync_database_url(), require_async_database_url()
 
 
 def _column_names(engine, table: str) -> set[str]:
@@ -140,7 +138,7 @@ async def test_restamp_to_baseline_rewrites_unknown_row(tmp_path, monkeypatch):
 
 
 @pytest.mark.skipif(
-    _pg_urls() is None,
+    not is_configured(),
     reason=(
         "AMPY3_TEST_DATABASE_URL not set: full deleted-revision boot needs "
         "PostgreSQL for init_db's migration advisory lock; runs in the CI "

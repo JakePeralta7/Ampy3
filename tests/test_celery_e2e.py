@@ -12,7 +12,6 @@ Postgres upserts in its claim path. Gated on ``AMPY3_TEST_DATABASE_URL``
 file. A dedicated throwaway database is created and dropped per test.
 """
 
-import os
 from datetime import UTC, datetime
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
@@ -32,18 +31,25 @@ from app.models import (
     UserSession,
 )
 from app.worker import phases, tasks
+from tests.postgres import (
+    guard_database_name,
+    is_configured,
+    quote_identifier,
+    require_sync_database_url,
+)
 
 TEST_DB_NAME = "ampy3_e2e_test"
-SYNC_URL = os.environ.get("AMPY3_TEST_DATABASE_URL", "")
 
 pytestmark = pytest.mark.skipif(
-    not SYNC_URL,
+    not is_configured(),
     reason="AMPY3_TEST_DATABASE_URL not set: Celery E2E needs PostgreSQL (CI migration job)",
 )
 
 
 def _sync_url(database: str) -> str:
-    url = make_url(SYNC_URL).set(drivername="postgresql+psycopg", database=database)
+    url = make_url(require_sync_database_url()).set(
+        drivername="postgresql+psycopg", database=database
+    )
     return url.render_as_string(hide_password=False)
 
 
@@ -54,10 +60,12 @@ def _admin_engine():
 @pytest.fixture
 def e2e_factory(monkeypatch):
     """Fresh throwaway Postgres DB with every production SessionLocal pointed at it."""
+    guard_database_name(TEST_DB_NAME)
+    quoted_name = quote_identifier(TEST_DB_NAME)
     admin = _admin_engine()
     with admin.connect() as conn:
-        conn.execute(text(f'DROP DATABASE IF EXISTS "{TEST_DB_NAME}"'))
-        conn.execute(text(f'CREATE DATABASE "{TEST_DB_NAME}"'))
+        conn.execute(text(f"DROP DATABASE IF EXISTS {quoted_name}"))
+        conn.execute(text(f"CREATE DATABASE {quoted_name}"))
     admin.dispose()
 
     engine = create_engine(_sync_url(TEST_DB_NAME))
@@ -84,15 +92,18 @@ def e2e_factory(monkeypatch):
     factory.recorded = recorded  # type: ignore[attr-defined]
     yield factory
     engine.dispose()
+    guard_database_name(TEST_DB_NAME)
+    quoted_name = quote_identifier(TEST_DB_NAME)
     admin = _admin_engine()
     with admin.connect() as conn:
         conn.execute(
             text(
                 "SELECT pg_terminate_backend(pid) FROM pg_stat_activity "
-                f"WHERE datname = '{TEST_DB_NAME}'"
-            )
+                "WHERE datname = :name AND pid <> pg_backend_pid()"
+            ),
+            {"name": TEST_DB_NAME},
         )
-        conn.execute(text(f'DROP DATABASE IF EXISTS "{TEST_DB_NAME}"'))
+        conn.execute(text(f"DROP DATABASE IF EXISTS {quoted_name}"))
     admin.dispose()
 
 

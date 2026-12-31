@@ -22,6 +22,12 @@ from sqlalchemy import create_engine, text
 from app import __version__
 from app import backup as backup_mod
 from app.backup import BackupError, create_backup, main, resolve_output_dir
+from tests.postgres import (
+    guard_database_name,
+    is_configured,
+    quote_identifier,
+    require_sync_database_url,
+)
 
 _NOW = datetime(2026, 12, 15, 1, 2, 3, 456789, tzinfo=UTC)
 _DB_PASSWORD = "db-password-sentinel"
@@ -223,11 +229,6 @@ def test_resolve_output_dir_precedence(tmp_path, monkeypatch):
     assert resolve_output_dir(None) == tmp_path / "data" / "backups"
 
 
-def _pg_env_url() -> str | None:
-    raw = os.environ.get("AMPY3_TEST_DATABASE_URL") or os.environ.get("TEST_DATABASE_URL")
-    return raw or None
-
-
 def _sync_url(raw: str, database: str | None = None) -> str:
     from sqlalchemy.engine import make_url
 
@@ -239,7 +240,7 @@ def _sync_url(raw: str, database: str | None = None) -> str:
 
 
 @pytest.mark.skipif(
-    not _pg_env_url() or shutil.which("pg_dump") is None or shutil.which("pg_restore") is None,
+    not is_configured() or shutil.which("pg_dump") is None or shutil.which("pg_restore") is None,
     reason=(
         "real-PG backup test needs AMPY3_TEST_DATABASE_URL and pg_dump/pg_restore "
         "on PATH (CI migration job shape)"
@@ -259,12 +260,13 @@ def test_real_postgres_dump_restore_round_trip(tmp_path):
         wrap_secret_key,
     )
 
-    raw = _pg_env_url()
-    assert raw is not None
+    raw = require_sync_database_url()
     base_url = make_url(raw)
     suffix = uuid.uuid4().hex[:8]
-    src_db = f"ampy3_bk_src_{suffix}"
-    dst_db = f"ampy3_bk_dst_{suffix}"
+    src_db = f"ampy3_test_bk_src_{suffix}"
+    dst_db = f"ampy3_test_bk_dst_{suffix}"
+    guard_database_name(src_db)
+    guard_database_name(dst_db)
     admin_url = (
         make_url(raw)
         .set(database="postgres")
@@ -288,8 +290,8 @@ def test_real_postgres_dump_restore_round_trip(tmp_path):
     plain_token = "plain-ytmusic-auth-payload"
     try:
         with admin.connect() as conn:
-            conn.execute(text(f"CREATE DATABASE {src_db}"))
-            conn.execute(text(f"CREATE DATABASE {dst_db}"))
+            conn.execute(text(f"CREATE DATABASE {quote_identifier(src_db)}"))
+            conn.execute(text(f"CREATE DATABASE {quote_identifier(dst_db)}"))
         src_engine = create_engine(src_url)
         try:
             Base.metadata.create_all(src_engine)
@@ -399,7 +401,9 @@ def test_real_postgres_dump_restore_round_trip(tmp_path):
         finally:
             dst_engine.dispose()
     finally:
+        guard_database_name(src_db)
+        guard_database_name(dst_db)
         with admin.connect() as conn:
-            conn.execute(text(f"DROP DATABASE IF EXISTS {src_db} WITH (FORCE)"))
-            conn.execute(text(f"DROP DATABASE IF EXISTS {dst_db} WITH (FORCE)"))
+            conn.execute(text(f"DROP DATABASE IF EXISTS {quote_identifier(src_db)} WITH (FORCE)"))
+            conn.execute(text(f"DROP DATABASE IF EXISTS {quote_identifier(dst_db)} WITH (FORCE)"))
         admin.dispose()

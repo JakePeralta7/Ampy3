@@ -14,7 +14,6 @@ locally otherwise. Tier-S flows are untouched — existing suites
 test_security_phase2 trigger_sync checkpoints) pin that.
 """
 
-import os
 from datetime import UTC, datetime
 from types import SimpleNamespace
 
@@ -41,6 +40,7 @@ from app.services.uow import (
     service_uow,
 )
 from app.worker.session import pipeline_uow
+from tests.postgres import is_configured, require_async_database_url
 
 _CREATE_KW = {
     "user_id": "u",
@@ -528,16 +528,12 @@ class TestSyncServiceUOWParticipation:
 # ─── PostgreSQL-gated atomicity proof ─────────────────────────────
 
 
-def _pg_async_url() -> str | None:
-    raw = os.environ.get("AMPY3_TEST_DATABASE_URL") or os.environ.get("TEST_DATABASE_URL")
-    if not raw:
-        return None
-    url = raw.replace("postgresql+psycopg://", "postgresql+asyncpg://", 1)
-    return url.replace("postgresql://", "postgresql+asyncpg://", 1)
+def _pg_async_url() -> str:
+    return require_async_database_url()
 
 
 @pytest.mark.skipif(
-    _pg_async_url() is None,
+    not is_configured(),
     reason=(
         "AMPY3_TEST_DATABASE_URL not set: PostgreSQL service-UoW variant "
         "runs in the CI migration job"

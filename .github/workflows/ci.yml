@@ -170,7 +170,7 @@ jobs:
           POSTGRES_USER: ci_test
           # Ephemeral CI-only credential; never use this value in a deployment.
           POSTGRES_PASSWORD: ci-test-only-password
-          POSTGRES_DB: ampy3
+          POSTGRES_DB: ampy3_test
         options: >-
           --health-cmd pg_isready
           --health-interval 10s
@@ -221,10 +221,10 @@ jobs:
           DATABASE_PASSWORD: ci-test-only-password
           DATABASE_HOST: localhost
           DATABASE_PORT: 5432
-          DATABASE_NAME: ampy3
+          DATABASE_NAME: ampy3_test
           # Enables the PG-gated Celery E2E (tests/test_celery_e2e.py)
           # against this job's service database.
-          AMPY3_TEST_DATABASE_URL: postgresql+psycopg://ci_test:ci-test-only-password@localhost:5432/ampy3
+          AMPY3_TEST_DATABASE_URL: postgresql+psycopg://ci_test:ci-test-only-password@localhost:5432/ampy3_test
 
   migration-tests:
     name: Migration tests (PostgreSQL)
@@ -237,7 +237,7 @@ jobs:
           POSTGRES_USER: ci_test
           # Ephemeral CI-only credential; never use this value in a deployment.
           POSTGRES_PASSWORD: ci-test-only-password
-          POSTGRES_DB: ampy3
+          POSTGRES_DB: ampy3_test
         options: >-
           --health-cmd pg_isready
           --health-interval 10s
@@ -279,8 +279,8 @@ jobs:
           DATABASE_PASSWORD: ci-test-only-password
           DATABASE_HOST: localhost
           DATABASE_PORT: 5432
-          DATABASE_NAME: ampy3
-          AMPY3_TEST_DATABASE_URL: postgresql+psycopg://ci_test:ci-test-only-password@localhost:5432/ampy3
+          DATABASE_NAME: ampy3_test
+          AMPY3_TEST_DATABASE_URL: postgresql+psycopg://ci_test:ci-test-only-password@localhost:5432/ampy3_test
 
   lockfile:
     name: Lockfile

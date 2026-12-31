@@ -52,6 +52,7 @@ from app.services.config_fingerprint import (
     TARGET_FINGERPRINT_KEYS,
     _fingerprint_for_rows,
 )
+from tests.postgres import sync_database_url
 
 _RULE_YAML = yaml.safe_dump(
     {
@@ -1059,16 +1060,13 @@ async def test_paginated_tracks_commit_does_not_delete_offpage_tracks():
 
 
 def _pg_sync_url() -> str:
-    import os
-
-    raw = os.environ.get("AMPY3_TEST_DATABASE_URL") or os.environ.get("TEST_DATABASE_URL")
-    if not raw:
+    url = sync_database_url()
+    if url is None:
         pytest.skip(
             "AMPY3_TEST_DATABASE_URL not set: PostgreSQL semantics tests run "
             "in the CI migration job"
         )
-    url = raw.replace("postgresql://", "postgresql+psycopg://", 1)
-    return url.replace("postgres://", "postgresql+psycopg://", 1)
+    return url
 
 
 def test_pg_window_latest_per_target_parity_and_retention_cascade():

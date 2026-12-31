@@ -7,7 +7,11 @@
 loads this conftest first) and never override values already present in the
 environment (CI sets real ones). They only satisfy import-time Settings
 construction; tests that need a database use the fixtures below or the
-PostgreSQL-gated ``AMPY3_TEST_DATABASE_URL`` pattern.
+PostgreSQL-gated ``AMPY3_TEST_DATABASE_URL`` pattern. PostgreSQL-gated tests
+build sync/async URLs and scratch-database guards through ``tests/postgres.py``
+(exact-pinned ``quoin-devtools``): the URL must be PostgreSQL and the target
+database name must contain ``_test`` unless ``AMPY3_TEST_ALLOW_DESTRUCTIVE=1``
+explicitly acknowledges destruction. Never point the tests at a live database.
 
 Fixtures hoisted from the modules that used to define them locally:
 

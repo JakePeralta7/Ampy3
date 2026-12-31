@@ -84,9 +84,9 @@ changes are recorded in git history and GitHub releases.
   sequential logical-line execution, failure propagation, PATH resolution,
   password-off-argv container startup, readiness wait and cleanup) while
   retaining Ampy3's literal `COMMANDS` table, CI-only step exclusions,
-  digest-pinned CI image lookup, `ci_test`/`ampy3` credentials,
-  `postgresql+psycopg` URL, fail-closed no-database guidance and `DATABASE_*`
-  environment mapping; the CI workflow, COMMANDS table and lockfile exports are
+  digest-pinned CI image lookup, `ci_test` credentials and `ampy3_test`
+  database, `postgresql+psycopg` URL, fail-closed no-database guidance and
+  `DATABASE_*` environment mapping; the COMMANDS table and lockfile exports are
   unchanged. Adoption/pin, verification-adapter and temp-repo regression tests
   added. OpenAPI snapshot export and the `ampy3-client` dev scripts now use
   the same `quoin-devtools==0.1.0` package: `tools/export_openapi.py`
@@ -126,6 +126,23 @@ changes are recorded in git history and GitHub releases.
   pin before their parity check, and tests cover the adapter (including dry-run
   and rollback), the universal-install guard and the adoption delegation/host
   target map.
+- Backend test database helpers now delegate generic URL normalization, the
+  fail-closed destructive-database name guard and identifier quoting to
+  exact-pinned `quoin-devtools==0.1.0` (`quoin_devtools.pytest_helpers`
+  and `quoin_devtools.testing`). `tests/postgres.py` keeps Ampy3's
+  `AMPY3_TEST_DATABASE_URL` name (with the legacy `TEST_DATABASE_URL`
+  fallback), `ampy3_test` CI/verify database, sync `psycopg`/async `asyncpg`
+  URL normalization, scratch-database naming/cleanup and `tests/conftest.py`
+  SQLite fixtures: configured URLs must be PostgreSQL and the database name
+  must contain `_test` unless `AMPY3_TEST_ALLOW_DESTRUCTIVE=1` explicitly
+  acknowledges destruction, errors omit credentials, and generated scratch
+  database names (`ampy3_e2e_test`, `ampy3_test_bk_*`) are guarded and
+  identifier-quoted before `CREATE`/`DROP DATABASE`. The CI `test` and
+  `migration-tests` PostgreSQL services and `tools/verify.py` now use
+  `ampy3_test` instead of the production-default `ampy3` name so the guard
+  passes without an override; the PG-gated tests share the helper instead of
+  duplicating env reads/scheme replacement, and pure guard/normalization tests
+  run under `pytest --noconftest`. Adoption and guard tests updated.
 - Structured logging, log redaction and request-id correlation now use the
   exact-pinned `quoin-web[fastapi]==0.1.0` package's primitives. Ampy3 keeps a
   thin host `JsonFormatter` subclass (quoin-web has no custom-field extension,

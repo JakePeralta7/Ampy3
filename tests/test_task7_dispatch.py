@@ -7,7 +7,6 @@ migration job), following the Task 6 pattern — filter-blind fakes cannot
 prove those paths.
 """
 
-import os
 from contextlib import contextmanager, nullcontext
 from datetime import UTC, datetime
 from types import SimpleNamespace
@@ -29,6 +28,7 @@ from app.models import (
     UserSession,
 )
 from app.worker import tasks as worker_tasks
+from tests.postgres import is_configured, require_sync_database_url
 
 SKIP_REASON = (
     "AMPY3_TEST_DATABASE_URL not set: PostgreSQL constraint tests run in the CI migration job"
@@ -36,12 +36,9 @@ SKIP_REASON = (
 
 
 def _pg_engine():
-    raw = os.environ.get("AMPY3_TEST_DATABASE_URL") or os.environ.get("TEST_DATABASE_URL")
-    if not raw:
+    if not is_configured():
         pytest.skip(SKIP_REASON)
-    url = raw.replace("postgresql://", "postgresql+psycopg://", 1)
-    url = url.replace("postgres://", "postgresql+psycopg://", 1)
-    engine = create_engine(url)
+    engine = create_engine(require_sync_database_url())
     Base.metadata.drop_all(engine)
     Base.metadata.create_all(engine)
     return engine
