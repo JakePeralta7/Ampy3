@@ -17,7 +17,9 @@ PyPI (no path source).
 - Lint/format: `uv run ruff check .` and `uv run ruff format --check .`.
 - Types: `uv run mypy src`.
 - Tests: `uv run pytest -q` (no network, no real sleeps).
-- Build: `uv build --no-sources`.
+- Build: `uv build --no-sources`, then `uv run python scripts/check_wheel.py`
+  (validates the wheel shape, metadata and required entries; shared inspection
+  comes from the exact-pinned `quoin-devtools` dev dependency).
 - Run: `uv run python -m ampy3_mcp` with `AMPY3_URL` and `AMPY3_API_TOKEN`.
 - Integration tier (live, opt-in): `AMPY3_INTEGRATION=1 AMPY3_TEST_URL=... AMPY3_TEST_TOKEN=... uv run pytest -q -m integration`;
   the write round-trip additionally requires `AMPY3_READ_ONLY=false`.
@@ -49,6 +51,9 @@ PyPI (no path source).
   `create_client` -> stderr logging -> `register_helpers(read_only)` ->
   `mcp.run(transport="stdio")`. `api_token` is a `SecretStr` with
   `repr=False`.
+- `scripts/check_wheel.py` -- wheel-only shape/metadata gate after a build;
+  thin adapter over `quoin_devtools.client` distribution helpers while keeping
+  Ampy3's package/server entry list and CLI output.
 
 ## Tool conventions
 
@@ -107,7 +112,8 @@ release version. The GHCR workflow uses the shared Ampy3 release tag
 operator-gated (`ghcr-ampy3-mcp` environment). It verifies the shared version
 files agree (`python tools/bump_version.py check`), waits for
 `ampy3-client==<version>` to be available on PyPI before the Docker build (the
-client publish is separately approved), and publishes
+client publish is separately approved), builds and inspects the local wheel
+through the locked dev environment, and publishes
 `ghcr.io/jakeperalta7/ampy3-mcp`. The version lives in `pyproject.toml`;
 `__version__` reads the installed metadata. Never add an mcp-gateway catalog
 entry without a real published digest (ADR 0005).

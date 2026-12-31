@@ -126,6 +126,27 @@ changes are recorded in git history and GitHub releases.
   pin before their parity check, and tests cover the adapter (including dry-run
   and rollback), the universal-install guard and the adoption delegation/host
   target map.
+- `ampy3-mcp` build tooling now uses the same exact-pinned
+  `quoin-devtools==0.1.0` dev dependency (`mcp/ampy3-mcp/pyproject.toml` dev
+  group, `uv.lock` refreshed from PyPI with no path sources):
+  `mcp/ampy3-mcp/scripts/check_wheel.py` delegates wheel
+  name/metadata/required-entry/forbidden-entry inspection to
+  `quoin_devtools.client` while keeping Ampy3's project/dist paths,
+  `ampy3-mcp` package identity (`ampy3_mcp/__init__.py`, `py.typed`,
+  `server.py`), `Requires-Python` metadata check, wheel-only policy
+  (`check_sdist=False`), `wheel check failed:` stderr prefix,
+  `wheel OK: <name> (<n> entries)` stdout output and exit codes. Delegated
+  problem wording now follows the shared helper (`missing wheel entries`,
+  `forbidden wheel entries`, `METADATA Name`/`Version`/`Requires-Python`); the
+  shared default forbidden policy is broader than the old regex (also rejects
+  tool cache dirs, `pyproject.toml` and `.coverage*`, and matches
+  `.env`/`.venv`/`uv.lock` as path segments/names rather than arbitrary
+  substrings). CI runs the MCP wheel check through the locked dev environment,
+  and `publish-ampy3-mcp.yml` installs the exact pin before the version check,
+  syncs the MCP dev environment and builds/inspects the wheel before the image
+  build while preserving its action pins and step order. MCP build-check,
+  pin/adoption and workflow-integrity tests added; committed OpenAPI/client
+  generated artifacts are unchanged.
 - Backend test database helpers now delegate generic URL normalization, the
   fail-closed destructive-database name guard and identifier quoting to
   exact-pinned `quoin-devtools==0.1.0` (`quoin_devtools.pytest_helpers`

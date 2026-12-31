@@ -409,7 +409,7 @@ jobs:
         run: uv build --no-sources
 
       - name: ampy3-mcp wheel contents
-        run: uv run python scripts/check_wheel.py
+        run: uv run --frozen --group dev python scripts/check_wheel.py
 
   docs:
     name: Docs build

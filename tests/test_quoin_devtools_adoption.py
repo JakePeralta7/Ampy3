@@ -5,12 +5,12 @@ repo-root-anchored paths, verify COMMANDS table, CI-only step exclusions,
 PostgreSQL image/credential config and DATABASE_* environment mapping,
 OpenAPI bootstrap/catch-all filter and committed target path, version target
 map/CLI rules, test-database env names/scratch-database lifecycle, and the
-client generator/contract/wheel policies); the generic AST lint rules,
-waivers/exemptions, CLI, workflow parsing and parity comparison, argv step
-runner and PostgreSQL container/database context, OpenAPI JSON
+client and ampy3-mcp generator/contract/wheel policies); the generic AST
+lint rules, waivers/exemptions, CLI, workflow parsing and parity comparison,
+argv step runner and PostgreSQL container/database context, OpenAPI JSON
 render/check/export, version target/check/bump/atomic-rollback helpers,
 PostgreSQL test-database URL normalization/destructive-name guard/quoting, and
-client codegen/contract/distribution helpers come from the exact-pinned
+client/MCP codegen/contract/distribution helpers come from the exact-pinned
 package.
 """
 
@@ -57,6 +57,8 @@ CLIENT_DIR = ROOT / "clients" / "python"
 GENERATE_MODELS_SCRIPT = CLIENT_DIR / "scripts" / "generate_models.py"
 CONTRACT_SCRIPT = CLIENT_DIR / "scripts" / "check_openapi_contract.py"
 WHEEL_SCRIPT = CLIENT_DIR / "scripts" / "check_wheel.py"
+MCP_DIR = ROOT / "mcp" / "ampy3-mcp"
+MCP_WHEEL_SCRIPT = MCP_DIR / "scripts" / "check_wheel.py"
 QUOIN_DEVTOOLS_WHEEL_HASH = (
     "sha256:2475df95a42c1e2f793225ce7522ed4ff9b7e78955f7f11a63e53da558aa5e44"
 )
@@ -490,6 +492,30 @@ def test_client_subproject_dev_pin_and_pypi_lock() -> None:
     assert package["wheels"][0]["hash"] == QUOIN_DEVTOOLS_WHEEL_HASH
 
 
+def test_mcp_subproject_dev_pin_and_pypi_lock() -> None:
+    project = tomllib.loads((MCP_DIR / "pyproject.toml").read_text(encoding="utf-8"))
+    dev_dependencies = project["dependency-groups"]["dev"]
+    quoin = [
+        dependency
+        for dependency in dev_dependencies
+        if dependency.lower().replace("_", "-").startswith("quoin-devtools")
+    ]
+    assert quoin == ["quoin-devtools==0.1.0"]
+    lock = tomllib.loads((MCP_DIR / "uv.lock").read_text(encoding="utf-8"))
+    packages = [entry for entry in lock["package"] if entry["name"] == "quoin-devtools"]
+    assert len(packages) == 1
+    package = packages[0]
+    assert package["version"] == "0.1.0"
+    assert package["source"] == {"registry": "https://pypi.org/simple"}
+    assert package.get("dependencies", []) == []
+    artifacts = [package["sdist"], *package["wheels"]]
+    assert artifacts
+    assert all(
+        artifact["url"].startswith("https://files.pythonhosted.org/") for artifact in artifacts
+    )
+    assert package["wheels"][0]["hash"] == QUOIN_DEVTOOLS_WHEEL_HASH
+
+
 def test_export_openapi_script_delegates_render_and_export_to_package() -> None:
     source = EXPORT_OPENAPI_SCRIPT.read_text(encoding="utf-8")
     assert "from quoin_devtools.openapi import" in source
@@ -602,6 +628,30 @@ def test_check_wheel_script_delegates_distribution_checks_to_package() -> None:
     assert "require_sdist_pax_headers=True" in source
     assert "def main() -> int:" in source
     assert "distribution check failed:" in source
+    assert "wheel OK:" in source
+
+
+def test_mcp_check_wheel_script_delegates_distribution_checks_to_package() -> None:
+    source = MCP_WHEEL_SCRIPT.read_text(encoding="utf-8")
+    assert "from quoin_devtools.client import" in source
+    for symbol in ("DistributionSpec", "check_distributions", "spec_from_pyproject"):
+        assert symbol in source, symbol
+    for duplicate in (
+        "def _metadata",
+        "def _check_wheel",
+        "_FORBIDDEN",
+        "import tomllib",
+        "import re",
+        ".dist-info/METADATA",
+    ):
+        assert duplicate not in source, duplicate
+    assert "PROJECT_DIR = Path(__file__).resolve().parents[1]" in source
+    assert 'DIST_DIR = PROJECT_DIR / "dist"' in source
+    assert 'PACKAGE = "ampy3_mcp"' in source
+    assert '"ampy3_mcp/server.py"' in source
+    assert "check_sdist=False" in source
+    assert "def main() -> int:" in source
+    assert "wheel check failed:" in source
     assert "wheel OK:" in source
 
 

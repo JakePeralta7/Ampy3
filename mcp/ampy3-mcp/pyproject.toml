@@ -27,6 +27,9 @@ dev = [
     "pytest>=9.2.0,<10",
     "ruff>=0.17.6,<1",
     "mypy>=2.4,<3",
+    # Shared dev-only distribution-check helpers, exact-pinned (zero core
+    # runtime dependencies).
+    "quoin-devtools==0.1.0",
 ]
 
 [build-system]

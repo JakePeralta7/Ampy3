@@ -376,6 +376,67 @@ def test_publish_client_build_installs_dev_env_before_inspecting() -> None:
     assert inspect_index < upload_index
 
 
+def test_publish_mcp_build_installs_dev_env_before_inspecting() -> None:
+    steps = _workflow_steps("publish-ampy3-mcp.yml", "build-and-push")
+    names = [step.get("name", "") for step in steps]
+    install_index = names.index("Install quoin-devtools")
+    verify_index = names.index("Verify shared versions agree")
+    sync_index = names.index("Install mcp dev environment")
+    build_index = names.index("Build distributions (no local sources)")
+    inspect_index = names.index("Inspect distributions")
+    docker_build_index = next(
+        index
+        for index, step in enumerate(steps)
+        if step.get("uses", "").startswith("docker/build-push-action")
+    )
+    assert install_index < verify_index
+    assert verify_index < sync_index < build_index < inspect_index < docker_build_index
+    sync = steps[sync_index]
+    assert sync["working-directory"] == "mcp/ampy3-mcp"
+    assert sync["run"] == "uv sync --frozen --group dev"
+    build = steps[build_index]
+    assert build["working-directory"] == "mcp/ampy3-mcp"
+    assert build["run"] == "uv build --no-sources"
+    inspect = steps[inspect_index]
+    assert inspect["working-directory"] == "mcp/ampy3-mcp"
+    assert inspect["run"] == "uv run --frozen --group dev python scripts/check_wheel.py"
+    setup_uv = [step for step in steps if step.get("uses", "").startswith("astral-sh/setup-uv")]
+    assert len(setup_uv) == 1
+    assert setup_uv[0]["with"]["version"] == "0.14.0"
+
+
+def test_mcp_wheel_checks_use_project_dev_environment() -> None:
+    for path in sorted((REPO_ROOT / ".github" / "workflows").glob("*.yml")):
+        workflow = yaml.safe_load(path.read_text(encoding="utf-8"))
+        for job_name, job in (workflow.get("jobs") or {}).items():
+            if not isinstance(job, dict):
+                continue
+            defaults = job.get("defaults") or {}
+            run_defaults = defaults.get("run") or {}
+            default_cwd = run_defaults.get("working-directory")
+            steps = job.get("steps", [])
+            for index, step in enumerate(steps):
+                run = step.get("run", "")
+                if not isinstance(run, str) or "scripts/check_wheel.py" not in run:
+                    continue
+                cwd = step.get("working-directory", default_cwd)
+                if cwd != "mcp/ampy3-mcp":
+                    continue
+                lines = [
+                    line.strip() for line in run.splitlines() if "scripts/check_wheel.py" in line
+                ]
+                assert lines
+                for line in lines:
+                    assert line == ("uv run --frozen --group dev python scripts/check_wheel.py"), (
+                        f"{path.name}:{job_name} must run the MCP wheel check with the dev env"
+                    )
+                earlier = "\n".join(str(previous.get("run", "")) for previous in steps[:index])
+                assert "uv sync --frozen --group dev" in earlier, (
+                    f"{path.name}:{job_name} runs the MCP wheel check before syncing "
+                    "the locked dev environment"
+                )
+
+
 def test_workflow_client_script_invocations_use_project_environment() -> None:
     client_scripts = (
         "scripts/check_openapi_contract.py",

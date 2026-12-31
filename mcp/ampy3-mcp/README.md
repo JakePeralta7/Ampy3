@@ -20,7 +20,9 @@ The server speaks MCP over stdio only: stdout carries the protocol, logs go to
 stderr. There is no HTTP port.
 
 `ampy3-client` is pinned exactly to the shared release version and resolved
-from PyPI.
+from PyPI. The dev-only `quoin-devtools==0.1.0` pin supplies shared
+distribution-check helpers for `scripts/check_wheel.py` (PyPI, zero core
+runtime dependencies).
 
 ## Configuration
 
@@ -171,7 +173,21 @@ envelope is returned, so one page always covers `limit` consecutive rows and
 uv run pytest -q            # network-free unit and golden tests
 uv run ruff check . && uv run ruff format --check .
 uv run mypy src
+uv build --no-sources
+uv run python scripts/check_wheel.py
 ```
+
+`scripts/check_wheel.py` is wheel-only and fails on a wrong wheel count or
+name, metadata name/version/`Requires-Python` drift, missing
+`ampy3_mcp/__init__.py`, `py.typed` or `server.py`, or forbidden entries
+(tests, scripts, caches, dotenv files, the lockfile, `pyproject.toml` and
+`.coverage*`). The shared default forbidden policy is broader than the old
+local regex: it also rejects tool cache dirs, `pyproject.toml` and
+`.coverage*`, and matches `.env`/`.venv`/`uv.lock` as path segments/names
+rather than arbitrary substrings. Generic wheel/metadata checks delegate to
+the exact-pinned `quoin-devtools` dev dependency; problem text uses the shared
+`missing wheel entries` / `forbidden wheel entries` / `METADATA ...` wording
+while `wheel check failed:` on stderr and the exit codes remain unchanged.
 
 Unit tests drive the real `ampy3-client` executor with its `FakeTransport`;
 no test touches the network. Golden snapshots pin the tool surface
@@ -201,7 +217,8 @@ docker build -t ampy3-mcp:dev mcp/ampy3-mcp
 (`v<version>`, one tag releases the app, `ampy3-client` and `ampy3-mcp`) and
 is operator-gated (the `ghcr-ampy3-mcp` environment). It verifies the shared
 versions agree, waits for `ampy3-client==<version>` to appear on PyPI before
-building (the client publish is separately approved), and publishes
+building (the client publish is separately approved), builds and inspects the
+local wheel with the locked dev environment, and publishes
 `ghcr.io/jakeperalta7/ampy3-mcp` with the shared version, `latest` and
 `sha-*` tags. A
 digest-pinned mcp-gateway catalog entry can only be added after a real

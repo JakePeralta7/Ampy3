@@ -160,7 +160,11 @@ COMMANDS: list[tuple[str, ...]] = [
     ("ampy3-mcp type check", "mcp/ampy3-mcp", "uv run mypy src"),
     ("ampy3-mcp test", "mcp/ampy3-mcp", "uv run pytest -q"),
     ("ampy3-mcp build (no sources)", "mcp/ampy3-mcp", "uv build --no-sources"),
-    ("ampy3-mcp wheel contents", "mcp/ampy3-mcp", "uv run python scripts/check_wheel.py"),
+    (
+        "ampy3-mcp wheel contents",
+        "mcp/ampy3-mcp",
+        "uv run --frozen --group dev python scripts/check_wheel.py",
+    ),
     (
         "Build docs (strict)",
         "uv sync --frozen --extra docs\nuv run --frozen --extra docs mkdocs build --strict\n",

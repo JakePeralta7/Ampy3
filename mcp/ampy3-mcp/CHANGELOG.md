@@ -8,6 +8,23 @@ All notable changes to `ampy3-mcp` are documented here. The format follows
 
 ### Changed
 
+- Dev tooling now uses the exact-pinned `quoin-devtools==0.1.0` dev
+  dependency from PyPI (zero core runtime dependencies; `uv.lock` refreshed, no
+  path sources): `scripts/check_wheel.py` delegates generic wheel
+  name/metadata/required-entry/forbidden-entry inspection to
+  `quoin_devtools.client` while staying wheel-only (`check_sdist=False`) and
+  preserving Ampy3's project/dist paths, `ampy3-mcp` package identity
+  (`ampy3_mcp/__init__.py`, `ampy3_mcp/py.typed`, `ampy3_mcp/server.py`),
+  `Requires-Python` metadata check, `wheel check failed:` stderr prefix,
+  `wheel OK: <name> (<n> entries)` stdout line and exit codes. Delegated
+  diagnostics now use the shared wording (`missing wheel entries`,
+  `forbidden wheel entries`, `METADATA Name`/`Version`/`Requires-Python`); the
+  shared default forbidden policy is broader than the old regex (also rejects
+  tool cache dirs, `pyproject.toml` and `.coverage*`, and matches
+  `.env`/`.venv`/`uv.lock` as path segments/names rather than arbitrary
+  substrings). The publish workflow installs the exact pin before version
+  checks, syncs the locked dev environment and builds/inspects the wheel
+  before the image build.
 - Build tooling upgraded to uv CLI 0.14.0 and `uv_build` 0.14.x, producing
   pax source distributions with POSIX tar headers (PyPI's GNU-tar
   deprecation); the Dockerfile uv stage uses the uv 0.14.0 index digest.

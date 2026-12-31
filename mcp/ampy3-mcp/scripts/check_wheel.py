@@ -1,78 +1,63 @@
 """Check the built ampy3-mcp wheel's shape before it is ever published.
 
 Run after ``uv build --no-sources`` (the CI and verify.py step order). Fails
-when there is not exactly one wheel, when the distribution name or version
-does not match ``pyproject.toml``, when the package marker, ``py.typed`` or the
-server module is missing, or when the wheel carries tests, caches, dotenv
-files, the lockfile or scripts.
+when there is not exactly one wheel, when the wheel filename or metadata name,
+version or ``Requires-Python`` does not match ``pyproject.toml``, when the
+package marker, ``py.typed`` or the server module is missing, or when the wheel
+carries tests, caches, dotenv files, the lockfile or scripts. Only the wheel is
+inspected; the sdist is not checked here.
+
+Generic wheel inspection, metadata checks and forbidden-entry patterns come
+from the exact-pinned ``quoin-devtools`` package; Ampy3 keeps its project/dist
+paths, package identity, required server entry and operator-facing CLI output
+and exit codes.
 """
 
 from __future__ import annotations
 
-import re
 import sys
-import tomllib
 import zipfile
 from pathlib import Path
 
+from quoin_devtools.client import (
+    DistributionSpec,
+    spec_from_pyproject,
+)
+from quoin_devtools.client import (
+    check_distributions as shared_check_distributions,
+)
+
 PROJECT_DIR = Path(__file__).resolve().parents[1]
 DIST_DIR = PROJECT_DIR / "dist"
-_REQUIRED = (
-    "ampy3_mcp/__init__.py",
-    "ampy3_mcp/py.typed",
-    "ampy3_mcp/server.py",
-)
-_FORBIDDEN = re.compile(r"(^|/)(tests?|scripts|__pycache__)(/|$)|[.]env|uv[.]lock|[.]venv")
+PACKAGE = "ampy3_mcp"
+_REQUIRED_WHEEL_ENTRIES = ("ampy3_mcp/server.py",)
+
+
+def build_spec(project_dir: Path) -> DistributionSpec:
+    """Build the ampy3-mcp wheel policy from ``pyproject.toml``."""
+    return spec_from_pyproject(
+        project_dir,
+        package=PACKAGE,
+        required_wheel_entries=_REQUIRED_WHEEL_ENTRIES,
+        check_sdist=False,
+    )
+
+
+def check_distributions(project_dir: Path, dist_dir: Path) -> list[str]:
+    return shared_check_distributions(dist_dir, build_spec(project_dir))
 
 
 def main() -> int:
-    pyproject = tomllib.loads((PROJECT_DIR / "pyproject.toml").read_text(encoding="utf-8"))
-    expected_name = pyproject["project"]["name"]
-    expected_version = pyproject["project"]["version"]
-
-    wheels = sorted(DIST_DIR.glob("*.whl"))
-    if len(wheels) != 1:
-        print(f"expected exactly one wheel in {DIST_DIR}, found {len(wheels)}", file=sys.stderr)
-        return 1
-    wheel = wheels[0]
-    with zipfile.ZipFile(wheel) as archive:
-        names = archive.namelist()
-        metadata = _metadata(archive)
-
-    problems: list[str] = []
-    missing = [name for name in _REQUIRED if name not in names]
-    if missing:
-        problems.append(f"missing required entries: {missing}")
-    forbidden = [name for name in names if _FORBIDDEN.search(name)]
-    if forbidden:
-        problems.append(f"forbidden entries: {forbidden}")
-    if metadata.get("Name") != expected_name:
-        problems.append(f"wheel Name is {metadata.get('Name')!r}, expected {expected_name!r}")
-    if metadata.get("Version") != expected_version:
-        problems.append(
-            f"wheel Version is {metadata.get('Version')!r}, expected {expected_version!r}"
-        )
-
+    problems = check_distributions(PROJECT_DIR, DIST_DIR)
     if problems:
         for problem in problems:
             print(f"wheel check failed: {problem}", file=sys.stderr)
         return 1
-    print(f"wheel OK: {wheel.name} ({len(names)} entries)")
+    wheel = next(DIST_DIR.glob("*.whl"))
+    with zipfile.ZipFile(wheel) as archive:
+        entry_count = len(archive.namelist())
+    print(f"wheel OK: {wheel.name} ({entry_count} entries)")
     return 0
-
-
-def _metadata(archive: zipfile.ZipFile) -> dict[str, str]:
-    metadata_name = next(
-        (name for name in archive.namelist() if name.endswith(".dist-info/METADATA")), None
-    )
-    if metadata_name is None:
-        return {}
-    metadata: dict[str, str] = {}
-    for line in archive.read(metadata_name).decode("utf-8", errors="replace").splitlines():
-        key, separator, value = line.partition(": ")
-        if separator and key in {"Name", "Version"}:
-            metadata[key] = value
-    return metadata
 
 
 if __name__ == "__main__":
