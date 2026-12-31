@@ -7,7 +7,6 @@ re-encryption in one transaction, and the per-child worker config reload.
 """
 
 import logging
-from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from types import SimpleNamespace
@@ -436,16 +435,11 @@ def test_match_track_task_refreshes_config(monkeypatch):
         def match(self, item_id):
             return _Result()
 
-    @contextmanager
-    def _scope(**kwargs):
-        yield
-
     monkeypatch.setattr(tasks, "_refresh_config_if_changed", lambda: events.append("refresh"))
     monkeypatch.setattr(tasks, "register_sync_task", lambda *a: events.append("register"))
     monkeypatch.setattr(tasks, "unregister_sync_task", lambda *a: None)
     monkeypatch.setattr(tasks, "SyncContext", _FakeContext)
     monkeypatch.setattr(tasks, "TrackMatcher", _FakeMatcher)
-    monkeypatch.setattr(tasks, "task_scope", _scope)
 
     result = tasks.match_track_task.run(7, "Plex", "item-1")
 
@@ -458,10 +452,6 @@ def test_match_track_task_refreshes_config(monkeypatch):
 def _patch_parent_fetch(monkeypatch, tasks, fetch_source):
     """Stub everything around the parent fetch except the refresh helper."""
 
-    @contextmanager
-    def _scope(**kwargs):
-        yield
-
     class _FakePipeline:
         @staticmethod
         def fetch_source(*args, **kwargs):
@@ -472,7 +462,6 @@ def _patch_parent_fetch(monkeypatch, tasks, fetch_source):
     monkeypatch.setattr(tasks, "set_fetch_phase", lambda *a, **k: None)
     monkeypatch.setattr(tasks, "register_sync_task", lambda *a: None)
     monkeypatch.setattr(tasks, "unregister_sync_task", lambda *a: None)
-    monkeypatch.setattr(tasks, "task_scope", _scope)
 
 
 def test_parent_fetch_refreshes_config_before_decrypting_source_auth(monkeypatch):

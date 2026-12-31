@@ -41,14 +41,14 @@ def task_scope(
     target_id: str | None = None,
 ) -> Iterator[None]:
     """Bind worker logging context for the duration of a block."""
-    previous = task_context.get({})
-    update_log_context(
-        task_id=task_id,
-        task_name=task_name,
-        sync_id=sync_id,
-        target_id=target_id,
-    )
+    token = task_context.set(dict(task_context.get({})))
     try:
+        update_log_context(
+            task_id=task_id,
+            task_name=task_name,
+            sync_id=sync_id,
+            target_id=target_id,
+        )
         yield
     finally:
-        task_context.set(previous)
+        task_context.reset(token)

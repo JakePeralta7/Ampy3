@@ -746,7 +746,6 @@ def _patch_parent(monkeypatch, fetch_result):
     monkeypatch.setattr(worker_tasks, "register_sync_task", lambda *a: None)
     monkeypatch.setattr(worker_tasks, "unregister_sync_task", lambda *a: None)
     monkeypatch.setattr(worker_tasks, "log_event_sync", lambda **k: None)
-    monkeypatch.setattr(worker_tasks, "task_scope", lambda **k: nullcontext())
     # Hermetic DB-dispatched defaults for the retried-parent checks; tests
     # for those paths override these with store-backed implementations.
     monkeypatch.setattr(pipeline_module, "has_dispatched_child", lambda *a, **k: False)
