@@ -1,6 +1,9 @@
 """Unit tests for worker logging context helpers (app/worker/log.py)."""
 
-from app.log_config import task_context
+import json
+import logging
+
+from app.log_config import JsonFormatter, TaskContextFilter, task_context
 from app.worker.log import task_scope, update_log_context
 
 
@@ -52,3 +55,49 @@ def test_task_scope_restores_previous_context():
         assert task_context.get() == previous
     finally:
         task_context.reset(token)
+
+
+def test_task_scope_context_is_emitted_in_host_json_vocabulary():
+    record = logging.LogRecord(
+        "worker.test",
+        logging.INFO,
+        __file__,
+        1,
+        "sync finished",
+        (),
+        None,
+    )
+    with task_scope(
+        task_id="t-7",
+        task_name="sync_target_task",
+        sync_id=42,
+        target_id="Plex",
+    ):
+        assert TaskContextFilter().filter(record) is True
+
+    payload = json.loads(JsonFormatter().format(record))
+    assert payload["message"] == "sync finished"
+    assert payload["task_id"] == "t-7"
+    assert payload["task_name"] == "sync_target_task"
+    assert payload["sync_id"] == "42"
+    assert payload["target_id"] == "Plex"
+    assert payload["exc_info"] is None
+    assert "request_id" not in payload
+
+
+def test_worker_context_fields_default_to_dash_outside_a_task():
+    record = logging.LogRecord(
+        "worker.test",
+        logging.INFO,
+        __file__,
+        1,
+        "idle",
+        (),
+        None,
+    )
+    assert TaskContextFilter().filter(record) is True
+    payload = json.loads(JsonFormatter().format(record))
+    assert payload["task_id"] == "-"
+    assert payload["task_name"] == "-"
+    assert payload["sync_id"] == "-"
+    assert payload["target_id"] == "-"

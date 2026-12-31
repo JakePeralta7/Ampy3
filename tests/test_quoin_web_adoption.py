@@ -1,9 +1,12 @@
 """Ratchet and parity for the Ampy3 quoin-web adoption (ADR 0030).
 
-The problem envelope, validation flattening and FastAPI response plumbing come
-from the exact-pinned ``quoin-web`` package. Ampy3 keeps its host-owned
-status-code catalog, documented response models, OpenAPI injection, request-id
-contextvar bridge, error hierarchy and handler registration.
+The problem envelope, validation flattening, FastAPI response plumbing,
+logging field primitives, redaction policy/filter, request-id contextvar/filter
+and ASGI request-id middleware come from the exact-pinned ``quoin-web``
+package. Ampy3 keeps only host extensions: its status-code catalog, documented
+response models, OpenAPI injection, error hierarchy and handler registration,
+the exact log vocabulary extension (always-present worker context fields and
+``exc_info`` null) and the scoped setup-token exemption.
 """
 
 from __future__ import annotations
@@ -22,7 +25,10 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 
 import app.api.error_handlers as error_handlers
 import app.core.errors as errors
+import app.core.http_middleware as http_middleware
 import app.core.problems as problems
+import app.log_config as log_config
+import app.log_redaction as log_redaction
 from app.log_config import request_id_var
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -189,3 +195,60 @@ def test_openapi_problem_injection_keeps_host_models_and_422_shape() -> None:
     assert set(components["ProblemDetails"]["required"]) == {"title", "status", "detail", "code"}
     assert "ProblemFieldError" in components
     assert components["ProblemDetails"]["properties"]["detail"]["type"] == "string"
+
+
+def test_logging_and_redaction_build_on_quoin_web_with_host_extensions() -> None:
+    assert issubclass(log_config.JsonFormatter, quoin_web.JsonFormatter)
+    assert log_config.RequestIdFilter is quoin_web.RequestIdFilter
+    assert log_config.request_id_var is quoin_web.request_id_var
+    assert log_config.RESERVED is quoin_web.RESERVED
+    assert log_redaction.RESERVED is quoin_web.RESERVED
+    assert issubclass(log_redaction.RedactionFilter, quoin_web.RedactionFilter)
+    assert log_redaction.RedactionFilter is not quoin_web.RedactionFilter
+
+    policy = log_redaction.REDACTION_POLICY
+    assert isinstance(policy, quoin_web.RedactionPolicy)
+    assert len(policy.exemptions) == 1
+    exemption = policy.exemptions[0]
+    assert isinstance(exemption, quoin_web.LogExemption)
+    assert exemption.logger_name == "app.startup"
+    assert exemption.message_template == log_redaction._BOOTSTRAP_TEMPLATE
+    assert set(quoin_web.CORE_KEYS) <= log_config.CORE_KEYS
+    assert {"exc_info", "exception"} <= log_config.CORE_KEYS
+
+    redaction_source = inspect.getsource(log_redaction)
+    for package_owned in (
+        "import re",
+        "re.compile",
+        "_SENSITIVE_KEY",
+        "_URL_USERINFO",
+        "_BEARER",
+        "_QUOTED",
+        "_QUOTED_SECRET",
+        "def filter(",
+    ):
+        assert package_owned not in redaction_source, package_owned
+
+    config_source = inspect.getsource(log_config)
+    for package_owned in (
+        "class RequestIdFilter",
+        "class RedactionFilter",
+        "request_id_var: ContextVar",
+        "request_id_var = ContextVar",
+    ):
+        assert package_owned not in config_source, package_owned
+
+
+def test_request_id_middleware_wraps_quoin_web_with_host_responder() -> None:
+    assert issubclass(http_middleware.RequestIdMiddleware, quoin_web.RequestIdMiddleware)
+    assert http_middleware.RequestIdMiddleware is not quoin_web.RequestIdMiddleware
+    source = inspect.getsource(http_middleware)
+    for local_duplicate in (
+        "import uuid",
+        "uuid.uuid4",
+        "send_with_request_id",
+        'b"x-request-id"',
+    ):
+        assert local_duplicate not in source, local_duplicate
+    assert "_request_id_error_responder" in source
+    assert "error_responder" in source

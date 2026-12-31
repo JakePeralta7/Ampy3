@@ -4,8 +4,10 @@ The JSON vocabulary assertions follow the fleet-shared field set
 (T65d): RFC 3339 UTC ``timestamp``, ``level``, ``logger``,
 ``service`` = "ampy3", ``version``, ``message``, plus Ampy3's preserved
 worker-context fields, ``exc_info``, and ``request_id`` only when
-bound. Redaction and the scoped setup-token bootstrap exemption are
-pinned in both directions.
+bound. The formatter/filter/contextvar now build on exact-pinned
+``quoin-web`` primitives; the host subclass keeps the exact field
+vocabulary/order and the scoped setup-token bootstrap exemption is pinned
+in both directions.
 """
 
 import io
@@ -312,6 +314,18 @@ def test_extra_fields_from_real_logger_call_are_preserved():
     assert set(payload) == SHARED_FIELDS | set(CONTEXT_FIELDS) | {"exc_info", "sync_run_id"}
 
 
+def test_custom_core_keys_collection_is_honored_by_formatter():
+    record = _record()
+    record.trace_key = "should-not-emit"
+
+    default_payload = json.loads(JsonFormatter().format(record))
+    assert default_payload["trace_key"] == "should-not-emit"
+
+    custom_payload = json.loads(JsonFormatter(core_keys={"trace_key"}).format(record))
+    assert "trace_key" not in custom_payload
+    assert custom_payload["message"] == "hello"
+
+
 def test_core_keys_cannot_be_overwritten_by_extra():
     with _captured("tests.log_config") as stream:
         logging.getLogger("tests.log_config").info(
@@ -431,6 +445,34 @@ def test_setup_token_exemption_is_scoped_to_the_bootstrap_emission():
     assert "tok1" not in output
     assert "tok2" not in output
     assert "other_token=[REDACTED]" in output
+
+
+def test_bootstrap_exemption_still_redacts_extras_and_exception_text():
+    with _captured(BOOTSTRAP_LOGGER) as stream:
+        logging.getLogger(BOOTSTRAP_LOGGER).warning(
+            BOOTSTRAP_TEMPLATE,
+            "tok-bootstrap-extra",
+            extra={"api_key": "planted-bootstrap-extra-secret"},
+        )
+        try:
+            raise ValueError("bootstrap failure password=planted-bootstrap-exc-secret")
+        except ValueError:
+            logging.getLogger(BOOTSTRAP_LOGGER).exception(
+                BOOTSTRAP_TEMPLATE,
+                "tok-bootstrap-exception",
+            )
+
+    payloads = _payloads(stream)
+    bootstrap_payload = next(
+        payload for payload in payloads if "tok-bootstrap-extra" in payload["message"]
+    )
+    assert bootstrap_payload["api_key"] == "[REDACTED]"
+    assert "planted-bootstrap-extra-secret" not in stream.getvalue()
+    exception_payload = next(
+        payload for payload in payloads if "tok-bootstrap-exception" in payload["message"]
+    )
+    assert "planted-bootstrap-exc-secret" not in str(exception_payload["exc_info"])
+    assert "password=[REDACTED]" in str(exception_payload["exc_info"])
 
 
 def test_console_formatter_redacts_like_json_except_bootstrap():

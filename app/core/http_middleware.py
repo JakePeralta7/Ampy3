@@ -19,7 +19,7 @@ from __future__ import annotations
 
 import json
 import logging
-import uuid
+from typing import Any
 
 from quoin_metrics import MetricsMiddleware as _MetricsMiddleware
 from quoin_net import (
@@ -28,11 +28,17 @@ from quoin_net import (
     apply_forwarded_headers,
     origin_tuple,
 )
+from quoin_web import (
+    ASGIScope,
+    ProblemResponse,
+)
+from quoin_web import (
+    RequestIdMiddleware as _QuoinRequestIdMiddleware,
+)
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from app.core.problems import PROBLEM_CONTENT_TYPE, problem_payload
 from app.core.trusted_proxies import forwarded_proto, trusted_networks
-from app.log_config import request_id_var
 from app.metrics import HTTP_METRICS
 from app.settings_context import (
     app_settings,
@@ -318,63 +324,72 @@ class MetricsMiddleware(_MetricsMiddleware):
         super().__init__(app, HTTP_METRICS, skip_prefixes=("/metrics", "/assets/"))
 
 
-class RequestIdMiddleware:
+async def _request_id_error_responder(
+    scope: ASGIScope,
+    request_id: str,
+    exc: BaseException,
+) -> ProblemResponse:
+    """Build Ampy3's canonical pre-response 500 problem envelope.
+
+    quoin-web's default responder omits ``instance`` (paths can carry
+    capability tokens). Ampy3's existing 500 wire contract includes the request
+    path as ``instance`` and relies on ``problem_payload``'s active
+    request-id provider; both are kept via the package's responder hook.
+    """
+    del request_id, exc
+    payload = problem_payload(
+        status=500,
+        detail="Internal Server Error",
+        instance=str(scope.get("path") or "") or None,
+    )
+    body = json.dumps(payload).encode()
+    return ProblemResponse(
+        status=500,
+        body=body,
+        headers=(
+            (b"content-type", PROBLEM_CONTENT_TYPE.encode()),
+            (b"content-length", str(len(body)).encode()),
+        ),
+    )
+
+
+class RequestIdMiddleware(_QuoinRequestIdMiddleware):
     """Honor-or-generate ``X-Request-ID`` and echo it on every response.
 
-    Pure ASGI, registered outermost (added last in ``main.py``) so the
-    header is stamped on handler responses, session 401/403s, body-limit
-    413s, CORS preflights, and probe-shaped JSON 404s alike -- only the
-    ``http.response.start`` header list changes; body, status, and
-    content-type are untouched. A present non-blank inbound header wins
-    (surrounding whitespace stripped); otherwise a UUID4 is generated.
+    Thin host wrapper around ``quoin_web.RequestIdMiddleware``: the package
+    owns bounded inbound validation, UUID4 generation, response-header
+    replacement, contextvar binding and pre-response 500 timing. Ampy3 keeps
+    its canonical 500 problem envelope (including the request path as
+    ``instance``) through the package's ``error_responder`` hook and keeps
+    its HTTP-only scope contract: websocket and lifespan scopes pass through
+    unbound, mirroring the pre-adoption middleware.
 
-    The ID is bound in ``request_id_var`` for the duration of the request
-    so log records emitted while handling it -- including uvicorn's
-    access line, which its ``send()`` emits at response-start, still
-    inside this middleware's ``try`` -- carry ``request_id``. The token
-    reset in ``finally`` runs on success, error, and cancellation alike,
-    so no ID can leak into the next request handled on this context.
+    The ID is bound in the shared quoin-web ``request_id_var`` for the
+    duration of the request so log records emitted while handling it --
+    including uvicorn's access line, which its ``send()`` emits at
+    response-start, still inside this middleware's ``try`` -- carry
+    ``request_id``. The token reset in ``finally`` runs on success, error,
+    and cancellation alike, so no ID can leak into the next request handled
+    on this context.
 
-    If an unhandled exception escapes before the response starts, the
-    canonical problem envelope for a 500 is emitted through the
-    stamping ``send`` and the exception re-raised:
-    ``ServerErrorMiddleware`` sits outside the user stack, sees the
-    response has started, and sends no second response, while still
-    logging/propagating the error. Cancellation needs no handling:
-    on Python 3.14 ``asyncio.CancelledError`` derives directly from
-    ``BaseException``, so ``except Exception`` never catches it.
+    An inbound token is echoed after surrounding whitespace is stripped only
+    when it is at most 128 characters and matches
+    ``[A-Za-z0-9][A-Za-z0-9._:-]*`` (printable ASCII, no whitespace; printable
+    values with ``/``, ``@``, a leading ``+``/``_`` etc. are not accepted); a
+    blank or invalid header gets a fresh server UUID4. If an unhandled
+    exception escapes before the
+    response starts, the canonical 500 problem envelope is emitted through
+    the stamping ``send`` and the exception re-raised, so
+    ``ServerErrorMiddleware`` sees the response has started and sends no
+    second response while still logging/propagating the error.
     """
 
-    def __init__(self, app: ASGIApp) -> None:
-        self.app = app
+    def __init__(self, app: ASGIApp, **kwargs: Any) -> None:
+        kwargs.setdefault("error_responder", _request_id_error_responder)
+        super().__init__(app, **kwargs)
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if scope["type"] != "http":
             await self.app(scope, receive, send)
             return
-
-        request_id = _header_value(scope, b"x-request-id").strip() or str(uuid.uuid4())
-        token = request_id_var.set(request_id)
-        response_started = False
-
-        async def send_with_request_id(message: Message) -> None:
-            nonlocal response_started
-            if message["type"] == "http.response.start":
-                response_started = True
-                headers = [
-                    (name, value)
-                    for name, value in message.get("headers") or []
-                    if name.lower() != b"x-request-id"
-                ]
-                headers.append((b"x-request-id", request_id.encode("latin-1")))
-                message = {**message, "headers": headers}
-            await send(message)
-
-        try:
-            await self.app(scope, receive, send_with_request_id)
-        except Exception:
-            if not response_started:
-                await _send_problem(send_with_request_id, scope, 500, "Internal Server Error")
-            raise
-        finally:
-            request_id_var.reset(token)
+        await super().__call__(scope, receive, send)

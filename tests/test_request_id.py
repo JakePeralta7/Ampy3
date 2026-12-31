@@ -1,10 +1,10 @@
 """X-Request-ID correlation: honor-or-generate, echo, and log binding.
 
-Mirrors the Plogger Task 8 pattern adapted to Ampy3 conventions: the
-middleware is the pure-ASGI ``RequestIdMiddleware`` in
-``app/core/http_middleware.py`` (registered outermost in
-``app/main.py``) and the ``ContextVar``/filter live in
-``app/log_config.py`` next to the Celery ``task_context`` pair.
+The middleware is the pure-ASGI host wrapper ``RequestIdMiddleware`` in
+``app/core/http_middleware.py`` (registered outermost in ``app/main.py``)
+around the exact-pinned ``quoin-web`` ASGI middleware. The shared
+``request_id_var``/``RequestIdFilter`` come from ``quoin-web`` via
+``app/log_config.py`` next to the host-owned Celery ``task_context`` pair.
 Real-app cases go through ``main.app`` (TestClient, no lifespan/DB --
 ``/health`` and the probe-shaped 404 need neither); middleware-unit
 cases use the dummy-ASGI pattern from test_task11_security.py.
@@ -199,6 +199,7 @@ def test_unhandled_exception_500_carries_request_id():
     assert body["status"] == 500
     assert body["code"] == "internal_error"
     assert body["detail"] == "Internal Server Error"
+    assert body["instance"] == "/"
     assert body["request_id"] == "corr-500"
 
 
@@ -231,6 +232,59 @@ async def test_non_http_scope_passes_through_unbound():
     await RequestIdMiddleware(downstream)(scope, receive, send)
     assert seen["request_id"] is None
     assert sent == [{"type": "websocket.accept"}]
+
+
+@pytest.mark.parametrize(
+    "inbound",
+    [b"bad id", b"x" * 129, b"\xff", b"bad/id", b"corr@id", b"+leading"],
+)
+async def test_invalid_inbound_request_id_is_replaced_with_uuid(inbound: bytes):
+    sent: list[dict] = []
+
+    async def downstream(scope, receive, send):
+        await receive()
+        await send({"type": "http.response.start", "status": 200, "headers": []})
+        await send({"type": "http.response.body", "body": b"ok"})
+
+    async def receive():
+        return {"type": "http.request", "body": b"", "more_body": False}
+
+    async def send(message):
+        sent.append(message)
+
+    scope = {
+        "type": "http",
+        "method": "GET",
+        "path": "/",
+        "headers": [(b"x-request-id", inbound)],
+    }
+    await RequestIdMiddleware(downstream)(scope, receive, send)
+    header = dict(sent[0]["headers"])[b"x-request-id"].decode("latin-1")
+    assert str(uuid.UUID(header)) == header
+
+
+async def test_inbound_request_id_is_trimmed_before_echo():
+    sent: list[dict] = []
+
+    async def downstream(scope, receive, send):
+        await receive()
+        await send({"type": "http.response.start", "status": 200, "headers": []})
+        await send({"type": "http.response.body", "body": b"ok"})
+
+    async def receive():
+        return {"type": "http.request", "body": b"", "more_body": False}
+
+    async def send(message):
+        sent.append(message)
+
+    scope = {
+        "type": "http",
+        "method": "GET",
+        "path": "/",
+        "headers": [(b"x-request-id", b"  corr-trim  ")],
+    }
+    await RequestIdMiddleware(downstream)(scope, receive, send)
+    assert sent[0]["headers"] == [(b"x-request-id", b"corr-trim")]
 
 
 # -- Log binding ----------------------------------------------------------------

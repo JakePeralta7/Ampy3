@@ -13,31 +13,56 @@ any caller ``extra=`` fields, and ``request_id`` only when one is
 bound to the current request. Caller extras can never overwrite the
 core vocabulary keys.
 
-Redaction runs at the source (handler filter plus formatter, adapted
-from the dispatch-mcp ``runtime.safe_message`` patterns via the
-Dispatch logging config) so credential-shaped values in messages,
-extras, and exception text never reach an emitted line. The one
-scoped exemption is the first-run bootstrap emission itself (the
-setup-token warning on logger ``app.startup``,
-``app/startup.py:get_or_create_setup_token``): the operator
-retrieves the per-boot setup token by grepping the logs and the token
-dies once setup completes. The exemption matches that exact
-logger+template pair only (see ``_is_bootstrap_emission``); every
-other token/secret shape is redacted. Tests pin both directions.
+The fleet field set, timestamp formatting, JSON formatter base,
+request-id filter/contextvar, redaction policy/filter and credential
+scoping come from the exact-pinned ``quoin-web`` package (ADR 0030).
+``quoin-web`` 0.1.0 has no extension hook for always-present host fields
+(task context, ``exc_info: null``) or a console formatter for Celery's
+logger routing, so this module keeps a thin host ``JsonFormatter``
+subclass, ``TaskContextFilter``/``TaskContextFormatter`` and the
+``dictConfig`` installer; redaction runs through the package filter with
+Ampy3's host policy (see ``app/log_redaction.py``), whose one scoped
+exemption is the first-run bootstrap emission itself (the setup-token
+warning on logger ``app.startup``, ``app/startup.py:get_or_create_setup_token``):
+the operator retrieves the per-boot setup token by grepping the logs and
+the token dies once setup completes. The exemption matches that exact
+logger+template pair only; every other token/secret shape is redacted.
+Tests pin both directions.
 """
+
+from __future__ import annotations
 
 import json
 import logging
 import logging.config
+from collections.abc import Collection
 from contextvars import ContextVar
 from datetime import UTC, datetime
 from typing import Any
 
+from quoin_web import (
+    CORE_KEYS as _PACKAGE_CORE_KEYS,
+)
+from quoin_web import (
+    RESERVED as RESERVED,
+)
+from quoin_web import (
+    JsonFormatter as _QuoinJsonFormatter,
+)
+from quoin_web import (
+    RedactionPolicy,
+)
+from quoin_web import (
+    RequestIdFilter as RequestIdFilter,
+)
+from quoin_web import (
+    request_id_var as request_id_var,
+)
+
 from app import __version__
 from app.log_redaction import (
-    RESERVED,
+    REDACTION_POLICY,
     RedactionFilter,
-    _is_bootstrap_emission,
     redact_text,
     redact_value,
 )
@@ -64,19 +89,10 @@ NOISY_LOGGERS = (
     "celery.worker.strategy",
 )
 
-# Core vocabulary keys an ``extra=`` field may never overwrite.
-CORE_KEYS = {
-    "timestamp",
-    "level",
-    "logger",
-    "service",
-    "version",
-    "message",
-    "request_id",
-    "exception",
-    "exc_info",
-    "stack",
-}
+# Core vocabulary keys an ``extra=`` field may never overwrite. This is
+# quoin-web's fleet set plus Ampy3's preserved ``exc_info`` / ``exception``
+# names (the host formatter emits exception text under ``exc_info``).
+CORE_KEYS: frozenset[str] = frozenset(_PACKAGE_CORE_KEYS) | {"exc_info", "exception"}
 
 #: Worker context fields attached by ``TaskContextFilter`` (``-`` when no
 #: task context is active). Always present in JSON output.
@@ -84,15 +100,8 @@ CONTEXT_FIELDS = ("task_id", "task_name", "sync_id", "target_id")
 
 #: Worker execution context (task/sync/target IDs). Populated by the Celery
 #: worker via ``app/worker/log.py`` and attached to records by
-#: ``TaskContextFilter``.
+#: ``TaskContextFilter``. Host-owned: quoin-web has no worker-task extension.
 task_context: ContextVar[dict[str, str]] = ContextVar("task_context")
-
-#: Correlation ID of the HTTP request currently being handled. Bound by
-#: ``RequestIdMiddleware`` (``app/core/http_middleware.py``) for the
-#: duration of one request and attached to records by ``RequestIdFilter``.
-#: ``None`` outside a request (startup, Celery worker), in which case the
-#: JSON field is omitted entirely.
-request_id_var: ContextVar[str | None] = ContextVar("request_id", default=None)
 
 CONSOLE_FORMAT = "%(asctime)s %(levelname)s %(name)s %(message)s"
 
@@ -109,28 +118,33 @@ class TaskContextFilter(logging.Filter):
         return True
 
 
-class RequestIdFilter(logging.Filter):
-    """Attach the current request ID to a record, when one is bound.
+class JsonFormatter(_QuoinJsonFormatter):
+    """Render one JSON object per record in Ampy3's preserved fleet vocabulary.
 
-    Unlike ``TaskContextFilter`` there is no ``-`` default: outside a
-    request the attribute is dropped entirely so the JSON formatter omits
-    ``request_id`` entirely and Celery worker records stay unchanged. Any
-    caller-supplied value is overwritten with the actually-bound id (or
-    dropped when none is bound), so the field can neither be spoofed via
-    ``extra=`` nor leak in unbound.
+    Thin host extension of ``quoin_web.JsonFormatter``: quoin-web renders its
+    fixed field order with ``exception`` omitted when absent, while Ampy3's
+    contract always carries the worker context fields with ``-`` defaults and
+    ``exc_info`` as ``null`` when there is no exception. Redaction and message
+    exemption still run through the injected quoin-web policy.
     """
 
-    def filter(self, record: logging.LogRecord) -> bool:
-        request_id = request_id_var.get()
-        if request_id is not None:
-            record.request_id = request_id
-        else:
-            record.__dict__.pop("request_id", None)
-        return True
-
-
-class JsonFormatter(logging.Formatter):
-    """Render one JSON object per record in the shared fleet vocabulary."""
+    def __init__(
+        self,
+        *args: Any,
+        service: str = SERVICE,
+        version: str = __version__,
+        policy: RedactionPolicy = REDACTION_POLICY,
+        core_keys: Collection[str] = CORE_KEYS,
+        **kwargs: Any,
+    ) -> None:
+        super().__init__(
+            *args,
+            service=service,
+            version=version,
+            policy=policy,
+            core_keys=core_keys,
+            **kwargs,
+        )
 
     def format(self, record: logging.LogRecord) -> str:
         timestamp = (
@@ -138,32 +152,32 @@ class JsonFormatter(logging.Formatter):
             .isoformat(timespec="milliseconds")
             .replace("+00:00", "Z")
         )
-        bootstrap = _is_bootstrap_emission(record)
+        policy = self._policy
         payload: dict[str, Any] = {
             "timestamp": timestamp,
             "level": record.levelname,
             "logger": record.name,
-            "service": SERVICE,
-            "version": __version__,
-            "message": record.getMessage() if bootstrap else redact_text(record.getMessage()),
+            "service": self._service,
+            "version": self._version,
+            "message": policy.render_message(record),
         }
         for field in CONTEXT_FIELDS:
             value = getattr(record, field, None)
-            payload[field] = redact_value(value, field) if value is not None else "-"
+            payload[field] = policy.redact_value(value, field) if value is not None else "-"
         for key, value in record.__dict__.items():
-            if key == "request_id" or key in CORE_KEYS or key in CONTEXT_FIELDS:
+            if key == "request_id" or key in self._core_keys or key in CONTEXT_FIELDS:
                 continue
             if key not in RESERVED and not key.startswith("_"):
-                payload[key] = redact_value(value, key)
+                payload[key] = policy.redact_value(value, key)
         request_id = getattr(record, "request_id", None) or request_id_var.get()
         if request_id:
             payload["request_id"] = request_id
         if record.exc_info:
-            payload["exc_info"] = redact_text(self.formatException(record.exc_info))
+            payload["exc_info"] = policy.redact_text(self.formatException(record.exc_info))
         else:
             payload["exc_info"] = None
         if record.stack_info:
-            payload["stack"] = redact_text(self.formatStack(record.stack_info))
+            payload["stack"] = policy.redact_text(self.formatStack(record.stack_info))
         return json.dumps(payload, ensure_ascii=False, default=str)
 
 
@@ -173,15 +187,27 @@ class TaskContextFormatter(logging.Formatter):
     The API never populates ``task_context``, so its console output stays
     clean; the worker renders ``[task_id | sync=... | target=...]`` while a
     task runs. The JSON formatter uses the filter-injected ``-`` defaults
-    instead. Rendering is redacted the same way JSON lines are (the
-    bootstrap emission exempted), so ``LOG_FORMAT=console`` leaks no more
-    than JSON.
+    instead. Rendering is redacted through quoin-web's policy the same way
+    JSON lines are (the scoped bootstrap emission exempted), so
+    ``LOG_FORMAT=console`` leaks no more than JSON.
     """
+
+    def __init__(
+        self,
+        fmt: str | None = None,
+        datefmt: str | None = None,
+        style: str = "%",
+        validate: bool = True,
+        *,
+        policy: RedactionPolicy = REDACTION_POLICY,
+    ) -> None:
+        super().__init__(fmt=fmt, datefmt=datefmt, style=style, validate=validate)
+        self._policy = policy
 
     def format(self, record: logging.LogRecord) -> str:
         message = super().format(record)
-        if not _is_bootstrap_emission(record):
-            message = redact_text(message)
+        if self._policy.marked_message(record) is None and not self._policy.is_exempt(record):
+            message = self._policy.redact_text(message)
         ctx = task_context.get({})
         if ctx:
             message = (

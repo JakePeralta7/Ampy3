@@ -65,6 +65,31 @@ changes are recorded in git history and GitHub releases.
 
 ### Changed
 
+- Structured logging, log redaction and request-id correlation now use the
+  exact-pinned `quoin-web[fastapi]==0.1.0` package's primitives. Ampy3 keeps a
+  thin host `JsonFormatter` subclass (quoin-web has no custom-field extension,
+  so the exact fleet field vocabulary/order is preserved: always-present
+  `task_id`/`task_name`/`sync_id`/`target_id` defaults of `-`, `exc_info` as
+  `null` when absent, `stack` when present, and `request_id` only while bound),
+  host `TaskContextFilter`/console formatter and the `dictConfig` setup with
+  unchanged logger levels/noisy/uvicorn/Celery routing and `json`/`console`
+  formats. Redaction delegates credential rules and the source-level filter to
+  quoin-web's policy while keeping Ampy3's one exact setup-token `LogExemption`
+  (`app.startup` plus the exact bootstrap template only; its token still
+  prints, while its extras/exception text and every other token shape are
+  redacted). The shared quoin-web policy broadens coverage (session/csrf/
+  private-key keys, quoted keys, URL passwords containing `@`), preserves
+  key/value separator spacing (`api_key: [REDACTED]`), and redacts matching
+  messages at filter time; the same policy applies to console-formatted lines
+  as well as JSON. `RequestIdMiddleware` is a thin host wrapper over
+  `quoin_web.RequestIdMiddleware`: the package owns bounded inbound validation
+  (trimmed token of at most 128 characters matching
+  `[A-Za-z0-9][A-Za-z0-9._:-]*`; blank or invalid values, including printable
+  values outside that charset, get a fresh UUID4), response-header replacement, contextvar
+  binding and 500 timing, while Ampy3 keeps websocket/lifespan pass-through
+  unbound and its canonical 500 problem envelope (with the request path as
+  `instance`) through the package's error-responder hook. No OpenAPI/client/
+  frontend regeneration was needed.
 - Problem/error response handling now uses the exact-pinned
   `quoin-web[fastapi]==0.1.0` package for RFC 9457 payload construction,
   FastAPI problem responses, validation field flattening and the base

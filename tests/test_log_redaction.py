@@ -1,9 +1,11 @@
-"""Ownership, purity and golden-fixture tests for Ampy3's redaction hook.
+"""Adoption, parity and golden-fixture tests for Ampy3's redaction hook.
 
-Ampy3's part of the shared observability core (XAPP-05): the redaction
-policy lives in exactly one stdlib-only module, app/log_redaction.py,
-which imports nothing from app. app/log_config.py re-exports the
-public names the JSON formatter, handlers and uvicorn config still use.
+Ampy3's part of the shared observability core (XAPP-05) now uses the
+exact-pinned ``quoin-web`` redaction policy/filter. ``app/log_redaction.py``
+keeps only the host-owned policy piece (the exact setup-token log exemption)
+and thin wrappers; it never imports from ``app``. ``app/log_config.py``
+re-exports the public names the JSON formatter, handlers and uvicorn config
+still use.
 
 The fleet fixtures are the URL/DSN/secret vocabulary also pinned by
 Dossier (tests/test_log_redaction.py), mcp-gateway
@@ -23,6 +25,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+import quoin_web
 
 from app import __version__, log_config, log_redaction
 from app.log_redaction import (
@@ -36,8 +39,22 @@ from app.log_redaction import (
 APP_ROOT = Path(__file__).resolve().parents[1] / "app"
 REDACTION_OWNER = "log_redaction.py"
 
-#: Every symbol the redaction module must be the ONLY definition site of.
-REDACTION_SYMBOLS = {
+#: Host-owned symbols defined in app/log_redaction.py (the thin policy
+#: wrappers/exemption). The credential regexes and filter algorithm belong to
+#: quoin-web and must not be duplicated locally.
+HOST_REDACTION_SYMBOLS = {
+    "_BOOTSTRAP_LOGGER",
+    "_BOOTSTRAP_TEMPLATE",
+    "_BOOTSTRAP_EXEMPTION",
+    "REDACTION_POLICY",
+    "_is_bootstrap_emission",
+    "redact_text",
+    "redact_value",
+    "RedactionFilter",
+}
+
+#: Package-owned rule/filter symbols that must not be redefined in app/.
+PACKAGE_REDACTION_SYMBOLS = {
     "RESERVED",
     "_SENSITIVE_KEY",
     "_SENSITIVE_VALUE",
@@ -45,13 +62,7 @@ REDACTION_SYMBOLS = {
     "_BEARER",
     "_QUOTED",
     "_QUOTED_SECRET",
-    "redact_text",
-    "redact_value",
     "_redact_quoted",
-    "_BOOTSTRAP_LOGGER",
-    "_BOOTSTRAP_TEMPLATE",
-    "_is_bootstrap_emission",
-    "RedactionFilter",
 }
 
 
@@ -87,16 +98,23 @@ def _resolved_imports(path: Path) -> set[str]:
 # --------------------------------------------------------------- ownership
 
 
-def test_redaction_ownership() -> None:
+def test_redaction_ownership_is_thin_host_policy_over_quoin_web() -> None:
     owners: dict[str, set[str]] = {}
+    package_duplicates: dict[str, set[str]] = {}
     for path in sorted(APP_ROOT.rglob("*.py")):
         defined = _defined_names(ast.parse(path.read_text(encoding="utf-8")))
-        owned = defined & REDACTION_SYMBOLS
+        owned = defined & HOST_REDACTION_SYMBOLS
         if owned:
             owners.setdefault(path.name, set()).update(owned)
+        duplicates = defined & PACKAGE_REDACTION_SYMBOLS
+        if duplicates:
+            package_duplicates.setdefault(path.name, set()).update(duplicates)
 
     assert set(owners) == {REDACTION_OWNER}, f"redaction symbols defined in {owners}"
-    assert owners[REDACTION_OWNER] == REDACTION_SYMBOLS
+    assert owners[REDACTION_OWNER] == HOST_REDACTION_SYMBOLS
+    assert package_duplicates == {}, (
+        f"package-owned redaction symbols redefined: {package_duplicates}"
+    )
 
 
 def test_log_config_reexports_the_public_hook() -> None:
@@ -104,14 +122,28 @@ def test_log_config_reexports_the_public_hook() -> None:
     assert log_config.redact_value is log_redaction.redact_value
     assert log_config.RedactionFilter is log_redaction.RedactionFilter
     assert log_config.RESERVED is log_redaction.RESERVED
+    assert log_redaction.RESERVED is quoin_web.RESERVED
 
 
-def test_redaction_module_is_pure_stdlib() -> None:
+def test_host_policy_wraps_quoin_web_with_only_the_setup_token_exemption() -> None:
+    assert isinstance(log_redaction.REDACTION_POLICY, quoin_web.RedactionPolicy)
+    exemptions = log_redaction.REDACTION_POLICY.exemptions
+    assert len(exemptions) == 1
+    exemption = exemptions[0]
+    assert isinstance(exemption, quoin_web.LogExemption)
+    assert exemption.logger_name == log_redaction._BOOTSTRAP_LOGGER == "app.startup"
+    assert exemption.message_template == log_redaction._BOOTSTRAP_TEMPLATE
+    assert issubclass(RedactionFilter, quoin_web.RedactionFilter)
+    assert RedactionFilter is not quoin_web.RedactionFilter
+
+
+def test_redaction_module_imports_only_stdlib_and_quoin_web() -> None:
     imports = _resolved_imports(APP_ROOT / REDACTION_OWNER)
 
     assert not {name for name in imports if name == "app" or name.startswith("app.")}, imports
     roots = {name.split(".")[0] for name in imports}
-    assert roots <= set(sys.stdlib_module_names), roots - set(sys.stdlib_module_names)
+    allowed = set(sys.stdlib_module_names) | {"quoin_web"}
+    assert roots <= allowed, roots - allowed
 
 
 # ------------------------------------------------------------ golden text
@@ -126,7 +158,7 @@ def test_redaction_module_is_pure_stdlib() -> None:
         ),
         ("Bearer sk-live-abc.DEF_123", "Bearer [REDACTED]"),
         ("password=hunter2 user=alice", "password=[REDACTED] user=alice"),
-        ("api_key: abc123", "api_key=[REDACTED]"),
+        ("api_key: abc123", "api_key: [REDACTED]"),
         ("short 'identifier' stays", "short 'identifier' stays"),
         ("request handled in 12ms", "request handled in 12ms"),
     ],
@@ -148,6 +180,9 @@ def test_redact_text_golden(raw: str, expected: str) -> None:
         ("Authorization=Bearer abc.def-123", "abc.def-123"),
         ("dispatch_session=xyzsecret", "xyzsecret"),
         ("csrf=csrfsecret1", "csrfsecret1"),
+        ("private_key=abc123", "abc123"),
+        ("session=sesssecret1", "sesssecret1"),
+        ("postgres://user:hunter@2@db/app", "hunter@2"),
         # Quoted literals that name a secret.
         ('value "my token is hunter2" end', "hunter2"),
     ],
