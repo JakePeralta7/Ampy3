@@ -65,6 +65,22 @@ changes are recorded in git history and GitHub releases.
 
 ### Changed
 
+- Problem/error response handling now uses the exact-pinned
+  `quoin-web[fastapi]==0.1.0` package for RFC 9457 payload construction,
+  FastAPI problem responses, validation field flattening and the base
+  `AppError`/package handlers. Ampy3 keeps its host-owned status-code catalog
+  (including `upstream_unavailable` 502 and `upstream_timeout` 504),
+  `ProblemDetails` models, OpenAPI `422`/security injection, request-id
+  contextvar binding (`app.log_config.request_id_var`), status-based `AppError`
+  hierarchy/curated messages (including curated 5xx details) and exact
+  error-handler registration (no generic `Exception` handler, so unhandled 500s
+  stay in `RequestIdMiddleware`). 5xx `AppError` logging now uses quoin-web's
+  safe route-template/code line instead of the old path/message line.
+  Validation field paths, custom-validator detail text (quoin-web redacts
+  credential-shaped substrings), structured `HTTPException.detail` mapping and
+  the wire envelope retain their existing contract; no
+  OpenAPI/client/frontend regeneration was needed. Lockfile and hashed
+  requirement exports refreshed; adoption/parity tests added.
 - PostgreSQL 19 across Compose, the dev overlay, CI services, documentation,
   and the app image backup tooling (`postgresql-client-19` from the PGDG apt
   repository, matching the server major). Existing data volumes from

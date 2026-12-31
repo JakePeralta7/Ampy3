@@ -3,21 +3,65 @@
 Services raise these instead of ``HTTPException`` so the domain layer stays
 independent of FastAPI, and the mapping to status codes lives in exactly one
 place (:mod:`app.api.error_handlers`).
+
+The base exception subclasses ``quoin_web.fastapi.AppError`` so the shared
+package owns the problem-envelope error shape, while this module keeps
+Ampy3's status-based error hierarchy, default messages and legacy details.
 """
 
 from __future__ import annotations
 
 from typing import Any
 
+from quoin_web.fastapi import AppError as _QuoinAppError
 
-class AppError(Exception):
+from app.core.problems import error_code_for_status
+
+
+def _canonical_errors(details: Any) -> list[dict[str, str]] | None:
+    """Normalize legacy AppError details into canonical field entries."""
+    if not details:
+        return None
+    items: list[dict[str, str]] = []
+    if isinstance(details, dict):
+        for field, value in details.items():
+            if isinstance(value, dict):
+                items.append(
+                    {
+                        "field": str(field),
+                        "code": str(value.get("code") or "invalid"),
+                        "detail": str(
+                            value.get("detail") or value.get("message") or value.get("msg") or value
+                        ),
+                    }
+                )
+            else:
+                items.append({"field": str(field), "code": "invalid", "detail": str(value)})
+    elif isinstance(details, list):
+        for item in details:
+            if isinstance(item, dict):
+                items.append(
+                    {
+                        "field": str(item.get("field") or ""),
+                        "code": str(item.get("code") or "invalid"),
+                        "detail": str(item.get("detail") or item.get("message") or item),
+                    }
+                )
+            else:
+                items.append({"field": "", "code": "invalid", "detail": str(item)})
+    else:
+        items.append({"field": "", "code": "invalid", "detail": str(details)})
+    return items or None
+
+
+class AppError(_QuoinAppError):
     """Base class for errors that have a well-defined HTTP representation."""
 
     status_code: int = 500
     default_message: str = "Internal error"
     # Stable machine-readable code for the canonical problem envelope. When a
     # subclass leaves it unset the API derives one from the HTTP status.
-    code: str | None = None
+    code: str | None = None  # type: ignore[assignment]
 
     def __init__(
         self,
@@ -25,9 +69,18 @@ class AppError(Exception):
         *,
         details: list[Any] | dict[str, Any] | None = None,
     ) -> None:
-        self.message = message or self.default_message
         self.details = details
-        super().__init__(self.message)
+        status = self.status_code
+        code = self.code or error_code_for_status(status)
+        # Ampy3 domain errors carry curated, client-safe messages (including
+        # the fixed 5xx scheduler/broker messages), so keep them verbatim.
+        super().__init__(
+            code,
+            message or self.default_message,
+            status,
+            errors=_canonical_errors(details),
+            client_safe=True,
+        )
 
 
 class NotFoundError(AppError):

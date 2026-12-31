@@ -318,7 +318,9 @@ dispatch-client==1.0.0 \
 fastapi==0.168.3 \
     --hash=sha256:8e53f25ff06f116f30b2478938bce798b8456b2c0ae0d3ef91939ae423226fcb \
     --hash=sha256:cf94ae7ed632d1aefcd67c57367eef87550e553be913298775648f731fcc6c02
-    # via ampy3
+    # via
+    #   ampy3
+    #   quoin-web
 greenlet==3.5.6 \
     --hash=sha256:2ab5f42ac6c238eb71770715e6e909ad9a1a92b6c681ccb64cd5a0f07edb953f \
     --hash=sha256:311018b46472fb26ee85870847fb89eb64cc8aaddb617400789d87076f7cfeec \
@@ -768,6 +770,10 @@ quoin-metrics==0.1.1 \
 quoin-net==0.1.0 \
     --hash=sha256:4bda51b145926773c1ef76a96ab95b484d985b27cec92f504cc99e546828075e \
     --hash=sha256:f25391e851ffd2e0cf6fec210e2b6e57d0cf3b3518886cc4badcfe09f0d7236b
+    # via ampy3
+quoin-web==0.1.0 \
+    --hash=sha256:2ae6e4a334fb10da4bf102c4e1ee17a965633ca8f0f80d8e6b438c56842d20b9 \
+    --hash=sha256:b6947d7dacd559bfa2f8a642bbe3af63d1d5e1c3b5489b30effe32ed13c61929
     # via ampy3
 redis==8.2.0 \
     --hash=sha256:4ff649f10fae5e7e97798fb2a84e84a0a66e98310d75cad2b5a572ce0f9f15a7 \

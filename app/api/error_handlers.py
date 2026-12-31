@@ -6,6 +6,12 @@ envelope (``application/problem+json``): ``type``, ``title``, ``status``,
 and optional ``errors`` field entries. Validation errors keep the canonical
 summary in ``detail`` and the field entries in ``errors``; the raw FastAPI issue
 list is never echoed.
+
+Envelope rendering and validation flattening come from the exact-pinned
+``quoin-web`` package (ADR 0030). This module keeps Ampy3's host-owned status
+catalog, documented ``ProblemDetails`` model and OpenAPI injection, plus thin
+handlers that preserve the existing wire contract (including structured
+``HTTPException.detail`` mapping into ``errors``).
 """
 
 from __future__ import annotations
@@ -16,58 +22,22 @@ from typing import Any, cast
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
+from quoin_web.fastapi import app_error_handler as _package_app_error_handler
+from quoin_web.fastapi import validation_error_handler as _package_validation_error_handler
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from app.core.api_tokens import is_token_forbidden_path
-from app.core.errors import AppError
+from app.core.errors import AppError, _canonical_errors
 from app.core.problems import (
+    _FASTAPI_CONFIG,
     PROBLEM_CONTENT_TYPE,
+    error_code_for_status,
     problem_response,
     title_for_status,
 )
 from app.schemas.problems import ProblemDetails
 
 logger = logging.getLogger(__name__)
-
-
-def _clean_field(parts: tuple[Any, ...] | list[Any]) -> str:
-    return ".".join(str(part) for part in parts if part not in ("body", "query", "path"))
-
-
-def _canonical_errors(details: Any) -> list[dict[str, str]] | None:
-    """Normalize legacy AppError details into canonical field entries."""
-    if not details:
-        return None
-    items: list[dict[str, str]] = []
-    if isinstance(details, dict):
-        for field, value in details.items():
-            if isinstance(value, dict):
-                items.append(
-                    {
-                        "field": str(field),
-                        "code": str(value.get("code") or "invalid"),
-                        "detail": str(
-                            value.get("detail") or value.get("message") or value.get("msg") or value
-                        ),
-                    }
-                )
-            else:
-                items.append({"field": str(field), "code": "invalid", "detail": str(value)})
-    elif isinstance(details, list):
-        for item in details:
-            if isinstance(item, dict):
-                items.append(
-                    {
-                        "field": str(item.get("field") or ""),
-                        "code": str(item.get("code") or "invalid"),
-                        "detail": str(item.get("detail") or item.get("message") or item),
-                    }
-                )
-            else:
-                items.append({"field": "", "code": "invalid", "detail": str(item)})
-    else:
-        items.append({"field": "", "code": "invalid", "detail": str(details)})
-    return items or None
 
 
 #: Operations reachable before a session exists: no security requirement.
@@ -165,15 +135,16 @@ def register_exception_handlers(app: FastAPI) -> None:
 
     @app.exception_handler(AppError)
     async def _handle_app_error(request: Request, exc: AppError) -> JSONResponse:
-        if exc.status_code >= 500:
-            logger.error("Domain error on %s %s: %s", request.method, request.url.path, exc.message)
-        return problem_response(
-            request,
-            status=exc.status_code,
-            detail=exc.message,
-            code=exc.code,
-            errors=_canonical_errors(exc.details),
-        )
+        # Keep an instance-level status_code override in sync with the
+        # package handler's status field and re-derive the status code when
+        # the subclass did not declare a fixed code.
+        if exc.status_code != exc.status:
+            previous_status = exc.status if exc.status is not None else exc.status_code
+            exc.status = exc.status_code
+            declared_code = type(exc).code
+            if not declared_code and exc.code == error_code_for_status(previous_status):
+                exc.code = error_code_for_status(exc.status_code)
+        return await _package_app_error_handler(request, exc, config=_FASTAPI_CONFIG)
 
     @app.exception_handler(RequestValidationError)
     async def _handle_validation_error(
@@ -184,26 +155,13 @@ def register_exception_handlers(app: FastAPI) -> None:
         Only ``loc``, ``type`` and ``msg`` are projected into the envelope, so the
         rejected input value (which may be a secret) is never echoed.
         """
-        field_errors: list[dict[str, str]] = []
-        for raw_error in exc.errors():
-            loc = raw_error.get("loc") or ()
-            field_errors.append(
-                {
-                    "field": _clean_field(loc),
-                    "code": str(raw_error.get("type") or "invalid"),
-                    "detail": str(raw_error.get("msg") or "Invalid value"),
-                }
-            )
-        return problem_response(
-            request,
-            status=422,
-            code="validation_error",
-            detail="Request validation failed",
-            errors=field_errors,
-        )
+        return await _package_validation_error_handler(request, exc, config=_FASTAPI_CONFIG)
 
     @app.exception_handler(StarletteHTTPException)
     async def _handle_http_error(request: Request, exc: StarletteHTTPException) -> JSONResponse:
+        # Compatibility adapter: quoin-web's HTTP handler turns structured
+        # detail into a JSON string, while Ampy3's contract uses the status
+        # title in ``detail`` and maps the structure into canonical ``errors``.
         if isinstance(exc.detail, str):
             detail = exc.detail
             errors = None

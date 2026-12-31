@@ -33,6 +33,10 @@ dependencies = [
     "quoin-metrics==0.1.1",
     "quoin-net==0.1.0",
     "quoin-backup==0.1.0",
+    # Shared RFC 9457 problem envelope/validation helpers and optional FastAPI
+    # handler extra (ADR 0030). Ampy3 keeps its error-code catalog, response
+    # schema models, request-id context binding and error-handler registration.
+    "quoin-web[fastapi]==0.1.0",
     "pyarr==7.0.1",
 ]
 
