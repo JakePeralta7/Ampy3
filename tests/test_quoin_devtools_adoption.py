@@ -1,0 +1,322 @@
+"""Adoption contract for shared ``quoin-devtools`` dev/CI tooling.
+
+Ampy3 keeps host-owned configuration (its migration exemption registry and
+repo-root-anchored paths, verify COMMANDS table, and CI-only step exclusions);
+the generic AST lint rules, waivers/exemptions, CLI, workflow parsing and
+parity comparison come from the exact-pinned package.
+"""
+
+from __future__ import annotations
+
+import tomllib
+from pathlib import Path
+
+import pytest
+from quoin_devtools import migration_lint as shared_migration_lint
+
+import scripts.migration_lint as ampy3_migration_lint
+
+ROOT = Path(__file__).resolve().parents[1]
+MIGRATION_LINT_SCRIPT = ROOT / "scripts" / "migration_lint.py"
+CI_PARITY_TEST = ROOT / "tests" / "test_ci_parity.py"
+QUOIN_DEVTOOLS_WHEEL_HASH = (
+    "sha256:2475df95a42c1e2f793225ce7522ed4ff9b7e78955f7f11a63e53da558aa5e44"
+)
+
+
+def test_quoin_devtools_dev_pin_and_pypi_lock() -> None:
+    project = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))
+    dev_dependencies = project["project"]["optional-dependencies"]["dev"]
+    quoin = [
+        dependency
+        for dependency in dev_dependencies
+        if dependency.lower().replace("_", "-").startswith("quoin-devtools")
+    ]
+    assert quoin == ["quoin-devtools==0.1.0"]
+    lock = tomllib.loads((ROOT / "uv.lock").read_text(encoding="utf-8"))
+    packages = [entry for entry in lock["package"] if entry["name"] == "quoin-devtools"]
+    assert len(packages) == 1
+    package = packages[0]
+    assert package["version"] == "0.1.0"
+    assert package["source"] == {"registry": "https://pypi.org/simple"}
+    assert package.get("dependencies", []) == []
+    artifacts = [package["sdist"], *package["wheels"]]
+    assert artifacts
+    assert all(
+        artifact["url"].startswith("https://files.pythonhosted.org/") for artifact in artifacts
+    )
+    assert package["wheels"][0]["hash"] == QUOIN_DEVTOOLS_WHEEL_HASH
+    dev_requirements = (ROOT / "requirements-dev.lock").read_text(encoding="utf-8")
+    runtime_requirements = (ROOT / "requirements.lock").read_text(encoding="utf-8")
+    assert "quoin-devtools==0.1.0" in dev_requirements
+    assert QUOIN_DEVTOOLS_WHEEL_HASH.removeprefix("sha256:") in dev_requirements
+    assert "quoin-devtools==" not in runtime_requirements
+
+
+def test_migration_lint_script_delegates_to_shared_package() -> None:
+    source = MIGRATION_LINT_SCRIPT.read_text(encoding="utf-8")
+    assert "from quoin_devtools.migration_lint import" in source
+    assert ampy3_migration_lint.LintIssue is shared_migration_lint.LintIssue
+    assert ampy3_migration_lint.lint_directory is shared_migration_lint.lint_directory
+    assert ampy3_migration_lint.lint_revision_source is shared_migration_lint.lint_revision_source
+    assert ampy3_migration_lint.lint_repository is shared_migration_lint.lint_repository
+    assert ampy3_migration_lint.RULES == shared_migration_lint.RULES
+    for duplicate in (
+        "def lint_revision_source",
+        "def lint_directory",
+        "def _call_violations",
+        "RULES: dict[str, str] = {",
+        "import ast",
+    ):
+        assert duplicate not in source, duplicate
+
+
+def test_migration_lint_keeps_ampy3_repo_path_config() -> None:
+    config = ampy3_migration_lint.AMPY3_CONFIG
+    assert config.repo_root == ROOT
+    assert config.resolved_versions_dir == ROOT / "alembic" / "versions"
+    assert config.resolved_exemptions_path is None
+    assert config.exemptions_filename == "migration_lint_exemptions.toml"
+    assert (
+        config.resolved_versions_dir.parent / config.exemptions_filename
+        == ROOT / "alembic" / "migration_lint_exemptions.toml"
+    )
+    assert (ROOT / "alembic" / "migration_lint_exemptions.toml").is_file()
+    assert ampy3_migration_lint.lint_repository(config) == []
+
+
+def test_migration_lint_cli_keeps_repo_default_and_output(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    assert ampy3_migration_lint.main([]) == 0
+    captured = capsys.readouterr()
+    assert captured.out == f"migration-lint: OK ({ROOT / 'alembic' / 'versions'})\n"
+    assert captured.err == ""
+
+    assert ampy3_migration_lint.main([str(tmp_path / "missing")]) == 2
+    error = capsys.readouterr()
+    assert error.out == ""
+    assert "migration-lint: Alembic versions directory not found" in error.err
+
+    # Explicit relative paths resolve against the process cwd and keep the
+    # pre-migration relative output form.
+    monkeypatch.chdir(ROOT)
+    assert ampy3_migration_lint.main(["alembic/versions"]) == 0
+    relative = capsys.readouterr()
+    assert relative.out == "migration-lint: OK (alembic/versions)\n"
+    assert relative.err == ""
+
+    monkeypatch.chdir(tmp_path)
+    assert ampy3_migration_lint.main(["alembic/versions"]) == 2
+    missing_relative = capsys.readouterr()
+    assert missing_relative.out == ""
+    assert "migration-lint: Alembic versions directory not found: alembic/versions" in (
+        missing_relative.err
+    )
+
+
+def _write_repo(root: Path, body: str = '    op.drop_column("agents", "legacy")\n') -> Path:
+    versions = root / "alembic" / "versions"
+    versions.mkdir(parents=True, exist_ok=True)
+    (versions / "0001_test.py").write_text(
+        "from __future__ import annotations\n\n"
+        "from alembic import op\n\n"
+        'revision = "0001"\n'
+        "down_revision = None\n\n\n"
+        "def upgrade() -> None:\n" + body,
+        encoding="utf-8",
+    )
+    return versions
+
+
+def test_migration_lint_cli_honors_explicit_repo_root(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    missing = tmp_path / "missing-repo"
+    assert ampy3_migration_lint.main(["--repo-root", str(missing)]) == 2
+    error = capsys.readouterr()
+    assert error.out == ""
+    assert "migration-lint: Alembic versions directory not found" in error.err
+    assert str(missing / "alembic" / "versions") in error.err
+
+    assert ampy3_migration_lint.main([f"--repo-root={missing}"]) == 2
+    equals_form = capsys.readouterr()
+    assert equals_form.out == ""
+    assert str(missing / "alembic" / "versions") in equals_form.err
+
+    # Shared argparse accepts unambiguous long-option abbreviations; --repo
+    # must not fall through to Ampy3's repo-root default (false green).
+    assert ampy3_migration_lint.main(["--repo", str(missing)]) == 2
+    abbreviated_missing = capsys.readouterr()
+    assert abbreviated_missing.out == ""
+    assert str(missing / "alembic" / "versions") in abbreviated_missing.err
+
+    assert ampy3_migration_lint.main([f"--repo={missing}"]) == 2
+    abbreviated_equals = capsys.readouterr()
+    assert abbreviated_equals.out == ""
+    assert str(missing / "alembic" / "versions") in abbreviated_equals.err
+
+    invalid = tmp_path / "invalid-repo"
+    (invalid / "alembic").mkdir(parents=True)
+    (invalid / "alembic" / "versions").write_text("not a directory\n", encoding="utf-8")
+    assert ampy3_migration_lint.main(["--repo-root", str(invalid)]) == 2
+    invalid_path = capsys.readouterr()
+    assert invalid_path.out == ""
+    assert "migration-lint: Alembic versions directory not found" in invalid_path.err
+
+    repo = tmp_path / "repo"
+    versions = _write_repo(repo)
+    assert ampy3_migration_lint.main(["--repo-root", str(repo)]) == 1
+    violation = capsys.readouterr()
+    assert "MIG001" in violation.out
+    assert "migration-lint: 1 issue(s) found" in violation.err
+
+    assert ampy3_migration_lint.main(["--repo", str(repo)]) == 1
+    abbreviated_violation = capsys.readouterr()
+    assert "MIG001" in abbreviated_violation.out
+    assert "migration-lint: 1 issue(s) found" in abbreviated_violation.err
+
+    assert ampy3_migration_lint.main(["--repo-root", str(repo), "alembic/versions"]) == 1
+    relative_versions = capsys.readouterr()
+    assert "MIG001" in relative_versions.out
+    assert f"{versions / '0001_test.py'}:10:" in relative_versions.out
+
+    # Relative --exemptions resolves against the caller-supplied repo root.
+    (repo / "custom_exemptions.toml").write_text(
+        "[[exemptions]]\n"
+        'file = "0001_test.py"\n'
+        'rule = "MIG001"\n'
+        'reason = "tmp repo fixture simulating a shipped revision"\n',
+        encoding="utf-8",
+    )
+    assert (
+        ampy3_migration_lint.main(
+            ["--repo-root", str(repo), "--exemptions", "custom_exemptions.toml"]
+        )
+        == 0
+    )
+    fixed = capsys.readouterr()
+    assert fixed.out == f"migration-lint: OK ({versions})\n"
+    assert fixed.err == ""
+
+    assert (
+        ampy3_migration_lint.main(["--repo", str(repo), "--exemptions", "custom_exemptions.toml"])
+        == 0
+    )
+    abbreviated_fixed = capsys.readouterr()
+    assert abbreviated_fixed.out == f"migration-lint: OK ({versions})\n"
+    assert abbreviated_fixed.err == ""
+
+
+def test_migration_lint_relative_exemptions_resolve_against_cwd(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    repo = tmp_path / "repo"
+    _write_repo(repo)
+    (tmp_path / "cwd_exemptions.toml").write_text(
+        "[[exemptions]]\n"
+        'file = "0001_test.py"\n'
+        'rule = "MIG001"\n'
+        'reason = "tmp repo fixture simulating a shipped revision"\n',
+        encoding="utf-8",
+    )
+    monkeypatch.chdir(tmp_path)
+    assert (
+        ampy3_migration_lint.main(["repo/alembic/versions", "--exemptions", "cwd_exemptions.toml"])
+        == 0
+    )
+    captured = capsys.readouterr()
+    assert captured.out == "migration-lint: OK (repo/alembic/versions)\n"
+    assert captured.err == ""
+
+
+def test_migration_lint_repo_root_detection_matches_argparse_semantics() -> None:
+    assert ampy3_migration_lint._has_repo_root(["--repo-root", "repo"])
+    assert ampy3_migration_lint._has_repo_root(["--repo", "repo"])
+    assert ampy3_migration_lint._has_repo_root(["--rep", "repo"])
+    assert ampy3_migration_lint._has_repo_root(["--r", "repo"])
+    assert ampy3_migration_lint._has_repo_root(["--repo=repo"])
+    assert not ampy3_migration_lint._has_repo_root(["--", "--repo", "repo"])
+    assert not ampy3_migration_lint._has_repo_root(["--repo-rootx", "repo"])
+    assert not ampy3_migration_lint._has_repo_root(["--exemptions-filename", "x.toml"])
+    assert not ampy3_migration_lint._has_repo_root(["alembic/versions"])
+
+
+def test_migration_lint_cli_rejects_bad_exemption_registry(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    repo = tmp_path / "bad-registry-repo"
+    _write_repo(repo, "    pass\n")
+
+    assert (
+        ampy3_migration_lint.main(
+            ["--repo-root", str(repo), "--exemptions", "missing_exemptions.toml"]
+        )
+        == 1
+    )
+    missing = capsys.readouterr()
+    assert "EXEMPTION" in missing.out
+    assert "could not read exemption registry" in missing.out
+    assert "migration-lint: 1 issue(s) found" in missing.err
+
+    (repo / "malformed_exemptions.toml").write_text("[[exemptions]\n", encoding="utf-8")
+    assert (
+        ampy3_migration_lint.main(
+            ["--repo-root", str(repo), "--exemptions", "malformed_exemptions.toml"]
+        )
+        == 1
+    )
+    malformed = capsys.readouterr()
+    assert "EXEMPTION" in malformed.out
+    assert "malformed exemption registry TOML" in malformed.out
+    assert "migration-lint: 1 issue(s) found" in malformed.err
+
+
+def test_migration_lint_cli_auto_discovers_exemption_registry(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    repo = tmp_path / "auto-exemption-repo"
+    versions = _write_repo(repo)
+    assert ampy3_migration_lint.main(["--repo-root", str(repo)]) == 1
+    assert "MIG001" in capsys.readouterr().out
+
+    (repo / "alembic" / "migration_lint_exemptions.toml").write_text(
+        "[[exemptions]]\n"
+        'file = "0001_test.py"\n'
+        'rule = "MIG001"\n'
+        'reason = "tmp repo fixture simulating a shipped revision"\n',
+        encoding="utf-8",
+    )
+    assert ampy3_migration_lint.main(["--repo-root", str(repo)]) == 0
+    fixed = capsys.readouterr()
+    assert fixed.out == f"migration-lint: OK ({versions})\n"
+    assert fixed.err == ""
+
+
+def test_ci_parity_tests_delegate_generic_parsing_to_package() -> None:
+    source = CI_PARITY_TEST.read_text(encoding="utf-8")
+    assert "from quoin_devtools.ci_parity import" in source
+    for symbol in (
+        "assert_ci_parity",
+        "check_ci_parity",
+        "extract_commands_ast",
+        "parse_workflow_commands",
+        "parse_workflow_steps",
+    ):
+        assert symbol in source, symbol
+    for duplicate in (
+        "def _run_commands",
+        "def _verify_commands",
+        "def _block_scalar",
+        "def _normalize(",
+        "def _normalized_set(",
+        "_RUN_LINE =",
+        "import ast",
+        "import yaml",
+    ):
+        assert duplicate not in source, duplicate

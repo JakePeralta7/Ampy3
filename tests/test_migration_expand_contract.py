@@ -1,10 +1,11 @@
 """Service-free guard: Alembic revisions follow expand/contract discipline.
 
-Exercises ``scripts/migration_lint.py`` on tmp_path revision fixtures (mutation
-proof: naked contract ops fail, inspector existence-guarded drops pass,
-guarded plain indexes still fail, registry/waiver misuse fails) and checks
-the repository's real ``alembic/versions`` tree passes untouched. The real
-exemption registry is empty after the 0.1.0 baseline collapse; fixture
+Exercises ``scripts/migration_lint.py`` (a thin wrapper over the exact-pinned
+``quoin_devtools.migration_lint`` rules) on tmp_path revision fixtures
+(mutation proof: naked contract ops fail, inspector existence-guarded drops
+pass, guarded plain indexes still fail, registry/waiver misuse fails) and
+checks the repository's real ``alembic/versions`` tree passes untouched. The
+real exemption registry is empty after the 0.1.0 baseline collapse; fixture
 registries exercise exemption disposition and stale-entry detection.
 """
 

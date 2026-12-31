@@ -65,6 +65,22 @@ changes are recorded in git history and GitHub releases.
 
 ### Changed
 
+- Dev/CI tooling now uses the exact-pinned `quoin-devtools==0.1.0` dev
+  dependency (PyPI, zero core runtime dependencies; `uv.lock` and
+  `requirements-dev.lock` refreshed, `requirements.lock` unchanged because it is
+  dev-only): `scripts/migration_lint.py` is a thin wrapper over
+  `quoin_devtools.migration_lint` retaining Ampy3's repo-root-anchored
+  `alembic/versions` default, explicit `--repo-root`/relative versions and
+  `--exemptions` semantics (including argparse long-option abbreviations and
+  the pre-migration relative output form), fail-closed missing/invalid path
+  handling, and the empty post-0.1.0 `alembic/migration_lint_exemptions.toml`
+  registry with its waiver/revision-history rules unchanged; no Alembic
+  revisions changed. `tests/test_ci_parity.py` delegates workflow/job/step
+  parsing and comparison to `quoin_devtools.ci_parity` (now also checking
+  working directories) while retaining Ampy3's CI-only step-name exclusions
+  (asserted to still match real CI steps) and mutation-proof drift checks.
+  `tools/verify.py`, the CI workflow and the `tools/verify.py` COMMANDS table
+  are unchanged; adoption/pin and temp-repo regression tests added.
 - Structured logging, log redaction and request-id correlation now use the
   exact-pinned `quoin-web[fastapi]==0.1.0` package's primitives. Ampy3 keeps a
   thin host `JsonFormatter` subclass (quoin-web has no custom-field extension,

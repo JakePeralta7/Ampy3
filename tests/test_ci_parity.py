@@ -1,20 +1,27 @@
 """CI parity: the commands in tools/verify.py and ci.yml must match.
 
-The check is mechanical and bidirectional: parse the run steps out of
-.github/workflows/ci.yml, extract the command strings from the COMMANDS
-table in tools/verify.py, and require the normalized sets to be equal.
-Adding a step to either side without mirroring it in the other therefore
-fails this test. Adapted from mcp-gateway's tests/static/test_ci_parity.py
-for Ampy3's single CI workflow; steps that cannot run as local argv lists
-(bash heredocs/loops, a $PWD docker invocation -- see tools/verify.py)
-are excluded by step name, and this test asserts each exclusion still
-matches a real CI step so the list cannot silently rot.
+Workflow/job/step parsing and command comparison come from the exact-pinned
+``quoin_devtools.ci_parity`` package. This file keeps Ampy3's host invariants:
+the bidirectional parity gate (including working directories and CI-only steps
+excluded by name, with each exclusion asserted to still match a real CI step),
+and mutation-proof red paths for workflow/verify drift. Adapted from
+mcp-gateway's tests/static/test_ci_parity.py for Ampy3's single CI workflow.
+Steps that cannot run as local argv lists (bash heredocs/loops, a $PWD docker
+invocation -- see tools/verify.py) are excluded by step name.
 """
 
-import ast
+from __future__ import annotations
+
 from pathlib import Path
 
-import yaml
+from quoin_devtools.ci_parity import (
+    WorkflowStep,
+    assert_ci_parity,
+    check_ci_parity,
+    extract_commands_ast,
+    parse_workflow_commands,
+    parse_workflow_steps,
+)
 
 ROOT = Path(__file__).resolve().parents[1]
 CI_PATH = ROOT / ".github" / "workflows" / "ci.yml"
@@ -30,102 +37,102 @@ EXCLUDED_STEP_NAMES = {
 }
 
 
-def _normalize(text: str) -> str:
-    return " ".join(text.split())
+def _verify_steps() -> list[WorkflowStep]:
+    return extract_commands_ast(VERIFY_PATH.read_text(encoding="utf-8"))
 
 
-def _normalized_set(commands: list[str]) -> set[str]:
-    return {_normalize(command) for command in commands if _normalize(command)}
-
-
-def _missing(commands: list[str], available: set[str]) -> list[str]:
-    return [command for command in commands if _normalize(command) not in available]
-
-
-def _ci_steps() -> list[tuple[str, str]]:
-    workflow = yaml.safe_load(CI_PATH.read_text(encoding="utf-8"))
-    steps: list[tuple[str, str]] = []
-    for job in workflow["jobs"].values():
-        for step in job.get("steps", []):
-            if "run" in step:
-                steps.append((step.get("name", ""), step["run"]))
-    return steps
-
-
-def _ci_commands() -> list[str]:
-    return [command for name, command in _ci_steps() if name not in EXCLUDED_STEP_NAMES]
-
-
-def _verify_commands(verify_text: str) -> list[str]:
-    """Pull the command string (last element) out of each COMMANDS tuple."""
-    tree = ast.parse(verify_text)
-    for node in ast.walk(tree):
-        if not isinstance(node, ast.AnnAssign | ast.Assign):
-            continue
-        targets = node.targets if isinstance(node, ast.Assign) else [node.target]
-        if not any(isinstance(t, ast.Name) and t.id == "COMMANDS" for t in targets):
-            continue
-        value = node.value
-        if not isinstance(value, ast.List):
-            continue
-        commands: list[str] = []
-        for entry in value.elts:
-            if isinstance(entry, ast.Tuple) and entry.elts:
-                last = entry.elts[-1]
-                if isinstance(last, ast.Constant) and isinstance(last.value, str):
-                    commands.append(last.value)
-        return commands
-    raise AssertionError("no COMMANDS table found in tools/verify.py")
-
-
-def test_excluded_steps_exist_in_ci():
-    ci_names = {name for name, _command in _ci_steps()}
+def test_excluded_steps_exist_in_ci() -> None:
+    ci_names = {
+        step.name
+        for step in parse_workflow_steps(CI_PATH.read_text(encoding="utf-8"))
+        if step.name is not None
+    }
     missing = EXCLUDED_STEP_NAMES - ci_names
     assert not missing, f"exclusions no longer match CI steps (renamed?): {sorted(missing)}"
 
 
 def test_verify_and_ci_commands_match() -> None:
-    ci_commands = _ci_commands()
-    verify_commands = _verify_commands(VERIFY_PATH.read_text(encoding="utf-8"))
+    ci_commands = parse_workflow_commands(CI_PATH.read_text(encoding="utf-8"))
+    verify_steps = _verify_steps()
     assert ci_commands, "parsed no run: commands from ci.yml"
-    assert verify_commands, "parsed no commands from tools/verify.py"
+    assert verify_steps, "parsed no commands from tools/verify.py"
 
-    ci_set = _normalized_set(ci_commands)
-    verify_set = _normalized_set(verify_commands)
-    problems: list[str] = []
-    for label, commands, available in (
-        (
-            "in tools/verify.py but missing from .github/workflows/ci.yml",
-            verify_commands,
-            ci_set,
-        ),
-        (
-            "in .github/workflows/ci.yml but missing from tools/verify.py",
-            ci_commands,
-            verify_set,
-        ),
-    ):
-        missing = _missing(commands, available)
-        if missing:
-            problems.append(label + ":\n" + "\n".join(missing))
-    assert not problems, "CI/verify command drift:\n" + "\n".join(problems)
+    report = assert_ci_parity([CI_PATH], VERIFY_PATH, exclude_names=EXCLUDED_STEP_NAMES)
+    assert report.ok
+    assert report.missing_in_workflow == ()
+    assert report.missing_in_verify == ()
 
 
-def test_added_ci_command_is_reported_missing() -> None:
+def test_working_directories_are_parsed_and_checked() -> None:
+    ci_steps = parse_workflow_steps(CI_PATH.read_text(encoding="utf-8"))
+    frontend_cwds = {step.cwd for step in ci_steps if step.job == "frontend-lint"}
+    assert frontend_cwds == {"web"}
+    assert {step.cwd for step in _verify_steps()} >= {
+        "",
+        "web",
+        "clients/python",
+        "mcp/ampy3-mcp",
+    }
+
+
+def test_added_ci_command_is_reported_missing(tmp_path: Path) -> None:
     """Demonstrate the red path without mutating the committed workflow."""
-    ci_commands = _ci_commands() + ["uv run a-brand-new-step"]
-    verify_set = _normalized_set(_verify_commands(VERIFY_PATH.read_text(encoding="utf-8")))
-    assert _missing(ci_commands, verify_set) == ["uv run a-brand-new-step"]
+    original = CI_PATH.read_text(encoding="utf-8")
+    anchor = (
+        "      - name: Verify version files agree\n"
+        "        run: python tools/bump_version.py check\n"
+    )
+    assert anchor in original
+    mutated = tmp_path / "ci.yml"
+    mutated.write_text(
+        original.replace(
+            anchor,
+            "      - name: Brand new check\n        run: uv run a-brand-new-step\n" + anchor,
+            1,
+        ),
+        encoding="utf-8",
+    )
+    report = check_ci_parity([mutated], VERIFY_PATH, exclude_names=EXCLUDED_STEP_NAMES)
+    assert not report.ok
+    assert [step.command for step in report.missing_in_verify] == ["uv run a-brand-new-step"]
+    assert report.missing_in_workflow == ()
 
 
-def test_verify_command_without_ci_step_is_reported_missing() -> None:
+def test_verify_command_without_ci_step_is_reported_missing(tmp_path: Path) -> None:
     original = VERIFY_PATH.read_text(encoding="utf-8")
     marker = '"uv lock --check"'
-    verify_text = original.replace(marker, '"uv lock --check --brand-new"')
-    ci_set = _normalized_set(_ci_commands())
+    assert marker in original
+    occurrences = original.count(marker)
+    assert occurrences
+    mutated = tmp_path / "verify.py"
+    mutated.write_text(
+        original.replace(marker, '"uv lock --check --brand-new"'),
+        encoding="utf-8",
+    )
     # The same command may legitimately appear for several subprojects (the
-    # app and clients/python both lock independently); every occurrence is
-    # reported.
-    expected = ["uv lock --check --brand-new"] * original.count(marker)
-    assert expected
-    assert _missing(_verify_commands(verify_text), ci_set) == expected
+    # app, clients/python and ampy3-mcp each lock independently); every
+    # occurrence is reported in both directions.
+    report = check_ci_parity([CI_PATH], mutated, exclude_names=EXCLUDED_STEP_NAMES)
+    assert not report.ok
+    assert [step.command for step in report.missing_in_workflow] == [
+        "uv lock --check --brand-new"
+    ] * occurrences
+    assert [step.command for step in report.missing_in_verify] == ["uv lock --check"] * occurrences
+
+
+def test_working_directory_drift_is_reported_missing(tmp_path: Path) -> None:
+    original = CI_PATH.read_text(encoding="utf-8")
+    assert "        working-directory: web\n" in original
+    mutated = tmp_path / "ci.yml"
+    mutated.write_text(
+        original.replace(
+            "        working-directory: web\n",
+            "        working-directory: apps/web\n",
+            1,
+        ),
+        encoding="utf-8",
+    )
+    report = check_ci_parity([mutated], VERIFY_PATH, exclude_names=EXCLUDED_STEP_NAMES)
+    assert not report.ok
+    assert "web" in {step.cwd for step in report.missing_in_workflow}
+    assert "apps/web" in {step.cwd for step in report.missing_in_verify}
