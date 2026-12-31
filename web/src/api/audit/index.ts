@@ -3,23 +3,20 @@
  */
 
 import { apiGet } from "../client";
+import type { components } from "../schema";
 
-export interface AuditLogEntry {
-  id: number;
-  event_type: string;
-  resource_type: string | null;
-  resource_id: string | null;
+type Schemas = components["schemas"];
+
+// Backend schema allows null; the UI renders these as present. Keep the
+// narrowing explicit while deriving the rest from the generated schema.
+export type AuditLogEntry = Omit<Schemas["AuditLogOut"], "summary" | "created_at"> & {
   summary: string;
-  details: Record<string, unknown> | null;
   created_at: string;
-}
+};
 
-export interface AuditLogResponse {
+export type AuditLogResponse = Omit<Schemas["AuditLogListResponse"], "logs"> & {
   logs: AuditLogEntry[];
-  total: number;
-  limit: number;
-  offset: number;
-}
+};
 
 export const auditLogsAPI = {
   list: (

@@ -3,11 +3,11 @@
  */
 
 import { apiGet } from "../client";
+import type { components } from "../schema";
 
-export interface SystemInfo {
-  version: string;
-  repository_url: string;
-}
+type Schemas = components["schemas"];
+
+export type SystemInfo = Schemas["VersionResponse"];
 
 export const systemInfoAPI = {
   getVersion: (signal?: AbortSignal): Promise<SystemInfo> =>

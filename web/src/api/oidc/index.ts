@@ -3,10 +3,11 @@
  */
 
 import { apiGet } from "../client";
+import type { components } from "../schema";
 
-export interface OidcConfig {
-  enabled: boolean;
-}
+type Schemas = components["schemas"];
+
+export type OidcConfig = Schemas["OidcConfigResponse"];
 
 export const oidcAPI = {
   /**

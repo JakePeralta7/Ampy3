@@ -24,19 +24,12 @@ export interface MatchRuleCanvas {
   edges: MatchRuleEdge[];
 }
 
-export interface MatchRule {
-  id: number;
-  name: string;
-  description?: string | null;
-  priority: number;
-  is_active: boolean;
-  is_default: boolean;
-  yaml_content: string;
-  canvas: MatchRuleCanvas; // Auto-generated from yaml_content on load
-  errors?: string[]; // Set when the stored YAML cannot be rendered
-  created_at: string;
-  updated_at: string;
-}
+export type MatchRule = Omit<Schemas["MatchRuleOut"], "canvas" | "errors"> & {
+  /** Typed canvas view model (schema emits an untyped object). */
+  canvas: MatchRuleCanvas;
+  /** Set when the stored YAML cannot be rendered. */
+  errors?: string[];
+};
 
 /** A node type the backend registry can execute, with its capabilities. */
 export type NodeTypeDescriptor = Schemas["NodeTypeOut"];
@@ -44,9 +37,7 @@ export type NodeTypeDescriptor = Schemas["NodeTypeOut"];
 /** Node types available for building rules. */
 export type NodeTypesResponse = Schemas["MatchRuleNodesResponse"];
 
-export interface RuleTemplateResponse {
-  yaml_content: string;
-}
+export type RuleTemplateResponse = Schemas["MatchRuleTemplateResponse"];
 
 export interface TestStep {
   node_id: string;
@@ -64,28 +55,17 @@ export interface TestRuleTrace {
   error?: string;
 }
 
-export interface TestMatchResult {
-  rule_id: number;
-  rule_name: string;
-  rule_priority: number;
-  matched: boolean;
+export type TestMatchResult = Omit<Schemas["MatchRuleTestResult"], "result" | "error"> & {
   result: Record<string, unknown> | null;
   error?: string;
-}
+};
 
-export interface TestResponse {
+export type TestResponse = Omit<Schemas["MatchRuleTestResponse"], "traces" | "matches"> & {
   traces: TestRuleTrace[];
   matches: TestMatchResult[];
-  match_results: Record<string, unknown>[];
-}
+};
 
-export interface TrackTestInput {
-  title?: string;
-  artist_name?: string;
-  album_name?: string;
-  duration_ms?: number;
-  source_id?: string;
-}
+export type TrackTestInput = Schemas["TrackTestInput"];
 
 export const matchRulesAPI = {
   list: (signal?: AbortSignal) => apiGet<MatchRule[]>("/v1/match-rules", { signal }),
