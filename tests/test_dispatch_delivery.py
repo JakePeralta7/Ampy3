@@ -8,16 +8,11 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-from dispatch_client import DispatchClient, RetryPolicy, TransportError
+from dispatch_client import TransportError
 from dispatch_client.testing import FakeTransport, make_response
-from pydantic import SecretStr
 from sqlalchemy import event, select
 
-from app.core.integrations.dispatch import client_factory
-from app.core.integrations.dispatch.audit_plugin import (
-    Ampy3CorrelationPlugin,
-    is_valid_traceparent,
-)
+from app.core.integrations.dispatch.audit_plugin import is_valid_traceparent
 from app.core.integrations.dispatch.grouping import (
     GroupedTrack,
     compute_track_key,
@@ -40,121 +35,27 @@ from app.services import crypto, integration_service
 from app.settings import settings
 
 # Public IP literal keeps fake-transport tests offline under the URL guard.
-BASE_URL = "https://93.184.216.34"
-PROJECT_ID = 11
-TARGET = "Plex"
-TOKEN = "super-secret-dispatch-token-value"
-USER = "user-1"
-NOW = datetime(2026, 12, 18, 12, 0, tzinfo=UTC)
-TS = "2026-12-18T12:00:00Z"
-DISPATCH_USER_ID = 7
-
-
-def _user_json() -> dict[str, Any]:
-    return {
-        "id": DISPATCH_USER_ID,
-        "username": "bot",
-        "email": None,
-        "display_name": "Bot",
-        "is_instance_admin": False,
-        "is_disabled": False,
-        "has_password": False,
-        "last_login_at": None,
-        "created_at": TS,
-        "updated_at": TS,
-    }
-
-
-def _task_json(
-    *,
-    task_id: int = 101,
-    title: str = "Add Example Artist to library",
-    status_id: int = 1,
-    category: str = "todo",
-    version: int = 1,
-    description_json: dict[str, Any] | None = None,
-    parent_task_id: int | None = None,
-    creator_id: int = DISPATCH_USER_ID,
-    subtasks: list[dict[str, Any]] | None = None,
-    detail: bool = False,
-) -> dict[str, Any]:
-    status_name = {"todo": "Todo", "in_progress": "Doing", "done": "Done"}.get(category, "Todo")
-    payload: dict[str, Any] = {
-        "id": task_id,
-        "key": f"AMP-{task_id}",
-        "task_number": task_id,
-        "project_id": PROJECT_ID,
-        "workspace_id": 1,
-        "board_id": None,
-        "parent_task_id": parent_task_id,
-        "title": title,
-        "description_json": description_json,
-        "description_text": "",
-        "priority": "none",
-        "status": {
-            "id": status_id,
-            "name": status_name,
-            "color": None,
-            "position_key": "a",
-            "category": category,
-            "wip_limit": None,
-            "is_default": False,
-        },
-        "status_id": status_id,
-        "assignee": None,
-        "assignee_id": None,
-        "creator_id": creator_id,
-        "due_date": None,
-        "start_date": None,
-        "estimate": None,
-        "completed_at": None,
-        "position_key": "a",
-        "version": version,
-        "custom_fields": None,
-        "subtask_total": len(subtasks or []),
-        "subtask_done": 0,
-        "attachment_count": 0,
-        "tag_ids": [],
-        "watching": False,
-        "created_at": TS,
-        "updated_at": TS,
-    }
-    if detail or subtasks is not None:
-        payload.update(
-            {
-                "subtasks": subtasks or [],
-                "watcher_ids": [],
-                "watchers": [],
-                "tags": [],
-                "relations": [],
-            }
-        )
-    return payload
-
-
-def _items_response(tasks: list[dict[str, Any]]) -> Any:
-    return make_response(200, {"items": tasks})
-
-
-def _task_response(**kwargs: Any) -> Any:
-    headers = kwargs.pop("headers", None)
-    return make_response(200, _task_json(**kwargs), headers=headers)
-
-
-def _detail_response(**kwargs: Any) -> Any:
-    headers = kwargs.pop("headers", None)
-    return make_response(200, _task_json(detail=True, **kwargs), headers=headers)
-
-
-def _error(status: int, code: str, message: str, headers: dict[str, str] | None = None) -> Any:
-    return make_response(status, {"code": code, "message": message}, headers=headers)
-
-
-def _header(request: Any, name: str) -> str | None:
-    for key, value in request.headers.items():
-        if key.lower() == name.lower():
-            return value
-    return None
+from tests.dispatch_helpers import (
+    BASE_URL,
+    DISPATCH_USER_ID,
+    NOW,
+    PROJECT_ID,
+    TARGET,
+    TS,
+    USER,
+)
+from tests.dispatch_helpers import TOKEN_VALUE as TOKEN
+from tests.dispatch_helpers import detail_response as _detail_response
+from tests.dispatch_helpers import error_response as _error
+from tests.dispatch_helpers import header as _header
+from tests.dispatch_helpers import items_response as _items_response
+from tests.dispatch_helpers import patch_client as _shared_patch_client
+from tests.dispatch_helpers import seed_connection as _shared_seed_connection
+from tests.dispatch_helpers import seed_run as _shared_seed_run
+from tests.dispatch_helpers import seed_sync as _shared_seed_sync
+from tests.dispatch_helpers import task_json as _task_json
+from tests.dispatch_helpers import task_response as _task_response
+from tests.dispatch_helpers import user_json as _user_json
 
 
 @pytest.fixture(autouse=True)
@@ -181,17 +82,7 @@ def audit_events(monkeypatch) -> list[dict[str, Any]]:
 
 
 def _patch_client(monkeypatch, transport: FakeTransport, *, token: str = TOKEN) -> None:
-    def fake_build(connection: IntegrationConnection, *, async_: bool = False) -> DispatchClient:
-        assert async_ is False
-        return DispatchClient(
-            BASE_URL,
-            SecretStr(token),
-            transport=transport,
-            retry=RetryPolicy(max_attempts=1),
-            plugins=[Ampy3CorrelationPlugin()],
-        )
-
-    monkeypatch.setattr(client_factory, "build_client", fake_build)
+    _shared_patch_client(monkeypatch, transport, token=token)
 
 
 def _seed_connection(
@@ -205,23 +96,17 @@ def _seed_connection(
     created_by: str = USER,
     state: str = "ok",
 ) -> int:
-    config = {"base_url": BASE_URL, "project_id": project_id, **(extras or {})}
-    secrets = {"token": crypto.encrypt_token(token)} if token else {}
-    with factory() as db:
-        connection = IntegrationConnection(
-            integration_id="dispatch",
-            target_id=TARGET,
-            enabled=enabled,
-            auto_push=auto_push,
-            config=config,
-            secrets=secrets,
-            revision=1,
-            state=state,
-            created_by=created_by,
-        )
-        db.add(connection)
-        db.commit()
-        return connection.id
+    return _shared_seed_connection(
+        factory,
+        enabled=enabled,
+        auto_push=auto_push,
+        project_id=project_id,
+        token=token,
+        extras=extras,
+        created_by=created_by,
+        state=state,
+        target_id=TARGET,
+    )
 
 
 def _seed_sync(
@@ -232,35 +117,13 @@ def _seed_sync(
     tracks: list[dict[str, Any]] | None = None,
     last_synced_at: datetime | None = NOW,
 ) -> int:
-    if tracks is None:
-        tracks = [{"item_id": "t1", "title": "Alpha", "artist": "Example Artist", "album": "First"}]
-    with factory() as db:
-        sync = ScheduledPlaylistSync(
-            user_id=user_id,
-            source="deezer",
-            source_url="https://www.deezer.com/playlist/1",
-            target_playlist_name="Mix",
-            schedule_interval=schedule_interval,
-            is_active=True,
-            next_sync_at=NOW + timedelta(days=1),
-            last_synced_at=last_synced_at,
-        )
-        db.add(sync)
-        db.flush()
-        for index, track in enumerate(tracks, start=1):
-            db.add(
-                PlaylistTrack(
-                    sync_id=sync.id,
-                    position=index,
-                    source_title=track.get("title", f"Track {index}"),
-                    source_artist=track.get("artist", "Example Artist"),
-                    source_album=track.get("album", "Album"),
-                    source_duration_ms=track.get("duration_ms", 180_000),
-                    item_id=track.get("item_id", f"t{index}"),
-                )
-            )
-        db.commit()
-        return sync.id
+    return _shared_seed_sync(
+        factory,
+        user_id=user_id,
+        schedule_interval=schedule_interval,
+        tracks=tracks,
+        last_synced_at=last_synced_at,
+    )
 
 
 def _seed_run(
@@ -271,19 +134,13 @@ def _seed_run(
     status: str = "completed",
     created_at: datetime = NOW,
 ) -> int:
-    with factory() as db:
-        run = SyncRun(
-            sync_id=sync_id,
-            target_id=target_id,
-            status=status,
-            matched_count=0,
-            failed_count=0,
-            execution_id=f"exec-{status}",
-            created_at=created_at,
-        )
-        db.add(run)
-        db.commit()
-        return run.id
+    return _shared_seed_run(
+        factory,
+        sync_id,
+        target_id=target_id,
+        status=status,
+        created_at=created_at,
+    )
 
 
 def _seed_delivery(

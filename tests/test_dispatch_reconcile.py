@@ -53,13 +53,28 @@ from app.core.integrations.dispatch.subtasks import (
 )
 
 # Public IP literal keeps fake-transport tests offline under the URL guard.
-BASE_URL = "https://93.184.216.34"
-APP_URL = "https://ampy3.example"
-NOW = datetime(2026, 12, 18, 12, 0, tzinfo=UTC)
-TS = "2026-12-18T12:00:00Z"
+from tests.dispatch_helpers import (
+    APP_URL,
+    BASE_URL,
+    CONNECTION_ID,
+    NOW,
+    PROJECT_ID,
+    TS,
+)
+from tests.dispatch_helpers import detail_response as _detail_response
+from tests.dispatch_helpers import entry as _entry
+from tests.dispatch_helpers import error_response as _error
+from tests.dispatch_helpers import header as _header
+from tests.dispatch_helpers import items_response as _items_response
+from tests.dispatch_helpers import make_client as _shared_make_client
+from tests.dispatch_helpers import status_json as _status_json
+from tests.dispatch_helpers import status_summary as _status_summary
+from tests.dispatch_helpers import statuses_response as _statuses_response
+from tests.dispatch_helpers import task_json as _task_json
+from tests.dispatch_helpers import task_response as _task_response
+from tests.dispatch_helpers import user_json as _shared_user_json
+
 USER_ID = 7
-PROJECT_ID = 11
-CONNECTION_ID = 5
 TOKEN = SecretStr("secret-token-value")
 
 
@@ -67,163 +82,11 @@ TOKEN = SecretStr("secret-token-value")
 
 
 def _user_json(user_id: int = USER_ID) -> dict[str, Any]:
-    return {
-        "id": user_id,
-        "username": "bot",
-        "email": None,
-        "display_name": "Bot",
-        "is_instance_admin": False,
-        "is_disabled": False,
-        "has_password": False,
-        "last_login_at": None,
-        "created_at": TS,
-        "updated_at": TS,
-    }
-
-
-def _status_summary(status_id: int, category: str, name: str) -> dict[str, Any]:
-    return {
-        "id": status_id,
-        "name": name,
-        "color": None,
-        "position_key": "a",
-        "category": category,
-        "wip_limit": None,
-        "is_default": False,
-    }
-
-
-def _status_json(status_id: int, category: str, name: str) -> dict[str, Any]:
-    return {
-        "id": status_id,
-        "project_id": PROJECT_ID,
-        "name": name,
-        "color": None,
-        "position_key": "a",
-        "category": category,
-        "wip_limit": None,
-        "is_default": False,
-        "created_at": TS,
-        "updated_at": TS,
-    }
-
-
-def _statuses_response(*statuses: tuple[int, str, str]) -> Any:
-    return make_response(200, {"items": [_status_json(*status) for status in statuses]})
-
-
-def _task_json(
-    *,
-    task_id: int = 101,
-    title: str = "Add Example Artist to library",
-    status_id: int = 1,
-    category: str = "todo",
-    version: int = 1,
-    description_json: dict[str, Any] | None = None,
-    custom_fields: dict[str, Any] | None = None,
-    parent_task_id: int | None = None,
-    creator_id: int = USER_ID,
-    subtasks: list[dict[str, Any]] | None = None,
-    detail: bool = False,
-    created_at: str = TS,
-) -> dict[str, Any]:
-    status_name = {"todo": "Todo", "in_progress": "Doing", "done": "Done"}.get(category, "Todo")
-    payload: dict[str, Any] = {
-        "id": task_id,
-        "key": f"AMP-{task_id}",
-        "task_number": task_id,
-        "project_id": PROJECT_ID,
-        "workspace_id": 1,
-        "board_id": None,
-        "parent_task_id": parent_task_id,
-        "title": title,
-        "description_json": description_json,
-        "description_text": "",
-        "priority": "none",
-        "status": _status_summary(status_id, category, status_name),
-        "status_id": status_id,
-        "assignee": None,
-        "assignee_id": None,
-        "creator_id": creator_id,
-        "due_date": None,
-        "start_date": None,
-        "estimate": None,
-        "completed_at": None,
-        "position_key": "a",
-        "version": version,
-        "custom_fields": custom_fields,
-        "subtask_total": len(subtasks or []),
-        "subtask_done": 0,
-        "attachment_count": 0,
-        "tag_ids": [],
-        "watching": False,
-        "created_at": created_at,
-        "updated_at": created_at,
-    }
-    if detail or subtasks is not None:
-        payload.update(
-            {
-                "subtasks": subtasks or [],
-                "watcher_ids": [],
-                "watchers": [],
-                "tags": [],
-                "relations": [],
-            }
-        )
-    return payload
-
-
-def _items_response(tasks: list[dict[str, Any]]) -> Any:
-    return make_response(200, {"items": tasks})
-
-
-def _detail_response(**kwargs: Any) -> Any:
-    return make_response(200, _task_json(detail=True, **kwargs))
-
-
-def _task_response(**kwargs: Any) -> Any:
-    return make_response(200, _task_json(**kwargs))
-
-
-def _error(status: int, code: str, message: str) -> Any:
-    return make_response(status, {"code": code, "message": message})
-
-
-def _entry(
-    *,
-    sync_id: int = 42,
-    track_id: int = 1,
-    item_id: str | None = "t1",
-    title: str = "Alpha",
-    artist: str | None = "Example Artist",
-    album: str = "First Record",
-    playlist_name: str = "Morning Mix",
-    duration_ms: int | None = 180_000,
-    matched: bool = False,
-) -> TrackEntry:
-    return TrackEntry(
-        sync_id=sync_id,
-        playlist_track_id=track_id,
-        source="deezer",
-        playlist_name=playlist_name,
-        item_id=item_id,
-        title=title,
-        artist=artist,
-        album=album,
-        duration_ms=duration_ms,
-        matched=matched,
-    )
+    return _shared_user_json(user_id=user_id)
 
 
 def _make_client(*responses: Any) -> tuple[DispatchClient, FakeTransport]:
-    transport = FakeTransport(responses)
-    client = DispatchClient(
-        BASE_URL,
-        TOKEN,
-        transport=transport,
-        retry=RetryPolicy(max_attempts=1),
-    )
-    return client, transport
+    return _shared_make_client(*responses, token=TOKEN)
 
 
 def _make_engine(
@@ -322,13 +185,6 @@ def _pointer(
     }
     values.update(overrides)
     return TrackPointerRecord(**values)
-
-
-def _header(request: Any, name: str) -> str | None:
-    for key, value in request.headers.items():
-        if key.lower() == name.lower():
-            return value
-    return None
 
 
 def _request_json(request: Any) -> dict[str, Any]:
