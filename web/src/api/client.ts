@@ -11,6 +11,10 @@
 import {
   ApiError,
   type ApiFieldError,
+  CSRF_HEADER_NAME,
+  CSRF_MUTATING_METHODS,
+  cookieValue,
+  csrfRetry,
   fetchJson,
   NON_FIELD_ERROR_FIELD,
   parseApiErrorBody,
@@ -120,26 +124,15 @@ export function fieldErrorsOf(error: ApiError): Record<string, string> {
 }
 
 const CSRF_COOKIE = "ampy3_csrf";
+const MUTATING_METHODS = new Set<string>(CSRF_MUTATING_METHODS);
 
-function readCookie(name: string): string | null {
-  const match = document.cookie.match(new RegExp(`(?:^|; )${name}=([^;]*)`));
-  return match ? decodeURIComponent(match[1]) : null;
-}
-
-/**
- * True when a 403 body indicates the CSRF check rejected the request
- * (the server's detail is "CSRF token missing or invalid", app/main.py),
- * as opposed to a genuine authorization 403, which must not be retried.
- * The server mints a fresh token cookie on the rejected response, so a
- * single retry with the re-read cookie succeeds.
- */
-function isCsrfRejection(detail: unknown): boolean {
-  return typeof detail === "string" && detail.toLowerCase().includes("csrf");
+function readCsrfToken(): string | null {
+  return cookieValue(CSRF_COOKIE) ?? null;
 }
 
 function buildHeaders(headers: HeadersInit | undefined, csrfToken: string | null): Headers {
   const result = new Headers({ "Content-Type": "application/json" });
-  if (csrfToken) result.set("X-CSRF-Token", csrfToken);
+  if (csrfToken) result.set(CSRF_HEADER_NAME, csrfToken);
   // Caller headers win, as they did when they were spread last.
   if (headers) {
     new Headers(headers).forEach((value, key) => {
@@ -183,12 +176,12 @@ export async function apiRequest<T = unknown>(
   const { timeout = 30000, suppressUnauthorized = false, ...fetchOptions } = options;
   // Double-submit CSRF: echo the token cookie on state-changing requests.
   const method = (fetchOptions.method ?? "GET").toUpperCase();
-  const isMutating = method !== "GET" && method !== "HEAD";
+  const isMutating = MUTATING_METHODS.has(method);
   const url = `${API_BASE_URL}${endpoint}`;
   const init: RequestInit = {
     ...fetchOptions,
     credentials: "include",
-    headers: buildHeaders(fetchOptions.headers, isMutating ? readCookie(CSRF_COOKIE) : null),
+    headers: buildHeaders(fetchOptions.headers, isMutating ? readCsrfToken() : null),
   };
 
   try {
@@ -198,15 +191,7 @@ export async function apiRequest<T = unknown>(
       // One-shot CSRF retry: the rejected response carries a freshly minted
       // token cookie, so re-reading it recovers from secret rotation /
       // partial cookie clearing. A second 403 is surfaced as the error.
-      retry: ({ error, init: retryInit }) => {
-        if (!isMutating) return false;
-        const body = isRecord(error.body) ? error.body : {};
-        if (!isCsrfRejection(body.detail) && error.code !== "csrf_error") return false;
-        return {
-          ...retryInit,
-          headers: buildHeaders(fetchOptions.headers, readCookie(CSRF_COOKIE)),
-        };
-      },
+      retry: csrfRetry({ getToken: readCsrfToken }),
     });
     return data as T;
   } catch (error) {
