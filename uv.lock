@@ -86,7 +86,7 @@ requires-dist = [
     { name = "alembic", specifier = ">=1.20.1" },
     { name = "apscheduler", specifier = "==4.0.0a6" },
     { name = "asyncpg", specifier = ">=0.32.0" },
-    { name = "authlib", specifier = "==1.9.12" },
+    { name = "authlib", specifier = "==1.10.0" },
     { name = "celery", extras = ["redis"], specifier = ">=5.7.0" },
     { name = "certifi", specifier = ">=2026.11.20" },
     { name = "cryptography", specifier = ">=50.0.2" },
@@ -109,9 +109,9 @@ requires-dist = [
     { name = "python-json-logger", specifier = ">=4.2.0" },
     { name = "pyyaml", specifier = ">=6.0.3" },
     { name = "quoin-auth", specifier = "==0.1.0" },
-    { name = "quoin-backup", specifier = "==0.1.0" },
+    { name = "quoin-backup", specifier = "==0.2.0" },
     { name = "quoin-devtools", marker = "extra == 'dev'", specifier = "==0.1.0" },
-    { name = "quoin-metrics", specifier = "==0.1.1" },
+    { name = "quoin-metrics", specifier = "==0.2.0" },
     { name = "quoin-net", specifier = "==0.1.0" },
     { name = "quoin-web", extras = ["fastapi"], specifier = "==0.1.0" },
     { name = "ruff", marker = "extra == 'dev'", specifier = ">=0.17.4" },
@@ -262,15 +262,15 @@ wheels = [
 
 [[package]]
 name = "authlib"
-version = "1.9.12"
+version = "1.10.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "cryptography" },
     { name = "joserfc" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/80/71/c9c93ab116069720d99643768e7099ad47b2792c95abf0be47be1f228e93/authlib-1.9.12.tar.gz", hash = "sha256:b963a6dec9d0412ec1566432083d2772c7b06e6fc617192043381a031386b44e", size = 184624, upload-time = "2026-12-16T13:43:16.583Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/98/bd/b9a04743846979e3c35dfe06cabebc9ad5ab918d2bc1d97dd850467b0ba6/authlib-1.10.0.tar.gz", hash = "sha256:8c233b38d02c2fbae1da0c88b57f7b2333b433e25f930e06468d96f9c6570db7", size = 285775, upload-time = "2026-12-21T21:01:44.396Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/76/d0/699367b4ff583f98c030297382296c7b272bfe16be0084f7db572856c613/authlib-1.9.12-py2.py3-none-any.whl", hash = "sha256:a280b16ca395aedf037c8e0137349f2302369a8f0b07b66cf184c9b10f7108e0", size = 267995, upload-time = "2026-12-16T13:43:15.287Z" },
+    { url = "https://files.pythonhosted.org/packages/9c/a2/eac4b72d1519d48490ad74bf1132321301331d861677efbb8153f29e65f2/authlib-1.10.0-py3-none-any.whl", hash = "sha256:6bd720624b7c8ff9ac2bf31ef88d7e957be6f2f0feccea5062a0aae713abe701", size = 395457, upload-time = "2026-12-21T21:01:42.621Z" },
 ]
 
 [[package]]
@@ -606,7 +606,7 @@ wheels = [
 
 [[package]]
 name = "fastapi"
-version = "0.168.3"
+version = "0.169.1"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "annotated-doc" },
@@ -617,9 +617,9 @@ dependencies = [
     { name = "typing-extensions" },
     { name = "typing-inspection" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/10/90/26e35edac22d795c259f9c54dc97c28a08b53ec03c35225bfc5426974341/fastapi-0.168.3.tar.gz", hash = "sha256:cf94ae7ed632d1aefcd67c57367eef87550e553be913298775648f731fcc6c02", size = 569014, upload-time = "2026-12-17T21:44:07.009Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/de/0b/2233c6688697f55de2e1f2db264b63b2e04b0f7674e58a0712681f1f307f/fastapi-0.169.1.tar.gz", hash = "sha256:2c3bdf812f96a5c4da374312e888acf53616422f1bd37245ad012d8fd8fb1538", size = 579435, upload-time = "2026-12-27T20:44:35.324Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/5e/96/f77bb3a0a3fdaa6877bbe4cebf2b9792e495a267c3ded1483fe73f296b58/fastapi-0.168.3-py3-none-any.whl", hash = "sha256:8e53f25ff06f116f30b2478938bce798b8456b2c0ae0d3ef91939ae423226fcb", size = 165471, upload-time = "2026-12-17T21:44:05.508Z" },
+    { url = "https://files.pythonhosted.org/packages/4d/44/56f322228e3be06180d3576bb4fed44d6c0568aab628181b5cf58c209a5e/fastapi-0.169.1-py3-none-any.whl", hash = "sha256:36fc8b54417050d6f22dda732c604764e0a433130430019cca8b9ade5ebca995", size = 169905, upload-time = "2026-12-27T20:44:33.678Z" },
 ]
 
 [[package]]
@@ -1533,11 +1533,11 @@ wheels = [
 
 [[package]]
 name = "quoin-backup"
-version = "0.1.0"
+version = "0.2.0"
 source = { registry = "https://pypi.org/simple" }
-sdist = { url = "https://files.pythonhosted.org/packages/42/7a/440cfda5bef524f112c37e4afcf37f26fddf3a9c16b0cda74e889ca8eb13/quoin_backup-0.1.0.tar.gz", hash = "sha256:51bbc7eb52fee1fa356c797a20bc57d9dc898a5761a48a17339e3a91a5ed9d84", size = 12469, upload-time = "2026-12-20T07:43:34.325Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/d9/bf/545e3d211eb4e7c34130fbc266be36e70f5d8d5afea0d514df9e140a5da5/quoin_backup-0.2.0.tar.gz", hash = "sha256:a9062e79476dfa04f6fd3e722a0be31bb2d40464c204af4e7034da0bc56286b8", size = 13046, upload-time = "2026-12-27T04:39:03.37Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/d3/db/c48e87ed2ade35647711ad5736f4b0e3963b34ebb751a46caf794a878434/quoin_backup-0.1.0-py3-none-any.whl", hash = "sha256:a0143c85b2c527651d506b630a60c5bc364586f9cc41c4930db646763c980081", size = 16488, upload-time = "2026-12-20T07:43:33.335Z" },
+    { url = "https://files.pythonhosted.org/packages/a9/8c/00657342d7badcadf18d4b958c0e47a930885121e21004d8a399d60ce87b/quoin_backup-0.2.0-py3-none-any.whl", hash = "sha256:0795d8f30af3c50f0d67fc76664740d7ecafcbb16d81a1e9eebbbde62f1187a6", size = 16963, upload-time = "2026-12-27T04:39:02.277Z" },
 ]
 
 [[package]]
@@ -1551,14 +1551,14 @@ wheels = [
 
 [[package]]
 name = "quoin-metrics"
-version = "0.1.1"
+version = "0.2.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "prometheus-client" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/5a/dd/96f12d93896acea0da730f125f8d7ca45ebb3875063faf512d7388f8a1e9/quoin_metrics-0.1.1.tar.gz", hash = "sha256:c3716414e762d2f1267258fcfdf44ed26aee10bc193ae3b489bf37f5fdd42da4", size = 7228, upload-time = "2026-12-20T08:44:40.252Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/82/e3/7efcb07f71720f3bfa53e450730cb9785175c6cf57e90baa7c9e94a910d4/quoin_metrics-0.2.0.tar.gz", hash = "sha256:9d719f4562f7180f23ff5d79779b89a3af671871efebc8f807b43717d7615905", size = 7860, upload-time = "2026-12-27T04:36:32.732Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/22/82/5bd49b1cc5973cf95f844400000a84d3d298698fb194d9426e6f3cc95abd/quoin_metrics-0.1.1-py3-none-any.whl", hash = "sha256:12b276d7bf323c08d8738cb81499c6be38e430cc62b756d3cc820276a044254e", size = 9156, upload-time = "2026-12-20T08:44:39.32Z" },
+    { url = "https://files.pythonhosted.org/packages/e9/3a/855c13e5b38e717a98d1de6847f2dbef06dff1908d2d4f752c7e465da2da/quoin_metrics-0.2.0-py3-none-any.whl", hash = "sha256:c338aff2f78b7cb02d207242c5a158298b7c466c16fde6d89dfa29fa77ad9a3c", size = 9815, upload-time = "2026-12-27T04:36:31.581Z" },
 ]
 
 [[package]]
@@ -2017,12 +2017,12 @@ wheels = [
 
 [[package]]
 name = "ytmusicapi"
-version = "1.12.4"
+version = "1.12.5"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "requests" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/1a/32/f43664949ae6f56dc8cae7a66724fbc49eae192488c6acf78f9a673d351f/ytmusicapi-1.12.4.tar.gz", hash = "sha256:bb9e827aba9f9dac956583c9c9bb6de738a810721d449ab9fd4bb58457fd6d59", size = 683463, upload-time = "2026-11-17T14:55:22.618Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/47/44/9a028621df690790fe9e9dc511bfa7501439367232e6cac08d0cf5a9fcfa/ytmusicapi-1.12.5.tar.gz", hash = "sha256:b31c4b485d47915ef478e46f158dff057f28ca317861b835520e4028ccaad158", size = 687023, upload-time = "2026-12-23T16:29:59.067Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/ac/36/dcd31faf354db266171a869ddc0026d568c801312f5fea790ebfb2e9bf68/ytmusicapi-1.12.4-py3-none-any.whl", hash = "sha256:6f2dd849f76850c8053cd40ecd7ae26e1195c0874463784a5203158a1ac453b0", size = 111615, upload-time = "2026-11-17T14:55:20.883Z" },
+    { url = "https://files.pythonhosted.org/packages/b3/e6/8a3cd8d47cd0825fc7232c4339b9251285051b0b89656a6db8d16b15fc0a/ytmusicapi-1.12.5-py3-none-any.whl", hash = "sha256:3a73c98667ebbf57dd3d00f3026c531e27cc4b753bf7faf7c7e69236180b60e1", size = 112612, upload-time = "2026-12-23T16:29:57.902Z" },
 ]
