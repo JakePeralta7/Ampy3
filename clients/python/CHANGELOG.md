@@ -8,6 +8,17 @@ the Ampy3 API path major.
 
 ### Changed
 
+- Adopt the shared `quoin-client==0.1.0` PyPI runtime dependency for generic
+  HTTP transport/retry/testing primitives (bounded httpx transports with TLS
+  verification always on, redirects off, `trust_env` off, no cookie replay, and
+  bounded response reads; retry/status constants; fake transports). Ampy3 keeps
+  its own error taxonomy/messages, registry, executor, pagination, operation
+  table, typed resources, client facade, generated models and contract/codegen
+  scripts. Ampy3-owned request/response type identity and 429-only
+  `Retry-After` semantics are preserved. Oversized responses from quoin
+  transports now map to a non-retryable `ProtocolError` in both sync and async
+  execution.
+
 - Development scripts now use the exact-pinned dev dependency
   `quoin-devtools==0.1.0` (PyPI, zero core runtime dependencies; `uv.lock`
   refreshed): `scripts/generate_models.py` delegates deterministic generator

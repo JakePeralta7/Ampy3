@@ -24,6 +24,7 @@ from typing import Any, NoReturn, cast
 from urllib.parse import quote, urlencode
 
 from pydantic import BaseModel, SecretStr, ValidationError
+from quoin_client.errors import ResponseTooLargeError as _QuoinResponseTooLargeError
 
 from ._version import __version__
 from .errors import (
@@ -309,7 +310,15 @@ class _ExecutorCore:
 
     def _transport_error(
         self, operation: Operation, exc: Exception, request_id: str | None
-    ) -> TransportError:
+    ) -> Ampy3ClientError:
+        if isinstance(exc, _QuoinResponseTooLargeError):
+            return ProtocolError(
+                f"{operation.method} {operation.path} returned a response that exceeded"
+                f" the size limit: {exc}",
+                status=None,
+                request_id=request_id,
+                retryable=False,
+            )
         message = self._redact(
             f"{operation.method} {operation.path} failed before a response:"
             f" {type(exc).__name__}: {exc}"
@@ -369,12 +378,13 @@ class SyncExecutor(_ExecutorCore):
                 response = self._transport.send(prepared)
             except Exception as exc:
                 elapsed = self._clock() - started
-                decision = self._retry_decision(
-                    operation, attempts=attempts, elapsed=elapsed, transport_error=True
-                )
-                if decision.retry:
-                    self._sleep(decision.delay or 0.0)
-                    continue
+                if not isinstance(exc, _QuoinResponseTooLargeError):
+                    decision = self._retry_decision(
+                        operation, attempts=attempts, elapsed=elapsed, transport_error=True
+                    )
+                    if decision.retry:
+                        self._sleep(decision.delay or 0.0)
+                        continue
                 transport_error = self._transport_error(operation, exc, request_id)
                 self._redact_exception(exc)
                 raise transport_error from exc
@@ -464,12 +474,13 @@ class AsyncExecutor(_ExecutorCore):
                 response = await self._transport.send(prepared)
             except Exception as exc:
                 elapsed = self._clock() - started
-                decision = self._retry_decision(
-                    operation, attempts=attempts, elapsed=elapsed, transport_error=True
-                )
-                if decision.retry:
-                    await self._sleep(decision.delay or 0.0)
-                    continue
+                if not isinstance(exc, _QuoinResponseTooLargeError):
+                    decision = self._retry_decision(
+                        operation, attempts=attempts, elapsed=elapsed, transport_error=True
+                    )
+                    if decision.retry:
+                        await self._sleep(decision.delay or 0.0)
+                        continue
                 transport_error = self._transport_error(operation, exc, request_id)
                 self._redact_exception(exc)
                 raise transport_error from exc

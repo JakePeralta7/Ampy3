@@ -224,6 +224,10 @@ assert client.system.version().data.version == "0.1.0"
 
 ## Development
 
+Runtime transport/retry/testing primitives come from the exact-pinned
+`quoin-client==0.1.0` dependency; Ampy3-owned errors, registry/executor,
+operations, resources and the public facade remain in this package.
+
 This is an independent uv project (not a workspace member of Ampy3):
 
 ```console

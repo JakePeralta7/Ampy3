@@ -12,12 +12,16 @@ are by default: the write may have applied before the connection failed.
 
 from __future__ import annotations
 
-import math
 import random
 from collections.abc import Callable
 from dataclasses import dataclass
 
-from .errors import RETRYABLE_STATUSES, ConfigurationError
+from quoin_client.errors import ConfigurationError as _QuoinConfigurationError
+from quoin_client.retry import RETRYABLE_STATUSES, SAFE_METHODS
+from quoin_client.retry import RetryDecision as _QuoinRetryDecision
+from quoin_client.retry import RetryPolicy as _QuoinRetryPolicy
+
+from .errors import ConfigurationError
 
 __all__ = [
     "RETRYABLE_STATUSES",
@@ -26,24 +30,14 @@ __all__ = [
     "RetryPolicy",
 ]
 
-#: Methods that are safe to repeat without any extra contract.
-SAFE_METHODS: frozenset[str] = frozenset({"GET", "HEAD", "OPTIONS", "TRACE"})
-
-#: Methods that may be repeated only when the operation declares ``retry_safe``.
-RETRY_SAFE_METHODS: frozenset[str] = frozenset({"PUT", "DELETE"})
-
 
 @dataclass(frozen=True, slots=True)
-class RetryDecision:
+class RetryDecision(_QuoinRetryDecision):
     """The outcome of one retry classification."""
 
-    retry: bool
-    delay: float | None = None
-    reason: str = ""
-
 
 @dataclass(frozen=True, slots=True)
-class RetryPolicy:
+class RetryPolicy(_QuoinRetryPolicy):
     """Bounded retries with exponential backoff and full jitter.
 
     ``max_attempts`` counts the first attempt, so the default of 3 allows at
@@ -58,63 +52,14 @@ class RetryPolicy:
     retry_after_cap: float = 60.0
 
     def __post_init__(self) -> None:
-        if (
-            isinstance(self.max_attempts, bool)
-            or not isinstance(self.max_attempts, int)
-            or self.max_attempts < 1
-        ):
-            raise ConfigurationError(
-                f"retry.max_attempts must be an integer >= 1, got {self.max_attempts!r}"
-            )
-        for name in ("max_elapsed", "base", "cap"):
-            value = getattr(self, name)
-            if (
-                isinstance(value, bool)
-                or not isinstance(value, (int, float))
-                or not math.isfinite(value)
-                or value <= 0
-            ):
-                raise ConfigurationError(f"retry.{name} must be a finite positive number")
-        if (
-            isinstance(self.retry_after_cap, bool)
-            or not isinstance(self.retry_after_cap, (int, float))
-            or not math.isfinite(self.retry_after_cap)
-            or self.retry_after_cap < 0
-        ):
-            raise ConfigurationError("retry.retry_after_cap must be a finite number >= 0")
-
-    def method_retryable(self, method: str, *, retry_safe: bool = False) -> bool:
-        """Whether ``method`` may be repeated automatically."""
-        normalized = method.upper()
-        if normalized in SAFE_METHODS:
-            return True
-        if normalized in RETRY_SAFE_METHODS:
-            return retry_safe
-        return False
-
-    def condition_retryable(
-        self,
-        *,
-        status: int | None = None,
-        transport_error: bool = False,
-    ) -> bool:
-        """Whether the outcome itself is transient."""
-        if transport_error:
-            return True
-        return status in RETRYABLE_STATUSES
+        try:
+            super().__post_init__()
+        except _QuoinConfigurationError as exc:
+            raise ConfigurationError(str(exc)) from exc
 
     def backoff(self, attempt: int, *, rand: Callable[[], float] = random.random) -> float:
         """Full-jitter backoff for the retry that follows ``attempt`` (1-based)."""
-        if attempt < 1:
-            raise ValueError("attempt must be >= 1")
-        ceiling = min(self.cap, self.base * 2 ** (attempt - 1))
-        return rand() * ceiling
-
-    def retry_after_delay(self, retry_after: float | None) -> float | None:
-        """Clamp a server ``Retry-After`` hint to ``retry_after_cap``."""
-        if retry_after is None:
-            return None
-        return min(max(retry_after, 0.0), self.retry_after_cap)
+        return super().backoff(attempt, rand=rand)
 
     def decide(
         self,

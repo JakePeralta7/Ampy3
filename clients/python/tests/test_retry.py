@@ -98,3 +98,27 @@ def test_transport_errors_are_retryable_for_safe_methods() -> None:
 def test_invalid_policies_are_rejected(kwargs) -> None:
     with pytest.raises(ConfigurationError):
         RetryPolicy(**kwargs)
+
+
+def test_retry_after_is_used_only_for_429() -> None:
+    policy = RetryPolicy(base=0.5, cap=0.5, retry_after_cap=60.0)
+    retry_429 = policy.decide(
+        method="GET",
+        attempts=1,
+        elapsed=0.0,
+        status=429,
+        retry_after=7.0,
+        rand=lambda: 1.0,
+    )
+    retry_503 = policy.decide(
+        method="GET",
+        attempts=1,
+        elapsed=0.0,
+        status=503,
+        retry_after=7.0,
+        rand=lambda: 1.0,
+    )
+    assert retry_429.retry
+    assert retry_429.delay == 7.0
+    assert retry_503.retry
+    assert retry_503.delay == 0.5

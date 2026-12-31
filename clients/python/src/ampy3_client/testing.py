@@ -2,15 +2,16 @@
 
 No network, no sleeps: a fake transport records every prepared request and
 returns scripted raw responses, so tests can assert exactly what the client
-would have sent.
+would have sent. The generic fakes come from ``quoin-client``.
 """
 
 from __future__ import annotations
 
-from collections import deque
-from collections.abc import Iterable, Mapping
+from collections.abc import Mapping
 from json import dumps
 from typing import Any
+
+from quoin_client.testing import AsyncFakeTransport, FakeTransport
 
 from .transport import PreparedRequest, RawResponse, SyncTransport
 
@@ -82,61 +83,6 @@ def make_problem(
         content=dumps(payload).encode("utf-8"),
         request_id=request_id,
     )
-
-
-class FakeTransport:
-    """Records requests and returns scripted responses in order.
-
-    Items may be :class:`RawResponse` instances or exceptions; an exception is
-    raised to simulate a transport failure. Running out of scripted responses
-    is an assertion failure, not a silent empty response.
-    """
-
-    def __init__(self, responses: Iterable[RawResponse | BaseException] = ()) -> None:
-        self.requests: list[PreparedRequest] = []
-        self.closed = False
-        self._responses: deque[RawResponse | BaseException] = deque(responses)
-
-    def queue(self, *responses: RawResponse | BaseException) -> None:
-        """Append more scripted outcomes."""
-        self._responses.extend(responses)
-
-    def send(self, request: PreparedRequest) -> RawResponse:
-        self.requests.append(request)
-        if not self._responses:
-            raise AssertionError("FakeTransport has no scripted response left")
-        outcome = self._responses.popleft()
-        if isinstance(outcome, BaseException):
-            raise outcome
-        return outcome
-
-    def close(self) -> None:
-        self.closed = True
-
-
-class AsyncFakeTransport:
-    """Async counterpart of :class:`FakeTransport`."""
-
-    def __init__(self, responses: Iterable[RawResponse | BaseException] = ()) -> None:
-        self.requests: list[PreparedRequest] = []
-        self.closed = False
-        self._responses: deque[RawResponse | BaseException] = deque(responses)
-
-    def queue(self, *responses: RawResponse | BaseException) -> None:
-        """Append more scripted outcomes."""
-        self._responses.extend(responses)
-
-    async def send(self, request: PreparedRequest) -> RawResponse:
-        self.requests.append(request)
-        if not self._responses:
-            raise AssertionError("AsyncFakeTransport has no scripted response left")
-        outcome = self._responses.popleft()
-        if isinstance(outcome, BaseException):
-            raise outcome
-        return outcome
-
-    async def aclose(self) -> None:
-        self.closed = True
 
 
 class RecordedTransport:

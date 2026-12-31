@@ -425,3 +425,36 @@ def test_executor_rejects_an_empty_token() -> None:
             base_url=BASE_URL,
             token=SecretStr("   "),
         )
+
+
+def test_response_too_large_maps_to_non_retryable_protocol_error() -> None:
+    from quoin_client.errors import ResponseTooLargeError
+
+    transport = FakeTransport([ResponseTooLargeError("response body exceeded 16 bytes limit")])
+    with pytest.raises(ProtocolError) as info:
+        _executor(transport).execute("system.version")
+    error = info.value
+    assert error.retryable is False
+    assert "exceeded the size limit" in error.detail
+    assert len(transport.requests) == 1
+
+
+async def test_async_response_too_large_maps_to_non_retryable_protocol_error() -> None:
+    from quoin_client.errors import ResponseTooLargeError
+
+    transport = AsyncFakeTransport([ResponseTooLargeError("response body exceeded 16 bytes limit")])
+    executor = AsyncExecutor(
+        transport,
+        registry=default_registry(),
+        base_url=BASE_URL,
+        token=SecretStr("amp_fake-token"),
+        retry=RetryPolicy(),
+        sleep=lambda seconds: None,
+        clock=lambda: 0.0,
+    )
+    with pytest.raises(ProtocolError) as info:
+        await executor.execute("system.version")
+    error = info.value
+    assert error.retryable is False
+    assert "exceeded the size limit" in error.detail
+    assert len(transport.requests) == 1

@@ -8,6 +8,13 @@ changes are recorded in git history and GitHub releases.
 
 ## [Unreleased]
 
+### Changed
+
+- `ampy3-client` (`clients/python`) now depends on the shared
+  `quoin-client==0.1.0` runtime for generic transport/retry/testing primitives
+  while keeping Ampy3-owned errors, registry/executor/pagination semantics,
+  operations/resources and public API.
+
 ### Added
 
 - Backend realtime **dashboard WebSocket** (`/api/v1/ws/dashboard`, protocol

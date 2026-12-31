@@ -66,6 +66,10 @@ reverse.
 
 ## Conventions
 
+- Runtime depends on exact-pinned `quoin-client==0.1.0` (PyPI) for generic
+  transport/retry/testing primitives; Ampy3-owned error taxonomy/messages,
+  registry/executor/pagination semantics, operations/resources and public API
+  remain in this package.
 - Never import the Ampy3 server (`app`), any MCP package or another
   app's client: this client talks to a URL, never to in-process server code.
 - No network and no sleeps in unit tests; use `ampy3_client.testing`.
