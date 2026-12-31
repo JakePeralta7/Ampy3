@@ -298,9 +298,12 @@ def _create_failed_run_sync(
     an outer UoW it would flush only. session_factory is injectable for
     tests; the default resolves worker.session.SessionLocal at entry.
     """
-    from app.worker.session import unit_of_work
+    from app.worker.session import register_after_pipeline_commit, unit_of_work
 
     with unit_of_work(session_factory) as session:
+        owner_id = session.execute(
+            select(ScheduledPlaylistSync.user_id).where(ScheduledPlaylistSync.id == sync_id)
+        ).scalar_one_or_none()
         for target_id in target_ids:
             session.add(
                 SyncRun(
@@ -314,6 +317,23 @@ def _create_failed_run_sync(
                 )
             )
         session.flush()
+        if owner_id:
+            uid = str(owner_id)
+            sid = int(sync_id)
+
+            def _notify() -> None:
+                try:
+                    from app.services.dashboard_realtime import publish_dashboard_change_sync
+
+                    publish_dashboard_change_sync(user_id=uid, schedule_ids=[sid])
+                except Exception as exc:
+                    logger.warning(
+                        "Could not publish dashboard change for failed dispatch %s: %s",
+                        sid,
+                        type(exc).__name__,
+                    )
+
+            register_after_pipeline_commit(_notify)
 
 
 def dispatch_sync_task(

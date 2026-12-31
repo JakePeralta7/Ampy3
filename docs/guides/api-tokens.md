@@ -80,7 +80,7 @@ Bearer auth is refused (`403 scope_forbidden`) on these families, even with a
 - settings, configuration and secrets (`/api/v1/settings`)
 - integrations (`/api/v1/integrations`)
 - source and target credential tests (`/api/v1/sources/test`, `/api/v1/targets/test`)
-- websocket tickets (`/api/v1/ws`)
+- websocket tickets and realtime channels (`/api/v1/ws`, including `/api/v1/ws/dashboard`)
 - the auth lifecycle: `/api/auth/*` (Plex/OIDC login/callback/resources/setup,
   logout). The single exception is `GET /api/auth/me` with a read scope.
 

@@ -27,7 +27,12 @@ from app.models import (
     SyncRun,
 )
 from app.services import list_sync_targets
-from app.services.uow import active_service_session, has_active_service_uow, service_uow
+from app.services.uow import (
+    active_service_session,
+    has_active_service_uow,
+    register_after_service_commit,
+    service_uow,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -93,7 +98,7 @@ def _schedule_query(
     with_runs: bool = True,
 ) -> Select[ScheduledPlaylistSync]:
     """Build a schedule select, optionally scoped to a user and eager-loaded."""
-    query = select(ScheduledPlaylistSync)
+    query = select(ScheduledPlaylistSync).execution_options(populate_existing=True)
     if user_id is not None:
         query = query.where(ScheduledPlaylistSync.user_id == user_id)
     if with_targets:
@@ -167,6 +172,75 @@ async def list_schedules(
         sync._running_exists = bool(running_flag)  # noqa: SLF001 - transient read flag
         schedules.append(sync)
     return schedules
+
+
+async def list_schedules_by_ids(
+    db: AsyncSession, *, user_id: str, sync_ids: list[int]
+) -> list[ScheduledPlaylistSync]:
+    """Load the owner's schedules among *sync_ids* in the same wire shape.
+
+    Used by realtime delta delivery so every upsert is a fresh, full
+    representation (with the same SQL EXISTS running flag as
+    :func:`list_schedules`).
+    """
+    if not sync_ids:
+        return []
+    has_running = exists(
+        select(1).where(
+            SyncRun.sync_id == ScheduledPlaylistSync.id,
+            SyncRun.status == "running",
+        )
+    ).label("has_running_run")
+    query = (
+        _schedule_query(user_id=user_id, with_runs=False)
+        .add_columns(has_running)
+        .where(ScheduledPlaylistSync.id.in_(sync_ids))
+        .order_by(ScheduledPlaylistSync.created_at.desc())
+    )
+    result = await db.execute(query)
+    schedules: list[ScheduledPlaylistSync] = []
+    for sync, running_flag in result.all():
+        sync._running_exists = bool(running_flag)  # noqa: SLF001 - transient read flag
+        schedules.append(sync)
+    return schedules
+
+
+async def _notify_dashboard_change(
+    db: AsyncSession,
+    user_id: str,
+    *,
+    schedule_ids: list[int] | None = None,
+    deleted_ids: list[int] | None = None,
+) -> None:
+    """Best-effort local dashboard delta after a committed mutation."""
+    from app.services.dashboard_realtime import notify_dashboard_change
+
+    await notify_dashboard_change(
+        user_id,
+        schedule_ids=schedule_ids or [],
+        deleted_ids=deleted_ids or [],
+        db=db,
+    )
+
+
+async def _notify_dashboard_change_after_commit(
+    db: AsyncSession,
+    user_id: str,
+    *,
+    schedule_ids: list[int] | None = None,
+    deleted_ids: list[int] | None = None,
+) -> None:
+    """Notify now, or defer until the outermost service UoW commits."""
+    ids = list(schedule_ids or [])
+    deleted = list(deleted_ids or [])
+    if has_active_service_uow():
+
+        async def _callback() -> None:
+            await _notify_dashboard_change(db, user_id, schedule_ids=ids, deleted_ids=deleted)
+
+        register_after_service_commit(_callback)
+        return
+    await _notify_dashboard_change(db, user_id, schedule_ids=ids, deleted_ids=deleted)
 
 
 async def replace_schedule_targets(db: AsyncSession, sync_id: int, target_ids: list[str]) -> None:
@@ -278,6 +352,7 @@ async def create_schedule(
 
     sync = await fetch_schedule(uow_db, sync_id)
     if joined:
+        await _notify_dashboard_change_after_commit(uow_db, user_id, schedule_ids=[sync_id])
         return sync
 
     from app.services.scheduler import SchedulerService
@@ -293,6 +368,7 @@ async def create_schedule(
             "Schedule created but failed to reload the scheduler — refresh and retry"
         ) from e
 
+    await _notify_dashboard_change_after_commit(uow_db, user_id, schedule_ids=[sync_id])
     return sync
 
 
@@ -361,8 +437,11 @@ async def update_schedule(
         )
 
     updated = await fetch_schedule(uow_db, sync_id)
-    if not joined:
-        await reload_scheduler()
+    if joined:
+        await _notify_dashboard_change_after_commit(uow_db, user_id, schedule_ids=[sync_id])
+        return updated
+    await reload_scheduler()
+    await _notify_dashboard_change_after_commit(uow_db, user_id, schedule_ids=[sync_id])
     return updated
 
 
@@ -397,16 +476,18 @@ async def delete_schedule(db: AsyncSession, *, sync_id: int, user_id: str) -> st
     the outer boundary owner runs post-commit effects.
     """
     joined = has_active_service_uow()
-    async with service_uow(db):
+    async with service_uow(db) as uow_db:
         playlist_name = await _delete_schedule_flush(sync_id=sync_id, user_id=user_id)
 
     if joined:
+        await _notify_dashboard_change_after_commit(uow_db, user_id, deleted_ids=[sync_id])
         return playlist_name
 
     from app.services.sync_tasks import revoke_schedule_tasks
 
     await revoke_schedule_tasks(sync_id)
     await reload_scheduler()
+    await _notify_dashboard_change_after_commit(uow_db, user_id, deleted_ids=[sync_id])
     return playlist_name
 
 
@@ -431,6 +512,10 @@ async def bulk_sync_now(
             skipped_ids.append(sync.id)
             continue
         task_ids.append(dispatch.id)
+    if task_ids:
+        await _notify_dashboard_change_after_commit(
+            db, user_id, schedule_ids=[sync.id for sync in syncs]
+        )
     return task_ids, skipped_ids, syncs
 
 
@@ -471,12 +556,17 @@ async def bulk_toggle_active(
             user_id=user_id, sync_ids=sync_ids, is_active=is_active
         )
 
-    if not joined:
-        await reload_scheduler()
+    if joined:
+        await _notify_dashboard_change_after_commit(uow_db, user_id, schedule_ids=captured_ids)
+        return await fetch_schedules(uow_db, captured_ids, user_id=user_id)
+
+    await reload_scheduler()
     # Refetch after the boundary (the create/update paths do the same) so
     # callers receive live objects whose attributes — e.g. the playlist
     # names the router writes to the audit log — are safe to read.
-    return await fetch_schedules(uow_db, captured_ids, user_id=user_id)
+    updated = await fetch_schedules(uow_db, captured_ids, user_id=user_id)
+    await _notify_dashboard_change_after_commit(uow_db, user_id, schedule_ids=captured_ids)
+    return updated
 
 
 async def _bulk_delete_flush(
@@ -517,10 +607,11 @@ async def bulk_delete(
     bulk-delete audit dereference in the router relies on.
     """
     joined = has_active_service_uow()
-    async with service_uow(db):
+    async with service_uow(db) as uow_db:
         captured_ids, syncs = await _bulk_delete_flush(user_id=user_id, sync_ids=sync_ids)
 
     if joined:
+        await _notify_dashboard_change_after_commit(uow_db, user_id, deleted_ids=captured_ids)
         return syncs
 
     from app.services.sync_tasks import revoke_schedule_tasks
@@ -528,6 +619,7 @@ async def bulk_delete(
     for captured_id in captured_ids:
         await revoke_schedule_tasks(captured_id)
     await reload_scheduler()
+    await _notify_dashboard_change_after_commit(uow_db, user_id, deleted_ids=captured_ids)
     return syncs
 
 
@@ -545,6 +637,7 @@ async def trigger_schedule_now(
             " (the in-flight marker auto-expires, so retry in a few minutes"
             " if no run is actually active)"
         )
+    await _notify_dashboard_change_after_commit(db, user_id, schedule_ids=[sync_id])
     return result, sync
 
 
@@ -602,6 +695,7 @@ __all__ = [
     "fetch_schedule",
     "fetch_schedules",
     "list_schedules",
+    "list_schedules_by_ids",
     "reload_scheduler",
     "replace_schedule_targets",
     "trigger_schedule_now",

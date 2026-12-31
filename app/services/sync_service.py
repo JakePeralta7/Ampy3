@@ -641,6 +641,7 @@ class SyncService:
 
         # ─ Idempotency Check & Sync Creation ────────────────────────────────
         execution_id = command.execution_id or uuid.uuid4().hex
+        request_session = session
 
         sync_id: int | None = None
         previous_execution_id: str | None = None
@@ -865,6 +866,14 @@ class SyncService:
             "sync_started",
             {"sync_id": sync_id, "task_id": task.id, "source": command.source},
         )
+        if sync_id is not None:
+            from app.services.dashboard_realtime import notify_dashboard_change
+
+            await notify_dashboard_change(
+                user_id,
+                schedule_ids=[sync_id],
+                db=request_session,
+            )
 
         logger.info(
             "Triggered sync task %s for %s playlist (execution_id=%s, sync_id=%s)",

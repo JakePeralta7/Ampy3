@@ -30,7 +30,7 @@ after it, exactly like the pre-T61b code did around its inline commits.
 from __future__ import annotations
 
 import logging
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from contextvars import ContextVar
 from typing import Any
@@ -55,6 +55,9 @@ class ServiceUOWError(RuntimeError):
 
 _active_service_session: ContextVar[AsyncSession | None] = ContextVar(
     "ampy3_service_uow_session", default=None
+)
+_after_commit_callbacks: ContextVar[list[Callable[[], Awaitable[None]]] | None] = ContextVar(
+    "ampy3_service_uow_after_commit", default=None
 )
 
 
@@ -83,6 +86,29 @@ def has_active_service_uow() -> bool:
     joined one: post-commit external effects run only for the owner.
     """
     return _active_service_session.get() is not None
+
+
+def register_after_service_commit(callback: Callable[[], Awaitable[None]]) -> None:
+    """Run *callback* after the outermost ``service_uow()`` commits.
+
+    Joined (nested) boundaries defer to the outermost boundary so callbacks
+    never fire for a rolled-back inner/outer transaction. Raises
+    :class:`ServiceUOWError` outside an active boundary.
+    """
+    callbacks = _after_commit_callbacks.get()
+    if callbacks is None:
+        raise ServiceUOWError(
+            "register_after_service_commit() called outside an active service unit of work"
+        )
+    callbacks.append(callback)
+
+
+async def _run_after_commit_callbacks(callbacks: list[Callable[[], Awaitable[None]]]) -> None:
+    for callback in callbacks:
+        try:
+            await callback()
+        except Exception:
+            logger.warning("Service UoW after-commit callback failed", exc_info=True)
 
 
 @asynccontextmanager
@@ -132,6 +158,8 @@ async def service_uow(
 
     if session is not None:
         token = _active_service_session.set(session)
+        callbacks: list[Callable[[], Awaitable[None]]] = []
+        cb_token = _after_commit_callbacks.set(callbacks)
         try:
             yield session
             await session.commit()
@@ -140,12 +168,16 @@ async def service_uow(
             logger.debug("Service UoW rolled back", exc_info=True)
             raise
         finally:
+            _after_commit_callbacks.reset(cb_token)
             _active_service_session.reset(token)
+        await _run_after_commit_callbacks(callbacks)
         return
 
     factory = session_factory if session_factory is not None else AsyncSessionLocal
     async with factory() as owned:
         token = _active_service_session.set(owned)
+        callbacks = []
+        cb_token = _after_commit_callbacks.set(callbacks)
         try:
             yield owned
             await owned.commit()
@@ -154,7 +186,9 @@ async def service_uow(
             logger.debug("Service UoW rolled back", exc_info=True)
             raise
         finally:
+            _after_commit_callbacks.reset(cb_token)
             _active_service_session.reset(token)
+        await _run_after_commit_callbacks(callbacks)
 
 
 # Generic alias, mirroring worker.session.unit_of_work for the sync side.
@@ -165,5 +199,6 @@ __all__ = [
     "active_service_session",
     "async_unit_of_work",
     "has_active_service_uow",
+    "register_after_service_commit",
     "service_uow",
 ]

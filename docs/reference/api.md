@@ -7,6 +7,7 @@ This page indexes the auto-generated reference for each router.
 ## URL conventions
 
 - All public REST endpoints live under `/api/v1/...` (see each router's `prefix`).
+- Realtime WebSocket endpoints also live under `/api/v1/ws/...`: `/api/v1/ws/syncs`, `/api/v1/ws/pipeline/{sync_id}` and the dashboard protocol v1 channel `/api/v1/ws/dashboard` (see [Realtime dashboard WebSocket](../guides/realtime-dashboard.md)). WebSockets are intentionally not part of the OpenAPI HTTP contract.
 - Plex SSO and optional OIDC endpoints live under `/api/auth/...` and are exempt from session validation in `PUBLIC_PATHS`. The OIDC `/api/auth/oidc/config` probe is also allowed while the instance is unconfigured.
 - The session middleware in [`app/main.py`](https://github.com/JakePeralta7/Ampy3/blob/main/app/main.py) protects every `/api/*` route when `require_auth=true` (authentication enabled in Settings → Security or the setup wizard).
 
@@ -25,6 +26,7 @@ This page indexes the auto-generated reference for each router.
 | `trusted-cas` | [`app.api.trusted_cas`][app.api.trusted_cas] | `/api/v1/settings/trusted-cas` | Trusted custom CA certificate CRUD |
 | `syncs` | [`app.api.syncs`][app.api.syncs] | `/api/v1/syncs` | Manual sync trigger, status, history, diff |
 | `targets` | [`app.api.targets`][app.api.targets] | `/api/v1/targets` | Available sync target platforms |
+| `realtime` | [`app.api.websocket`][app.api.websocket] | `/api/v1/ws` | WebSocket channels: syncs, pipeline, dashboard snapshot/delta v1 |
 
 All routers are mounted in [`register_routers`][app.api.register_routers] (called from [`app/main.py`](https://github.com/JakePeralta7/Ampy3/blob/main/app/main.py)).
 
@@ -126,6 +128,16 @@ The FastAPI app is mounted on `app = FastAPI(...)` inside [`app/main.py`](https:
 ::: app.api.trusted_cas
     options:
       show_source: true
+
+### Realtime WebSockets
+
+::: app.api.websocket
+    options:
+      show_source: true
+      members:
+        - websocket_syncs
+        - websocket_pipeline
+        - websocket_dashboard
 
 ## CORS & auth
 

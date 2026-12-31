@@ -10,6 +10,20 @@ changes are recorded in git history and GitHub releases.
 
 ### Added
 
+- Backend realtime **dashboard WebSocket** (`/api/v1/ws/dashboard`, protocol
+  v1): authenticated owner-scoped channel with a complete authoritative
+  `dashboard.snapshot` (all `ScheduledSyncOut` rows newest first plus sanitized
+  source labels and `generated_at`), ordered `dashboard.delta` upsert/delete
+  batches after durable API and worker lifecycle changes, and ~30s
+  `dashboard.heartbeat` server-time frames. Snapshot/delta race ordering is
+  guarded by a per-connection held outbox and single writer; existing WS
+  Origin/session revalidation/lifetime/logout/secret-rotation rules apply.
+  Worker processes publish owner-scoped internal signals over Valkey
+  (`ampy3:dashboard:events`) consumed by a resilient lifespan-owned async
+  subscriber that queries fresh state and fans out locally; broker outages
+  fail open. REST schedule endpoints/protocols and `/ws/syncs` /
+  `/ws/pipeline/{id}` are unchanged. Protocol docs:
+  `docs/guides/realtime-dashboard.md`.
 - Dedicated top-level **Missing Artists** page (`/missing-artists`): always
   visible with setup/connection guidance when Lidarr is not configured,
   disabled, disconnected or paused by the credential circuit; when Lidarr is

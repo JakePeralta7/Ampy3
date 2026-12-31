@@ -1,7 +1,10 @@
 """WebSocket endpoints for real-time sync and pipeline updates."""
 
 import asyncio
+import json
 import logging
+from collections.abc import Awaitable, Callable
+from contextlib import suppress
 from typing import Any
 
 from fastapi import APIRouter
@@ -12,8 +15,18 @@ from app.auth.dependencies import SESSION_COOKIE
 from app.auth.tokens import verify_session
 from app.services.audit import log_security_event, set_audit_actor
 from app.services.crypto import get_session_signing_key
+from app.services.dashboard_protocol import (
+    DASHBOARD_HEARTBEAT_TYPE,
+    DASHBOARD_SNAPSHOT_TYPE,
+    dashboard_envelope,
+    utc_now_iso,
+)
+from app.services.dashboard_realtime import (
+    DASHBOARD_HEARTBEAT_SECONDS,
+    build_dashboard_snapshot,
+)
 from app.services.schedule_service import user_owns_schedule
-from app.services.websocket_manager import get_websocket_manager
+from app.services.websocket_manager import OutboundConnection, get_websocket_manager
 from app.settings_context import current_settings
 from app.startup import resolve_configured
 
@@ -152,8 +165,45 @@ async def _authenticate(websocket: WebSocket) -> dict[str, Any] | None:
     return user or None
 
 
+async def _dashboard_outbox_writer(
+    websocket: WebSocket,
+    outbox: OutboundConnection,
+    heartbeat_seconds: float,
+) -> None:
+    """Serialize dashboard sends and emit periodic heartbeats while idle."""
+    while True:
+        try:
+            message = await outbox.next_message(heartbeat_seconds)
+        except TimeoutError:
+            message = json.dumps(
+                dashboard_envelope(
+                    DASHBOARD_HEARTBEAT_TYPE,
+                    {"server_time": utc_now_iso()},
+                )
+            )
+        if message is None:
+            if outbox.overflowed:
+                with suppress(Exception):
+                    await websocket.close(code=1011, reason="Outbound buffer overflow")
+            return
+        try:
+            await websocket.send_text(message)
+        except Exception as exc:
+            logger.warning("Failed to send dashboard WebSocket message: %s", type(exc).__name__)
+            outbox.close()
+            with suppress(Exception):
+                await websocket.close()
+            return
+
+
 async def _serve_websocket(
-    websocket: WebSocket, user: dict[str, Any], subscription_type: str
+    websocket: WebSocket,
+    user: dict[str, Any],
+    subscription_type: str,
+    *,
+    outbox: OutboundConnection | None = None,
+    initial_message: Callable[[], Awaitable[str]] | None = None,
+    heartbeat_seconds: float | None = None,
 ) -> None:
     """Accept, register, and keep a socket alive with session revalidation.
 
@@ -166,18 +216,43 @@ async def _serve_websocket(
     the DB re-verification happens at most once per interval.
     The connection is also hard-capped at the session TTL so no socket
     outlives the session it was opened under.
+
+    Dashboard connections pass an :class:`OutboundConnection` and an initial
+    message factory. The socket is registered before the snapshot is built
+    (holding incoming deltas), the snapshot is sent first, then the outbox is
+    activated and a single writer task serializes all later deltas/heartbeats.
     """
     manager = get_websocket_manager()
     user_id = user["plex_user_id"]
+    heartbeat_interval = (
+        DASHBOARD_HEARTBEAT_SECONDS if heartbeat_seconds is None else heartbeat_seconds
+    )
     session_cap = max(int(getattr(current_settings(), "session_ttl_hours", 168) or 168) * 3600, 1)
     max_lifetime = WS_MAX_CONNECTION_SECONDS or session_cap
     revalidation_interval = float(WS_REVALIDATION_INTERVAL_SECONDS)
     loop = asyncio.get_running_loop()
     started_at = loop.time()
     last_revalidated_at = started_at
+    writer_task: asyncio.Task[None] | None = None
     try:
-        await manager.connect(websocket, subscription_type, user_id=user_id)
+        await manager.connect(websocket, subscription_type, user_id=user_id, outbox=outbox)
         logger.info(f"Client {user_id} connected to {subscription_type} WebSocket")
+        if outbox is not None:
+            try:
+                initial = await initial_message() if initial_message is not None else None
+            except Exception as exc:
+                logger.warning(
+                    "Failed to build %s snapshot: %s", subscription_type, type(exc).__name__
+                )
+                await websocket.close(code=1011, reason="Internal error")
+                return
+            if initial is not None:
+                await websocket.send_text(initial)
+            outbox.activate()
+            writer_task = asyncio.create_task(
+                _dashboard_outbox_writer(websocket, outbox, heartbeat_interval),
+                name=f"ampy3-{subscription_type}-writer",
+            )
         while True:
             now = loop.time()
             if now - last_revalidated_at >= revalidation_interval:
@@ -207,6 +282,12 @@ async def _serve_websocket(
     except Exception as e:
         logger.warning(f"WebSocket error in {subscription_type}: {e}")
     finally:
+        if writer_task is not None:
+            writer_task.cancel()
+            with suppress(asyncio.CancelledError):
+                await writer_task
+        if outbox is not None:
+            outbox.close()
         await manager.disconnect(websocket)
 
 
@@ -318,3 +399,49 @@ async def websocket_pipeline(websocket: WebSocket, sync_id: str):
         return
 
     await _serve_websocket(websocket, user, f"pipeline_{sync_id}")
+
+
+@router.websocket("/ws/dashboard")
+async def websocket_dashboard(websocket: WebSocket):
+    """Owner-scoped realtime dashboard channel (protocol v1).
+
+    On connect the socket receives one complete authoritative
+    ``dashboard.snapshot`` envelope containing every schedule for the
+    authenticated owner (same shape as ``GET /api/v1/schedules/``) plus the
+    sanitized source catalog. Later mutations arrive as owner-only
+    ``dashboard.delta`` envelopes (atomic upsert/delete batches) and
+    ``dashboard.heartbeat`` envelopes every ~30s.
+
+    Requires authentication via session cookie and the same Origin/CSWSH,
+    revalidation, lifetime cap, logout and secret-rotation rules as the other
+    realtime endpoints.
+    """
+    if not _origin_allowed(websocket):
+        await _reject(websocket, WS_CLOSE_BAD_ORIGIN, "Bad Origin", audit_reason="bad_origin")
+        return
+
+    user = await _authenticate(websocket)
+    if not user:
+        await _reject(
+            websocket,
+            WS_CLOSE_UNAUTHORIZED,
+            "Unauthorized",
+            audit_reason="unauthorized",
+        )
+        return
+
+    set_audit_actor(user)
+    user_id = user["plex_user_id"]
+    outbox = OutboundConnection()
+
+    async def _snapshot_message() -> str:
+        data = await build_dashboard_snapshot(user_id)
+        return json.dumps(dashboard_envelope(DASHBOARD_SNAPSHOT_TYPE, data))
+
+    await _serve_websocket(
+        websocket,
+        user,
+        "dashboard",
+        outbox=outbox,
+        initial_message=_snapshot_message,
+    )

@@ -4,7 +4,7 @@ import asyncio
 import logging
 import threading
 import time
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from concurrent.futures import TimeoutError as FuturesTimeoutError
 from contextlib import contextmanager, nullcontext
 from contextvars import ContextVar
@@ -142,6 +142,9 @@ class PipelineUOWError(RuntimeError):
 _active_pipeline_session: ContextVar[Session | None] = ContextVar(
     "ampy3_pipeline_uow_session", default=None
 )
+_after_commit_sync_callbacks: ContextVar[list[Callable[[], None]] | None] = ContextVar(
+    "ampy3_pipeline_uow_after_commit", default=None
+)
 
 
 def savepoint(db):  # noqa: ANN001, ANN202
@@ -182,6 +185,33 @@ def active_pipeline_session() -> Session:
 # pipeline-specific names above stay as the canonical spellings for the
 # worker pipeline itself; behaviour is identical (T61b extraction-lite).
 active_uow_session = active_pipeline_session
+
+
+def has_active_pipeline_session() -> bool:
+    """Whether an enclosing pipeline/sync unit of work owns the commit."""
+    return _active_pipeline_session.get() is not None
+
+
+def register_after_pipeline_commit(callback: Callable[[], None]) -> None:
+    """Run *callback* after the outermost pipeline/sync UoW commits.
+
+    Joined boundaries defer to the outermost boundary so callbacks never fire
+    for a rolled-back transaction.
+    """
+    callbacks = _after_commit_sync_callbacks.get()
+    if callbacks is None:
+        raise PipelineUOWError(
+            "register_after_pipeline_commit() called outside an active pipeline unit of work"
+        )
+    callbacks.append(callback)
+
+
+def _run_after_pipeline_commit_callbacks(callbacks: list[Callable[[], None]]) -> None:
+    for callback in callbacks:
+        try:
+            callback()
+        except Exception:
+            logger.warning("Pipeline UoW after-commit callback failed", exc_info=True)
 
 
 @contextmanager
@@ -225,6 +255,8 @@ def pipeline_uow(session_factory=None) -> Iterator[Session]:  # noqa: ANN001
     factory = session_factory if session_factory is not None else SessionLocal
     session = factory()
     token = _active_pipeline_session.set(session)
+    callbacks: list[Callable[[], None]] = []
+    cb_token = _after_commit_sync_callbacks.set(callbacks)
     _t0 = time.monotonic()
     try:
         yield session
@@ -236,8 +268,10 @@ def pipeline_uow(session_factory=None) -> Iterator[Session]:  # noqa: ANN001
         logger.debug("Pipeline UoW rolled back", exc_info=True)
         raise
     finally:
+        _after_commit_sync_callbacks.reset(cb_token)
         _active_pipeline_session.reset(token)
         session.close()
+    _run_after_pipeline_commit_callbacks(callbacks)
 
 
 # Alias: both names are used in prose for the same boundary.

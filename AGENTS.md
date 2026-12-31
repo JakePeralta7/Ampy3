@@ -98,6 +98,13 @@ helper); bump/lock/OpenAPI refresh and `vX.Y.Z` tag workflows are in
   Ecosystem ADRs live only in the master hub; Ampy3 keeps no repo-local ADRs under `docs/decisions/`.
   Ampy3-specific API-token usage stays in [`docs/guides/api-tokens.md`](docs/guides/api-tokens.md)
   under hub ADR 0022 and Ampy3's implementation profile in hub ADR 0033.
+- **Realtime dashboard:** `/api/v1/ws/dashboard` delivers all dashboard display
+  data (protocol v1 snapshot, owner-scoped deltas, heartbeat) over WebSocket so
+  the frontend needs no REST initial fetch/polling; worker changes reach the web
+  process over the internal Valkey channel `ampy3:dashboard:events` and the
+  lifespan-owned subscriber. See [`docs/guides/realtime-dashboard.md`](docs/guides/realtime-dashboard.md);
+  keep REST schedule endpoints intact for mutations/other pages and do not break
+  `/ws/syncs` or `/ws/pipeline/{id}`.
 - **Change hygiene:** use `git mv` for moves, update all references atomically, keep behavior changes
   out of file moves, and commit generated freshness outputs with their source.
 

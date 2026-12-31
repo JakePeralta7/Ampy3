@@ -53,6 +53,20 @@ def _reset_fingerprint_cache() -> None:
     _fp_check_cache = None
 
 
+def _notify_dashboard_schedule(user_id: str | None, schedule_id: int | None) -> None:
+    """Publish a worker-side dashboard change signal after a durable commit."""
+    if not user_id or schedule_id is None:
+        return
+    try:
+        from app.services.dashboard_realtime import publish_dashboard_change_sync
+
+        publish_dashboard_change_sync(user_id=user_id, schedule_ids=[schedule_id])
+    except Exception as exc:
+        logger.warning(
+            "Could not notify dashboard for sync %s: %s", schedule_id, type(exc).__name__
+        )
+
+
 def _verify_target_connection(ctx: SyncContext) -> None:
     """Pre-flight: verify the target is reachable before matching any tracks.
 
@@ -75,6 +89,7 @@ def _record_failed_run(ctx: SyncContext, error: str) -> None:
     failures before that claim exists (e.g. the pre-flight connection
     check). Never touches another execution's run.
     """
+    committed = False
     try:
         # Post-failure compensation runs after the pipeline UoW has exited
         # (and rolled back), so it deliberately uses a standalone
@@ -118,8 +133,11 @@ def _record_failed_run(ctx: SyncContext, error: str) -> None:
             run.status = "failed"
             run.error_message = error[:2000]
             db.flush()
+        committed = True
     except Exception:
         logger.warning("Failed to record failed SyncRun", exc_info=True)
+    if committed:
+        _notify_dashboard_schedule(getattr(ctx, "user_id", None), getattr(ctx, "sync_id", None))
 
 
 def _refresh_tls_if_changed() -> None:
@@ -349,7 +367,12 @@ def _spawn_target_children(  # noqa: PLR0913
         progress["pending_run_ids"] = pending_run_ids
         progress["started"] = True
     for tid in target_ids:
-        run_id, disposition = claim_target_run(sync_id, tid, execution_id)
+        run_id, disposition = claim_target_run(
+            sync_id,
+            tid,
+            execution_id,
+            owner_user_id=user_id,
+        )
         if disposition != "pending":
             if disposition == "dispatched":
                 spawned_any = True
@@ -361,7 +384,11 @@ def _spawn_target_children(  # noqa: PLR0913
         # Flip at claim time, before .delay(): the True result gates the
         # spawn, so a concurrent/redelivered attempt that lost the flip
         # enqueues nothing and touches no counter slot twice.
-        if not mark_run_dispatched(run_id):
+        try:
+            dispatched = mark_run_dispatched(run_id, owner_user_id=user_id, sync_id=sync_id)
+        except TypeError:
+            dispatched = mark_run_dispatched(run_id)
+        if not dispatched:
             if run_id in pending_run_ids:
                 pending_run_ids.remove(run_id)
             spawned_any = True
@@ -592,6 +619,7 @@ class SyncDispatch:
                     outcome.spawned_targets = _db_has_dispatched_child(sync_id, execution_id)
                     if registry_id is not None:
                         unregister_sync_task(registry_id, task.request.id)
+                    _notify_dashboard_schedule(user_id, sync_id)
                     outcome.status = "SUCCESS"
                     outcome.stats = {"matched": 0, "failed": 0}
                     outcome.sync_id = sync_id
@@ -615,6 +643,7 @@ class SyncDispatch:
                     progress=spawn_progress,
                 )
                 outcome.spawned_targets = spawned_any
+                _notify_dashboard_schedule(user_id, sync_id)
 
                 if registry_id is not None:
                     unregister_sync_task(registry_id, task.request.id)
@@ -763,6 +792,7 @@ class SyncDispatch:
                     if schedule_id is not None and dispatch_token:
                         for _run_id in compensable_run_ids:
                             decrement_dispatch_counter(int(schedule_id), str(dispatch_token))
+                    _notify_dashboard_schedule(user_id, effective_sync_id)
                     set_fetch_phase(
                         registry_id,
                         "failed",
@@ -784,6 +814,9 @@ class SyncDispatch:
                     exc,
                     playlist_url,
                     exc_info=True,
+                )
+                _notify_dashboard_schedule(
+                    user_id, _parent_effective_sync_id(sync_id, requested_sync_id, schedule_id)
                 )
                 # Carry the (possibly locally minted) execution_id into the
                 # retry message so per-target claims dedupe across attempts
@@ -982,6 +1015,7 @@ def sync_target_task(
                 _verify_target_connection(ctx)
 
             stats = pipeline.run_target(track_items or [])
+            _notify_dashboard_schedule(user_id, sync_id)
 
             log_event_sync(
                 event_type="sync.completed",

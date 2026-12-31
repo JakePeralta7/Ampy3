@@ -49,6 +49,35 @@ The pattern is implemented in [`ServiceBase`][app.services.base.ServiceBase].
       members:
         - TargetService
 
+### Dashboard realtime
+
+Dashboard WebSocket protocol v1 envelopes and the owner-scoped delta/bridge
+layer. See [Realtime dashboard WebSocket](../guides/realtime-dashboard.md).
+
+::: app.services.dashboard_protocol
+    options:
+      show_source: true
+
+::: app.services.dashboard_realtime
+    options:
+      show_source: true
+      members:
+        - DashboardSubscriber
+        - build_dashboard_snapshot
+        - notify_dashboard_change
+        - publish_dashboard_change_sync
+        - parse_dashboard_signal
+
+### WebSocket manager
+
+::: app.services.websocket_manager
+    options:
+      show_source: true
+      members:
+        - OutboundConnection
+        - WebSocketConnectionManager
+        - get_websocket_manager
+
 ### Scheduler
 
 ::: app.services.scheduler

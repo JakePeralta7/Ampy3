@@ -6,6 +6,26 @@ from types import SimpleNamespace
 from app.worker import recovery
 
 
+class _FakeScalars:
+    def __init__(self, rows):
+        self._rows = rows
+
+    def all(self):
+        return list(self._rows)
+
+
+class _FakeResult:
+    def __init__(self, rows, rows_for_all=None):
+        self._rows = rows
+        self._rows_for_all = rows_for_all if rows_for_all is not None else rows
+
+    def scalars(self):
+        return _FakeScalars(self._rows)
+
+    def all(self):
+        return list(self._rows_for_all)
+
+
 class _FakeSession:
     def __init__(self, rowcount: int) -> None:
         self.rowcount = rowcount
@@ -20,7 +40,11 @@ class _FakeSession:
 
     def execute(self, stmt):
         self.statements.append(stmt)
-        return SimpleNamespace(rowcount=self.rowcount)
+        # RETURNING gives back the updated sync_ids (one row per recovered run).
+        if len(self.statements) == 1:
+            return _FakeResult(list(range(1, self.rowcount + 1)))
+        # Owner lookup for notification: no owners, so no publish.
+        return _FakeResult([], rows_for_all=[])
 
     def commit(self) -> None:
         self.committed = True
@@ -33,7 +57,7 @@ def test_reap_marks_stale_running_runs_failed():
 
     assert recovered == 3
     assert session.committed
-    (stmt,) = session.statements
+    stmt = session.statements[0]
     compiled = stmt.compile()
     assert compiled.params["status"] == "failed"
     # Only runs still marked running are touched.
@@ -74,7 +98,7 @@ def test_cutoff_filters_on_created_at_and_running_status():
 
     recovery.reap_orphaned_runs(session_factory=lambda: session)
 
-    (stmt,) = session.statements
+    stmt = session.statements[0]
     where = str(stmt.whereclause)
     assert "sync_runs.status" in where
     assert "sync_runs.created_at" in where

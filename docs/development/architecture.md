@@ -83,6 +83,29 @@ When `web/dist/` exists, FastAPI:
 
 This means you can deploy Ampy3 behind a single reverse proxy — no separate static-file server.
 
+## Realtime dashboard bridge
+
+The dashboard WebSocket (`/api/v1/ws/dashboard`) is owner-scoped and sends a
+complete protocol v1 snapshot on connect, then ordered `dashboard.delta`
+batches and ~30s heartbeats (contract:
+[Realtime dashboard WebSocket](../guides/realtime-dashboard.md)). Web-process
+mutations broadcast deltas directly to
+local sockets through `WebSocketConnectionManager`; each dashboard connection
+uses an `OutboundConnection` held until its snapshot is sent so deltas cannot
+race ahead of the snapshot and all later sends are serialized by one writer
+task.
+
+Because Celery workers run in a separate process/container, worker lifecycle
+code publishes only a small internal signal (`v`, `user_id`, `schedule_ids`,
+`deleted_ids`) to the Valkey channel `ampy3:dashboard:events` after durable
+commits. The API lifespan owns `DashboardSubscriber`, a resilient async
+subscriber that validates messages, queries fresh owner-scoped schedule state
+through the async engine and broadcasts to that owner's local sockets. Broker
+outages fail open (logged, never failing mutations/tasks), and web-process
+direct broadcasts do not publish to the channel, avoiding duplicate delivery.
+Existing `/api/v1/ws/syncs` and `/api/v1/ws/pipeline/{sync_id}` channels keep
+their previous protocol and behavior.
+
 ## CORS
 
 CORS is handled by a dynamic middleware (`app/core/cors.py`) that is registered at import time but reads the current `require_auth` and `app_url` settings from the settings object on every request. This avoids the "Cannot add middleware after an application has started" error while still honouring runtime changes to the DB-backed settings.

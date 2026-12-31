@@ -53,6 +53,10 @@ from app.schemas.system import HealthResponse, ReadinessResponse
 from app.services import get_sync_target
 from app.services.audit import log_security_event, set_audit_actor
 from app.services.crypto import get_session_signing_key
+from app.services.dashboard_realtime import (
+    start_dashboard_subscriber,
+    stop_dashboard_subscriber,
+)
 from app.services.scheduler import SchedulerService
 from app.services.trusted_cas import refresh_tls_context
 from app.settings import settings, settings_snapshot
@@ -268,9 +272,19 @@ async def lifespan(app: FastAPI):
     except Exception as e:
         logger.warning("Failed to start APScheduler: %s", e)
 
+    try:
+        start_dashboard_subscriber()
+    except Exception as e:
+        logger.warning("Failed to start dashboard realtime subscriber: %s", e)
+
     yield
 
     # Shutdown
+    try:
+        await stop_dashboard_subscriber()
+    except Exception as e:
+        logger.warning("Failed to stop dashboard realtime subscriber: %s", e)
+
     try:
         await SchedulerService.stop()
     except Exception as e:

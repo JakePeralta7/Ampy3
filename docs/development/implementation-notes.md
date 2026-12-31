@@ -121,6 +121,18 @@ root; the deployable app lives in flat `app/`.
   a stored owner matches only exact issuer + subject; OIDC sessions carry an
   empty Plex token and logout is Ampy3-local. `require_auth`/Plex SSO defaults
   are unchanged.
+- **Realtime dashboard WebSocket**: `/api/v1/ws/dashboard` is the no-REST
+  display contract (protocol v1 snapshot/delta/heartbeat; see
+  `docs/guides/realtime-dashboard.md`). Web mutations broadcast locally via
+  `app.services.dashboard_realtime` without publishing to the worker bridge;
+  worker code publishes `{v, user_id, schedule_ids, deleted_ids}` signals to
+  Valkey channel `ampy3:dashboard:events`, and the lifespan-owned
+  `DashboardSubscriber` validates them and queries fresh owner-scoped rows.
+  Snapshots are sent before buffered deltas via `OutboundConnection`; do not
+  bypass it or send directly from broadcast paths on the dashboard channel.
+  For the future frontend, Vite currently proxies HTTP `/api` only — WebSocket
+  upgrades under `/api/v1/ws/dashboard` need `ws: true` (or a dedicated `/ws`
+  proxy), and reverse proxies must forward `Upgrade`/`Connection` headers.
 - **CORS**: When `require_auth=true`, only the configured `app_url` origin
   (Settings → Server) is allowed. Otherwise `*` (no credentials).
 - **Docs site**: MkDocs + Material + mkdocstrings under `docs/` (built to

@@ -114,6 +114,7 @@ nav:
       - guides/explore.md
       - guides/auth.md
       - guides/api-tokens.md
+      - guides/realtime-dashboard.md
   - Integrations:
       - integrations/dispatch.md
       - integrations/lidarr.md

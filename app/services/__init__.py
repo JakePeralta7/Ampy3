@@ -8,6 +8,12 @@ import logging
 from typing import TYPE_CHECKING, Any
 
 from app.services.celery import CeleryService
+from app.services.dashboard_realtime import (
+    get_dashboard_subscriber,
+    reset_dashboard_subscriber,
+    start_dashboard_subscriber,
+    stop_dashboard_subscriber,
+)
 from app.services.target import TargetService
 from app.services.valkey import ValkeyService
 from app.services.websocket_manager import get_websocket_manager, reset_websocket_manager
@@ -31,6 +37,7 @@ def reset_services() -> None:
     CeleryService.reset()
     ValkeyService.reset()
     reset_websocket_manager()
+    reset_dashboard_subscriber()
     reset_clients()
     reset_settings_service()
     reset_match_rule_service()
@@ -130,5 +137,9 @@ __all__ = [
     "get_match_rule_service",
     "get_sync_service",
     "get_websocket_manager",
+    "get_dashboard_subscriber",
+    "start_dashboard_subscriber",
+    "stop_dashboard_subscriber",
+    "reset_dashboard_subscriber",
     "reset_websocket_manager",
 ]

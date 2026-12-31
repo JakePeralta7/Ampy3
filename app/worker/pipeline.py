@@ -292,12 +292,28 @@ def _classify_run(run: SyncRun | None) -> tuple[int | None, str]:
     return run.id, "terminal"
 
 
+def _publish_dashboard_signal(owner_user_id: str | None, sync_id: int | None) -> None:
+    if not owner_user_id or sync_id is None:
+        return
+    try:
+        from app.services.dashboard_realtime import publish_dashboard_change_sync
+
+        publish_dashboard_change_sync(user_id=str(owner_user_id), schedule_ids=[int(sync_id)])
+    except Exception as exc:
+        logger.warning(
+            "Could not publish dashboard lifecycle signal for sync %s: %s",
+            sync_id,
+            type(exc).__name__,
+        )
+
+
 def claim_target_run(
     sync_id: int,
     target_id: str,
     execution_id: str | None,
     *,
     session_factory=None,  # noqa: ANN001
+    owner_user_id: str | None = None,
 ) -> tuple[int | None, str]:
     """Claim the per-target SyncRun for this execution before spawning its child.
 
@@ -391,14 +407,25 @@ def claim_target_run(
         )
         if run is None:  # pragma: no cover - defensive
             db.commit()
+            _publish_dashboard_signal(owner_user_id, sync_id)
             return None, "pending"
-        if run.status == "pending":
+        pending_claimed = run.status == "pending"
+        if pending_claimed:
             _record_run_tracks(db, run, sync_id)
         db.commit()
-        return _classify_run(run)
+        disposition = _classify_run(run)
+        if pending_claimed and disposition[1] == "pending":
+            _publish_dashboard_signal(owner_user_id, sync_id)
+        return disposition
 
 
-def mark_run_dispatched(run_id: int | None, *, session_factory=None) -> bool:  # noqa: ANN001
+def mark_run_dispatched(
+    run_id: int | None,
+    *,
+    session_factory=None,  # noqa: ANN001
+    owner_user_id: str | None = None,
+    sync_id: int | None = None,
+) -> bool:
     """Flip a claimed ``pending`` run to ``running`` at claim time, before ``.delay()``.
 
     The parent flips *before* enqueueing so the transition itself is the
@@ -426,7 +453,10 @@ def mark_run_dispatched(run_id: int | None, *, session_factory=None) -> bool:  #
             .values(status="running")
         )
         db.commit()
-        return (result.rowcount or 0) > 0
+        dispatched = (result.rowcount or 0) > 0
+    if dispatched:
+        _publish_dashboard_signal(owner_user_id, sync_id)
+    return dispatched
 
 
 def rollback_run_dispatched(run_id: int | None, *, session_factory=None) -> bool:  # noqa: ANN001
