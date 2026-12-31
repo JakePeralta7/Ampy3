@@ -235,6 +235,7 @@ uv run lint-imports
 uv run python -m ampy3_client --check
 uv run python scripts/check_openapi_contract.py
 uv run python scripts/generate_models.py   # then commit models/_generated.py
+uv run python scripts/generate_models.py --check
 uv run pytest -q
 uv build --no-sources
 uv run python scripts/check_wheel.py
@@ -242,7 +243,10 @@ uv run python scripts/check_wheel.py
 
 `scripts/check_wheel.py` validates the wheel contents/metadata and that the
 single sdist matches the project name/version with POSIX/pax tar headers
-(GNU-style sdists are rejected).
+(GNU-style sdists are rejected). The dev scripts delegate generic codegen,
+contract-check and distribution-check mechanics to the exact-pinned
+`quoin-devtools` package while keeping Ampy3's paths, generator options and
+required generated-model entry.
 
 The generated models read `contracts/openapi-v1.json` from the Ampy3 repository
 root; never edit `src/ampy3_client/models/_generated.py` by hand.

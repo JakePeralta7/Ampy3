@@ -23,7 +23,7 @@ like `mcp/ampy3-mcp` will. It is **not** a uv workspace member: do not add
 - Tests: `uv run pytest -q` (no network, no real sleeps).
 - Regenerate wire models: `uv run python scripts/generate_models.py`; commit the
   result and keep `git diff --exit-code -- src/ampy3_client/models/_generated.py`
-  clean.
+  clean. `--check` verifies freshness without rewriting.
 - Build: `uv build --no-sources`, then `uv run python scripts/check_wheel.py`
   (validates the wheel and that the sdist uses POSIX/pax tar headers).
 
@@ -49,12 +49,15 @@ like `mcp/ampy3-mcp` will. It is **not** a uv workspace member: do not add
 - `src/ampy3_client/client.py` -- `Ampy3Client` / `AsyncAmpy3Client`.
 - `src/ampy3_client/testing.py` -- fake transports and response builders for
   consumers' tests.
-- `scripts/generate_models.py` -- reads `../../contracts/openapi-v1.json`,
-  writes `models/_generated.py`.
+- `scripts/generate_models.py` -- thin adapter over
+  `quoin_devtools.client` codegen/freshness helpers; reads
+  `../../contracts/openapi-v1.json`, writes `models/_generated.py`.
 - `scripts/check_openapi_contract.py` -- registry vs snapshot coverage,
-  security reachability, path parameters and model checks.
-- `scripts/check_wheel.py` -- wheel contents/metadata and sdist name/pax-header
-  gate after a build.
+  security reachability, path parameters and model checks, delegating generic
+  OpenAPI/contract helpers to `quoin_devtools.client`/`openapi`.
+- `scripts/check_wheel.py` -- thin adapter over `quoin_devtools.client`
+  wheel/sdist inspection plus Ampy3's required generated-model entry and
+  host CLI output.
 
 Layering (enforced by import-linter): models at the bottom, then errors,
 transport, registry, executor, pagination, resources, client. `models` never

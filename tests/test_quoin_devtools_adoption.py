@@ -2,10 +2,13 @@
 
 Ampy3 keeps host-owned configuration (its migration exemption registry and
 repo-root-anchored paths, verify COMMANDS table, CI-only step exclusions,
-PostgreSQL image/credential config and DATABASE_* environment mapping); the
-generic AST lint rules, waivers/exemptions, CLI, workflow parsing and parity
-comparison, argv step runner and PostgreSQL container/database context come
-from the exact-pinned package.
+PostgreSQL image/credential config and DATABASE_* environment mapping,
+OpenAPI bootstrap/catch-all filter and committed target path, and the client
+generator/contract/wheel policies); the generic AST lint rules,
+waivers/exemptions, CLI, workflow parsing and parity comparison, argv step
+runner and PostgreSQL container/database context, OpenAPI JSON render/check/
+export, and client codegen/contract/distribution helpers come from the
+exact-pinned package.
 """
 
 from __future__ import annotations
@@ -24,6 +27,11 @@ ROOT = Path(__file__).resolve().parents[1]
 MIGRATION_LINT_SCRIPT = ROOT / "scripts" / "migration_lint.py"
 CI_PARITY_TEST = ROOT / "tests" / "test_ci_parity.py"
 VERIFY_SCRIPT = ROOT / "tools" / "verify.py"
+EXPORT_OPENAPI_SCRIPT = ROOT / "tools" / "export_openapi.py"
+CLIENT_DIR = ROOT / "clients" / "python"
+GENERATE_MODELS_SCRIPT = CLIENT_DIR / "scripts" / "generate_models.py"
+CONTRACT_SCRIPT = CLIENT_DIR / "scripts" / "check_openapi_contract.py"
+WHEEL_SCRIPT = CLIENT_DIR / "scripts" / "check_wheel.py"
 QUOIN_DEVTOOLS_WHEEL_HASH = (
     "sha256:2475df95a42c1e2f793225ce7522ed4ff9b7e78955f7f11a63e53da558aa5e44"
 )
@@ -367,3 +375,142 @@ def test_verify_script_keeps_ampy3_host_configuration() -> None:
     assert "def run_step" not in source
     assert "def read_postgres_image" not in source
     assert "def docker_available" not in source
+
+
+def test_client_subproject_dev_pin_and_pypi_lock() -> None:
+    project = tomllib.loads((CLIENT_DIR / "pyproject.toml").read_text(encoding="utf-8"))
+    dev_dependencies = project["dependency-groups"]["dev"]
+    quoin = [
+        dependency
+        for dependency in dev_dependencies
+        if dependency.lower().replace("_", "-").startswith("quoin-devtools")
+    ]
+    assert quoin == ["quoin-devtools==0.1.0"]
+    lock = tomllib.loads((CLIENT_DIR / "uv.lock").read_text(encoding="utf-8"))
+    packages = [entry for entry in lock["package"] if entry["name"] == "quoin-devtools"]
+    assert len(packages) == 1
+    package = packages[0]
+    assert package["version"] == "0.1.0"
+    assert package["source"] == {"registry": "https://pypi.org/simple"}
+    assert package.get("dependencies", []) == []
+    artifacts = [package["sdist"], *package["wheels"]]
+    assert artifacts
+    assert all(
+        artifact["url"].startswith("https://files.pythonhosted.org/") for artifact in artifacts
+    )
+    assert package["wheels"][0]["hash"] == QUOIN_DEVTOOLS_WHEEL_HASH
+
+
+def test_export_openapi_script_delegates_render_and_export_to_package() -> None:
+    source = EXPORT_OPENAPI_SCRIPT.read_text(encoding="utf-8")
+    assert "from quoin_devtools.openapi import" in source
+    for symbol in ("build_openapi", "export_openapi", "render_json"):
+        assert symbol in source, symbol
+    for duplicate in (
+        "def check_rendered",
+        "def write_rendered",
+        "def export_openapi",
+        "json.dumps",
+        "import json",
+    ):
+        assert duplicate not in source, duplicate
+    assert 'TARGET = ROOT / "contracts" / "openapi-v1.json"' in source
+    assert "def _drop_spa_catchall() -> None:" in source
+    assert "sys.path.insert(0, str(ROOT))" in source
+    assert 'os.environ.setdefault("DATABASE_USERNAME", "ampy3-test")' in source
+    assert 'os.environ.setdefault("DATABASE_PASSWORD", "ampy3-test-password")' in source
+    assert "from app.main import app" in source
+    assert 'check="--check" in arguments' in source
+
+
+def test_generate_models_script_delegates_generic_codegen_to_package() -> None:
+    source = GENERATE_MODELS_SCRIPT.read_text(encoding="utf-8")
+    assert "from quoin_devtools.client import" in source
+    for symbol in (
+        "CodegenConfig",
+        "build_generator_command",
+        "codegen_main",
+        "render_generated",
+    ):
+        assert symbol in source, symbol
+    for duplicate in (
+        "def _model_names",
+        "def _append_all",
+        "def _ruff",
+        "def build_generator_command",
+        "import ast",
+        "import subprocess",
+        "datamodel_code_generator",
+    ):
+        assert duplicate not in source, duplicate
+    assert "ROOT = Path(__file__).resolve().parents[3]" in source
+    assert 'OPENAPI_PATH = ROOT / "contracts" / "openapi-v1.json"' in source
+    assert "GENERATOR_OPTIONS = (" in source
+    assert "CODEGEN_CONFIG = CodegenConfig(" in source
+    assert 'ruff_target_version="py314"' in source
+    assert "ruff_unsafe_fixes=True" in source
+    assert "append_all=True" in source
+
+
+def test_contract_script_delegates_generic_checks_to_package() -> None:
+    source = CONTRACT_SCRIPT.read_text(encoding="utf-8")
+    assert "from quoin_devtools.client import" in source
+    for symbol in (
+        "ContractReport",
+        "bearer_reachable",
+        "check_generated_model",
+        "check_operation_path_parameters",
+        "request_schema",
+        "schema_index",
+        "success_schema",
+    ):
+        assert symbol in source, symbol
+    assert "from quoin_devtools.openapi import iter_operations" in source
+    for duplicate in (
+        "def _bearer_reachable",
+        "def _declared_path_parameters",
+        "def _resolve_ref",
+        "def _request_schema",
+        "def _success_schema",
+        "def _normalize",
+        "def _schema_index",
+        "def _check_root_model",
+        "HTTP_METHODS =",
+        "from pydantic import RootModel",
+        "import re",
+    ):
+        assert duplicate not in source, duplicate
+    assert "ROOT = Path(__file__).resolve().parents[3]" in source
+    assert 'OPENAPI_PATH = ROOT / "contracts" / "openapi-v1.json"' in source
+    assert "default_registry()" in source
+    assert "registry.validate()" in source
+    assert "def format_report(report: ContractReport) -> str:" in source
+    assert '"--openapi"' in source
+
+
+def test_check_wheel_script_delegates_distribution_checks_to_package() -> None:
+    source = WHEEL_SCRIPT.read_text(encoding="utf-8")
+    assert "from quoin_devtools.client import" in source
+    for symbol in ("DistributionSpec", "check_distributions", "spec_from_pyproject"):
+        assert symbol in source, symbol
+    for duplicate in (
+        "def _check_wheel",
+        "def _check_sdist_headers",
+        "def _metadata",
+        "def _sdist_filename",
+        "_GNU_TAR_MAGIC",
+        "import gzip",
+        "import tarfile",
+        "import tomllib",
+        "import zipfile",
+        "import zlib",
+    ):
+        assert duplicate not in source, duplicate
+    assert "PROJECT_DIR = Path(__file__).resolve().parents[1]" in source
+    assert 'DIST_DIR = PROJECT_DIR / "dist"' in source
+    assert 'PACKAGE = "ampy3_client"' in source
+    assert '"ampy3_client/models/_generated.py"' in source
+    assert "require_sdist_pax_headers=True" in source
+    assert "def main() -> int:" in source
+    assert "distribution check failed:" in source
+    assert "wheel OK:" in source

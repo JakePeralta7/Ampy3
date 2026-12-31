@@ -6,6 +6,8 @@ import importlib.util
 import sys
 from pathlib import Path
 
+from quoin_devtools import client as shared_client
+
 PROJECT_DIR = Path(__file__).resolve().parents[1]
 REPO_ROOT = PROJECT_DIR.parents[1]
 
@@ -51,3 +53,62 @@ def test_build_command_is_relative_to_the_repo_root(tmp_path) -> None:
     assert command[1:3] == ["-m", "datamodel_code_generator"]
     assert "contracts/openapi-v1.json" in command
     assert str(output) == command[-1]
+
+
+def test_codegen_config_keeps_ampy3_generator_and_formatter_policy() -> None:
+    module = _load("generate_models")
+    config = module.CODEGEN_CONFIG
+    assert isinstance(config, shared_client.CodegenConfig)
+    assert config.root == REPO_ROOT
+    assert config.input_path == Path("contracts/openapi-v1.json")
+    assert config.output_path == module.DEFAULT_OUTPUT
+    assert config.generator_options == module.GENERATOR_OPTIONS
+    assert config.ruff_line_length == 100
+    assert config.ruff_select == "E,W,F,I,UP,B,C4"
+    assert config.ruff_target_version == "py314"
+    assert config.ruff_ignore == ("E501",)
+    assert config.ruff_unsafe_fixes is True
+    assert config.append_all is True
+    assert module.build_generator_command is shared_client.build_generator_command
+    assert module.codegen_main is shared_client.codegen_main
+    assert module.render_generated is shared_client.render_generated
+
+
+def test_script_delegates_codegen_mechanics_to_shared_package() -> None:
+    source = (PROJECT_DIR / "scripts" / "generate_models.py").read_text(encoding="utf-8")
+    assert "from quoin_devtools.client import" in source
+    for duplicate in (
+        "def _model_names",
+        "def _append_all",
+        "def _ruff",
+        "import ast",
+        "import subprocess",
+        "datamodel_code_generator",
+    ):
+        assert duplicate not in source, duplicate
+
+
+def test_main_forwards_output_and_check_to_shared_cli(monkeypatch) -> None:
+    module = _load("generate_models")
+    calls: list[tuple[object, list[str]]] = []
+
+    def fake_main(config: object, argv: list[str]) -> int:
+        calls.append((config, argv))
+        return 7
+
+    monkeypatch.setattr(module, "codegen_main", fake_main)
+    assert module.main(["--output", "models.py", "--check"]) == 7
+    assert calls == [(module.CODEGEN_CONFIG, ["--output", "models.py", "--check"])]
+
+
+def test_render_wrapper_uses_configured_generator(tmp_path, monkeypatch) -> None:
+    module = _load("generate_models")
+    calls: list[tuple[object, Path]] = []
+    monkeypatch.setattr(
+        module,
+        "render_generated",
+        lambda config, output: calls.append((config, output)),
+    )
+    target = tmp_path / "models.py"
+    module.render(target)
+    assert calls == [(module.CODEGEN_CONFIG, target)]

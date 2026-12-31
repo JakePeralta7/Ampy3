@@ -9,14 +9,27 @@ After rewriting it, run `pnpm run gen:api` in web/ to refresh schema.d.ts.
 Runs with dummy, non-secret env only (mirroring tests/conftest.py): importing
 the app constructs Settings, which requires DATABASE_USERNAME/DATABASE_PASSWORD,
 but no database connection is made -- the lifespan never runs here.
+
+Generic deterministic JSON rendering/checks and the write-versus-check export
+come from the exact-pinned ``quoin-devtools`` package (``quoin_devtools.openapi``);
+Ampy3 keeps its bootstrap env, repo-root paths and SPA catch-all route filter,
+and the ``--check`` exit status. The package owns the write/check diagnostics:
+``wrote ...`` and ``... is up to date`` go to stdout, stale messages go to
+stderr.
 """
 
 from __future__ import annotations
 
-import json
 import os
 import sys
+from collections.abc import Sequence
 from pathlib import Path
+
+from quoin_devtools.openapi import (
+    build_openapi,
+    export_openapi,
+    render_json,
+)
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
@@ -41,22 +54,27 @@ def _drop_spa_catchall() -> None:
             app.router.routes.remove(route)
 
 
-def render() -> str:
+def _load_app() -> object:
     _drop_spa_catchall()
-    return json.dumps(app.openapi(), indent=2, sort_keys=True) + "\n"
+    return app
 
 
-def main() -> int:
-    current = render()
-    if "--check" in sys.argv[1:]:
-        stored = TARGET.read_text(encoding="utf-8") if TARGET.exists() else ""
-        if stored != current:
-            print(f"{TARGET.relative_to(ROOT)} is stale; run tools/export_openapi.py")
-            return 1
-        return 0
-    TARGET.write_text(current, encoding="utf-8", newline="\n")
-    print(f"wrote {TARGET.relative_to(ROOT)}")
-    return 0
+def render() -> str:
+    return render_json(build_openapi(_load_app))
+
+
+def _display() -> str:
+    return TARGET.relative_to(ROOT).as_posix() if TARGET.is_relative_to(ROOT) else str(TARGET)
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    arguments = sys.argv[1:] if argv is None else argv
+    return export_openapi(
+        TARGET,
+        _load_app,
+        check="--check" in arguments,
+        display=_display(),
+    )
 
 
 if __name__ == "__main__":

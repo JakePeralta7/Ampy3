@@ -9,6 +9,8 @@ from dataclasses import replace
 from pathlib import Path
 
 from pydantic import BaseModel
+from quoin_devtools import client as shared_client
+from quoin_devtools import openapi as shared_openapi
 
 from ampy3_client.models import _generated
 from ampy3_client.operations import default_registry
@@ -80,7 +82,7 @@ def test_a_snapshot_path_parameter_must_be_declared() -> None:
     snapshot["paths"]["/api/v1/schedules/{sync_id}"]["get"]["parameters"] = []
     report = module.check_contract(default_registry(), snapshot)
     assert any(
-        "sync_id" in failure and "not declared in the snapshot" in failure
+        "sync_id" in failure and "not declared in the contract operation" in failure
         for failure in report.failures
     )
 
@@ -135,7 +137,9 @@ def test_path_item_level_parameters_are_recognized() -> None:
         document["parameters"],
     )
     report = module.check_contract(default_registry(), snapshot)
-    assert not any("not declared in the snapshot" in failure for failure in report.failures)
+    assert not any(
+        "not declared in the contract operation" in failure for failure in report.failures
+    )
 
 
 def test_a_snapshot_schema_without_a_registry_model_fails() -> None:
@@ -150,3 +154,39 @@ def test_a_snapshot_request_body_without_a_registry_model_fails() -> None:
     operation = replace(default_registry().get("match_rules.create"), request_model=None)
     report = module.check_contract(OperationRegistry([operation]), _snapshot())
     assert any("registry has no model" in failure for failure in report.failures)
+
+
+def test_a_root_model_with_mismatched_array_items_fails() -> None:
+    module = _load()
+    snapshot = _snapshot()
+    snapshot["paths"]["/api/v1/explore/moods"]["get"]["responses"]["200"]["content"][
+        "application/json"
+    ]["schema"] = {"type": "array", "items": {"type": "string"}}
+    report = module.check_contract(default_registry(), snapshot)
+    assert any("is not a list[str]" in failure for failure in report.failures)
+
+
+def test_script_delegates_generic_contract_helpers_to_shared_package() -> None:
+    module = _load()
+    source = (PROJECT_DIR / "scripts" / "check_openapi_contract.py").read_text(encoding="utf-8")
+    assert issubclass(module.ContractReport, shared_client.ContractReport)
+    assert module.bearer_reachable is shared_client.bearer_reachable
+    assert module.check_operation_path_parameters is shared_client.check_operation_path_parameters
+    assert module.check_generated_model is shared_client.check_generated_model
+    assert module.request_schema is shared_client.request_schema
+    assert module.schema_index is shared_client.schema_index
+    assert module.success_schema is shared_client.success_schema
+    assert module.iter_operations is shared_openapi.iter_operations
+    for duplicate in (
+        "def _bearer_reachable",
+        "def _declared_path_parameters",
+        "def _resolve_ref",
+        "def _request_schema",
+        "def _success_schema",
+        "def _normalize",
+        "def _schema_index",
+        "def _check_root_model",
+        "from pydantic import RootModel",
+        "import re",
+    ):
+        assert duplicate not in source, duplicate

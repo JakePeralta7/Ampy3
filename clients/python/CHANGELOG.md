@@ -8,6 +8,28 @@ the Ampy3 API path major.
 
 ### Changed
 
+- Development scripts now use the exact-pinned dev dependency
+  `quoin-devtools==0.1.0` (PyPI, zero core runtime dependencies; `uv.lock`
+  refreshed): `scripts/generate_models.py` delegates deterministic generator
+  command construction, isolated ruff formatting/lint fixing, `__all__`
+  export, generated-file freshness checking and the `--output` CLI to
+  `quoin_devtools.client` while preserving the pinned
+  `datamodel-code-generator` options and model export policy, and adds a
+  `--check` flag that verifies freshness without rewriting;
+  `scripts/check_openapi_contract.py` delegates schema/ref/path-parameter/
+  bearer-reachability/request-response/generated-model checks to
+  `quoin_devtools.client` and operation iteration to `quoin_devtools.openapi`
+  while preserving the Ampy3 operation registry, model-none policy and exact
+  operator report layout/counts; delegated diagnostics now use package
+  "contract" wording (`not declared in the contract operation`,
+  `has no schema in the contract`, `contract schema does not`) instead of the
+  earlier "snapshot" wording; `scripts/check_wheel.py` delegates wheel/sdist
+  metadata, contents, filename and POSIX/pax tar-header checks to
+  `quoin_devtools.client` while preserving Ampy3's project/dist paths,
+  required generated-model entry and exact CLI output/exit code. Generated
+  wire models are unchanged; the documented script dev requirements and
+  `publish-ampy3-client.yml` inspection environment now ensure
+  `quoin-devtools` is installed.
 - Build backend upgraded to `uv_build` 0.14.x, producing pax source
   distributions with POSIX tar headers (PyPI's GNU-tar deprecation);
   `scripts/check_wheel.py` now validates the sdist name and headers too.

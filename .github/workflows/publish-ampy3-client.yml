@@ -66,6 +66,10 @@ jobs:
             exit 1
           fi
 
+      - name: Install client dev environment
+        working-directory: clients/python
+        run: uv sync --frozen --group dev
+
       - name: Build (no local sources)
         working-directory: clients/python
         run: uv build --no-sources
@@ -76,7 +80,7 @@ jobs:
       # wheel and sdist may reach PyPI.
       - name: Inspect distributions
         working-directory: clients/python
-        run: python scripts/check_wheel.py
+        run: uv run --frozen --group dev python scripts/check_wheel.py
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

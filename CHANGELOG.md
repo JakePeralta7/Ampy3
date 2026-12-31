@@ -88,7 +88,33 @@ changes are recorded in git history and GitHub releases.
   `postgresql+psycopg` URL, fail-closed no-database guidance and `DATABASE_*`
   environment mapping; the CI workflow, COMMANDS table and lockfile exports are
   unchanged. Adoption/pin, verification-adapter and temp-repo regression tests
-  added.
+  added. OpenAPI snapshot export and the `ampy3-client` dev scripts now use
+  the same `quoin-devtools==0.1.0` package: `tools/export_openapi.py`
+  delegates deterministic JSON rendering and write/check export to
+  `quoin_devtools.openapi` while keeping its dummy-env bootstrap, repo-root
+  target and SPA catch-all filter; the package now owns write/check
+  diagnostics (`wrote ...` and `... is up to date` on stdout, stale messages on
+  stderr) while exit codes and target display are unchanged.
+  `clients/python/scripts/generate_models.py` delegates generator command
+  construction, isolated ruff cleanup, freshness checking and CLI parsing to
+  `quoin_devtools.client` while keeping Ampy3's pinned generator options and
+  model export policy; its CLI now also supports `--check` to verify freshness
+  without rewriting, and its documented dev requirements include
+  `quoin-devtools`. `check_openapi_contract.py` delegates schema/ref/path/
+  bearer/request-response and generated-model checks to
+  `quoin_devtools.client`/`openapi` while keeping the registry, model-none
+  policy and exact operator report layout/counts; delegated diagnostics now
+  use package "contract" wording (for example `not declared in the contract
+  operation`, `has no schema in the contract`, `contract schema does not`)
+  instead of Ampy3's earlier "snapshot" wording. `check_wheel.py` delegates
+  wheel/sdist inspection plus pax-header checks to `quoin_devtools.client`
+  while keeping Ampy3's paths, required generated-model entry and exact CLI
+  output/exit code. `clients/python` now carries the exact dev-dependency pin
+  with a refreshed lockfile, and the `publish-ampy3-client.yml` build job now
+  installs the locked client dev environment and runs `check_wheel.py` through
+  `uv run --frozen --group dev` before artifact upload; the root CI workflow,
+  root lockfile exports and committed OpenAPI/TypeScript/model artifacts are
+  unchanged.
 - Structured logging, log redaction and request-id correlation now use the
   exact-pinned `quoin-web[fastapi]==0.1.0` package's primitives. Ampy3 keeps a
   thin host `JsonFormatter` subclass (quoin-web has no custom-field extension,

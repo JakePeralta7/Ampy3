@@ -355,6 +355,62 @@ def test_release_workflows_trigger_only_on_shared_v_tag():
         assert workflow["jobs"][job]["needs"] == "ci", filename
 
 
+def test_publish_client_build_installs_dev_env_before_inspecting() -> None:
+    steps = _workflow_steps("publish-ampy3-client.yml", "build")
+    names = [step.get("name", "") for step in steps]
+    sync_index = names.index("Install client dev environment")
+    build_index = names.index("Build (no local sources)")
+    inspect_index = names.index("Inspect distributions")
+    assert sync_index < build_index < inspect_index
+    sync = steps[sync_index]
+    assert sync["working-directory"] == "clients/python"
+    assert sync["run"] == "uv sync --frozen --group dev"
+    inspect = steps[inspect_index]
+    assert inspect["working-directory"] == "clients/python"
+    assert inspect["run"] == "uv run --frozen --group dev python scripts/check_wheel.py"
+    upload_index = next(
+        index
+        for index, step in enumerate(steps)
+        if step.get("uses", "").startswith("actions/upload-artifact")
+    )
+    assert inspect_index < upload_index
+
+
+def test_workflow_client_script_invocations_use_project_environment() -> None:
+    client_scripts = (
+        "scripts/check_openapi_contract.py",
+        "scripts/generate_models.py",
+        "scripts/check_wheel.py",
+    )
+    for path in sorted((REPO_ROOT / ".github" / "workflows").glob("*.yml")):
+        workflow = yaml.safe_load(path.read_text(encoding="utf-8"))
+        for job_name, job in (workflow.get("jobs") or {}).items():
+            if not isinstance(job, dict):
+                continue
+            defaults = job.get("defaults") or {}
+            run_defaults = defaults.get("run") or {}
+            default_cwd = run_defaults.get("working-directory")
+            for step in job.get("steps", []):
+                run = step.get("run", "")
+                if not isinstance(run, str) or not any(script in run for script in client_scripts):
+                    continue
+                cwd = step.get("working-directory", default_cwd)
+                assert cwd in {"clients/python", "mcp/ampy3-mcp"}, (
+                    f"{path.name}:{job_name} invokes a project script outside its project dir"
+                )
+                invocations = [
+                    line.strip()
+                    for line in run.splitlines()
+                    if any(script in line for script in client_scripts)
+                ]
+                assert invocations
+                for line in invocations:
+                    assert line.startswith("uv run"), (
+                        f"{path.name}:{job_name} must invoke project scripts through the "
+                        f"locked uv project env, got: {line}"
+                    )
+
+
 def test_publish_workflows_gate_on_ci_and_ver_shared_version_and_tag():
     for filename, python_version in (
         ("publish-ampy3-client.yml", "3.14"),

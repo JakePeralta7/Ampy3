@@ -11,6 +11,7 @@ import zipfile
 from pathlib import Path
 
 import pytest
+from quoin_devtools import client as shared_client
 
 PROJECT_DIR = Path(__file__).resolve().parents[1]
 
@@ -31,7 +32,8 @@ def _write_project(
     dist = project / "dist"
     dist.mkdir(parents=True)
     (project / "pyproject.toml").write_text(
-        f'[project]\nname = "{name}"\nversion = "{version}"\n', encoding="utf-8"
+        f'[project]\nname = "{name}"\nversion = "{version}"\nrequires-python = ">=3.14"\n',
+        encoding="utf-8",
     )
     return project, dist
 
@@ -50,7 +52,7 @@ def _write_wheel(
         archive.writestr("ampy3_client/models/_generated.py", "")
         archive.writestr(
             "ampy3_client-0.1.0.dist-info/METADATA",
-            f"Metadata-Version: 2.4\nName: {name}\nVersion: {version}\n",
+            f"Metadata-Version: 2.4\nName: {name}\nVersion: {version}\nRequires-Python: >=3.14\n",
         )
     return wheel
 
@@ -63,12 +65,16 @@ def _write_sdist(
 ) -> Path:
     sdist = dist / filename
     with tarfile.open(sdist, "w:gz", format=fmt) as archive:
-        payload = b"Name: ampy3-client\nVersion: 0.1.0\n"
-        info = tarfile.TarInfo("ampy3_client-0.1.0/PKG-INFO")
-        info.size = len(payload)
-        if fmt == tarfile.PAX_FORMAT:
-            info.pax_headers = {"comment": "pax"}
-        archive.addfile(info, io.BytesIO(payload))
+        payloads = {
+            "PKG-INFO": b"Name: ampy3-client\nVersion: 0.1.0\n",
+            "pyproject.toml": b"[project]\n",
+        }
+        for index, (relative, payload) in enumerate(payloads.items()):
+            info = tarfile.TarInfo(f"ampy3_client-0.1.0/{relative}")
+            info.size = len(payload)
+            if index == 0 and fmt == tarfile.PAX_FORMAT:
+                info.pax_headers = {"comment": "pax"}
+            archive.addfile(info, io.BytesIO(payload))
     return sdist
 
 
@@ -144,4 +150,51 @@ def test_sdist_name_or_version_mismatch_fails(tmp_path: Path, filename: str) -> 
     _write_wheel(dist)
     _write_sdist(dist, filename=filename)
     problems = module.check_distributions(project, dist)
-    assert problems == [f"sdist filename is {filename!r}, expected 'ampy3_client-0.1.0.tar.gz'"]
+    assert problems == [f"unexpected sdist name {filename!r} (want 'ampy3_client-0.1.0.tar.gz')"]
+
+
+def test_missing_generated_models_fails(tmp_path: Path) -> None:
+    module = _load("check_wheel")
+    project, dist = _write_project(tmp_path)
+    wheel = dist / "ampy3_client-0.1.0-py3-none-any.whl"
+    with zipfile.ZipFile(wheel, "w") as archive:
+        archive.writestr("ampy3_client/__init__.py", "")
+        archive.writestr("ampy3_client/py.typed", "")
+        archive.writestr(
+            "ampy3_client-0.1.0.dist-info/METADATA",
+            "Metadata-Version: 2.4\nName: ampy3-client\nVersion: 0.1.0\nRequires-Python: >=3.14\n",
+        )
+    _write_sdist(dist)
+    problems = module.check_distributions(project, dist)
+    assert any("ampy3_client/models/_generated.py" in problem for problem in problems)
+
+
+def test_script_delegates_distribution_checks_to_shared_package(tmp_path: Path) -> None:
+    module = _load("check_wheel")
+    source = (PROJECT_DIR / "scripts" / "check_wheel.py").read_text(encoding="utf-8")
+    assert module.shared_check_distributions is shared_client.check_distributions
+    assert module.spec_from_pyproject is shared_client.spec_from_pyproject
+    project, _dist = _write_project(tmp_path)
+    spec = module.build_spec(project)
+    assert spec.distribution == "ampy3-client"
+    assert spec.version == "0.1.0"
+    assert spec.package == "ampy3_client"
+    assert spec.expected_python == ">=3.14"
+    assert spec.require_sdist_pax_headers is True
+    entries = spec.wheel_entries()
+    assert "ampy3_client/__init__.py" in entries
+    assert "ampy3_client/py.typed" in entries
+    assert "ampy3_client/models/_generated.py" in entries
+    for duplicate in (
+        "def _check_wheel",
+        "def _check_sdist_headers",
+        "def _metadata",
+        "def _sdist_filename",
+        "_GNU_TAR_MAGIC",
+        "import gzip",
+        "import tarfile",
+        "import tomllib",
+        "import zipfile",
+        "import zlib",
+    ):
+        assert duplicate not in source, duplicate

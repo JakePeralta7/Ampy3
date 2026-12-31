@@ -51,9 +51,11 @@ dev = [
     "aiosqlite>=0.22.1",
     # Shared dev/CI tooling: Alembic expand/contract migration lint,
     # workflow/verify parity parsing and verify step runner/PostgreSQL
-    # helpers, exact-pinned (zero core dependencies). Ampy3 keeps its
-    # exemption registry/path config, verify COMMANDS table, CI-only
-    # exclusions and PostgreSQL image/credential/environment config.
+    # helpers, and OpenAPI render/check/export, exact-pinned (zero core
+    # dependencies). Ampy3 keeps its exemption registry/path config, verify
+    # COMMANDS table, CI-only exclusions, PostgreSQL image/credential/environment
+    # config, OpenAPI bootstrap/target/catch-all filter and client script
+    # generator/contract/wheel policies.
     "quoin-devtools==0.1.0",
 ]
 docs = [
