@@ -79,8 +79,16 @@ changes are recorded in git history and GitHub releases.
   parsing and comparison to `quoin_devtools.ci_parity` (now also checking
   working directories) while retaining Ampy3's CI-only step-name exclusions
   (asserted to still match real CI steps) and mutation-proof drift checks.
-  `tools/verify.py`, the CI workflow and the `tools/verify.py` COMMANDS table
-  are unchanged; adoption/pin and temp-repo regression tests added.
+  `tools/verify.py` now delegates its generic argv step runner and throwaway
+  PostgreSQL container/database context to `quoin_devtools.verify` (including
+  sequential logical-line execution, failure propagation, PATH resolution,
+  password-off-argv container startup, readiness wait and cleanup) while
+  retaining Ampy3's literal `COMMANDS` table, CI-only step exclusions,
+  digest-pinned CI image lookup, `ci_test`/`ampy3` credentials,
+  `postgresql+psycopg` URL, fail-closed no-database guidance and `DATABASE_*`
+  environment mapping; the CI workflow, COMMANDS table and lockfile exports are
+  unchanged. Adoption/pin, verification-adapter and temp-repo regression tests
+  added.
 - Structured logging, log redaction and request-id correlation now use the
   exact-pinned `quoin-web[fastapi]==0.1.0` package's primitives. Ampy3 keeps a
   thin host `JsonFormatter` subclass (quoin-web has no custom-field extension,

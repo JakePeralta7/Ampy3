@@ -1,9 +1,11 @@
 """Adoption contract for shared ``quoin-devtools`` dev/CI tooling.
 
 Ampy3 keeps host-owned configuration (its migration exemption registry and
-repo-root-anchored paths, verify COMMANDS table, and CI-only step exclusions);
-the generic AST lint rules, waivers/exemptions, CLI, workflow parsing and
-parity comparison come from the exact-pinned package.
+repo-root-anchored paths, verify COMMANDS table, CI-only step exclusions,
+PostgreSQL image/credential config and DATABASE_* environment mapping); the
+generic AST lint rules, waivers/exemptions, CLI, workflow parsing and parity
+comparison, argv step runner and PostgreSQL container/database context come
+from the exact-pinned package.
 """
 
 from __future__ import annotations
@@ -13,12 +15,15 @@ from pathlib import Path
 
 import pytest
 from quoin_devtools import migration_lint as shared_migration_lint
+from quoin_devtools import verify as shared_verify
 
 import scripts.migration_lint as ampy3_migration_lint
+from tools import verify as ampy3_verify
 
 ROOT = Path(__file__).resolve().parents[1]
 MIGRATION_LINT_SCRIPT = ROOT / "scripts" / "migration_lint.py"
 CI_PARITY_TEST = ROOT / "tests" / "test_ci_parity.py"
+VERIFY_SCRIPT = ROOT / "tools" / "verify.py"
 QUOIN_DEVTOOLS_WHEEL_HASH = (
     "sha256:2475df95a42c1e2f793225ce7522ed4ff9b7e78955f7f11a63e53da558aa5e44"
 )
@@ -320,3 +325,45 @@ def test_ci_parity_tests_delegate_generic_parsing_to_package() -> None:
         "import yaml",
     ):
         assert duplicate not in source, duplicate
+
+
+def test_verify_script_delegates_runner_and_postgres_helpers_to_package() -> None:
+    source = VERIFY_SCRIPT.read_text(encoding="utf-8")
+    assert "from quoin_devtools.verify import" in source
+    assert ampy3_verify.PostgresDatabase is shared_verify.PostgresDatabase
+    assert ampy3_verify.docker_available is shared_verify.docker_available
+    assert ampy3_verify.parse_steps is shared_verify.parse_steps
+    assert ampy3_verify.postgres_database is shared_verify.postgres_database
+    assert ampy3_verify.read_postgres_image is shared_verify.read_postgres_image
+    assert ampy3_verify.run_step is shared_verify.run_step
+    for duplicate in (
+        "def _run_step",
+        "def _docker_command",
+        "def _docker_available",
+        "def _mapped_port",
+        "def _wait_until_ready",
+        "import secrets",
+        "import shlex",
+        "import shutil",
+        "import subprocess",
+        "import time",
+        "from urllib.parse import unquote, urlparse",
+    ):
+        assert duplicate not in source, duplicate
+
+
+def test_verify_script_keeps_ampy3_host_configuration() -> None:
+    source = VERIFY_SCRIPT.read_text(encoding="utf-8")
+    assert "COMMANDS: list[tuple[str, ...]] = [" in source
+    assert "with postgres_database(" in source
+    assert "user=_TEST_DB_USER" in source
+    assert "database=_TEST_DB_NAME" in source
+    assert 'scheme="postgresql+psycopg"' in source
+    assert "env_var=TEST_DATABASE_URL_ENV" in source
+    assert 'container_prefix="ampy3-test-postgres"' in source
+    assert "def _pg_env(database: PostgresDatabase)" in source
+    assert "def parse_steps" not in source
+    assert "def postgres_database" not in source
+    assert "def run_step" not in source
+    assert "def read_postgres_image" not in source
+    assert "def docker_available" not in source
