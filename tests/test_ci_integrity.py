@@ -411,6 +411,33 @@ def test_workflow_client_script_invocations_use_project_environment() -> None:
                     )
 
 
+def test_version_check_workflows_install_quoin_devtools_first():
+    # bump_version.py imports quoin_devtools.versioning, so every workflow that
+    # runs its check must install the exact-pinned helper in that job first.
+    for filename in (
+        "ci.yml",
+        "release.yml",
+        "publish-ampy3-client.yml",
+        "publish-ampy3-mcp.yml",
+    ):
+        workflow = _workflow(filename)
+        check_jobs = 0
+        for job_name, job in workflow["jobs"].items():
+            if not isinstance(job, dict):
+                continue
+            steps = job.get("steps", [])
+            for index, step in enumerate(steps):
+                run = step.get("run", "")
+                if not isinstance(run, str) or "python tools/bump_version.py" not in run:
+                    continue
+                check_jobs += 1
+                earlier = "\n".join(str(previous.get("run", "")) for previous in steps[:index])
+                assert "quoin-devtools==0.1.0" in earlier or "requirements-dev.lock" in earlier, (
+                    f"{filename}:{job_name} runs bump_version.py before installing quoin-devtools"
+                )
+        assert check_jobs, f"{filename}: no bump_version.py invocation found"
+
+
 def test_publish_workflows_gate_on_ci_and_ver_shared_version_and_tag():
     for filename, python_version in (
         ("publish-ampy3-client.yml", "3.14"),

@@ -100,7 +100,7 @@ mkdocs serve
 
 The app, `ampy3-client` and `ampy3-mcp` share one release version. Releases are tag-driven:
 
-1. Bump the version with `python tools/bump_version.py patch` (or `minor`/`major`, or an explicit `X.Y.Z`) to a version higher than every existing release tag (`v0.1.0` already exists, so the next unified release starts at a bumped version such as `0.1.1` or `0.2.0`). It updates all five version files (`pyproject.toml`, `app/__init__.py`, `web/package.json`, `clients/python/pyproject.toml`, `mcp/ampy3-mcp/pyproject.toml`) and mcp's exact `ampy3-client==<version>` pin; commit the bump.
+1. Bump the version with `python tools/bump_version.py patch` (or `minor`/`major`, or an explicit `X.Y.Z`) to a version higher than every existing release tag (`v0.1.0` already exists, so the next unified release starts at a bumped version such as `0.1.1` or `0.2.0`). It updates all five version files (`pyproject.toml`, `app/__init__.py`, `web/package.json`, `clients/python/pyproject.toml`, `mcp/ampy3-mcp/pyproject.toml`) and mcp's exact `ampy3-client==<version>` pin via the exact-pinned `quoin-devtools` versioning helper (Ampy3 keeps the target map and strict `X.Y.Z` rule); commit the bump.
 2. Verify every location agrees with `python tools/bump_version.py check`.
 3. Run `uv lock` in the root, `clients/python` and `mcp/ampy3-mcp`, regenerate the root `requirements.lock`/`requirements-dev.lock` exports, refresh `contracts/openapi-v1.json` with `python tools/export_openapi.py` (and run `pnpm run gen:api` in `web/` only if generated types change), and commit the refreshed files.
 4. Tag the commit `vX.Y.Z`, then push the commit and tag.

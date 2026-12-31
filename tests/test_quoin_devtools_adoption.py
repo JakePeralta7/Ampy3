@@ -3,11 +3,12 @@
 Ampy3 keeps host-owned configuration (its migration exemption registry and
 repo-root-anchored paths, verify COMMANDS table, CI-only step exclusions,
 PostgreSQL image/credential config and DATABASE_* environment mapping,
-OpenAPI bootstrap/catch-all filter and committed target path, and the client
-generator/contract/wheel policies); the generic AST lint rules,
-waivers/exemptions, CLI, workflow parsing and parity comparison, argv step
-runner and PostgreSQL container/database context, OpenAPI JSON render/check/
-export, and client codegen/contract/distribution helpers come from the
+OpenAPI bootstrap/catch-all filter and committed target path, version target
+map/CLI rules, and the client generator/contract/wheel policies); the generic
+AST lint rules, waivers/exemptions, CLI, workflow parsing and parity
+comparison, argv step runner and PostgreSQL container/database context,
+OpenAPI JSON render/check/export, version target/check/bump/atomic-rollback
+helpers, and client codegen/contract/distribution helpers come from the
 exact-pinned package.
 """
 
@@ -19,14 +20,17 @@ from pathlib import Path
 import pytest
 from quoin_devtools import migration_lint as shared_migration_lint
 from quoin_devtools import verify as shared_verify
+from quoin_devtools import versioning as shared_versioning
 
 import scripts.migration_lint as ampy3_migration_lint
+from tools import bump_version as ampy3_bump_version
 from tools import verify as ampy3_verify
 
 ROOT = Path(__file__).resolve().parents[1]
 MIGRATION_LINT_SCRIPT = ROOT / "scripts" / "migration_lint.py"
 CI_PARITY_TEST = ROOT / "tests" / "test_ci_parity.py"
 VERIFY_SCRIPT = ROOT / "tools" / "verify.py"
+BUMP_VERSION_SCRIPT = ROOT / "tools" / "bump_version.py"
 EXPORT_OPENAPI_SCRIPT = ROOT / "tools" / "export_openapi.py"
 CLIENT_DIR = ROOT / "clients" / "python"
 GENERATE_MODELS_SCRIPT = CLIENT_DIR / "scripts" / "generate_models.py"
@@ -375,6 +379,70 @@ def test_verify_script_keeps_ampy3_host_configuration() -> None:
     assert "def run_step" not in source
     assert "def read_postgres_image" not in source
     assert "def docker_available" not in source
+
+
+def test_bump_version_script_delegates_generic_versioning_to_package() -> None:
+    source = BUMP_VERSION_SCRIPT.read_text(encoding="utf-8")
+    assert "from quoin_devtools.versioning import" in source
+    for symbol in (
+        "VersionTarget",
+        "bump_version",
+        "check_versions",
+        "increment_version",
+        "init_version_target",
+        "package_json_target",
+        "pin_target",
+        "pyproject_target",
+        "read_version",
+        "resolve_bump_spec",
+    ):
+        assert symbol in source, symbol
+    assert ampy3_bump_version.VersionTarget is shared_versioning.VersionTarget
+    assert ampy3_bump_version.bump_version is shared_versioning.bump_version
+    assert ampy3_bump_version.check_versions is shared_versioning.check_versions
+    assert ampy3_bump_version.increment_version is shared_versioning.increment_version
+    assert ampy3_bump_version.read_version is shared_versioning.read_version
+    assert ampy3_bump_version.resolve_bump_spec is shared_versioning.resolve_bump_spec
+    assert ampy3_bump_version.pyproject_target is shared_versioning.pyproject_target
+    assert ampy3_bump_version.init_version_target is shared_versioning.init_version_target
+    assert ampy3_bump_version.package_json_target is shared_versioning.package_json_target
+    assert ampy3_bump_version.pin_target is shared_versioning.pin_target
+    for duplicate in (
+        "def atomic_write",
+        "def _replace_version",
+        "def _render_version",
+        "def _grouped_targets",
+        "def increment",
+        "def write_version",
+        "VERSION_PATTERNS",
+        "import tempfile",
+        "import os",
+        "from contextlib import suppress",
+    ):
+        assert duplicate not in source, duplicate
+
+
+def test_bump_version_keeps_ampy3_host_target_map() -> None:
+    targets = ampy3_bump_version.VERSION_TARGETS
+    assert ampy3_bump_version.REPO_ROOT == ROOT
+    assert ampy3_bump_version.CANONICAL_TARGET == "pyproject.toml"
+    assert [(target.name, target.path, target.format) for target in targets] == [
+        ("pyproject.toml", "pyproject.toml", "pep440"),
+        ("__init__.py", "app/__init__.py", "semver"),
+        ("package.json", "web/package.json", "semver"),
+        ("mcp/ampy3-mcp/pyproject.toml", "mcp/ampy3-mcp/pyproject.toml", "pep440"),
+        (
+            "mcp/ampy3-mcp/pyproject.toml (ampy3-client pin)",
+            "mcp/ampy3-mcp/pyproject.toml",
+            "literal",
+        ),
+        ("clients/python/pyproject.toml", "clients/python/pyproject.toml", "pep440"),
+    ]
+    by_name = {target.name: target for target in targets}
+    assert by_name["pyproject.toml"].section == "project"
+    assert by_name["package.json"].root_json_key == "version"
+    assert r"ampy3\-client" in by_name["mcp/ampy3-mcp/pyproject.toml (ampy3-client pin)"].pattern
+    assert ampy3_bump_version.check_versions(ROOT, targets, canonical="pyproject.toml") == []
 
 
 def test_client_subproject_dev_pin_and_pypi_lock() -> None:

@@ -62,7 +62,8 @@ docker compose -f compose.yaml -f compose.dev.yaml up
 ```
 
 One shared release version (five version files plus mcp's exact `ampy3-client` pin) is managed by
-`tools/bump_version.py`; bump/lock/OpenAPI refresh and `vX.Y.Z` tag workflows are in
+`tools/bump_version.py` (host target map over the exact-pinned `quoin-devtools` versioning
+helper); bump/lock/OpenAPI refresh and `vX.Y.Z` tag workflows are in
 [`docs/development/contributing.md`](docs/development/contributing.md); frontend commands: [`web/AGENTS.md`](web/AGENTS.md).
 
 ## Conventions

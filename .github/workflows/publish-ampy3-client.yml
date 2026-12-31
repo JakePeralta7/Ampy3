@@ -50,6 +50,10 @@ jobs:
         with:
           version: "0.14.0"
 
+      # The version parity check imports the exact-pinned shared helper.
+      - name: Install quoin-devtools
+        run: python -m pip install --disable-pip-version-check "quoin-devtools==0.1.0"
+
       # Shared release version: app, ampy3-client, ampy3-mcp and the mcp
       # client pin must all agree before anything is built.
       - name: Verify shared versions agree

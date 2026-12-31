@@ -114,7 +114,18 @@ changes are recorded in git history and GitHub releases.
   installs the locked client dev environment and runs `check_wheel.py` through
   `uv run --frozen --group dev` before artifact upload; the root CI workflow,
   root lockfile exports and committed OpenAPI/TypeScript/model artifacts are
-  unchanged.
+  unchanged. `tools/bump_version.py` now delegates version target parsing,
+  parity checks, version-spec resolution, atomic all-or-nothing writes and
+  rollback-on-failure to `quoin_devtools.versioning` (structural root
+  `package.json` matching and token-bounded exact pins included) while keeping
+  Ampy3's host target map (root/client/mcp pyprojects, `app/__init__.py`,
+  `web/package.json` and mcp's exact `ampy3-client` pin), strict `X.Y.Z`
+  explicit-version/`major|minor|patch` rules, existing positional CLI/output
+  format/exit codes and no new flags (malformed-target error detail now comes
+  from the shared helper); the release and publish workflows install the exact
+  pin before their parity check, and tests cover the adapter (including dry-run
+  and rollback), the universal-install guard and the adoption delegation/host
+  target map.
 - Structured logging, log redaction and request-id correlation now use the
   exact-pinned `quoin-web[fastapi]==0.1.0` package's primitives. Ampy3 keeps a
   thin host `JsonFormatter` subclass (quoin-web has no custom-field extension,
