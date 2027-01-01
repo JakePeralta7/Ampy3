@@ -51,7 +51,7 @@ pnpm run check:api               # gen:api + git diff --exit-code src/api/schema
 - **pnpm only:** use `pnpm install --frozen-lockfile`; never add
   `package-lock.json` (git-ignored).
 - **Shared UI package:** `@jakeperalta7/ui-components` is exact-pinned
-  (`2.5.2`) from npm; import shared primitives/layouts from `@ui`; host-only
+  (`2.6.0`) from npm; import shared primitives/layouts from `@ui`; host-only
   icons/wiring stay under `src/components`. Update the pin deliberately and
   re-run `pnpm install`.
 - **Tooling inheritance:** `tsconfig.json` extends

@@ -87,6 +87,52 @@ describe("SchedulesList bulk toggle intent", () => {
     expect(onBulkToggleActive).toHaveBeenCalledWith([1, 2], false);
   });
 
+  it("shift-clicks a table range through shared DataTable selection and passes numeric ids", () => {
+    const syncs = [sync(1, true), sync(2, false), sync(3, true)];
+    const onBulkSyncNow = vi.fn(async () => {});
+    renderList({ syncs, onBulkSyncNow });
+
+    const tableCheckbox = (id: number) =>
+      screen.getAllByRole("checkbox", { name: `Select Playlist ${id}` })[0];
+    fireEvent.click(tableCheckbox(1));
+    fireEvent.click(tableCheckbox(3), { shiftKey: true });
+
+    expect(screen.getByText("3 selected")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Sync Now" }));
+
+    expect(onBulkSyncNow).toHaveBeenCalledWith([1, 2, 3]);
+  });
+
+  it("shares the shift-range anchor between mobile card selection and bulk actions", () => {
+    const syncs = [sync(1, true), sync(2, false), sync(3, true)];
+    const onBulkSyncNow = vi.fn(async () => {});
+    renderList({ syncs, onBulkSyncNow });
+
+    const cardCheckbox = (id: number) =>
+      screen.getAllByRole("checkbox", { name: `Select Playlist ${id}` })[1];
+    fireEvent.click(cardCheckbox(1));
+    fireEvent.click(cardCheckbox(3), { shiftKey: true });
+
+    expect(screen.getByText("3 selected")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Sync Now" }));
+
+    expect(onBulkSyncNow).toHaveBeenCalledWith([1, 2, 3]);
+  });
+
+  it("clears the shared selection from the bulk bar", () => {
+    const syncs = [sync(1, true), sync(2, false)];
+    renderList({ syncs });
+
+    selectBoth();
+    expect(screen.getByText("2 selected")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Clear selection" }));
+
+    expect(screen.queryByText("2 selected")).not.toBeInTheDocument();
+    const boxes = screen.getAllByRole("checkbox", { name: "Select Playlist 1" });
+    for (const box of boxes) expect(box).not.toBeChecked();
+  });
+
   it("renders a hostile schedule_interval verbatim instead of a prototype member", () => {
     renderList({
       syncs: [{ ...sync(3, true), schedule_interval: "toString" }],

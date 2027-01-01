@@ -30,7 +30,7 @@ only the presentation and interaction surface is shared.
 
 ## Shared primitives
 
-`@jakeperalta7/ui-components` 2.5.2 supplies:
+`@jakeperalta7/ui-components` 2.6.0 supplies:
 
 - `SettingsGroup` - accessible disclosure card used for Infrastructure groups,
   the conditional SSO group on Security and the conditional trusted-proxies

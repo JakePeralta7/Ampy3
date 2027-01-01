@@ -1,6 +1,6 @@
 import { Badge, Button, Card, type Column, ConfirmDialog, CopyButton, DataTable } from "@ui";
 import { Pause, Pencil, Play, RotateCw, Trash2 } from "lucide-react";
-import { useCallback, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import type { ScheduledSync } from "../../api/schedules";
 import { ErrorBanner } from "../../components/ui/ErrorBanner";
 import { useSourceCatalog } from "../../hooks/useSourceCatalog";
@@ -26,6 +26,11 @@ interface SchedulesListProps {
 /** Backend sets `status: "running"` while an in-flight SyncRun exists. */
 function isSyncRunning(sync: ScheduledSync): boolean {
   return sync.status === "running";
+}
+
+/** React change events omit modifier keys; the underlying click carries `shiftKey`. */
+function hasShiftKey(event: { nativeEvent: Event }): boolean {
+  return (event.nativeEvent as unknown as { shiftKey?: boolean }).shiftKey === true;
 }
 
 interface ScheduleActionsProps {
@@ -125,21 +130,14 @@ export function SchedulesList({
   refreshing = false,
 }: SchedulesListProps) {
   const sourceCatalog = useSourceCatalog();
-  const [selectedIds, setSelectedIds] = useState<Set<number>>(new Set());
+  // DataTable selection keys are its keyExtractor values (`sync.id`, a number).
+  const [selectedKeys, setSelectedKeys] = useState<Set<string | number>>(new Set());
   const [bulkDeleteConfirm, setBulkDeleteConfirm] = useState(false);
 
-  const toggleOne = useCallback((id: number) => {
-    setSelectedIds((prev) => {
-      const next = new Set(prev);
-      if (next.has(id)) {
-        next.delete(id);
-      } else {
-        next.add(id);
-      }
-      return next;
-    });
-  }, []);
-
+  const selectedIds = useMemo(
+    () => new Set(Array.from(selectedKeys, (key) => Number(key))),
+    [selectedKeys],
+  );
   const selectedSyncs = useMemo(
     () => syncs.filter((s) => selectedIds.has(s.id)),
     [syncs, selectedIds],
@@ -147,9 +145,11 @@ export function SchedulesList({
   const anyActive = selectedSyncs.some((s) => s.is_active);
   const anyPaused = selectedSyncs.some((s) => !s.is_active);
 
+  const clearSelection = () => setSelectedKeys(new Set());
+
   const handleBulkSyncNow = async () => {
     const ids = Array.from(selectedIds);
-    setSelectedIds(new Set());
+    clearSelection();
     await onBulkSyncNow(ids);
   };
 
@@ -158,35 +158,19 @@ export function SchedulesList({
   // `anyActive` here made "Resume" pause everything when any sync was active.
   const handleBulkToggleActive = async (isActive: boolean) => {
     const ids = Array.from(selectedIds);
-    setSelectedIds(new Set());
+    clearSelection();
     await onBulkToggleActive(ids, isActive);
   };
 
   const handleBulkDelete = async () => {
     const ids = Array.from(selectedIds);
-    setSelectedIds(new Set());
+    clearSelection();
     setBulkDeleteConfirm(false);
     await onBulkDelete(ids);
   };
 
   const columns: Column<ScheduledSync>[] = useMemo(
     () => [
-      {
-        id: "select",
-        header: "",
-        className: "w-10",
-        headerClassName: "w-10",
-        cell: (sync: ScheduledSync) => (
-          <input
-            type="checkbox"
-            aria-label={`Select ${sync.target_playlist_name}`}
-            checked={selectedIds.has(sync.id)}
-            onChange={() => toggleOne(sync.id)}
-            onClick={(e) => e.stopPropagation()}
-            className="h-4 w-4 rounded border-border text-accent-500 focus:ring-accent-500 bg-bg-surface cursor-pointer"
-          />
-        ),
-      },
       {
         id: "title",
         header: "Title",
@@ -299,7 +283,7 @@ export function SchedulesList({
         ),
       },
     ],
-    [onEdit, onDelete, onToggleActive, onSyncNow, selectedIds, toggleOne, sourceCatalog],
+    [onEdit, onDelete, onToggleActive, onSyncNow, sourceCatalog],
   );
 
   if (error && syncs.length === 0) {
@@ -320,9 +304,11 @@ export function SchedulesList({
       <Card padding="none">
         {refreshing && <div className="h-1 bg-accent-500/50 animate-pulse rounded-t" />}
 
-        {selectedIds.size > 0 && (
+        {selectedKeys.size > 0 && (
           <div className="flex flex-wrap items-center gap-3 px-4 py-2.5 bg-accent-500/10 border-b border-accent-500/20">
-            <span className="text-sm font-medium text-accent-500">{selectedIds.size} selected</span>
+            <span className="text-sm font-medium text-accent-500">
+              {selectedKeys.size} selected
+            </span>
             <div className="flex flex-wrap items-center gap-1.5">
               <Button
                 variant="ghost"
@@ -369,7 +355,7 @@ export function SchedulesList({
               type="button"
               variant="ghost"
               size="xs"
-              onClick={() => setSelectedIds(new Set())}
+              onClick={clearSelection}
               className="pointer-coarse:touch-target ml-auto"
             >
               Clear selection
@@ -384,14 +370,17 @@ export function SchedulesList({
             keyExtractor={(sync) => sync.id}
             onRowClick={onViewDetails}
             loading={loading}
-            renderCard={(sync) => (
+            selectedKeys={selectedKeys}
+            onSelectionChange={setSelectedKeys}
+            selectionLabel={(sync) => `Select ${sync.target_playlist_name}`}
+            renderCard={(sync, selection) => (
               <div className="flex gap-2 px-4 py-3">
                 <label className="pointer-coarse:touch-target flex shrink-0 cursor-pointer items-center justify-center">
                   <span className="sr-only">Select {sync.target_playlist_name}</span>
                   <input
                     type="checkbox"
-                    checked={selectedIds.has(sync.id)}
-                    onChange={() => toggleOne(sync.id)}
+                    checked={selection?.selected ?? false}
+                    onChange={(event) => selection?.toggle(hasShiftKey(event))}
                     onClick={(e) => e.stopPropagation()}
                     className="h-4 w-4 rounded border-border text-accent-500 focus:ring-accent-500 bg-bg-surface cursor-pointer"
                   />
@@ -481,7 +470,7 @@ export function SchedulesList({
         onCancel={() => setBulkDeleteConfirm(false)}
         onConfirm={handleBulkDelete}
         title="Delete Schedules"
-        message={`Are you sure you want to delete ${selectedIds.size} schedule(s)? This will also delete their playlist tracks and history.`}
+        message={`Are you sure you want to delete ${selectedKeys.size} schedule(s)? This will also delete their playlist tracks and history.`}
         confirmLabel="Delete All"
         variant="danger"
       />
