@@ -380,6 +380,9 @@ async function mockApi(page: Page) {
     ) {
       return json({ delivery_id: 42, correlation_id: "corr-lidarr" });
     }
+    if (path === "/api/v1/explore/providers") return json([]);
+    if (path === "/api/v1/sources/") return json([]);
+    if (path === "/api/v1/targets/configured") return json(["Plex"]);
     if (path === "/api/auth/oidc/config") return json({ enabled: false });
     if (path === "/api/auth/me") {
       return json({
@@ -514,7 +517,7 @@ test("missing artists page fits when Lidarr results are ready", async ({ page },
   const is320 = testInfo.project.name === "chromium-mobile-320";
   await page.goto("/missing-artists");
   await expect(page.getByRole("heading", { name: "Missing Artists", level: 1 })).toBeVisible();
-  await expect(page.getByText("2 unmatched artists · 0 already in Lidarr")).toBeVisible();
+  await expect(page.getByText("2 total unmatched artists · 2 on this page")).toBeVisible();
   await expect(page.getByRole("list", { name: "Artists missing from Lidarr" })).toBeVisible();
   await expectNoHorizontalScroll(page);
   if (is320) {
@@ -632,7 +635,7 @@ test("settings pages fit at 320px without horizontal scroll", async ({ page }, t
         await expect(secretInput).toHaveAttribute("type", "password");
       }
       if (path === "/settings/trusted-cas") {
-        await expect(page.getByText("Internal Lidarr CA")).toBeVisible();
+        await expect(page.getByText("Internal Lidarr CA").filter({ visible: true })).toBeVisible();
         await expect(page.getByRole("table")).toBeHidden();
         await expectTouchTarget(
           page.getByRole("button", { name: "View Internal Lidarr CA certificate" }),

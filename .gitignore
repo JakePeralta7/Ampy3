@@ -72,6 +72,7 @@ yarn-error.log
 package-lock.json
 test-results/
 playwright-report/
+.e2e-state/
 web/coverage/
 
 # Environment

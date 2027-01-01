@@ -66,6 +66,7 @@ web/dist
 web/coverage
 web/test-results
 web/playwright-report
+web/.e2e-state
 *.tsbuildinfo
 
 # Test files

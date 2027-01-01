@@ -14,7 +14,9 @@ pnpm run lint                    # Biome check
 pnpm run format                  # Biome format --write
 pnpm run test                    # Vitest
 pnpm run test:coverage           # Vitest + coverage thresholds in vitest.config.ts
-pnpm run test:e2e:320            # Playwright 320px responsive suite (mocked API)
+pnpm run test:e2e                # Playwright responsive suite (mocked API; CI gate)
+pnpm run test:e2e:320            # Playwright 320px-only responsive suite (mocked API)
+pnpm run test:e2e:critical       # Playwright critical journey (real backend/PostgreSQL; CI gate)
 pnpm run build                   # tsc -b && vite build
 pnpm run check:tokens            # shared-token guardrail (src/)
 pnpm run check:contrast          # accent contrast gate (src/accent.css)
@@ -40,6 +42,9 @@ pnpm run check:api               # gen:api + git diff --exit-code src/api/schema
 - `contracts/openapi-v1.json` — canonical committed backend OpenAPI snapshot
   exported from the repo root by `python tools/export_openapi.py` (do not
   hand-edit); `src/api/schema.d.ts` is generated from it.
+- `e2e/` — Playwright mocked-API responsive suite; `e2e-critical/` —
+  real-backend critical journey started by `tools/e2e_stack.py` (fresh
+  PostgreSQL database, real migrations/API serving the production SPA build).
 - `icons/` — Git submodule with the SVG icon set (deliberate ADR 0029
   exception); `scripts/check-icons.mjs` checks host-local icon rules.
 - `gen-api/` — workspace package pinning `openapi-typescript` 7.13.0 +

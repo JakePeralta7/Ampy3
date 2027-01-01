@@ -254,6 +254,11 @@ export function useSetupWizard() {
         // Redirect to Plex OAuth with setup mode
         window.location.href = "/api/auth/plex/login?setup=true";
       } else {
+        // The pre-setup /auth/me probe 401'd while the instance was
+        // unconfigured; setup just lifted that gate and created the local
+        // stub session, so re-probe the session before the completion
+        // redirect (otherwise ProtectedRoute would bounce to /login).
+        void queryClient.resetQueries({ queryKey: QUERY_KEYS.authMe });
         setStep("target");
       }
     } catch (err) {

@@ -11,14 +11,17 @@ the script behaves identically on Windows and Linux. Multi-line blocks
 stopping at the first failure so a failing line cannot be masked by a
 later passing one.
 
-The pytest and migration-test steps need PostgreSQL. When
-AMPY3_TEST_DATABASE_URL is set it is used as-is (CI passes its service
+The pytest, migration-test and critical-journey E2E steps need PostgreSQL.
+When AMPY3_TEST_DATABASE_URL is set it is used as-is (CI passes its service
 container). Otherwise this script starts a throwaway postgres container
 -- digest-pinned to the same image the CI service container uses -- on a
 Docker-assigned loopback port, waits until it accepts connections, runs
 those steps against it, and always removes the container afterwards. No
 Docker and no URL is a hard failure with instructions, never a silent
-test skip. Generic argv step running and PostgreSQL container/database
+test skip. The critical-journey E2E step also needs a loopback Valkey; it
+uses AMPY3_E2E_VALKEY_URL when set and otherwise starts a throwaway
+digest-pinned valkey container with Docker (fail-closed without either).
+Generic argv step running and PostgreSQL container/database
 context handling come from the exact-pinned ``quoin-devtools`` package;
 Ampy3 keeps its COMMANDS table, CI-only exclusions, CI image and
 credential config, and DATABASE_* environment mapping.
@@ -96,6 +99,17 @@ COMMANDS: list[tuple[str, ...]] = [
     ("App tests (with coverage floor)", "web", "pnpm run test:coverage"),
     ("Build", "web", "pnpm run build"),
     ("Bundle check", "web", "pnpm run check:bundle"),
+    (
+        "Install Playwright browser",
+        "web",
+        "pnpm exec playwright install --with-deps chromium",
+    ),
+    ("Playwright responsive suite (mocked)", "web", "pnpm run test:e2e"),
+    (
+        "Playwright critical journey (real backend)",
+        "web",
+        "pnpm run test:e2e:critical",
+    ),
     (
         "Install dependencies",
         "pip install --require-hashes -r requirements-dev.lock\npip install --no-deps -e .\n",
@@ -196,7 +210,11 @@ COMMANDS: list[tuple[str, ...]] = [
 ]
 
 TEST_DATABASE_URL_ENV = "AMPY3_TEST_DATABASE_URL"
-_PG_STEPS = {"Pytest", "Migration tests against PostgreSQL"}
+_PG_STEPS = {
+    "Pytest",
+    "Migration tests against PostgreSQL",
+    "Playwright critical journey (real backend)",
+}
 _READY_TIMEOUT_SECONDS = 90
 
 # The CI service container (ci.yml test/migration-tests jobs): user and

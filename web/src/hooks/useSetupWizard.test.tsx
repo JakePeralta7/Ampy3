@@ -152,6 +152,18 @@ describe("useSetupWizard", () => {
     expect(result.current.summaryErrors).toEqual([]);
   });
 
+  it("resets the auth probe after auth-off setup so the local session resolves", async () => {
+    client.setQueryData(QUERY_KEYS.authMe, {
+      plex_user_id: "stale",
+      username: "stale",
+      email: null,
+      thumb: null,
+    });
+    const result = await submitSystem();
+    await waitFor(() => expect(result.current.step).toBe("target"));
+    await waitFor(() => expect(client.getQueryData(QUERY_KEYS.authMe)).toBeUndefined());
+  });
+
   it("maps a 401 onto the setup-token field and the summary", async () => {
     setup.mockRejectedValueOnce(makeApiError("unauthenticated", 401));
     const result = await submitSystem({ token: "wrong-token" });

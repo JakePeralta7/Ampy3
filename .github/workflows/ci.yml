@@ -159,6 +159,84 @@ jobs:
       - name: Bundle check
         run: pnpm run check:bundle
 
+  e2e:
+    name: Critical journey E2E
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    services:
+      postgres:
+        image: postgres:19-alpine@sha256:6b82e2d3451fb17269ec8993e3aaad8e02f8d729c8c207a0a3cb83a3e938b6b8
+        env:
+          POSTGRES_USER: ci_test
+          # Ephemeral CI-only credential; never use this value in a deployment.
+          POSTGRES_PASSWORD: ci-test-only-password
+          POSTGRES_DB: ampy3_test
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+        ports:
+          - 5432:5432
+      valkey:
+        # Same digest pin as compose.yaml's valkey service; the critical
+        # journey only talks to this ephemeral loopback service.
+        image: valkey/valkey:latest@sha256:4f4df4329a2987d49cc51196136f523cbba2f8bd331cca23a7d85ca058e2d28d
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+        ports:
+          - 6379:6379
+    env:
+      DATABASE_USERNAME: ci_test
+      DATABASE_PASSWORD: ci-test-only-password
+      DATABASE_HOST: localhost
+      DATABASE_PORT: 5432
+      DATABASE_NAME: ampy3_test
+      AMPY3_E2E_VALKEY_URL: redis://127.0.0.1:6379/0
+      PYTHONPATH: .
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          submodules: true
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6
+        with:
+          version: "12.21.0"
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: pnpm
+          cache-dependency-path: web/pnpm-lock.yaml
+
+      - name: Install Python dependencies
+        run: |
+          pip install --require-hashes -r requirements-dev.lock
+          pip install --no-deps -e .
+
+      - name: Install web dependencies
+        working-directory: web
+        run: pnpm install --frozen-lockfile
+
+      - name: Install Playwright browser
+        working-directory: web
+        run: pnpm exec playwright install --with-deps chromium
+
+      - name: Playwright responsive suite (mocked)
+        working-directory: web
+        run: pnpm run test:e2e
+
+      - name: Playwright critical journey (real backend)
+        working-directory: web
+        run: pnpm run test:e2e:critical
+
   test:
     name: Tests
     runs-on: ubuntu-latest

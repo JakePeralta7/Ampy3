@@ -98,6 +98,12 @@ a11y rules (`noStaticElementInteractions`, `useKeyWithClickEvents`,
 `useButtonType`, `noLabelWithoutControl`) are at `error` and **none are
 disabled**. See `web/AGENTS.md` for the full frontend check list.
 
+Playwright is a CI gate: `pnpm run test:e2e` runs the mocked-API responsive
+suite and `pnpm run test:e2e:critical` runs the real-backend critical journey
+(fresh scratch PostgreSQL database plus a loopback Valkey from
+`AMPY3_E2E_VALKEY_URL` or a throwaway Docker container, provisioned by
+`tools/e2e_stack.py`). CI's `e2e` job and `tools/verify.py` run both.
+
 ## Pre-commit checklist
 
 Before opening a PR:
