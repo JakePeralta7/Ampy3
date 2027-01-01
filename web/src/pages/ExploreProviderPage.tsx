@@ -1,5 +1,5 @@
-import { useQuery } from "@tanstack/react-query";
-import { EmptyState, PageLayout, Skeleton } from "@ui";
+import { type UseQueryResult, useQuery } from "@tanstack/react-query";
+import { EmptyState, ErrorState, PageLayout, Skeleton } from "@ui";
 import { Compass } from "lucide-react";
 import { Navigate, useParams } from "react-router-dom";
 import { exploreAPI } from "../api/explore";
@@ -25,11 +25,28 @@ function useExploreProviders() {
   });
 }
 
+function ExploreProvidersError({
+  query,
+}: {
+  query: UseQueryResult<Awaited<ReturnType<typeof exploreAPI.listProviders>>>;
+}) {
+  return (
+    <PageLayout title="Explore" subtitle="Discover music" icon={<Compass size={28} />}>
+      <ErrorState
+        title="Couldn't load Explore providers"
+        error={query.error}
+        onRetry={() => void query.refetch()}
+      />
+    </PageLayout>
+  );
+}
+
 /** /explore defaults to the first registered provider, never a hardcoded ID. */
 export function ExploreDefaultRedirect() {
   const providersQuery = useExploreProviders();
 
   if (providersQuery.isLoading) return <ExploreLoading />;
+  if (providersQuery.isError) return <ExploreProvidersError query={providersQuery} />;
 
   const firstProvider = providersQuery.data?.[0];
   if (firstProvider) {
@@ -61,6 +78,7 @@ export function ExploreProviderPage() {
     return <Navigate to={`/explore/${encodeURIComponent(providerId)}`} replace />;
   }
   if (providersQuery.isLoading) return <ExploreLoading />;
+  if (providersQuery.isError) return <ExploreProvidersError query={providersQuery} />;
 
   const provider = providersQuery.data?.find((entry) => entry.provider_id === providerId);
   if (!provider) {

@@ -1,5 +1,5 @@
 import { QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { HttpResponse, http } from "msw";
 import type { ReactNode } from "react";
 import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
@@ -35,9 +35,18 @@ function PathDisplay() {
   return <span data-testid="pathname">{pathname}</span>;
 }
 
+function createTestClient() {
+  const client = createQueryClient();
+  client.setDefaultOptions({
+    queries: { staleTime: 30_000, refetchOnWindowFocus: false, retry: false },
+    mutations: { retry: false },
+  });
+  return client;
+}
+
 function Wrapper({ children, path }: { children: ReactNode; path: string }) {
   return (
-    <QueryClientProvider client={createQueryClient()}>
+    <QueryClientProvider client={createTestClient()}>
       <MemoryRouter initialEntries={[path]}>
         {children}
         <PathDisplay />
@@ -110,5 +119,44 @@ describe("Explore provider routes", () => {
     renderAt("/explore/unknown");
 
     expect(await screen.findByText('No provider is registered for "unknown".')).toBeInTheDocument();
+  });
+
+  it("reports a provider-list failure as an error with retry, not an authoritative empty state", async () => {
+    let fail = true;
+    server.use(
+      http.get("/api/v1/explore/providers", () => {
+        if (fail) return HttpResponse.json({ detail: "providers down" }, { status: 503 });
+        return HttpResponse.json(PROVIDERS);
+      }),
+    );
+
+    renderAt("/explore/unknown");
+
+    expect(await screen.findByText("Couldn't load Explore providers")).toBeInTheDocument();
+    expect(screen.queryByText('No provider is registered for "unknown".')).not.toBeInTheDocument();
+    expect(
+      screen.queryByText("No music discovery providers are currently registered."),
+    ).not.toBeInTheDocument();
+
+    fail = false;
+    fireEvent.click(screen.getByRole("button", { name: /try again/i }));
+
+    expect(await screen.findByText('No provider is registered for "unknown".')).toBeInTheDocument();
+  });
+
+  it("reports a provider-list failure on /explore instead of claiming no providers exist", async () => {
+    server.use(
+      http.get("/api/v1/explore/providers", () =>
+        HttpResponse.json({ detail: "providers down" }, { status: 503 }),
+      ),
+    );
+
+    renderAt("/explore");
+
+    expect(await screen.findByText("Couldn't load Explore providers")).toBeInTheDocument();
+    expect(
+      screen.queryByText("No music discovery providers are currently registered."),
+    ).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /try again/i })).toBeInTheDocument();
   });
 });
