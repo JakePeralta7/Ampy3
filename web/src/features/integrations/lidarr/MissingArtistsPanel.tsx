@@ -539,6 +539,7 @@ export function LidarrMissingArtistsPanel({ integrationId, connection }: Missing
   const retryFocusPending = useRef(false);
   const pageFocusPending = useRef(false);
   const errorFocusPending = useRef(false);
+  const searchFocusPending = useRef(false);
 
   const savedBaseUrl = savedConfigString(connection, "base_url") || connection.base_url || "";
   const connectionKey = [
@@ -609,6 +610,7 @@ export function LidarrMissingArtistsPanel({ integrationId, connection }: Missing
     lastConnectionKey.current = connectionKey;
     pageFocusPending.current = false;
     errorFocusPending.current = false;
+    searchFocusPending.current = false;
     setSearchQuery("");
     setDebouncedQuery("");
     setStatusFilter("all");
@@ -670,6 +672,12 @@ export function LidarrMissingArtistsPanel({ integrationId, connection }: Missing
     errorFocusPending.current = false;
     retryButtonRef.current?.focus();
   }, [loading, error]);
+
+  useEffect(() => {
+    if (loading || !searchFocusPending.current) return;
+    searchFocusPending.current = false;
+    searchInputRef.current?.focus();
+  }, [loading, result]);
 
   const handleRefresh = () => {
     void loadPreview(offset, { refresh: true, q: debouncedQuery });
@@ -852,10 +860,18 @@ export function LidarrMissingArtistsPanel({ integrationId, connection }: Missing
       window.clearTimeout(debounceRef.current);
       debounceRef.current = null;
     }
+    searchFocusPending.current = true;
     setSearchQuery("");
     setDebouncedQuery("");
     setStatusFilter("all");
-    searchInputRef.current?.focus();
+    if (searchInputRef.current) {
+      searchInputRef.current.focus();
+      // Keep pending when clearing an active server query: the debouncedQuery
+      // change triggers a reload cycle that unmounts the input.
+      if (debouncedQuery === "") {
+        searchFocusPending.current = false;
+      }
+    }
   };
 
   const handleCancelQueuedState = () => {

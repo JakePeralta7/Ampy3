@@ -581,7 +581,7 @@ describe("MissingArtistsPage", () => {
     fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
     await waitFor(() => expect(requestedOffsets).toEqual([0, 20, 20, 20]));
     expect(await screen.findByLabelText("Select Artist 01")).toBeInTheDocument();
-    expect(screen.getByText(/5 unmatched artists/)).toBeInTheDocument();
+    expect(screen.getByText("5 total unmatched artists · 5 on this page")).toBeInTheDocument();
     expect(screen.queryByText(/Showing 0–20 of 5/)).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Previous" })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Next" })).not.toBeInTheDocument();
