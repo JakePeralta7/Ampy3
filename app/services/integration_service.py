@@ -1417,6 +1417,7 @@ _FACADE_EXPORTS: dict[str, str] = {
     "test_connection": "app.services.integration_connections",
     "push_connection": "app.services.integration_connections",
     "preview_connection": "app.services.lidarr_service",
+    "resolve_connection": "app.services.lidarr_service",
     "retry_connection": "app.services.integration_connections",
     "list_managed_tasks": "app.services.integration_connections",
     "DeliveryClaim": "app.services.delivery_processor",

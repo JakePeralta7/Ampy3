@@ -437,6 +437,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/integrations/{integration_id}/connections/{target_id}/resolve": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Resolve Connection
+         * @description Resolve one unmatched local artist via Lidarr lookup; read-only, persists nothing.
+         */
+        post: operations["resolve_connection_api_v1_integrations__integration_id__connections__target_id__resolve_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/integrations/{integration_id}/connections/{target_id}/retry": {
         parameters: {
             query?: never;
@@ -2199,6 +2219,28 @@ export interface components {
             artist_key: string;
             /** Foreign Artist Id */
             foreign_artist_id: string;
+        };
+        /**
+         * IntegrationResolveRequest
+         * @description Manual resolve request: exactly one of MBID or search term.
+         */
+        IntegrationResolveRequest: {
+            /** Artist Key */
+            artist_key: string;
+            /** Foreign Artist Id */
+            foreign_artist_id?: string | null;
+            /** Term */
+            term?: string | null;
+        };
+        /**
+         * IntegrationResolveResponse
+         * @description Bounded Lidarr candidates for one manually resolved local artist.
+         */
+        IntegrationResolveResponse: {
+            /** Artist Key */
+            artist_key: string;
+            /** Candidates */
+            candidates?: components["schemas"]["IntegrationPreviewCandidate"][];
         };
         /**
          * IntegrationRetryResponse
@@ -4087,6 +4129,42 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["IntegrationPushResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    resolve_connection_api_v1_integrations__integration_id__connections__target_id__resolve_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                integration_id: string;
+                target_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["IntegrationResolveRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IntegrationResolveResponse"];
                 };
             };
             /** @description Validation Error */

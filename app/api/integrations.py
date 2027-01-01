@@ -17,6 +17,7 @@ from app.api.presenters.integrations import (
     managed_task_out,
     preview_out,
     push_out,
+    resolve_out,
     retry_out,
     test_result_out,
 )
@@ -30,6 +31,8 @@ from app.schemas.integrations import (
     IntegrationPreviewResponse,
     IntegrationPushRequest,
     IntegrationPushResponse,
+    IntegrationResolveRequest,
+    IntegrationResolveResponse,
     IntegrationRetryResponse,
     IntegrationTestResponse,
 )
@@ -170,6 +173,31 @@ async def preview_connection(
             sort_order=sort_order,
             q=q,
             refresh=refresh,
+        )
+    )
+
+
+@router.post(
+    "/{integration_id}/connections/{target_id}/resolve",
+    response_model=IntegrationResolveResponse,
+)
+async def resolve_connection(
+    integration_id: str,
+    target_id: str,
+    body: IntegrationResolveRequest,
+    db: DbSession,
+    _user: CurrentUserDep,
+):
+    """Resolve one unmatched local artist via Lidarr lookup; read-only, persists nothing."""
+    return resolve_out(
+        await integration_service.resolve_connection(
+            db,
+            integration_id=integration_id,
+            target_id=target_id,
+            artist_key=body.artist_key,
+            foreign_artist_id=body.foreign_artist_id,
+            term=body.term,
+            actor_user_id=_user.plex_user_id,
         )
     )
 

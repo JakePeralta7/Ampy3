@@ -196,6 +196,23 @@ class IntegrationPushRequest(BaseModel):
     selection: list[IntegrationPushSelection] = Field(default_factory=list, max_length=20)
 
 
+class IntegrationResolveRequest(BaseModel):
+    """Manual resolve request: exactly one of MBID or search term."""
+
+    model_config = ConfigDict(extra="forbid", hide_input_in_errors=True)
+
+    artist_key: str = Field(min_length=1, max_length=255)
+    foreign_artist_id: str | None = Field(default=None, max_length=128)
+    term: str | None = Field(default=None, max_length=120)
+
+
+class IntegrationResolveResponse(BaseModel):
+    """Bounded Lidarr candidates for one manually resolved local artist."""
+
+    artist_key: str
+    candidates: list[IntegrationPreviewCandidate] = Field(default_factory=list)
+
+
 class IntegrationPushResponse(BaseModel):
     """Accepted manual-push delivery (202)."""
 

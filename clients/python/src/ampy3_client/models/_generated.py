@@ -309,6 +309,30 @@ class IntegrationPushSelection(BaseModel):
     foreign_artist_id: Annotated[str, Field(max_length=64, min_length=1, title="Foreign Artist Id")]
 
 
+class ForeignArtistId(RootModel[str]):
+    root: Annotated[str, Field(max_length=128, title="Foreign Artist Id")]
+
+
+class Term(RootModel[str]):
+    root: Annotated[str, Field(max_length=120, title="Term")]
+
+
+class IntegrationResolveRequest(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid",
+    )
+    artist_key: Annotated[str, Field(max_length=255, min_length=1, title="Artist Key")]
+    foreign_artist_id: Annotated[ForeignArtistId | None, Field(title="Foreign Artist Id")] = None
+    term: Annotated[Term | None, Field(title="Term")] = None
+
+
+class IntegrationResolveResponse(BaseModel):
+    artist_key: Annotated[str, Field(title="Artist Key")]
+    candidates: Annotated[list[IntegrationPreviewCandidate] | None, Field(title="Candidates")] = (
+        None
+    )
+
+
 class IntegrationRetryResponse(BaseModel):
     reset: Annotated[int, Field(title="Reset")]
 
@@ -1473,6 +1497,7 @@ __all__ = [
     "ExploreItemOut",
     "ExploreProviderOut",
     "ExploreSectionOut",
+    "ForeignArtistId",
     "HTTPValidationError",
     "HealthResponse",
     "IntegrationConfigFieldOut",
@@ -1490,6 +1515,8 @@ __all__ = [
     "IntegrationPushRequest",
     "IntegrationPushResponse",
     "IntegrationPushSelection",
+    "IntegrationResolveRequest",
+    "IntegrationResolveResponse",
     "IntegrationRetryResponse",
     "IntegrationStatusOption",
     "IntegrationTestOption",
@@ -1584,6 +1611,7 @@ __all__ = [
     "TargetTestRequest",
     "TargetTestResponse",
     "TaskStatusResponse",
+    "Term",
     "TestRequest",
     "Title",
     "TrackDetail",

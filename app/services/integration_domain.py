@@ -193,3 +193,11 @@ class ConnectionUpdateCommand:
     expected_revision: int | None = None
     confirm_abandon: bool = False
     config: dict[str, Any] = field(default_factory=dict)
+
+
+@dataclass(slots=True)
+class ResolveResultView:
+    """Read-only manual-resolve result for one local artist."""
+
+    artist_key: str
+    candidates: list[PreviewCandidateView] = field(default_factory=list)

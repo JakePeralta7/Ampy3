@@ -1830,6 +1830,68 @@
         "title": "IntegrationPushSelection",
         "type": "object"
       },
+      "IntegrationResolveRequest": {
+        "additionalProperties": false,
+        "description": "Manual resolve request: exactly one of MBID or search term.",
+        "properties": {
+          "artist_key": {
+            "maxLength": 255,
+            "minLength": 1,
+            "title": "Artist Key",
+            "type": "string"
+          },
+          "foreign_artist_id": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Foreign Artist Id"
+          },
+          "term": {
+            "anyOf": [
+              {
+                "maxLength": 120,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Term"
+          }
+        },
+        "required": [
+          "artist_key"
+        ],
+        "title": "IntegrationResolveRequest",
+        "type": "object"
+      },
+      "IntegrationResolveResponse": {
+        "description": "Bounded Lidarr candidates for one manually resolved local artist.",
+        "properties": {
+          "artist_key": {
+            "title": "Artist Key",
+            "type": "string"
+          },
+          "candidates": {
+            "items": {
+              "$ref": "#/components/schemas/IntegrationPreviewCandidate"
+            },
+            "title": "Candidates",
+            "type": "array"
+          }
+        },
+        "required": [
+          "artist_key"
+        ],
+        "title": "IntegrationResolveResponse",
+        "type": "object"
+      },
       "IntegrationRetryResponse": {
         "description": "How many dead deliveries were reset for another attempt.",
         "properties": {
@@ -6239,6 +6301,73 @@
           }
         ],
         "summary": "Push Connection",
+        "tags": [
+          "integrations"
+        ]
+      }
+    },
+    "/api/v1/integrations/{integration_id}/connections/{target_id}/resolve": {
+      "post": {
+        "description": "Resolve one unmatched local artist via Lidarr lookup; read-only, persists nothing.",
+        "operationId": "resolve_connection_api_v1_integrations__integration_id__connections__target_id__resolve_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "integration_id",
+            "required": true,
+            "schema": {
+              "title": "Integration Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "target_id",
+            "required": true,
+            "schema": {
+              "title": "Target Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/IntegrationResolveRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IntegrationResolveResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          }
+        ],
+        "summary": "Resolve Connection",
         "tags": [
           "integrations"
         ]

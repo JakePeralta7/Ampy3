@@ -56,6 +56,7 @@ from app.services.integration_domain import (
     PreviewSortField,
     PreviewSortOrder,
     PushAccepted,
+    ResolveResultView,
 )
 from app.services.integration_service import _target_name_for_connection
 from app.services.trusted_cas import refresh_tls_context, refresh_tls_context_sync
@@ -64,6 +65,8 @@ logger = logging.getLogger(__name__)
 
 # Caps and scheduling (bounded, test-injectable through monkeypatch).
 MAX_PREVIEW_CANDIDATES = 20
+MAX_RESOLVE_CANDIDATES = 5
+MAX_RESOLVE_TERM_LENGTH = 120
 MAX_ADD_ITEMS_PER_RUN = 20
 MAX_ADDS_PER_CONNECTION_PER_DAY = 50
 MAX_ARTIST_ATTEMPTS = 3
@@ -72,6 +75,7 @@ RUN_LEASE_DURATION = timedelta(minutes=15)
 RUN_BACKOFF_SECONDS: tuple[float, ...] = (60.0, 300.0, 900.0)
 PREVIEW_LOOKUP_SPACING_SECONDS = 0.2
 PREVIEW_DEADLINE_SECONDS = 55.0
+RESOLVE_DEADLINE_SECONDS = 20.0
 ADD_REQUEST_SPACING_SECONDS = 0.5
 
 CONNECTION_STATE_OK = "ok"
@@ -564,6 +568,166 @@ def _canonical_mbid(value: str) -> str:
             details={"foreign_artist_id": "Invalid MusicBrainz id"},
         ) from exc
     return str(parsed)
+
+
+def _normalize_mbid_input(value: str | None) -> str | None:
+    if value is None:
+        return None
+    raw = str(value).strip()
+    if not raw:
+        return None
+    lowered = raw.lower()
+    if lowered.startswith("lidarr:"):
+        raw = raw.split(":", 1)[1].strip()
+    if not raw:
+        raise ValidationFailedError(
+            "The MusicBrainz id is not valid.",
+            details={"foreign_artist_id": "Invalid MusicBrainz id"},
+        )
+    return _canonical_mbid(raw)
+
+
+def _normalize_resolve_term(value: str | None) -> str | None:
+    if value is None:
+        return None
+    if not isinstance(value, str):
+        raise ValidationFailedError(
+            "The search term is invalid.",
+            details={"term": "Invalid search term"},
+        )
+    normalized = " ".join(value.split()).strip()
+    if not normalized:
+        return None
+    if len(normalized) > MAX_RESOLVE_TERM_LENGTH:
+        raise ValidationFailedError(
+            f"The search term must be at most {MAX_RESOLVE_TERM_LENGTH} characters.",
+            details={"term": f"Must be at most {MAX_RESOLVE_TERM_LENGTH} characters"},
+        )
+    return normalized
+
+
+async def resolve_connection(
+    session: AsyncSession,
+    *,
+    integration_id: str,
+    target_id: str,
+    artist_key: str,
+    foreign_artist_id: str | None = None,
+    term: str | None = None,
+    actor_user_id: str | None = None,
+) -> ResolveResultView:
+    """Read-only manual Lidarr lookup for one unmatched local artist.
+
+    Accepts exactly one of a MusicBrainz id (UUID or ``lidarr:<mbid>``) or a
+    custom search term. Returns bounded, sanitized candidates and persists
+    nothing.
+    """
+    integration = _require_preview_integration(integration_id)
+    connection = await _require_enabled_connection(
+        session, integration=integration, integration_id=integration_id, target_id=target_id
+    )
+    if connection.state == CONNECTION_STATE_CIRCUIT_OPEN:
+        if connection.last_error_code == "credential_rejected":
+            raise ConflictError(
+                "Lidarr rejected the API key (HTTP 401). "
+                "Update the API key and save before resolving artists.",
+                details={"code": "credential_circuit_open"},
+            )
+        raise ConflictError(
+            "The Lidarr connection is temporarily unavailable (circuit open). Try again later.",
+            details={"code": "connection_circuit_open"},
+        )
+    config = _connection_config(connection)
+    api_key = _decrypt_connection_key(connection)
+
+    normalized_artist_key = str(artist_key).strip()
+    if not normalized_artist_key:
+        raise ValidationFailedError(
+            "An artist key is required.",
+            details={"artist_key": "Artist key is required"},
+        )
+
+    normalized_mbid = _normalize_mbid_input(foreign_artist_id)
+    normalized_term = _normalize_resolve_term(term)
+    if (normalized_mbid is None) == (normalized_term is None):
+        raise ValidationFailedError(
+            "Provide exactly one of a MusicBrainz id or a search term.",
+            details={"resolve": "Provide exactly one of foreign_artist_id or term"},
+        )
+
+    grouping = await load_unmatched_artist_groups(session)
+    groups_by_key = {group.artist_key: group for group in grouping.artists}
+    group = groups_by_key.get(normalized_artist_key)
+    if group is None:
+        raise ValidationFailedError(
+            "The selected artist is no longer an unmatched local artist. Refresh Missing Artists.",
+            details={"artist_key": "Stale artist selection; refresh Missing Artists"},
+        )
+
+    lookup_term = f"lidarr:{normalized_mbid}" if normalized_mbid is not None else normalized_term
+    assert lookup_term is not None
+
+    # Multi-replica freshness: pick up trusted CAs changed by another web
+    # replica before opening the Lidarr TLS session.
+    await refresh_tls_context(session)
+
+    try:
+        async with LidarrGateway(config, api_key) as gateway:
+            async with asyncio.timeout(RESOLVE_DEADLINE_SECONDS):
+                existing_ids = await gateway.list_artist_foreign_ids()
+                results = await gateway.lookup_artist(lookup_term)
+    except TimeoutError as exc:
+        raise UpstreamUnavailableError(
+            "Resolving the artist from Lidarr timed out. "
+            "Check that Lidarr is reachable and try again."
+        ) from exc
+    except LidarrGatewayError as exc:
+        raise UpstreamUnavailableError(exc.message) from exc
+
+    bounded: list[dict[str, Any]] = []
+    seen_foreign_ids: set[str] = set()
+    for result in results:
+        foreign = str(result.get("foreign_artist_id") or "").strip()
+        if not foreign or foreign in seen_foreign_ids:
+            continue
+        seen_foreign_ids.add(foreign)
+        candidate = {
+            **result,
+            "in_lidarr": bool(result.get("in_lidarr")) or foreign in existing_ids,
+        }
+        bounded.append(candidate)
+        if len(bounded) >= MAX_RESOLVE_CANDIDATES:
+            break
+
+    candidates = [
+        PreviewCandidateView(
+            foreign_artist_id=str(item.get("foreign_artist_id") or ""),
+            artist_name=str(item.get("artist_name") or ""),
+            disambiguation=(str(item["disambiguation"]).strip() or None)
+            if item.get("disambiguation")
+            else None,
+            in_lidarr=bool(item.get("in_lidarr")),
+        )
+        for item in bounded
+        if item.get("foreign_artist_id") and item.get("artist_name")
+    ]
+
+    await _svc().log_event(
+        f"integration.{integration_id}.resolved",
+        f"{integration.display_name} manual artist resolve completed",
+        resource_type="integration_connection",
+        resource_id=str(connection.id),
+        details={
+            "integration_id": integration_id,
+            "target_id": target_id,
+            "connection_id": connection.id,
+            "artist_key": normalized_artist_key,
+            "mode": "mbid" if normalized_mbid is not None else "term",
+            "candidate_count": len(candidates),
+        },
+        actor_user_id=actor_user_id,
+    )
+    return ResolveResultView(artist_key=normalized_artist_key, candidates=candidates)
 
 
 def _run_in_progress_error() -> ConflictError:

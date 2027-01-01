@@ -11,6 +11,7 @@ import {
   type IntegrationConnectionTestRequest,
   type IntegrationConnectionUpdate,
   type IntegrationPushSelection,
+  type IntegrationResolveRequest,
   integrationsAPI,
 } from "../api/integrations";
 import { QUERY_KEYS } from "../api/query-keys";
@@ -129,5 +130,17 @@ export function useLidarrPreview(integrationId: string) {
         q,
         refresh,
       }),
+  });
+}
+
+export function useLidarrResolve(integrationId: string) {
+  return useMutation({
+    mutationFn: ({
+      targetId,
+      body,
+    }: {
+      targetId: string;
+      body: IntegrationResolveRequest;
+    }) => integrationsAPI.resolveConnection(integrationId, targetId, body),
   });
 }

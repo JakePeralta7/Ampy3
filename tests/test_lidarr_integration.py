@@ -27,6 +27,7 @@ from app.core.errors import (
 )
 from app.core.integrations import IntegrationRegistry
 from app.core.integrations.base import GLOBAL_TARGET_ID, Capability
+from app.core.integrations.grouping import make_artist_key
 from app.core.integrations.lidarr import integration as lidarr_integration_module
 from app.core.integrations.lidarr.config import LidarrConnectionConfig, LidarrProbeConfig
 from app.core.integrations.lidarr.gateway import (
@@ -64,6 +65,7 @@ from app.schemas.integrations import (
     IntegrationConnectionTestRequest,
     IntegrationConnectionUpdate,
     IntegrationPushRequest,
+    IntegrationResolveRequest,
 )
 from app.services import crypto, integration_service, lidarr_cache, lidarr_service
 from app.services.integration_domain import ArtistSelection
@@ -886,6 +888,215 @@ def _configure_fake_preview(fake_gateway: type[FakeLidarrGateway]) -> None:
 # ── Metadata/API global scope/secret tests ──────────────────────
 
 
+# ── Resolve tests ───────────────────────────────────────────────
+
+
+async def test_resolve_by_mbid_returns_bounded_candidates_without_persisting(
+    session, audit_events, fake_gateway, enqueued_runs
+) -> None:
+    await _seed_unmatched_tracks(session)
+    await _save_lidarr(session)
+    fake_gateway.existing_mbids = {MBID_RADIOHEAD}
+    fake_gateway.lookup_results = {
+        f"lidarr:{MBID_RADIOHEAD}": [
+            {
+                "foreign_artist_id": MBID_RADIOHEAD,
+                "artist_name": "Radiohead",
+                "disambiguation": "UK band",
+            },
+            {"foreign_artist_id": MBID_NIRVANA_US, "artist_name": "Radiohead-ish"},
+        ]
+    }
+    row = (await session.execute(select(IntegrationConnection))).scalar_one()
+    before = (row.revision, row.last_used_at, row.last_success_at, dict(row.config))
+
+    response = await integrations_api.resolve_connection(
+        "lidarr",
+        GLOBAL_TARGET_ID,
+        body=IntegrationResolveRequest(
+            artist_key=make_artist_key("Radiohead"),
+            foreign_artist_id=f"lidarr:{MBID_RADIOHEAD}",
+        ),
+        db=session,
+        _user=USER,
+    )
+
+    assert response.artist_key == make_artist_key("Radiohead")
+    assert len(response.candidates) == 2
+    assert response.candidates[0].foreign_artist_id == MBID_RADIOHEAD
+    assert response.candidates[0].artist_name == "Radiohead"
+    assert response.candidates[0].disambiguation == "UK band"
+    assert response.candidates[0].in_lidarr is True
+    assert response.candidates[1].in_lidarr is False
+    assert fake_gateway.lookup_calls == [f"lidarr:{MBID_RADIOHEAD}"]
+    assert fake_gateway.existing_list_calls == 1
+
+    assert (await session.execute(select(LidarrAddRun))).scalars().all() == []
+    assert (await session.execute(select(LidarrArtistAdd))).scalars().all() == []
+    await session.refresh(row)
+    assert (row.revision, row.last_used_at, row.last_success_at) == before[:3]
+    assert dict(row.config) == before[3]
+    assert API_KEY not in response.model_dump_json()
+    resolve_events = [e for e in audit_events if e["event_type"] == "integration.lidarr.resolved"]
+    assert len(resolve_events) == 1
+    assert resolve_events[0]["details"]["mode"] == "mbid"
+    assert resolve_events[0]["details"]["candidate_count"] == 2
+    assert API_KEY not in json.dumps(audit_events, default=str)
+
+
+async def test_resolve_by_term_trims_bounds_and_uses_normal_lookup(
+    session, audit_events, fake_gateway, enqueued_runs
+) -> None:
+    await _seed_unmatched_tracks(session)
+    await _save_lidarr(session)
+    fake_gateway.lookup_results = {
+        "Radio head": [
+            {"foreign_artist_id": f"00000000-0000-0000-0000-{i:012d}", "artist_name": f"Artist {i}"}
+            for i in range(1, 8)
+        ]
+    }
+
+    response = await integrations_api.resolve_connection(
+        "lidarr",
+        GLOBAL_TARGET_ID,
+        body=IntegrationResolveRequest(
+            artist_key=make_artist_key("Radiohead"),
+            term="  Radio   head  ",
+        ),
+        db=session,
+        _user=USER,
+    )
+
+    assert fake_gateway.lookup_calls == ["Radio head"]
+    assert len(response.candidates) == 5  # bounded
+    assert [c.artist_name for c in response.candidates] == [
+        "Artist 1",
+        "Artist 2",
+        "Artist 3",
+        "Artist 4",
+        "Artist 5",
+    ]
+
+
+async def test_resolve_rejects_invalid_input_and_stale_artist(
+    session, audit_events, fake_gateway, enqueued_runs
+) -> None:
+    await _seed_unmatched_tracks(session)
+    await _save_lidarr(session)
+
+    with pytest.raises(ValidationFailedError, match="exactly one"):
+        await integrations_api.resolve_connection(
+            "lidarr",
+            GLOBAL_TARGET_ID,
+            body=IntegrationResolveRequest(artist_key=make_artist_key("Radiohead")),
+            db=session,
+            _user=USER,
+        )
+
+    with pytest.raises(ValidationFailedError, match="exactly one"):
+        await integrations_api.resolve_connection(
+            "lidarr",
+            GLOBAL_TARGET_ID,
+            body=IntegrationResolveRequest(
+                artist_key=make_artist_key("Radiohead"),
+                foreign_artist_id=MBID_RADIOHEAD,
+                term="Radiohead",
+            ),
+            db=session,
+            _user=USER,
+        )
+
+    with pytest.raises(ValidationFailedError):
+        await integrations_api.resolve_connection(
+            "lidarr",
+            GLOBAL_TARGET_ID,
+            body=IntegrationResolveRequest(
+                artist_key=make_artist_key("Radiohead"), foreign_artist_id="not-a-uuid"
+            ),
+            db=session,
+            _user=USER,
+        )
+
+    with pytest.raises(ValidationFailedError):
+        await integrations_api.resolve_connection(
+            "lidarr",
+            GLOBAL_TARGET_ID,
+            body=IntegrationResolveRequest(artist_key=make_artist_key("Radiohead"), term="   "),
+            db=session,
+            _user=USER,
+        )
+
+    with pytest.raises(ValidationError):
+        IntegrationResolveRequest(artist_key=make_artist_key("Radiohead"), term="x" * 121)
+
+    with pytest.raises(ValidationFailedError, match="no longer an unmatched local artist"):
+        await integrations_api.resolve_connection(
+            "lidarr",
+            GLOBAL_TARGET_ID,
+            body=IntegrationResolveRequest(artist_key="name:missing", term="Nobody"),
+            db=session,
+            _user=USER,
+        )
+
+    assert fake_gateway.lookup_calls == []
+    assert fake_gateway.existing_list_calls == 0
+    assert (await session.execute(select(LidarrAddRun))).scalars().all() == []
+
+
+async def test_resolve_requires_enabled_keyed_non_circuit_open_connection(
+    session, audit_events, fake_gateway, enqueued_runs
+) -> None:
+    await _seed_unmatched_tracks(session)
+
+    # not configured
+    with pytest.raises(ConflictError):
+        await integrations_api.resolve_connection(
+            "lidarr",
+            GLOBAL_TARGET_ID,
+            body=IntegrationResolveRequest(
+                artist_key=make_artist_key("Radiohead"),
+                term="Radiohead",
+            ),
+            db=session,
+            _user=USER,
+        )
+
+    await _save_lidarr(session, enabled=False)
+    with pytest.raises(ConflictError):
+        await integrations_api.resolve_connection(
+            "lidarr",
+            GLOBAL_TARGET_ID,
+            body=IntegrationResolveRequest(
+                artist_key=make_artist_key("Radiohead"),
+                term="Radiohead",
+            ),
+            db=session,
+            _user=USER,
+        )
+
+    # enabled but circuit open
+    row = (await session.execute(select(IntegrationConnection))).scalar_one()
+    row.enabled = True
+    row.state = "circuit_open"
+    row.last_error_code = "credential_rejected"
+    await session.commit()
+
+    with pytest.raises(ConflictError, match="API key"):
+        await integrations_api.resolve_connection(
+            "lidarr",
+            GLOBAL_TARGET_ID,
+            body=IntegrationResolveRequest(
+                artist_key=make_artist_key("Radiohead"),
+                term="Radiohead",
+            ),
+            db=session,
+            _user=USER,
+        )
+
+    assert fake_gateway.lookup_calls == []
+    assert (await session.execute(select(LidarrAddRun))).scalars().all() == []
+
+
 async def test_lidarr_mutating_routes_require_csrf(monkeypatch) -> None:
     from unittest.mock import AsyncMock
 
@@ -901,10 +1112,16 @@ async def test_lidarr_mutating_routes_require_csrf(monkeypatch) -> None:
             f"/api/v1/integrations/lidarr/connections/{GLOBAL_TARGET_ID}/push",
             json={"selection": []},
         )
+        resolve = await client.post(
+            f"/api/v1/integrations/lidarr/connections/{GLOBAL_TARGET_ID}/resolve",
+            json={"artist_key": "name:test", "term": "Test"},
+        )
     assert preview.status_code == 403
     assert "CSRF" in preview.json()["detail"]
     assert push.status_code == 403
     assert "CSRF" in push.json()["detail"]
+    assert resolve.status_code == 403
+    assert "CSRF" in resolve.json()["detail"]
 
 
 async def test_list_integrations_metadata_includes_lidarr_scope(session) -> None:

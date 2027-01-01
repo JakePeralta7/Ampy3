@@ -37,6 +37,8 @@ export type IntegrationPushRequest = components["schemas"]["IntegrationPushReque
 export type IntegrationPushSelection = components["schemas"]["IntegrationPushSelection"];
 export type IntegrationManagedTask = components["schemas"]["IntegrationManagedTaskOut"];
 export type IntegrationPushResponse = components["schemas"]["IntegrationPushResponse"];
+export type IntegrationResolveRequest = components["schemas"]["IntegrationResolveRequest"];
+export type IntegrationResolveResponse = components["schemas"]["IntegrationResolveResponse"];
 export type IntegrationRetryResponse = components["schemas"]["IntegrationRetryResponse"];
 export type IntegrationDeleteResponse = components["schemas"]["DeleteResponse"];
 
@@ -91,6 +93,16 @@ export const integrationsAPI = {
       { timeout: 65000 },
     );
   },
+
+  resolveConnection: (
+    integrationId: string,
+    targetId: string,
+    body: IntegrationResolveRequest,
+  ) =>
+    apiPost<IntegrationResolveResponse>(
+      `${connectionPath(integrationId, targetId)}/resolve`,
+      body,
+    ),
 
   pushConnection: (
     integrationId: string,

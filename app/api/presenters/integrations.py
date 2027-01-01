@@ -11,6 +11,7 @@ from app.schemas.integrations import (
     IntegrationOut,
     IntegrationPreviewResponse,
     IntegrationPushResponse,
+    IntegrationResolveResponse,
     IntegrationRetryResponse,
     IntegrationTestResponse,
 )
@@ -19,6 +20,7 @@ from app.services.integration_domain import (
     IntegrationMetadata,
     PreviewResultView,
     PushAccepted,
+    ResolveResultView,
     RetryReset,
     TestResultView,
 )
@@ -47,6 +49,10 @@ def preview_out(view: PreviewResultView) -> IntegrationPreviewResponse:
 
 def retry_out(reset: RetryReset) -> IntegrationRetryResponse:
     return IntegrationRetryResponse(**asdict(reset))
+
+
+def resolve_out(view: ResolveResultView) -> IntegrationResolveResponse:
+    return IntegrationResolveResponse(**asdict(view))
 
 
 def managed_task_out(row: DispatchArtistTask) -> IntegrationManagedTaskOut:
