@@ -125,6 +125,15 @@ class PreviewCandidateView:
 
 
 @dataclass(slots=True)
+class PreviewExampleView:
+    """Bounded source evidence for one unmatched artist."""
+
+    track_title: str | None = None
+    playlist_name: str | None = None
+    sync_id: int | None = None
+
+
+@dataclass(slots=True)
 class PreviewArtistView:
     """One unmatched local artist with its Lidarr match classification."""
 
@@ -135,6 +144,7 @@ class PreviewArtistView:
     playlist_count: int = 0
     candidates: list[PreviewCandidateView] = field(default_factory=list)
     message: str | None = None
+    examples: list[PreviewExampleView] = field(default_factory=list)
 
 
 @dataclass(slots=True)
@@ -143,10 +153,12 @@ class PreviewResultView:
 
     items: list[PreviewArtistView] = field(default_factory=list)
     unmatched_count: int = 0
+    filtered_unmatched_count: int = 0
     already_in_lidarr_count: int = 0
     truncated: bool = False
     offset: int = 0
     page_size: int = 20
+    q: str | None = None
 
 
 @dataclass(slots=True)

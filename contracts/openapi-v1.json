@@ -1600,6 +1600,13 @@
             "title": "Candidates",
             "type": "array"
           },
+          "examples": {
+            "items": {
+              "$ref": "#/components/schemas/IntegrationPreviewExample"
+            },
+            "title": "Examples",
+            "type": "array"
+          },
           "match_state": {
             "title": "Match State",
             "type": "string"
@@ -1669,12 +1676,57 @@
         "title": "IntegrationPreviewCandidate",
         "type": "object"
       },
+      "IntegrationPreviewExample": {
+        "description": "Bounded source evidence for one unmatched artist.",
+        "properties": {
+          "playlist_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Playlist Name"
+          },
+          "sync_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sync Id"
+          },
+          "track_title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Track Title"
+          }
+        },
+        "title": "IntegrationPreviewExample",
+        "type": "object"
+      },
       "IntegrationPreviewResponse": {
         "description": "Read-only page of unmatched artists classified against Lidarr.",
         "properties": {
           "already_in_lidarr_count": {
             "default": 0,
             "title": "Already In Lidarr Count",
+            "type": "integer"
+          },
+          "filtered_unmatched_count": {
+            "default": 0,
+            "title": "Filtered Unmatched Count",
             "type": "integer"
           },
           "items": {
@@ -1693,6 +1745,17 @@
             "default": 20,
             "title": "Page Size",
             "type": "integer"
+          },
+          "q": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Q"
           },
           "truncated": {
             "default": false,
@@ -6040,6 +6103,25 @@
               ],
               "title": "Sort Order",
               "type": "string"
+            }
+          },
+          {
+            "description": "Filter unmatched artists by artist name",
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 120,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Filter unmatched artists by artist name",
+              "title": "Q"
             }
           },
           {

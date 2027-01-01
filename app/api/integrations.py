@@ -149,6 +149,10 @@ async def preview_connection(
         PreviewSortOrder,
         Query(description="Sort direction: asc or desc"),
     ] = "asc",
+    q: Annotated[
+        str | None,
+        Query(max_length=120, description="Filter unmatched artists by artist name"),
+    ] = None,
     refresh: Annotated[
         bool,
         Query(description="Bypass cached Lidarr lookup results for this request"),
@@ -164,6 +168,7 @@ async def preview_connection(
             offset=offset,
             sort_by=sort_by,
             sort_order=sort_order,
+            q=q,
             refresh=refresh,
         )
     )

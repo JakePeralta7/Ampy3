@@ -201,6 +201,28 @@ function PreviewRow({
               <Badge variant={badge.variant}>{badge.label}</Badge>
             </div>
             {row.message && <p className="text-caption text-fg-muted">{row.message}</p>}
+            {row.examples && row.examples.length > 0 && (
+              <div className="space-y-0.5">
+                <p className="text-caption font-medium text-fg-faint">Seen in</p>
+                <ul className="space-y-0.5 text-caption text-fg-muted">
+                  {row.examples.slice(0, 3).map((example, index) => {
+                    const track = example.track_title || "Unknown track";
+                    const playlist = example.playlist_name || "Unknown playlist";
+                    return (
+                      <li
+                        key={`${example.sync_id ?? "sync"}-${index}`}
+                        className="truncate"
+                        title={`${track} — ${playlist}`}
+                      >
+                        <span className="text-fg-muted">{track}</span>
+                        <span className="text-fg-faint"> · </span>
+                        <span className="text-fg-faint">{playlist}</span>
+                      </li>
+                    );
+                  })}
+                </ul>
+              </div>
+            )}
           </div>
           <div className="min-w-0">
             {isAmbiguous ? (
@@ -275,12 +297,15 @@ export function LidarrMissingArtistsPanel({ integrationId, connection }: Missing
   const [successMessage, setSuccessMessage] = useState<string | null>(null);
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
+  const [debouncedQuery, setDebouncedQuery] = useState("");
   const [statusFilter, setStatusFilter] = useState("all");
   const [offset, setOffset] = useState(0);
   const [sortBy, setSortBy] = useState<IntegrationPreviewSortField>("artist");
   const [sortOrder, setSortOrder] = useState<IntegrationPreviewSortOrder>("asc");
   const generation = useRef(0);
   const lastConnectionKey = useRef<string | null>(null);
+  const lastQueryKey = useRef<string | null>(null);
+  const debounceRef = useRef<number | null>(null);
   const refreshButtonRef = useRef<HTMLButtonElement>(null);
   const searchInputRef = useRef<HTMLInputElement>(null);
   const loadingStatusRef = useRef<HTMLDivElement>(null);
@@ -308,12 +333,14 @@ export function LidarrMissingArtistsPanel({ integrationId, connection }: Missing
       refresh?: boolean;
       sortBy?: IntegrationPreviewSortField;
       sortOrder?: IntegrationPreviewSortOrder;
+      q?: string;
     } = {},
   ) => {
     generation.current += 1;
     const requestGeneration = generation.current;
     const requestSortBy = options.sortBy ?? sortBy;
     const requestSortOrder = options.sortOrder ?? sortOrder;
+    const requestQuery = options.q ?? debouncedQuery;
     setError(null);
     setSuccessMessage(null);
     setResult(null);
@@ -327,6 +354,7 @@ export function LidarrMissingArtistsPanel({ integrationId, connection }: Missing
         offset: nextOffset,
         sortBy: requestSortBy,
         sortOrder: requestSortOrder,
+        q: requestQuery.trim() || undefined,
         refresh: options.refresh ?? false,
       });
       if (requestGeneration !== generation.current) return;
@@ -353,12 +381,38 @@ export function LidarrMissingArtistsPanel({ integrationId, connection }: Missing
     pageFocusPending.current = false;
     errorFocusPending.current = false;
     setSearchQuery("");
+    setDebouncedQuery("");
     setStatusFilter("all");
     setSortBy("artist");
     setSortOrder("asc");
     setOffset(0);
-    void loadPreview(0, { sortBy: "artist", sortOrder: "asc" });
+    lastQueryKey.current = "";
+    void loadPreview(0, { sortBy: "artist", sortOrder: "asc", q: "" });
   }, [connectionKey]);
+
+  useEffect(() => {
+    if (debounceRef.current) window.clearTimeout(debounceRef.current);
+    debounceRef.current = window.setTimeout(() => {
+      setDebouncedQuery(searchQuery.trim());
+      debounceRef.current = null;
+    }, 300);
+    return () => {
+      if (debounceRef.current) window.clearTimeout(debounceRef.current);
+    };
+  }, [searchQuery]);
+
+  // Server-side name search (debounced). Reset to the first page and clear
+  // page-level status filter when q changes to avoid a confusing empty state.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: loadPreview uses latest render closure; connection changes are handled above
+  useEffect(() => {
+    if (lastConnectionKey.current !== connectionKey) return;
+    if (lastQueryKey.current === debouncedQuery) return;
+    lastQueryKey.current = debouncedQuery;
+    pageFocusPending.current = false;
+    setStatusFilter("all");
+    setOffset(0);
+    void loadPreview(0, { q: debouncedQuery });
+  }, [debouncedQuery, connectionKey]);
 
   useEffect(() => {
     if (interactionDisabled) setConfirmOpen(false);
@@ -389,7 +443,7 @@ export function LidarrMissingArtistsPanel({ integrationId, connection }: Missing
   }, [loading, error]);
 
   const handleRefresh = () => {
-    void loadPreview(offset, { refresh: true });
+    void loadPreview(offset, { refresh: true, q: debouncedQuery });
     void queryClient.invalidateQueries({
       queryKey: QUERY_KEYS.integrationConnections(integrationId),
     });
@@ -399,10 +453,9 @@ export function LidarrMissingArtistsPanel({ integrationId, connection }: Missing
     if (loading || pushing || nextOffset < 0) return;
     retryFocusPending.current = true;
     pageFocusPending.current = true;
-    setSearchQuery("");
     setStatusFilter("all");
     setOffset(nextOffset);
-    void loadPreview(nextOffset);
+    void loadPreview(nextOffset, { q: debouncedQuery });
   };
 
   const handleSort = (field: IntegrationPreviewSortField) => {
@@ -411,15 +464,17 @@ export function LidarrMissingArtistsPanel({ integrationId, connection }: Missing
       sortBy === field && sortOrder === "asc" ? "desc" : "asc";
     retryFocusPending.current = true;
     pageFocusPending.current = true;
-    setSearchQuery("");
     setStatusFilter("all");
     setSortBy(field);
     setSortOrder(nextOrder);
     setOffset(0);
-    void loadPreview(0, { sortBy: field, sortOrder: nextOrder });
+    void loadPreview(0, { sortBy: field, sortOrder: nextOrder, q: debouncedQuery });
   };
 
   const items = result?.items ?? [];
+  const totalUnmatchedCount = result?.unmatched_count ?? 0;
+  const matchingSearchCount = result?.filtered_unmatched_count ?? totalUnmatchedCount;
+  const activeQuery = (result?.q ?? debouncedQuery).trim();
   const readyCount = useMemo(
     () => items.filter((row) => row.match_state === "ready").length,
     [items],
@@ -429,24 +484,17 @@ export function LidarrMissingArtistsPanel({ integrationId, connection }: Missing
     [items],
   );
 
+  // Status filter is page-level only; artist-name search is server-side.
   const filteredItems = useMemo(() => {
-    const term = searchQuery.trim().toLowerCase();
     return items.filter((row) => {
       if (statusFilter !== "all" && row.match_state !== statusFilter) return false;
-      if (!term) return true;
-      const haystack = [
-        row.artist_display,
-        ...(row.candidates ?? []).map((candidate) => candidateLabel(candidate)),
-      ]
-        .join(" ")
-        .toLowerCase();
-      return haystack.includes(term);
+      return true;
     });
-  }, [items, searchQuery, statusFilter]);
+  }, [items, statusFilter]);
 
   const filteredReadyCount = filteredItems.filter((row) => row.match_state === "ready").length;
   const selectedCount = Object.keys(selected).length;
-  const filtersActive = searchQuery.trim() !== "" || statusFilter !== "all";
+  const filtersActive = activeQuery !== "" || statusFilter !== "all";
 
   const handleToggle = (row: IntegrationPreviewArtist, checked: boolean) => {
     if (interactionDisabled) return;
@@ -495,7 +543,12 @@ export function LidarrMissingArtistsPanel({ integrationId, connection }: Missing
   };
 
   const handleClearFilters = () => {
+    if (debounceRef.current) {
+      window.clearTimeout(debounceRef.current);
+      debounceRef.current = null;
+    }
     setSearchQuery("");
+    setDebouncedQuery("");
     setStatusFilter("all");
     searchInputRef.current?.focus();
   };
@@ -541,15 +594,13 @@ export function LidarrMissingArtistsPanel({ integrationId, connection }: Missing
   const lastRun = lastAddRunText(connection);
   const pageOffset = result?.offset ?? offset;
   const pageSize = result?.page_size ?? 20;
-  const outOfRange = Boolean(result && result.unmatched_count > 0 && items.length === 0);
+  const outOfRange = Boolean(result && matchingSearchCount > 0 && items.length === 0);
   const pageStart = items.length > 0 ? pageOffset + 1 : 0;
   const pageEnd = items.length > 0 ? pageOffset + items.length : 0;
   const hasPreviousPage = pageOffset > 0;
   const hasNextPage = Boolean(result?.truncated);
   const showPageRange = Boolean(result && items.length > 0 && (result.truncated || pageOffset > 0));
   const showPager = !outOfRange && (hasPreviousPage || hasNextPage);
-  const pageHint =
-    result && items.length > 0 && (result.truncated || pageOffset > 0) ? "On this page" : undefined;
 
   return (
     <div className="space-y-6">
@@ -667,30 +718,31 @@ export function LidarrMissingArtistsPanel({ integrationId, connection }: Missing
         <>
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
             <StatCard
-              label="Unmatched artists"
-              value={result.unmatched_count}
+              label="Total unmatched"
+              value={totalUnmatchedCount}
+              hint="All synced playlists"
               icon={<UserRound size={18} aria-hidden="true" />}
               iconClassName="bg-accent-50 text-accent-700"
             />
             <StatCard
+              label="Matching search"
+              value={matchingSearchCount}
+              hint={activeQuery ? `Name contains “${activeQuery}”` : "No name filter"}
+              icon={<ListMusic size={18} aria-hidden="true" />}
+              iconClassName="bg-bg-muted text-fg-muted"
+            />
+            <StatCard
               label="Ready to add"
               value={readyCount}
-              hint={pageHint}
+              hint="On this page"
               icon={<CheckCircle2 size={18} aria-hidden="true" />}
               iconClassName="bg-success-500/10 text-success-500"
             />
             <StatCard
-              label="Choose a match"
-              value={ambiguousCount}
-              hint={pageHint}
-              icon={<AlertCircle size={18} aria-hidden="true" />}
-              iconClassName="bg-warning-50/10 text-warning-700"
-            />
-            <StatCard
               label="Already in Lidarr"
               value={result.already_in_lidarr_count}
-              hint={pageHint}
-              icon={<ListMusic size={18} aria-hidden="true" />}
+              hint="On this page"
+              icon={<AlertCircle size={18} aria-hidden="true" />}
             />
           </div>
 
@@ -698,7 +750,9 @@ export function LidarrMissingArtistsPanel({ integrationId, connection }: Missing
             <div className="flex flex-wrap items-center justify-between gap-3">
               <Alert variant="warning" role="status" className="min-w-0 flex-1">
                 <p ref={pageRangeRef} tabIndex={-1} className="text-sm focus-ring">
-                  Showing {pageStart}–{pageEnd} of {result.unmatched_count} unmatched artists.
+                  Showing {pageStart}–{pageEnd} of {matchingSearchCount}{" "}
+                  {activeQuery ? `artists matching “${activeQuery}”` : "unmatched artists"}.
+                  {activeQuery && ` (${totalUnmatchedCount} total unmatched)`}
                 </p>
               </Alert>
               {showPager && (
@@ -734,6 +788,7 @@ export function LidarrMissingArtistsPanel({ integrationId, connection }: Missing
                 <p ref={pageRangeRef} tabIndex={-1} className="text-sm focus-ring">
                   No unmatched artists are on this page. Return to the first page or refresh the
                   listing.
+                  {activeQuery && ` Current name filter: “${activeQuery}”.`}
                 </p>
               </Alert>
               <Button
@@ -749,25 +804,50 @@ export function LidarrMissingArtistsPanel({ integrationId, connection }: Missing
             </div>
           ) : items.length === 0 ? (
             <EmptyState
-              icon={<CheckCircle2 size={20} aria-hidden="true" />}
-              title="No unmatched artists found"
-              description="Run a sync or review unmatched tracks first."
+              icon={activeQuery ? <UserRound size={20} aria-hidden="true" /> : <CheckCircle2 size={20} aria-hidden="true" />}
+              title={activeQuery ? "No artists match this search" : "No unmatched artists found"}
+              description={
+                activeQuery
+                  ? `No unmatched artist names contain “${activeQuery}”. Clear the search to see all unmatched artists.`
+                  : "Run a sync or review unmatched tracks first."
+              }
+              action={
+                activeQuery ? (
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    size="sm"
+                    onClick={handleClearFilters}
+                    className="pointer-coarse:touch-target"
+                  >
+                    Clear search
+                  </Button>
+                ) : undefined
+              }
             />
           ) : (
             <Card variant="bordered" padding="none">
               <div className="border-b border-border p-4">
                 <div className="flex flex-col gap-3 lg:flex-row lg:items-end lg:justify-between">
                   <div className="grid gap-3 sm:grid-cols-[minmax(0,18rem)_minmax(0,13rem)]">
-                    <Field id="missing-artists-search" label="Search artists">
+                    <Field
+                      id="missing-artists-search"
+                      label="Search artist name"
+                      hint="Server search (debounced)"
+                    >
                       <Input
                         ref={searchInputRef}
                         type="search"
                         value={searchQuery}
                         onChange={(event) => setSearchQuery(event.target.value)}
-                        placeholder="Search by artist or match name"
+                        placeholder="Filter by artist name"
                       />
                     </Field>
-                    <Field id="missing-artists-status" label="Match status">
+                    <Field
+                      id="missing-artists-status"
+                      label="Match status (this page)"
+                      hint="Page-level filter only"
+                    >
                       <Select
                         value={statusFilter}
                         onChange={(event) => setStatusFilter(event.target.value)}
@@ -802,13 +882,18 @@ export function LidarrMissingArtistsPanel({ integrationId, connection }: Missing
                   className="text-sm text-fg-muted focus-ring"
                   role="status"
                 >
-                  {result.unmatched_count} unmatched{" "}
-                  {result.unmatched_count === 1 ? "artist" : "artists"} ·{" "}
-                  {result.already_in_lidarr_count} already in Lidarr
+                  {totalUnmatchedCount} total unmatched{" "}
+                  {totalUnmatchedCount === 1 ? "artist" : "artists"}
+                  {activeQuery ? ` · ${matchingSearchCount} matching search` : ""} ·{" "}
+                  {items.length} on this page
                 </p>
                 {filtersActive && (
                   <p className="text-caption text-fg-muted">
-                    Showing {filteredItems.length} of {items.length}
+                    {statusFilter !== "all"
+                      ? `Showing ${filteredItems.length} of ${items.length} on this page (status filter)`
+                      : activeQuery
+                        ? `Name filter: “${activeQuery}”`
+                        : null}
                   </p>
                 )}
               </div>
@@ -817,7 +902,7 @@ export function LidarrMissingArtistsPanel({ integrationId, connection }: Missing
                 <EmptyState
                   className="m-4"
                   title="No artists match your filters"
-                  description="Clear the search or choose a different match status."
+                  description="Clear the name search or choose a different page-level match status."
                   action={
                     <Button
                       type="button"

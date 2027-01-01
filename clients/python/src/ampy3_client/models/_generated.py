@@ -290,6 +290,12 @@ class IntegrationPreviewCandidate(BaseModel):
     in_lidarr: Annotated[bool | None, Field(title="In Lidarr")] = False
 
 
+class IntegrationPreviewExample(BaseModel):
+    playlist_name: Annotated[str | None, Field(title="Playlist Name")] = None
+    sync_id: Annotated[int | None, Field(title="Sync Id")] = None
+    track_title: Annotated[str | None, Field(title="Track Title")] = None
+
+
 class IntegrationPushResponse(BaseModel):
     correlation_id: Annotated[str, Field(title="Correlation Id")]
     delivery_id: Annotated[int, Field(title="Delivery Id")]
@@ -1100,6 +1106,17 @@ class SortOrder(StrEnum):
     desc = "desc"
 
 
+class Q(RootModel[str]):
+    root: Annotated[
+        str,
+        Field(
+            description="Filter unmatched artists by artist name",
+            max_length=120,
+            title="Q",
+        ),
+    ]
+
+
 class State(RootModel[str]):
     root: Annotated[str, Field(max_length=32, title="State")]
 
@@ -1274,6 +1291,7 @@ class IntegrationPreviewArtist(BaseModel):
     candidates: Annotated[list[IntegrationPreviewCandidate] | None, Field(title="Candidates")] = (
         None
     )
+    examples: Annotated[list[IntegrationPreviewExample] | None, Field(title="Examples")] = None
     match_state: Annotated[str, Field(title="Match State")]
     message: Annotated[str | None, Field(title="Message")] = None
     playlist_count: Annotated[int | None, Field(title="Playlist Count")] = 0
@@ -1282,9 +1300,11 @@ class IntegrationPreviewArtist(BaseModel):
 
 class IntegrationPreviewResponse(BaseModel):
     already_in_lidarr_count: Annotated[int | None, Field(title="Already In Lidarr Count")] = 0
+    filtered_unmatched_count: Annotated[int | None, Field(title="Filtered Unmatched Count")] = 0
     items: Annotated[list[IntegrationPreviewArtist] | None, Field(title="Items")] = None
     offset: Annotated[int | None, Field(title="Offset")] = 0
     page_size: Annotated[int | None, Field(title="Page Size")] = 20
+    q: Annotated[str | None, Field(title="Q")] = None
     truncated: Annotated[bool | None, Field(title="Truncated")] = False
     unmatched_count: Annotated[int | None, Field(title="Unmatched Count")] = 0
 
@@ -1465,6 +1485,7 @@ __all__ = [
     "IntegrationOut",
     "IntegrationPreviewArtist",
     "IntegrationPreviewCandidate",
+    "IntegrationPreviewExample",
     "IntegrationPreviewResponse",
     "IntegrationPushRequest",
     "IntegrationPushResponse",
@@ -1516,6 +1537,7 @@ __all__ = [
     "PlexToken",
     "ProblemDetails",
     "ProblemFieldError",
+    "Q",
     "ReadinessChecks",
     "ReadinessResponse",
     "ReorderInput",

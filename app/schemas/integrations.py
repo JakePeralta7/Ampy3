@@ -212,6 +212,14 @@ class IntegrationPreviewCandidate(BaseModel):
     in_lidarr: bool = False
 
 
+class IntegrationPreviewExample(BaseModel):
+    """Bounded source evidence for one unmatched artist."""
+
+    track_title: str | None = None
+    playlist_name: str | None = None
+    sync_id: int | None = None
+
+
 class IntegrationPreviewArtist(BaseModel):
     """One unmatched local artist with its Lidarr match classification."""
 
@@ -222,6 +230,7 @@ class IntegrationPreviewArtist(BaseModel):
     match_state: str
     candidates: list[IntegrationPreviewCandidate] = Field(default_factory=list)
     message: str | None = None
+    examples: list[IntegrationPreviewExample] = Field(default_factory=list)
 
 
 class IntegrationPreviewResponse(BaseModel):
@@ -229,10 +238,12 @@ class IntegrationPreviewResponse(BaseModel):
 
     items: list[IntegrationPreviewArtist] = Field(default_factory=list)
     unmatched_count: int = 0
+    filtered_unmatched_count: int = 0
     already_in_lidarr_count: int = 0
     truncated: bool = False
     offset: int = 0
     page_size: int = 20
+    q: str | None = None
 
 
 class IntegrationRetryResponse(BaseModel):

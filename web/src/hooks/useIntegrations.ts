@@ -112,18 +112,21 @@ export function useLidarrPreview(integrationId: string) {
       offset = 0,
       sortBy = "artist",
       sortOrder = "asc",
+      q,
       refresh = false,
     }: {
       targetId: string;
       offset?: number;
       sortBy?: "artist" | "tracks" | "playlists";
       sortOrder?: "asc" | "desc";
+      q?: string;
       refresh?: boolean;
     }) =>
       integrationsAPI.previewConnection(integrationId, targetId, {
         offset,
         sortBy,
         sortOrder,
+        q,
         refresh,
       }),
   });

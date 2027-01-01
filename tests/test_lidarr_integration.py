@@ -1075,6 +1075,159 @@ async def test_preview_classifies_candidates_without_persisting(
     assert stale.truncated is False
 
 
+async def test_preview_filters_by_artist_name_and_returns_provenance_examples(
+    session, audit_events, fake_gateway, enqueued_runs
+) -> None:
+    await _seed_unmatched_tracks(session)
+    await _save_lidarr(session)
+    _configure_fake_preview(fake_gateway)
+
+    response = await integrations_api.preview_connection(
+        "lidarr",
+        GLOBAL_TARGET_ID,
+        db=session,
+        _user=USER,
+        q="  RADIO  ",
+    )
+
+    assert [item.artist_display for item in response.items] == ["Radiohead"]
+    assert response.q == "RADIO"
+    assert response.unmatched_count == 5
+    assert response.filtered_unmatched_count == 1
+    assert response.offset == 0
+    assert response.truncated is False
+    # q is applied before lookup/classification: only the filtered artist is looked up.
+    assert fake_gateway.lookup_calls == ["Radiohead"]
+    assert fake_gateway.existing_list_calls == 1
+
+    radiohead = response.items[0]
+    assert radiohead.match_state == "ready"
+    assert len(radiohead.examples) == 2
+    assert radiohead.examples[0].track_title == "Creep"
+    assert radiohead.examples[0].playlist_name == "Mix"
+    assert radiohead.examples[0].sync_id is not None
+    assert {example.track_title for example in radiohead.examples} == {"Creep", "No Surprises"}
+
+    # Filter applies before paging/classification: no match returns empty page but keeps totals.
+    empty = await integrations_api.preview_connection(
+        "lidarr",
+        GLOBAL_TARGET_ID,
+        db=session,
+        _user=USER,
+        q="zzzz-no-match",
+    )
+    assert empty.items == []
+    assert empty.unmatched_count == 5
+    assert empty.filtered_unmatched_count == 0
+    assert empty.q == "zzzz-no-match"
+    assert empty.offset == 0
+    assert fake_gateway.lookup_calls == ["Radiohead"]
+    assert fake_gateway.existing_list_calls == 1
+
+    # Stale offset is clamped within the filtered result set.
+    clamped = await integrations_api.preview_connection(
+        "lidarr",
+        GLOBAL_TARGET_ID,
+        db=session,
+        _user=USER,
+        q="a",
+        offset=999,
+    )
+    assert clamped.unmatched_count == 5
+    assert clamped.filtered_unmatched_count == 4  # Radiohead, Nirvana, Artist X, Known Artist
+    assert clamped.q == "a"
+    assert clamped.offset == 0
+    assert len(clamped.items) == 4
+    # Only filtered page artists are looked up; Radiohead was already cached.
+    assert fake_gateway.lookup_calls == ["Radiohead", "Artist X", "Known Artist", "Nirvana"]
+    assert fake_gateway.existing_list_calls == 1
+
+    preview_events = [e for e in audit_events if e["event_type"] == "integration.lidarr.previewed"]
+    assert preview_events[-1]["details"]["unmatched_count"] == 5
+    assert preview_events[-1]["details"]["filtered_unmatched_count"] == 4
+    assert "zzzz-no-match" not in json.dumps(preview_events[-1]["details"])
+
+    # Whitespace-only q normalizes to no filter.
+    unfiltered = await integrations_api.preview_connection(
+        "lidarr",
+        GLOBAL_TARGET_ID,
+        db=session,
+        _user=USER,
+        q="   ",
+    )
+    assert unfiltered.q is None
+    assert unfiltered.unmatched_count == 5
+    assert unfiltered.filtered_unmatched_count == 5
+    assert len(unfiltered.items) == 5
+    # Remaining uncached artist ("Nobody") is now looked up too.
+    assert fake_gateway.lookup_calls == [
+        "Radiohead",
+        "Artist X",
+        "Known Artist",
+        "Nirvana",
+        "Nobody",
+    ]
+    assert fake_gateway.existing_list_calls == 1
+
+
+async def test_preview_examples_are_deduped_and_capped_to_three(
+    session, fake_gateway, enqueued_runs
+) -> None:
+    now = datetime.now(UTC)
+    session.add(
+        UserSession(
+            id="sess-1",
+            plex_user_id=USER.plex_user_id,
+            username="operator",
+            plex_token="plex-token",
+            expires_at=now + timedelta(days=1),
+        )
+    )
+    sync = ScheduledPlaylistSync(
+        user_id=USER.plex_user_id,
+        source="deezer",
+        source_url="https://www.deezer.com/playlist/dup",
+        target_playlist_name="Mix",
+        schedule_interval="daily",
+        is_active=True,
+        next_sync_at=now + timedelta(days=1),
+        last_synced_at=now,
+    )
+    session.add(sync)
+    await session.flush()
+    session.add(ScheduleTarget(sync_id=sync.id, target_id="Plex"))
+    # duplicate title should dedupe by (sync,title,playlist)
+    titles = ["T1", "T2", "T3", "T4", "T1"]
+    for position, title in enumerate(titles, start=1):
+        session.add(
+            PlaylistTrack(
+                sync_id=sync.id,
+                position=position,
+                source_title=title,
+                source_artist="Artist Dedupe",
+                source_album="Album",
+                source_duration_ms=180_000,
+                item_id=f"dup-{position}",
+            )
+        )
+    await session.commit()
+    await _save_lidarr(session)
+    fake_gateway.lookup_results = {"Artist Dedupe": []}
+    fake_gateway.existing_mbids = set()
+
+    response = await integrations_api.preview_connection(
+        "lidarr", GLOBAL_TARGET_ID, db=session, _user=USER
+    )
+
+    assert response.unmatched_count == 1
+    item = response.items[0]
+    assert item.artist_display == "Artist Dedupe"
+    assert len(item.examples) == 3
+    assert [example.track_title for example in item.examples] == ["T1", "T2", "T3"]
+    assert all(example.playlist_name == "Mix" for example in item.examples)
+    assert all(example.sync_id == sync.id for example in item.examples)
+
+
 async def test_preview_caps_and_requires_enabled_configured_connection(
     session, fake_gateway, enqueued_runs
 ) -> None:

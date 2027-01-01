@@ -23,12 +23,14 @@ export type IntegrationLastAddRun = components["schemas"]["IntegrationLastAddRun
 export type IntegrationPreviewResponse = components["schemas"]["IntegrationPreviewResponse"];
 export type IntegrationPreviewArtist = components["schemas"]["IntegrationPreviewArtist"];
 export type IntegrationPreviewCandidate = components["schemas"]["IntegrationPreviewCandidate"];
+export type IntegrationPreviewExample = components["schemas"]["IntegrationPreviewExample"];
 export type IntegrationPreviewSortField = "artist" | "tracks" | "playlists";
 export type IntegrationPreviewSortOrder = "asc" | "desc";
 export interface IntegrationPreviewOptions {
   offset?: number;
   sortBy?: IntegrationPreviewSortField;
   sortOrder?: IntegrationPreviewSortOrder;
+  q?: string;
   refresh?: boolean;
 }
 export type IntegrationPushRequest = components["schemas"]["IntegrationPushRequest"];
@@ -79,6 +81,8 @@ export const integrationsAPI = {
     if (options.sortOrder && options.sortOrder !== "asc") {
       params.set("sort_order", options.sortOrder);
     }
+    const q = options.q?.trim();
+    if (q) params.set("q", q);
     if (options.refresh) params.set("refresh", "true");
     const query = params.toString() ? `?${params.toString()}` : "";
     return apiPost<IntegrationPreviewResponse>(

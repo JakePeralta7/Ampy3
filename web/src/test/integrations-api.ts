@@ -477,13 +477,16 @@ export function makeLidarrTestResponse(
 export function makePreviewResponse(
   overrides: Partial<IntegrationPreviewResponse> = {},
 ): IntegrationPreviewResponse {
+  const unmatchedCount = overrides.unmatched_count ?? 0;
   return {
     items: [],
-    unmatched_count: 0,
+    unmatched_count: unmatchedCount,
+    filtered_unmatched_count: unmatchedCount,
     already_in_lidarr_count: 0,
     truncated: false,
     offset: 0,
     page_size: 20,
+    q: null,
     ...overrides,
   };
 }

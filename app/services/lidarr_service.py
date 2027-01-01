@@ -51,6 +51,7 @@ from app.services.integration_domain import (
     LastAddRunView,
     PreviewArtistView,
     PreviewCandidateView,
+    PreviewExampleView,
     PreviewResultView,
     PreviewSortField,
     PreviewSortOrder,
@@ -316,6 +317,56 @@ def _sort_artist_groups(
     )
 
 
+def _normalize_preview_query(q: str | None) -> str | None:
+    if not isinstance(q, str):
+        return None
+    normalized = q.strip()
+    return normalized or None
+
+
+def _artist_examples(group: Any, *, limit: int = 3) -> list[PreviewExampleView]:
+    """Bounded provenance examples from grouped track occurrences."""
+    examples: list[PreviewExampleView] = []
+    seen: set[tuple[int | None, str | None, str | None]] = set()
+    for track in group.tracks:
+        for occ in getattr(track, "occurrences", ()):
+            track_title = (occ.title or "").strip() or None
+            playlist_name = (occ.playlist_name or "").strip() or None
+            sync_id = occ.sync_id
+            key = (sync_id, track_title, playlist_name)
+            if key in seen:
+                continue
+            seen.add(key)
+            examples.append(
+                PreviewExampleView(
+                    track_title=track_title,
+                    playlist_name=playlist_name,
+                    sync_id=sync_id,
+                )
+            )
+            if len(examples) >= limit:
+                return examples
+        if not getattr(track, "occurrences", ()):
+            # Defensive fallback for unexpected grouping shapes.
+            track_title = (getattr(track, "title", "") or "").strip() or None
+            playlist_name = (getattr(track, "playlist_name", "") or "").strip() or None
+            sync_id = getattr(track, "sync_id", None)
+            key = (sync_id, track_title, playlist_name)
+            if key in seen:
+                continue
+            seen.add(key)
+            examples.append(
+                PreviewExampleView(
+                    track_title=track_title,
+                    playlist_name=playlist_name,
+                    sync_id=sync_id,
+                )
+            )
+            if len(examples) >= limit:
+                return examples
+    return examples
+
+
 async def preview_connection(
     session: AsyncSession,
     *,
@@ -325,6 +376,7 @@ async def preview_connection(
     offset: int = 0,
     sort_by: PreviewSortField = "artist",
     sort_order: PreviewSortOrder = "asc",
+    q: str | None = None,
     refresh: bool = False,
 ) -> PreviewResultView:
     """Read-only Lidarr lookup/classification page for unmatched local artists."""
@@ -355,17 +407,28 @@ async def preview_connection(
         sort_order=sort_order,
         playlist_counts=playlist_counts,
     )
-    total_artists = len(ordered_groups)
+    unmatched_count = len(ordered_groups)
+    normalized_q = _normalize_preview_query(q)
+    if normalized_q is None:
+        filtered_groups = ordered_groups
+    else:
+        needle = normalized_q.casefold()
+        filtered_groups = [
+            group for group in ordered_groups if needle in group.artist_display.casefold()
+        ]
+    filtered_unmatched_count = len(filtered_groups)
     requested_offset = max(0, int(offset))
-    if total_artists == 0:
+    if filtered_unmatched_count == 0:
         page_offset = 0
-    elif requested_offset >= total_artists:
-        # Clamp a stale page offset to the last page when the unmatched count
+    elif requested_offset >= filtered_unmatched_count:
+        # Clamp a stale page offset to the last page when the filtered count
         # shrinks between page requests instead of returning an empty page.
-        page_offset = ((total_artists - 1) // MAX_PREVIEW_CANDIDATES) * MAX_PREVIEW_CANDIDATES
+        page_offset = (
+            (filtered_unmatched_count - 1) // MAX_PREVIEW_CANDIDATES
+        ) * MAX_PREVIEW_CANDIDATES
     else:
         page_offset = requested_offset
-    selected_groups = ordered_groups[page_offset : page_offset + MAX_PREVIEW_CANDIDATES]
+    selected_groups = filtered_groups[page_offset : page_offset + MAX_PREVIEW_CANDIDATES]
     selected_keys = [group.artist_key for group in selected_groups]
 
     existing_ids = (
@@ -453,12 +516,14 @@ async def preview_connection(
                     for candidate in classification.candidates
                 ],
                 message=classification.message,
+                examples=_artist_examples(group),
             )
         )
 
     counts = {key: 0 for key in ("ready", "ambiguous", "low_confidence", "not_found", "exists")}
     for item in items:
         counts[item.match_state] = counts.get(item.match_state, 0) + 1
+    truncated = page_offset + len(items) < filtered_unmatched_count
     await _svc().log_event(
         f"integration.{integration_id}.previewed",
         f"{integration.display_name} unmatched-artist lookup completed",
@@ -468,22 +533,25 @@ async def preview_connection(
             "integration_id": integration_id,
             "target_id": target_id,
             "connection_id": connection.id,
-            "unmatched_count": total_artists,
+            "unmatched_count": unmatched_count,
+            "filtered_unmatched_count": filtered_unmatched_count,
             "item_count": len(items),
             "offset": page_offset,
             "page_size": MAX_PREVIEW_CANDIDATES,
-            "truncated": page_offset + len(items) < total_artists,
+            "truncated": truncated,
             **counts,
         },
         actor_user_id=actor_user_id,
     )
     return PreviewResultView(
         items=items,
-        unmatched_count=total_artists,
+        unmatched_count=unmatched_count,
+        filtered_unmatched_count=filtered_unmatched_count,
         already_in_lidarr_count=counts.get("exists", 0),
-        truncated=page_offset + len(items) < total_artists,
+        truncated=truncated,
         offset=page_offset,
         page_size=MAX_PREVIEW_CANDIDATES,
+        q=normalized_q,
     )
 
 

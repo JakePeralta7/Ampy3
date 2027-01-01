@@ -304,7 +304,7 @@ describe("MissingArtistsPage", () => {
     await expectNoSeriousAxeViolations(container);
     fireEvent.click(screen.getByRole("button", { name: "Retry" }));
     expect(
-      await screen.findByText("5 unmatched artists · 1 already in Lidarr"),
+      await screen.findByText("5 total unmatched artists · 5 on this page"),
     ).toBeInTheDocument();
   });
 
@@ -340,15 +340,15 @@ describe("MissingArtistsPage", () => {
     expect(previewCalls).toBe(1);
     releasePreview?.();
     expect(
-      await screen.findByText("5 unmatched artists · 1 already in Lidarr"),
+      await screen.findByText("5 total unmatched artists · 5 on this page"),
     ).toBeInTheDocument();
     expect(previewCalls).toBe(1);
 
     expect(screen.getByText("https://lidarr.example.test:8686")).toBeInTheDocument();
     expect(screen.getByText("Connected")).toBeInTheDocument();
-    expect(screen.getByText("Unmatched artists")).toBeInTheDocument();
+    expect(screen.getByText("Total unmatched")).toBeInTheDocument();
+    expect(screen.getByText("Matching search")).toBeInTheDocument();
     expect(screen.getByText("Ready to add")).toBeInTheDocument();
-    expect(screen.getByText("Choose a match")).toBeInTheDocument();
     expect(screen.getAllByText("Already in Lidarr").length).toBeGreaterThan(0);
     const list = screen.getByRole("list", { name: "Artists missing from Lidarr" });
     expect(within(list).getByText("Exact match")).toBeInTheDocument();
@@ -427,21 +427,34 @@ describe("MissingArtistsPage", () => {
 
   it("filters artists by search and match status, selects exact matches and clears filters", async () => {
     installLidarr();
-    server.use(http.post(PREVIEW_PATH, () => HttpResponse.json(readyPreview())));
+    server.use(
+      http.post(PREVIEW_PATH, ({ request }) => {
+        const url = new URL(request.url);
+        const q = (url.searchParams.get("q") ?? "").trim().toLowerCase();
+        const preview = readyPreview();
+        const items = q
+          ? preview.items.filter((item) => item.artist_display.toLowerCase().includes(q))
+          : preview.items;
+        return HttpResponse.json({
+          ...preview,
+          items,
+          filtered_unmatched_count: items.length,
+          q: q || null,
+        });
+      }),
+    );
     const { container } = renderPage();
 
-    expect(
-      await screen.findByText("5 unmatched artists · 1 already in Lidarr"),
-    ).toBeInTheDocument();
+    expect(await screen.findByText("5 total unmatched artists · 5 on this page")).toBeInTheDocument();
 
-    fireEvent.change(screen.getByLabelText("Search artists"), { target: { value: "zzz" } });
-    expect(screen.getByText("No artists match your filters")).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText("Search artist name"), { target: { value: "zzz" } });
+    expect(await screen.findByText("No artists match this search")).toBeInTheDocument();
     await expectNoSeriousAxeViolations(container);
-    fireEvent.click(screen.getByRole("button", { name: "Clear filters" }));
-    expect(screen.getByLabelText("Select Radiohead")).toBeInTheDocument();
-    expect(screen.getByLabelText("Search artists")).toHaveFocus();
+    fireEvent.click(screen.getByRole("button", { name: "Clear search" }));
+    expect(await screen.findByLabelText("Select Radiohead")).toBeInTheDocument();
+    expect(screen.getByLabelText("Search artist name")).toHaveFocus();
 
-    fireEvent.change(screen.getByLabelText("Match status"), {
+    fireEvent.change(screen.getByLabelText("Match status (this page)"), {
       target: { value: "ready" },
     });
     expect(screen.getByLabelText("Select Radiohead")).toBeInTheDocument();
@@ -488,7 +501,7 @@ describe("MissingArtistsPage", () => {
     );
     const first = renderPage();
     expect(await screen.findByText("Showing 1–1 of 25 unmatched artists.")).toBeInTheDocument();
-    expect(screen.getByText("25 unmatched artists · 0 already in Lidarr")).toBeInTheDocument();
+    expect(screen.getByText("25 total unmatched artists · 1 on this page")).toBeInTheDocument();
     await expectNoSeriousAxeViolations(first.container);
     first.unmount();
 
@@ -695,7 +708,7 @@ describe("MissingArtistsPage", () => {
     const { container } = renderPage();
 
     expect(
-      await screen.findByText("5 unmatched artists · 1 already in Lidarr"),
+      await screen.findByText("5 total unmatched artists · 5 on this page"),
     ).toBeInTheDocument();
     const radioheadRow = screen.getByLabelText("Select Radiohead").closest("li");
     expect(radioheadRow).not.toBeNull();
@@ -751,7 +764,7 @@ describe("MissingArtistsPage", () => {
     await expectNoSeriousAxeViolations(container);
     fireEvent.click(screen.getByRole("button", { name: "Retry" }));
     expect(
-      await screen.findByText("5 unmatched artists · 1 already in Lidarr"),
+      await screen.findByText("5 total unmatched artists · 5 on this page"),
     ).toBeInTheDocument();
     expect(attempts).toBe(2);
   });
@@ -773,7 +786,7 @@ describe("MissingArtistsPage", () => {
     const { container } = renderPage();
 
     expect(
-      await screen.findByText("5 unmatched artists · 1 already in Lidarr"),
+      await screen.findByText("5 total unmatched artists · 5 on this page"),
     ).toBeInTheDocument();
     fireEvent.click(screen.getByLabelText("Select Radiohead"));
     fireEvent.click(screen.getByRole("button", { name: "Add 1 selected artist to Lidarr" }));
@@ -803,7 +816,7 @@ describe("MissingArtistsPage", () => {
     const { client } = renderPage();
 
     expect(
-      await screen.findByText("5 unmatched artists · 1 already in Lidarr"),
+      await screen.findByText("5 total unmatched artists · 5 on this page"),
     ).toBeInTheDocument();
     expect(previewCalls).toBe(1);
     fireEvent.click(screen.getByLabelText("Select Radiohead"));
@@ -817,7 +830,7 @@ describe("MissingArtistsPage", () => {
     await waitFor(() => expect(previewCalls).toBe(2));
     expect(await screen.findByText("https://lidarr-2.example.test:8686")).toBeInTheDocument();
     expect(
-      await screen.findByText("5 unmatched artists · 1 already in Lidarr"),
+      await screen.findByText("5 total unmatched artists · 5 on this page"),
     ).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Add 0 selected artists to Lidarr" })).toBeDisabled();
     expect(screen.getByLabelText("Select Radiohead")).not.toBeChecked();
@@ -825,7 +838,7 @@ describe("MissingArtistsPage", () => {
     current = makeLidarrConnection({ revision: 4, enabled: false, state: "disabled" });
     await client.invalidateQueries({ queryKey: QUERY_KEYS.integrationConnections("lidarr") });
     expect(await screen.findByText("Lidarr connection is disabled")).toBeInTheDocument();
-    expect(screen.queryByText("5 unmatched artists · 1 already in Lidarr")).not.toBeInTheDocument();
+    expect(screen.queryByText("5 total unmatched artists · 5 on this page")).not.toBeInTheDocument();
     expect(previewCalls).toBe(2);
   });
 
@@ -867,7 +880,7 @@ describe("MissingArtistsPage", () => {
     renderPage();
 
     expect(
-      await screen.findByText("5 unmatched artists · 1 already in Lidarr"),
+      await screen.findByText("5 total unmatched artists · 5 on this page"),
     ).toBeInTheDocument();
     expect(screen.queryByText(/Last add run:/)).not.toBeInTheDocument();
 

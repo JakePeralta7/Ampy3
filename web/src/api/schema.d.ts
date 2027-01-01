@@ -2089,6 +2089,8 @@ export interface components {
             artist_key: string;
             /** Candidates */
             candidates?: components["schemas"]["IntegrationPreviewCandidate"][];
+            /** Examples */
+            examples?: components["schemas"]["IntegrationPreviewExample"][];
             /** Match State */
             match_state: string;
             /** Message */
@@ -2119,6 +2121,18 @@ export interface components {
             in_lidarr: boolean;
         };
         /**
+         * IntegrationPreviewExample
+         * @description Bounded source evidence for one unmatched artist.
+         */
+        IntegrationPreviewExample: {
+            /** Playlist Name */
+            playlist_name?: string | null;
+            /** Sync Id */
+            sync_id?: number | null;
+            /** Track Title */
+            track_title?: string | null;
+        };
+        /**
          * IntegrationPreviewResponse
          * @description Read-only page of unmatched artists classified against Lidarr.
          */
@@ -2128,6 +2142,11 @@ export interface components {
              * @default 0
              */
             already_in_lidarr_count: number;
+            /**
+             * Filtered Unmatched Count
+             * @default 0
+             */
+            filtered_unmatched_count: number;
             /** Items */
             items?: components["schemas"]["IntegrationPreviewArtist"][];
             /**
@@ -2140,6 +2159,8 @@ export interface components {
              * @default 20
              */
             page_size: number;
+            /** Q */
+            q?: string | null;
             /**
              * Truncated
              * @default false
@@ -4009,6 +4030,8 @@ export interface operations {
                 sort_by?: "artist" | "tracks" | "playlists";
                 /** @description Sort direction: asc or desc */
                 sort_order?: "asc" | "desc";
+                /** @description Filter unmatched artists by artist name */
+                q?: string | null;
                 /** @description Bypass cached Lidarr lookup results for this request */
                 refresh?: boolean;
             };
