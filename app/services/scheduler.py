@@ -59,6 +59,56 @@ _DISPATCH_INTEGRATION_SWEEP_SCHEDULE_ID = "dispatch_integration_sweep"
 _DISPATCH_INTEGRATION_SWEEP_START_TIME = datetime(2024, 1, 1, tzinfo=UTC)
 
 
+def is_managed_schedule_id(job_id: str) -> bool:
+    """Only jobs created by Ampy3 may be removed during a reload."""
+    return job_id.startswith("sync_")
+
+
+def build_sync_trigger(schedule_interval: str, next_sync_at: datetime) -> IntervalTrigger:
+    """Build the APScheduler trigger for a supported schedule interval."""
+    delta = INTERVAL_DELTAS.get(schedule_interval)
+    if delta is None:
+        raise ValueError(f"Unsupported schedule interval: {schedule_interval}")
+    total_hours = int(delta.total_seconds() // 3600)
+    if total_hours >= 24 and total_hours % 24 == 0:
+        return IntervalTrigger(days=int(total_hours // 24), start_time=next_sync_at)
+    return IntervalTrigger(hours=total_hours, start_time=next_sync_at)
+
+
+def build_sync_spec(sync: ScheduledPlaylistSync) -> dict[str, Any]:
+    """Build a job specification without touching the scheduler."""
+    return {
+        "id": f"sync_{sync.id}",
+        "trigger": build_sync_trigger(sync.schedule_interval, sync.next_sync_at),
+        "kwargs": {
+            "sync_id": sync.id,
+            "source_url": sync.source_url,
+            "source": sync.source,
+            "target_ids": sync.target_ids,
+            "target_playlist_name": sync.target_playlist_name,
+            "user_id": sync.user_id,
+        },
+    }
+
+
+def build_prune_history_spec() -> dict[str, Any]:
+    """Build the daily prune job specification without touching the scheduler."""
+    return {
+        "id": _PRUNE_HISTORY_SCHEDULE_ID,
+        "trigger": IntervalTrigger(days=1, start_time=_PRUNE_HISTORY_START_TIME),
+        "kwargs": {},
+    }
+
+
+def build_dispatch_integration_sweep_spec() -> dict[str, Any]:
+    """Build the daily Dispatch integration sweep job specification."""
+    return {
+        "id": _DISPATCH_INTEGRATION_SWEEP_SCHEDULE_ID,
+        "trigger": IntervalTrigger(days=1, start_time=_DISPATCH_INTEGRATION_SWEEP_START_TIME),
+        "kwargs": {},
+    }
+
+
 def _dispatch_lock_key(schedule_id: int) -> str:
     return f"ampy3:dispatch_lock:{schedule_id}"
 
@@ -594,23 +644,12 @@ class SchedulerService(ServiceBase):
     @staticmethod
     def _is_managed_schedule_id(job_id: str) -> bool:
         """Only jobs created by Ampy3 may be removed during a reload."""
-        return job_id.startswith("sync_")
+        return is_managed_schedule_id(job_id)
 
     @classmethod
     def _spec_from_sync(cls, sync: ScheduledPlaylistSync) -> dict[str, Any]:
         """Build a job specification without touching the scheduler."""
-        return {
-            "id": f"sync_{sync.id}",
-            "trigger": cls._get_trigger(sync.schedule_interval, sync.next_sync_at),
-            "kwargs": {
-                "sync_id": sync.id,
-                "source_url": sync.source_url,
-                "source": sync.source,
-                "target_ids": sync.target_ids,
-                "target_playlist_name": sync.target_playlist_name,
-                "user_id": sync.user_id,
-            },
-        }
+        return build_sync_spec(sync)
 
     @classmethod
     async def _add_spec(
@@ -739,11 +778,7 @@ class SchedulerService(ServiceBase):
     @classmethod
     def _prune_history_spec(cls) -> dict[str, Any]:
         """Build the daily prune job specification without touching the scheduler."""
-        return {
-            "id": _PRUNE_HISTORY_SCHEDULE_ID,
-            "trigger": IntervalTrigger(days=1, start_time=_PRUNE_HISTORY_START_TIME),
-            "kwargs": {},
-        }
+        return build_prune_history_spec()
 
     @classmethod
     async def _register_prune_history(cls, scheduler: AsyncScheduler) -> None:
@@ -769,11 +804,7 @@ class SchedulerService(ServiceBase):
     @classmethod
     def _dispatch_integration_sweep_spec(cls) -> dict[str, Any]:
         """Build the daily Dispatch integration sweep job specification."""
-        return {
-            "id": _DISPATCH_INTEGRATION_SWEEP_SCHEDULE_ID,
-            "trigger": IntervalTrigger(days=1, start_time=_DISPATCH_INTEGRATION_SWEEP_START_TIME),
-            "kwargs": {},
-        }
+        return build_dispatch_integration_sweep_spec()
 
     @classmethod
     async def _register_dispatch_integration_sweep(cls, scheduler: AsyncScheduler) -> None:
@@ -832,10 +863,4 @@ class SchedulerService(ServiceBase):
     @staticmethod
     def _get_trigger(schedule_interval: str, next_sync_at: datetime) -> IntervalTrigger:
         """Get appropriate APScheduler trigger based on interval type."""
-        delta = INTERVAL_DELTAS.get(schedule_interval)
-        if delta is not None:
-            total_hours = int(delta.total_seconds() // 3600)
-            if total_hours >= 24 and total_hours % 24 == 0:
-                return IntervalTrigger(days=int(total_hours // 24), start_time=next_sync_at)
-            return IntervalTrigger(hours=total_hours, start_time=next_sync_at)
-        raise ValueError(f"Unsupported schedule interval: {schedule_interval}")
+        return build_sync_trigger(schedule_interval, next_sync_at)
