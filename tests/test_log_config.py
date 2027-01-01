@@ -233,7 +233,7 @@ def test_task_context_formatter_renders_bracket_when_active():
         task_context.reset(token)
 
     assert "hello [t-1 | sync=7 | target=Plex]" in rendered
-    assert rendered.startswith("2026") or rendered.startswith("2025")
+    assert re.match(r"20\d{2}-", rendered)
 
 
 def test_timestamp_is_rfc3339_utc_on_known_epochs():
