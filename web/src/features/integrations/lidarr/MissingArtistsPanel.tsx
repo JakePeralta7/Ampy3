@@ -403,7 +403,7 @@ function PreviewRow({
                                     className={`flex w-full items-start gap-2 rounded-control border px-2 py-2 text-left text-sm focus-ring ${
                                       selected
                                         ? "border-accent-500 bg-accent-500/10"
-                                        : "border-border bg-bg"
+                                        : "border-border bg-bg-surface"
                                     }`}
                                   >
                                     <span className="min-w-0 flex-1 break-words">
