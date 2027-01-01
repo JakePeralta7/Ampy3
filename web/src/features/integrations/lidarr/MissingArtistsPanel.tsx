@@ -215,18 +215,21 @@ function PreviewRow({
     label: row.match_state,
     variant: "neutral" as const,
   };
-  const candidates = (resolvedCandidates ?? row.candidates) ?? [];
+  const candidates = resolvedCandidates ?? row.candidates ?? [];
   const isAmbiguous = row.match_state === "ambiguous" && !resolvedCandidates;
   const exactCandidate = candidates[0];
   const selectedCandidate = isAmbiguous
     ? candidates.find((candidate) => candidate.foreign_artist_id === chosenCandidate)
     : resolvedCandidates
-      ? candidates.find((candidate) => candidate.foreign_artist_id === chosenCandidate) ?? exactCandidate
+      ? (candidates.find((candidate) => candidate.foreign_artist_id === chosenCandidate) ??
+        exactCandidate)
       : exactCandidate;
   const selectable =
     row.match_state === "ready" ||
     (isAmbiguous && chosenCandidate !== "" && selectedCandidate !== undefined) ||
-    (Boolean(resolvedCandidates?.length) && chosenCandidate !== "" && selectedCandidate !== undefined);
+    (Boolean(resolvedCandidates?.length) &&
+      chosenCandidate !== "" &&
+      selectedCandidate !== undefined);
   const checked = selectable && selectedMbid === selectedCandidate?.foreign_artist_id;
   const checkboxId = `lidarr-select-${row.artist_key.replace(/[^a-zA-Z0-9_-]/g, "-")}`;
   const trackLabel = row.track_count === 1 ? "track" : "tracks";
@@ -361,12 +364,19 @@ function PreviewRow({
                         variant="secondary"
                         size="sm"
                         onClick={onResolveSubmit}
-                        disabled={resolveBusy || (resolveMode === "mbid" ? resolveMbid.trim() === "" : resolveTerm.trim() === "")}
+                        disabled={
+                          resolveBusy ||
+                          (resolveMode === "mbid"
+                            ? resolveMbid.trim() === ""
+                            : resolveTerm.trim() === "")
+                        }
                         className="pointer-coarse:touch-target"
                       >
                         {resolveBusy ? "Resolving…" : "Resolve"}
                       </Button>
-                      <span className="text-caption text-fg-faint">Read-only lookup; no artists are added.</span>
+                      <span className="text-caption text-fg-faint">
+                        Read-only lookup; no artists are added.
+                      </span>
                     </div>
                     {resolveError && (
                       <Alert variant="warning">
@@ -391,16 +401,25 @@ function PreviewRow({
                                     onClick={() => onPickResolvedCandidate(candidate)}
                                     disabled={resolveBusy}
                                     className={`flex w-full items-start gap-2 rounded-control border px-2 py-2 text-left text-sm focus-ring ${
-                                      selected ? "border-accent-500 bg-accent-500/10" : "border-border bg-bg"
+                                      selected
+                                        ? "border-accent-500 bg-accent-500/10"
+                                        : "border-border bg-bg"
                                     }`}
                                   >
                                     <span className="min-w-0 flex-1 break-words">
-                                      <span className="font-medium text-fg">{candidate.artist_name}</span>
+                                      <span className="font-medium text-fg">
+                                        {candidate.artist_name}
+                                      </span>
                                       {candidate.disambiguation ? (
-                                        <span className="text-fg-muted"> ({candidate.disambiguation})</span>
+                                        <span className="text-fg-muted">
+                                          {" "}
+                                          ({candidate.disambiguation})
+                                        </span>
                                       ) : null}
                                       {candidate.in_lidarr ? (
-                                        <span className="ml-2 text-caption text-fg-faint">Already in Lidarr</span>
+                                        <span className="ml-2 text-caption text-fg-faint">
+                                          Already in Lidarr
+                                        </span>
                                       ) : null}
                                     </span>
                                     <MusicBrainzArtistLink mbid={candidate.foreign_artist_id} />
@@ -689,10 +708,6 @@ export function LidarrMissingArtistsPanel({ integrationId, connection }: Missing
     () => items.filter((row) => row.match_state === "ready").length,
     [items],
   );
-  const ambiguousCount = useMemo(
-    () => items.filter((row) => row.match_state === "ambiguous").length,
-    [items],
-  );
 
   // Status filter is page-level only; artist-name search is server-side.
   const filteredItems = useMemo(() => {
@@ -709,7 +724,7 @@ export function LidarrMissingArtistsPanel({ integrationId, connection }: Missing
   const handleToggle = (row: IntegrationPreviewArtist, checked: boolean) => {
     if (interactionDisabled) return;
     const resolved = resolvedCandidates[row.artist_key];
-    const candidates = (resolved ?? row.candidates) ?? [];
+    const candidates = resolved ?? row.candidates ?? [];
     const mbid =
       row.match_state === "ambiguous" && !resolved
         ? chosen[row.artist_key]
@@ -1097,7 +1112,13 @@ export function LidarrMissingArtistsPanel({ integrationId, connection }: Missing
             </div>
           ) : items.length === 0 ? (
             <EmptyState
-              icon={activeQuery ? <UserRound size={20} aria-hidden="true" /> : <CheckCircle2 size={20} aria-hidden="true" />}
+              icon={
+                activeQuery ? (
+                  <UserRound size={20} aria-hidden="true" />
+                ) : (
+                  <CheckCircle2 size={20} aria-hidden="true" />
+                )
+              }
               title={activeQuery ? "No artists match this search" : "No unmatched artists found"}
               description={
                 activeQuery
@@ -1177,8 +1198,8 @@ export function LidarrMissingArtistsPanel({ integrationId, connection }: Missing
                 >
                   {totalUnmatchedCount} total unmatched{" "}
                   {totalUnmatchedCount === 1 ? "artist" : "artists"}
-                  {activeQuery ? ` · ${matchingSearchCount} matching search` : ""} ·{" "}
-                  {items.length} on this page
+                  {activeQuery ? ` · ${matchingSearchCount} matching search` : ""} · {items.length}{" "}
+                  on this page
                 </p>
                 {filtersActive && (
                   <p className="text-caption text-fg-muted">
@@ -1265,7 +1286,9 @@ export function LidarrMissingArtistsPanel({ integrationId, connection }: Missing
                         onResolveMbidChange={setResolveMbid}
                         onResolveTermChange={setResolveTerm}
                         onResolveSubmit={() => void handleResolveSubmit(row)}
-                        onPickResolvedCandidate={(candidate) => handlePickResolvedCandidate(row, candidate)}
+                        onPickResolvedCandidate={(candidate) =>
+                          handlePickResolvedCandidate(row, candidate)
+                        }
                       />
                     ))}
                   </ul>

@@ -432,9 +432,10 @@ describe("MissingArtistsPage", () => {
         const url = new URL(request.url);
         const q = (url.searchParams.get("q") ?? "").trim().toLowerCase();
         const preview = readyPreview();
+        const allItems = preview.items ?? [];
         const items = q
-          ? preview.items.filter((item) => item.artist_display.toLowerCase().includes(q))
-          : preview.items;
+          ? allItems.filter((item) => item.artist_display.toLowerCase().includes(q))
+          : allItems;
         return HttpResponse.json({
           ...preview,
           items,
@@ -445,7 +446,9 @@ describe("MissingArtistsPage", () => {
     );
     const { container } = renderPage();
 
-    expect(await screen.findByText("5 total unmatched artists · 5 on this page")).toBeInTheDocument();
+    expect(
+      await screen.findByText("5 total unmatched artists · 5 on this page"),
+    ).toBeInTheDocument();
 
     fireEvent.change(screen.getByLabelText("Search artist name"), { target: { value: "zzz" } });
     expect(await screen.findByText("No artists match this search")).toBeInTheDocument();
@@ -838,7 +841,9 @@ describe("MissingArtistsPage", () => {
     current = makeLidarrConnection({ revision: 4, enabled: false, state: "disabled" });
     await client.invalidateQueries({ queryKey: QUERY_KEYS.integrationConnections("lidarr") });
     expect(await screen.findByText("Lidarr connection is disabled")).toBeInTheDocument();
-    expect(screen.queryByText("5 total unmatched artists · 5 on this page")).not.toBeInTheDocument();
+    expect(
+      screen.queryByText("5 total unmatched artists · 5 on this page"),
+    ).not.toBeInTheDocument();
     expect(previewCalls).toBe(2);
   });
 
