@@ -94,15 +94,8 @@ export const integrationsAPI = {
     );
   },
 
-  resolveConnection: (
-    integrationId: string,
-    targetId: string,
-    body: IntegrationResolveRequest,
-  ) =>
-    apiPost<IntegrationResolveResponse>(
-      `${connectionPath(integrationId, targetId)}/resolve`,
-      body,
-    ),
+  resolveConnection: (integrationId: string, targetId: string, body: IntegrationResolveRequest) =>
+    apiPost<IntegrationResolveResponse>(`${connectionPath(integrationId, targetId)}/resolve`, body),
 
   pushConnection: (
     integrationId: string,

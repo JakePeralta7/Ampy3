@@ -135,12 +135,7 @@ export function useLidarrPreview(integrationId: string) {
 
 export function useLidarrResolve(integrationId: string) {
   return useMutation({
-    mutationFn: ({
-      targetId,
-      body,
-    }: {
-      targetId: string;
-      body: IntegrationResolveRequest;
-    }) => integrationsAPI.resolveConnection(integrationId, targetId, body),
+    mutationFn: ({ targetId, body }: { targetId: string; body: IntegrationResolveRequest }) =>
+      integrationsAPI.resolveConnection(integrationId, targetId, body),
   });
 }
