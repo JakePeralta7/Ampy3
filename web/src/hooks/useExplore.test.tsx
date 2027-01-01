@@ -98,17 +98,27 @@ describe("useExplore (TanStack)", () => {
     searchPlaylists.mockResolvedValue([item("hit-1")]);
   });
 
-  it("loads providers and the provider bundle", async () => {
+  it("loads providers and defaults to the first available provider", async () => {
+    listProviders.mockResolvedValueOnce([
+      { provider_id: "deezer", display_name: "Deezer", anonymous: true, auth_required: false },
+      {
+        provider_id: "youtube_music",
+        display_name: "YouTube Music",
+        anonymous: true,
+        auth_required: false,
+      },
+    ]);
     const { result } = renderHook(() => useExplore(), { wrapper: freshWrapper() });
 
     await waitFor(() => expect(result.current.home).not.toBeNull());
     expect(result.current.providers).toHaveLength(2);
+    expect(result.current.activeProvider).toBe("deezer");
     expect(result.current.moods).toHaveLength(1);
     expect(result.current.charts?.top_songs).toHaveLength(1);
     expect(result.current.loading).toBe(false);
     expect(result.current.error).toBeNull();
     expect(result.current.lastUpdated).toBeInstanceOf(Date);
-    expect(getHome).toHaveBeenCalledWith("youtube_music", false, expect.any(AbortSignal));
+    expect(getHome).toHaveBeenCalledWith("deezer", false, expect.any(AbortSignal));
   });
 
   it("switches bundle queries on provider change", async () => {

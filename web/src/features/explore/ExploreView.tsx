@@ -10,7 +10,6 @@ import {
 import { Loader2, RefreshCw, Search, X } from "lucide-react";
 import { useState } from "react";
 import type { ExploreItemOut } from "../../api/explore";
-import { DeezerIcon, YouTubeMusicIcon } from "../../components/ui/SourceIcon";
 import { useSettingsQuery } from "../../hooks/useAppSettings";
 import { useExplore } from "../../hooks/useExplore";
 import { SOURCE_YOUTUBE_MUSIC } from "../../lib/constants";
@@ -21,6 +20,7 @@ import { ExploreSection } from "./ExploreSection";
 import { ExploreSkeleton } from "./ExploreSkeleton";
 import { uniqueItems } from "./itemMeta";
 import { MoodGrid } from "./MoodGrid";
+import { getExploreProviderIcon } from "./providerMeta";
 import { SourcePlaylistModal } from "./SourcePlaylistModal";
 
 /** Mood collections can return hundreds of playlists; reveal them in pages. */
@@ -124,11 +124,13 @@ export function ExploreView({
   const isBrowseEmpty =
     !heroItem && !moods?.length && chartSections.length === 0 && !homeSections?.length;
 
+  const ProviderIcon = getExploreProviderIcon(provider);
+
   return (
     <PageLayout
       title={title}
       subtitle={subtitle}
-      icon={provider === "deezer" ? <DeezerIcon size={28} /> : <YouTubeMusicIcon size={28} />}
+      icon={<ProviderIcon size={28} />}
       actions={
         <div className="flex items-center gap-3">
           <UpdateTimestamp

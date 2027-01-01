@@ -44,41 +44,31 @@ export const exploreAPI = {
   listProviders: (signal?: AbortSignal) =>
     apiGet<ExploreProviderOut[]>("/v1/explore/providers", { signal }),
 
-  getHome: (provider = "youtube_music", refresh = false, signal?: AbortSignal) =>
+  getHome: (provider: string, refresh = false, signal?: AbortSignal) =>
     apiGet<ExploreHomeOut>(
       `/v1/explore/home?provider=${encodeURIComponent(provider)}${refresh ? "&refresh=1" : ""}`,
       { signal },
     ),
 
-  getCharts: (provider = "youtube_music", refresh = false, signal?: AbortSignal) =>
+  getCharts: (provider: string, refresh = false, signal?: AbortSignal) =>
     apiGet<ChartsBundleOut>(
       `/v1/explore/charts?provider=${encodeURIComponent(provider)}${refresh ? "&refresh=1" : ""}`,
       { signal },
     ),
 
-  getMoods: (provider = "youtube_music", refresh = false, signal?: AbortSignal) =>
+  getMoods: (provider: string, refresh = false, signal?: AbortSignal) =>
     apiGet<MoodCategoryOut[]>(
       `/v1/explore/moods?provider=${encodeURIComponent(provider)}${refresh ? "&refresh=1" : ""}`,
       { signal },
     ),
 
-  getMoodPlaylists: (
-    moodId: string,
-    provider = "youtube_music",
-    refresh = false,
-    signal?: AbortSignal,
-  ) =>
+  getMoodPlaylists: (moodId: string, provider: string, refresh = false, signal?: AbortSignal) =>
     apiGet<ExploreItemOut[]>(
       `/v1/explore/moods/${encodeURIComponent(moodId)}/playlists?provider=${encodeURIComponent(provider)}${refresh ? "&refresh=1" : ""}`,
       { signal },
     ),
 
-  searchPlaylists: (
-    query: string,
-    provider = "youtube_music",
-    refresh = false,
-    signal?: AbortSignal,
-  ) =>
+  searchPlaylists: (query: string, provider: string, refresh = false, signal?: AbortSignal) =>
     apiGet<ExploreItemOut[]>(
       `/v1/explore/search?q=${encodeURIComponent(query)}&provider=${encodeURIComponent(provider)}${refresh ? "&refresh=1" : ""}`,
       { signal },

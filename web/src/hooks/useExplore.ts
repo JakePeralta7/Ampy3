@@ -27,7 +27,7 @@
  */
 
 import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useCallback, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import {
   type ChartsBundleOut,
   type ExploreHomeOut,
@@ -56,9 +56,7 @@ interface SearchSubmission {
 
 export function useExplore(options: UseExploreOptions = {}) {
   const queryClient = useQueryClient();
-  const [activeProvider, setActiveProvider] = useState(
-    () => options.initialProvider || "youtube_music",
-  );
+  const [activeProvider, setActiveProvider] = useState(() => options.initialProvider ?? "");
   const [selection, setSelection] = useState<MoodSelection | null>(null);
   const [submittedSearch, setSubmittedSearch] = useState<SearchSubmission | null>(null);
   const [refreshing, setRefreshing] = useState(false);
@@ -68,25 +66,34 @@ export function useExplore(options: UseExploreOptions = {}) {
     queryFn: ({ signal }) => exploreAPI.listProviders(signal),
   });
 
-  const pollInterval = !submittedSearch && !selection ? POLLING_CONFIG.EXPLORE_CACHE_TTL : false;
+  useEffect(() => {
+    if (activeProvider || !providersQuery.data?.length) return;
+    setActiveProvider(providersQuery.data[0].provider_id);
+  }, [activeProvider, providersQuery.data]);
+
+  const pollInterval =
+    activeProvider && !submittedSearch && !selection ? POLLING_CONFIG.EXPLORE_CACHE_TTL : false;
 
   const moodsQuery = useQuery({
     queryKey: QUERY_KEYS.exploreMoods(activeProvider),
     queryFn: ({ signal }) => exploreAPI.getMoods(activeProvider, false, signal),
     placeholderData: keepPreviousData,
     refetchInterval: pollInterval,
+    enabled: activeProvider !== "",
   });
   const homeQuery = useQuery({
     queryKey: QUERY_KEYS.exploreHome(activeProvider),
     queryFn: ({ signal }) => exploreAPI.getHome(activeProvider, false, signal),
     placeholderData: keepPreviousData,
     refetchInterval: pollInterval,
+    enabled: activeProvider !== "",
   });
   const chartsQuery = useQuery({
     queryKey: QUERY_KEYS.exploreCharts(activeProvider),
     queryFn: ({ signal }) => exploreAPI.getCharts(activeProvider, false, signal),
     placeholderData: keepPreviousData,
     refetchInterval: pollInterval,
+    enabled: activeProvider !== "",
   });
 
   const moodPlaylistsQuery = useQuery({
@@ -165,6 +172,7 @@ export function useExplore(options: UseExploreOptions = {}) {
   }, []);
 
   const refresh = useCallback(async () => {
+    if (!activeProvider) return;
     setRefreshing(true);
     const provider = activeProvider;
     try {
@@ -241,6 +249,7 @@ export function useExplore(options: UseExploreOptions = {}) {
     searchQuery: submittedSearch?.query ?? "",
     searching,
     loading:
+      providersQuery.isLoading ||
       moodsQuery.isLoading ||
       homeQuery.isLoading ||
       chartsQuery.isLoading ||

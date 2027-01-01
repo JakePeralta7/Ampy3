@@ -1,3 +1,4 @@
+import { useQuery } from "@tanstack/react-query";
 import {
   AppLayout,
   Button,
@@ -21,35 +22,36 @@ import {
   UserRound,
 } from "lucide-react";
 import { Outlet, useLocation, useNavigate } from "react-router-dom";
+import { exploreAPI } from "../../api/explore";
+import { QUERY_KEYS } from "../../api/query-keys";
 import { useAuth } from "../../contexts/AuthContext";
+import { getExploreProviderIcon } from "../../features/explore/providerMeta";
 import { useVersion } from "../../hooks/useVersion";
 import { ICONS } from "../../lib/icons";
 import { isSafeHttpUrl, safeImageUrl } from "../../lib/urls";
 import { SETTINGS_SECTIONS } from "../Settings/settingsSections";
 import { Ampy3Icon } from "../ui/Ampy3Icon";
-import { DeezerIcon, YouTubeMusicIcon } from "../ui/SourceIcon";
 
-const NAV_ITEMS: NavItem[] = [
-  { path: "/", label: "Dashboard", icon: LayoutDashboard },
-  { path: "/syncs", label: "Syncs", icon: Music2 },
-  { path: "/missing-artists", label: "Missing Artists", icon: UserRound },
-  {
-    path: "/explore",
-    label: "Explore",
-    icon: Compass,
-    sub: [
-      { path: "/explore/ytmusic", label: "YouTube Music", icon: YouTubeMusicIcon },
-      { path: "/explore/deezer", label: "Deezer", icon: DeezerIcon },
-    ],
-  },
-  { path: "/audit", label: "Audit Log", icon: ScrollText },
-  {
-    path: "/settings",
-    label: "Settings",
-    icon: Cog,
-    sub: SETTINGS_SECTIONS.map(({ path, label, icon }) => ({ path, label, icon })),
-  },
-];
+function buildNavItems(exploreSub: NavItem["sub"]): NavItem[] {
+  return [
+    { path: "/", label: "Dashboard", icon: LayoutDashboard },
+    { path: "/syncs", label: "Syncs", icon: Music2 },
+    { path: "/missing-artists", label: "Missing Artists", icon: UserRound },
+    {
+      path: "/explore",
+      label: "Explore",
+      icon: Compass,
+      sub: exploreSub,
+    },
+    { path: "/audit", label: "Audit Log", icon: ScrollText },
+    {
+      path: "/settings",
+      label: "Settings",
+      icon: Cog,
+      sub: SETTINGS_SECTIONS.map(({ path, label, icon }) => ({ path, label, icon })),
+    },
+  ];
+}
 
 function ThemeToggle() {
   const { theme, setTheme } = useTheme();
@@ -124,9 +126,23 @@ export function RouteBoundary() {
   );
 }
 
+const HIDE_NAV_PATHS = ["/login", "/setup"];
+
 export function Ampy3AppLayout() {
   const { user, logout, requireAuth } = useAuth();
   const { version, repositoryUrl } = useVersion();
+  const { pathname } = useLocation();
+  const providersQuery = useQuery({
+    queryKey: QUERY_KEYS.exploreProviders,
+    queryFn: ({ signal }) => exploreAPI.listProviders(signal),
+    enabled: requireAuth && !HIDE_NAV_PATHS.includes(pathname),
+  });
+  const exploreSub = (providersQuery.data ?? []).map((provider) => ({
+    path: `/explore/${provider.provider_id}`,
+    label: provider.display_name,
+    icon: getExploreProviderIcon(provider.provider_id),
+  }));
+  const navItems = buildNavItems(exploreSub.length > 0 ? exploreSub : undefined);
   const safeRepositoryUrl = isSafeHttpUrl(repositoryUrl) ? repositoryUrl : null;
   const userAvatar = safeImageUrl(user?.thumb ?? undefined);
 
@@ -143,7 +159,7 @@ export function Ampy3AppLayout() {
 
   return (
     <AppLayout
-      items={NAV_ITEMS}
+      items={navItems}
       brand={<Ampy3Icon size={32} className="shrink-0" />}
       title="Ampy3"
       subtitle={version ? `v${version}` : undefined}
@@ -152,7 +168,7 @@ export function Ampy3AppLayout() {
       onLogout={requireAuth ? logout : undefined}
       storageKey="ampy3:sidebar-collapsed"
       footerLinks={footerLinks}
-      hideNavOn={["/login", "/setup"]}
+      hideNavOn={HIDE_NAV_PATHS}
       header={
         <div className="flex justify-end border-b border-border bg-bg-surface px-6 py-2 lg:px-8">
           <ThemeToggle />

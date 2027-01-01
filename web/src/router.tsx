@@ -16,8 +16,7 @@ import { AuthProvider } from "./contexts/AuthContext";
 import { ApiTokensSettingsPage } from "./pages/ApiTokensSettings";
 import { AuditLogPage } from "./pages/AuditLog";
 import { ConnectionsSettingsPage } from "./pages/ConnectionsSettings";
-import { ExploreDeezerPage } from "./pages/ExploreDeezerPage";
-import { ExploreYTMusicPage } from "./pages/ExploreYTMusicPage";
+import { ExploreDefaultRedirect, ExploreProviderPage } from "./pages/ExploreProviderPage";
 import { HomePage } from "./pages/Home";
 import { InfrastructureSettingsPage } from "./pages/InfrastructureSettings";
 import { LoginPage } from "./pages/Login";
@@ -217,9 +216,8 @@ export const routes: RouteObject[] = [
     path: "/explore",
     element: protectedServer(<ExploreLayout />),
     children: [
-      { index: true, element: <Navigate to="ytmusic" replace /> },
-      { path: "ytmusic", element: <ExploreYTMusicPage /> },
-      { path: "deezer", element: <ExploreDeezerPage /> },
+      { index: true, element: <ExploreDefaultRedirect /> },
+      { path: ":providerId", element: <ExploreProviderPage /> },
     ],
   },
   {
