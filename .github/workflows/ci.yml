@@ -241,6 +241,9 @@ jobs:
     name: Tests
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    env:
+      # ADR 0023 diff coverage/new-test gate compare the branch to its base.
+      AMPY3_DIFF_BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
     services:
       postgres:
         image: postgres:19-alpine@sha256:6b82e2d3451fb17269ec8993e3aaad8e02f8d729c8c207a0a3cb83a3e938b6b8
@@ -260,6 +263,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           submodules: true
+          fetch-depth: 0
 
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
@@ -291,8 +295,13 @@ jobs:
       - name: Pytest
         # Coverage floor: measured 77.37% (2026-12-13, locked env); floor
         # sits just below measured so coverage can only ratchet up. Raise
-        # it further as the untested modules gain tests.
-        run: python -m pytest --tb=short -q --cov=app --cov-fail-under=76
+        # it further as the untested modules gain tests. Slow-marked tests
+        # run in the nightly slow lane (ADR 0023); the ADR 0023 suite-health
+        # ratchets consume the JUnit + coverage JSON emitted here.
+        run: >-
+          python -m pytest --tb=short -q -m "not slow" --cov=app
+          --cov-fail-under=76 --cov-report=json:.suite-health/coverage.json
+          --junitxml=.suite-health/pytest.xml
         env:
           PYTHONPATH: .
           DATABASE_USERNAME: ci_test
@@ -303,6 +312,12 @@ jobs:
           # Enables the PG-gated Celery E2E (tests/test_celery_e2e.py)
           # against this job's service database.
           AMPY3_TEST_DATABASE_URL: postgresql+psycopg://ci_test:ci-test-only-password@localhost:5432/ampy3_test
+
+      - name: Suite-health ratchets
+        run: >-
+          python tools/check_suite_health.py pr-gate
+          --junit .suite-health/pytest.xml
+          --coverage-json .suite-health/coverage.json
 
   migration-tests:
     name: Migration tests (PostgreSQL)

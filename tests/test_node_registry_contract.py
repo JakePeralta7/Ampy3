@@ -58,6 +58,7 @@ def test_schema_tables_are_derived_from_the_registry():
     }
 
 
+@pytest.mark.slow
 def test_match_rules_fallback_tables_match_the_registry():
     """The tables used before core.nodes loads must not drift from the registry."""
     code = (

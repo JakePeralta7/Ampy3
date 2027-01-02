@@ -52,6 +52,7 @@ class _Session:
         return _Result(self._rows)
 
 
+@pytest.mark.slow
 def test_importing_services_registers_all_targets():
     result = subprocess.run(
         [sys.executable, "-c", _CHECK],

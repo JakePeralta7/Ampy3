@@ -68,6 +68,7 @@ PR description should answer:
 - Don't add tests for cosmetic refactors
 - Shared fixtures live in `tests/conftest.py` (async `session`/`session_factory`, sync `sync_db_factory`); a bare `pytest` from the repo root works in a clean environment — conftest `setdefault`s the required `DATABASE_*` env vars and `pyproject.toml` sets pytest's `pythonpath`
 - Async tests don't need `@pytest.mark.asyncio` — `asyncio_mode = "auto"`
+- Follow ADR 0023 (see [Test-suite health](suite-health.md)): every new test names the behaviour and failure mode it protects (`Protects:` Python docstring / `// Protects:` TS comment), snapshot-only and mock-call-only tests are rejected, and any quarantine entry needs an owner, expiry and `@pytest.mark.quarantine`. Keep authentication, migrations, backup/restore, retention/redaction, realtime, idempotency and public-contract coverage; add a contract-map entry when you add a route, MCP tool, client export or event.
 
 ## Adding a registry plugin
 

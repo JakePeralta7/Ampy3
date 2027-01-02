@@ -10,6 +10,12 @@ under `[tool.ampy3] mypy_ratchet`, guarded by `tests/test_ci_integrity.py`).
 The rest of `app/` is not type-checked in CI yet. There are no pre-commit
 hooks. `python tools/verify.py` runs the CI sequence locally.
 
+ADR 0023 suite-health ratchets are documented in
+[Test-suite health & ADR 0023 ratchets](suite-health.md): PR runtime budget,
+slow-test lane, flake/quarantine policy, diff coverage, critical-module
+mutation floors, invariants register, contract-surface test map and the
+new-test justification gate. The global coverage floors above stay in place.
+
 ## Python - Ruff format
 
 ```bash
@@ -81,6 +87,13 @@ point the tests at a live deployment database (`ampy3`).
 `asyncio_mode = "auto"` is set in `pyproject.toml` - async tests don't need
 `@pytest.mark.asyncio`.
 
+Tests measured slow (above the 2.0s threshold at baseline) carry
+`@pytest.mark.slow`: the PR lane runs `pytest -m "not slow"` and the nightly
+workflow runs `pytest -m slow`. New tests must name the behaviour and failure
+mode they protect (`Protects:` docstring in Python, `// Protects:` comment in
+TS/JS); snapshot-only/mock-call-only tests are rejected by the
+`tools/check_suite_health.py` gate. See [Test-suite health](suite-health.md).
+
 ## Frontend - Biome
 
 ```bash
@@ -123,4 +136,5 @@ cd web && pnpm run lint && pnpm run test:coverage && pnpm run build
 - [Local setup](local-setup.md)
 - [Architecture](architecture.md)
 - [Implementation notes and gotchas](implementation-notes.md)
+- [Test-suite health & ADR 0023 ratchets](suite-health.md)
 - [Contributing](contributing.md)

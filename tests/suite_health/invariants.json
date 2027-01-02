@@ -1,0 +1,111 @@
+{
+  "invariants": [
+    {
+      "id": "auth.unconfigured_gate",
+      "category": "authorization",
+      "description": "A fresh unconfigured instance denies every API route except setup/health/static until the one-time setup token is burnt.",
+      "tests": [
+        "tests/test_unconfigured_gate.py::test_fresh_boot_testclient_matrix"
+      ]
+    },
+    {
+      "id": "auth.owner_scoped_reads",
+      "category": "authorization",
+      "description": "Sync, audit, schedule and unmatched-track reads are scoped to the owning Plex user; a non-owner cannot read another user's rows.",
+      "tests": [
+        "tests/test_security_phase1.py::test_unmatched_tracks_are_scoped_to_the_user",
+        "tests/test_security_phase1.py::test_audit_logs_are_scoped_to_the_user"
+      ]
+    },
+    {
+      "id": "auth.signed_csrf_double_submit",
+      "category": "authentication",
+      "description": "Every mutating /api request must echo a session-bound signed CSRF cookie in the header; foreign or expired tokens are rejected.",
+      "tests": [
+        "tests/test_csrf.py::test_signed_token_must_match_cookie_and_verify",
+        "tests/test_csrf.py::test_foreign_session_token_is_rejected"
+      ]
+    },
+    {
+      "id": "auth.session_revocation_preserves_schedules",
+      "category": "authentication",
+      "description": "Logout and expiry revoke a session in place when scheduled syncs reference it, never cascading away user schedules.",
+      "tests": [
+        "tests/test_session_revocation.py::test_destroy_session_with_schedule_revokes_in_place",
+        "tests/test_session_revocation.py::test_verify_expired_session_with_schedule_revokes_in_place"
+      ]
+    },
+    {
+      "id": "secrets.encrypted_at_rest_round_trip",
+      "category": "secret_storage",
+      "description": "Stored Plex/YouTube tokens are Fernet-encrypted at rest, decrypt only under the master-derived key, and fail loudly on foreign-key ciphertext.",
+      "tests": [
+        "tests/test_crypto_auth.py::TestCrypto::test_encrypt_decrypt_roundtrip",
+        "tests/test_crypto_auth.py::TestCrypto::test_decrypt_with_wrong_key_raises"
+      ]
+    },
+    {
+      "id": "secrets.wrap_key_fail_closed",
+      "category": "secret_storage",
+      "description": "A wrapped master key never falls back to ciphertext when the deployment wrap key is missing or wrong; domain-separated keys stay independent.",
+      "tests": [
+        "tests/test_secret_wrap_key.py::test_wrapped_round_trip_and_domain_separation",
+        "tests/test_secret_wrap_key.py::test_unwrap_missing_or_wrong_wrap_key_fails_loudly"
+      ]
+    },
+    {
+      "id": "secrets.secret_key_rotation_atomic",
+      "category": "secret_storage",
+      "description": "Secret-key rotation re-encrypts stored values and only switches the in-memory master key after a successful commit; undecryptable rows abort.",
+      "tests": [
+        "tests/test_secret_key_rotation.py::test_rotation_re_encrypts_values_and_switches_key_after_commit",
+        "tests/test_secret_key_rotation.py::test_rotation_aborts_when_a_value_cannot_be_decrypted"
+      ]
+    },
+    {
+      "id": "data.migration_fresh_schema_matches_orm",
+      "category": "data_integrity",
+      "description": "A fresh PostgreSQL database migrated through Alembic matches the SQLAlchemy metadata with no missing tables or columns.",
+      "tests": [
+        "tests/test_migrations.py::test_fresh_database_boot_matches_metadata_postgres",
+        "tests/test_migration_heads.py::test_alembic_history_has_single_head"
+      ]
+    },
+    {
+      "id": "data.backup_restore_no_loss",
+      "category": "backup_restore",
+      "description": "A real pg_dump backup restores into a fresh PostgreSQL database with row data and manifest facts intact and no secret leakage.",
+      "tests": [
+        "tests/test_backup.py::test_real_postgres_dump_restore_round_trip",
+        "tests/test_backup.py::test_password_not_in_argv_and_secrets_absent_from_output"
+      ]
+    },
+    {
+      "id": "ops.redaction_and_retention",
+      "category": "retention_redaction",
+      "description": "Log and error redaction strips tokens and secrets without mutating plain text; retention prunes only eligible rows while keeping live schedules.",
+      "tests": [
+        "tests/test_log_redaction.py::test_redact_text_golden",
+        "tests/test_dispatch_delivery.py::test_unchanged_pointer_timestamp_survives_delivery_and_retention_prunes_it"
+      ]
+    },
+    {
+      "id": "flow.sync_trigger_idempotent",
+      "category": "idempotency_concurrency",
+      "description": "Triggering a sync with the same request scope and execution id is idempotent, and broker refusal rolls back the provisional sync row.",
+      "tests": [
+        "tests/test_security_phase2.py::test_trigger_sync_is_idempotent",
+        "tests/test_security_phase2.py::test_trigger_sync_discards_the_record_when_the_broker_refuses"
+      ]
+    },
+    {
+      "id": "flow.dispatch_outbox_durable",
+      "category": "offline_queue_durability",
+      "description": "Dispatch outbox deliveries survive a first enqueue failure via the durable sweep, retry with bounded backoff, and preserve pointers across retention.",
+      "tests": [
+        "tests/test_dispatch_delivery.py::test_hook_durable_first_enqueue_failure_then_sweep_delivers",
+        "tests/test_dispatch_delivery.py::test_backoff_schedule_with_fake_clock_then_dead"
+      ]
+    }
+  ]
+}

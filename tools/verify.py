@@ -114,7 +114,16 @@ COMMANDS: list[tuple[str, ...]] = [
         "Install dependencies",
         "pip install --require-hashes -r requirements-dev.lock\npip install --no-deps -e .\n",
     ),
-    ("Pytest", "python -m pytest --tb=short -q --cov=app --cov-fail-under=76"),
+    (
+        "Pytest",
+        'python -m pytest --tb=short -q -m "not slow" --cov=app --cov-fail-under=76 '
+        "--cov-report=json:.suite-health/coverage.json --junitxml=.suite-health/pytest.xml",
+    ),
+    (
+        "Suite-health ratchets",
+        "python tools/check_suite_health.py pr-gate "
+        "--junit .suite-health/pytest.xml --coverage-json .suite-health/coverage.json",
+    ),
     (
         "Migration tests against PostgreSQL",
         "python -m pytest -q --tb=short tests/test_migrations.py "

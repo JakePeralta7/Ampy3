@@ -98,6 +98,7 @@ def _resolved_imports(path: Path) -> set[str]:
 # --------------------------------------------------------------- ownership
 
 
+@pytest.mark.slow
 def test_redaction_ownership_is_thin_host_policy_over_quoin_web() -> None:
     owners: dict[str, set[str]] = {}
     package_duplicates: dict[str, set[str]] = {}

@@ -85,4 +85,9 @@ pnpm run check:api               # gen:api + git diff --exit-code src/api/schema
   under `src/` or `public/`; `public/` holds only `.gitkeep`.
 - **Build hygiene:** delete `web/coverage/` before `pnpm run build` after a
   coverage run (Tailwind auto-content detection otherwise changes built CSS).
+- **Test-suite health (ADR 0023):** coverage floors in `vitest.config.ts`
+  (37/30/30/38) stay in place; new Vitest/Playwright tests need a nearby
+  `// Protects: <behaviour/failure mode>` comment and a non-snapshot,
+  non-mock-call-only `expect()` (`tools/check_suite_health.py` gates new
+  tests). See [`docs/development/suite-health.md`](../docs/development/suite-health.md).
 - No `.env` files; API auth/config is UI-owned and backend-driven.

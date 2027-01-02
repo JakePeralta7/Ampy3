@@ -128,6 +128,7 @@ nav:
       - development/architecture.md
       - development/implementation-notes.md
       - development/lint-format-test.md
+      - development/suite-health.md
       - development/contributing.md
       - development/settings-ux.md
   - Reference:

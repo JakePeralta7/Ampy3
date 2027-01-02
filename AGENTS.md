@@ -107,6 +107,15 @@ helper); bump/lock/OpenAPI refresh and `vX.Y.Z` tag workflows are in
   `/ws/syncs` or `/ws/pipeline/{id}`.
 - **Change hygiene:** use `git mv` for moves, update all references atomically, keep behavior changes
   out of file moves, and commit generated freshness outputs with their source.
+- **Test-suite health (ADR 0023):** global coverage floors stay at 76% backend / 37-30-30-38 web;
+  ratchets in `[tool.ampy3.suite_health]` and `tests/suite_health/` enforce the PR runtime budget,
+  slow lane (`@pytest.mark.slow` -> nightly), flake/quarantine owner+expiry, 80% diff coverage,
+  critical-module mutation floors, invariants register, contract-surface test map (new OpenAPI
+  route/MCP tool/client export/event must be mapped) and new-test justification (`Protects:`
+  docstring / `// Protects:` comment, no snapshot-only or mock-call-only tests). See
+  [`docs/development/suite-health.md`](docs/development/suite-health.md); checks run via
+  `uv run --frozen --extra dev python tools/check_suite_health.py registers` and the CI/verify
+  `pr-gate` step.
 
 ### Deliberate exceptions (ADR 0029)
 

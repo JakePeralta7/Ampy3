@@ -288,6 +288,7 @@ def test_after_sync_completed_handles_missing_sync_without_error(
     )
 
 
+@pytest.mark.slow
 def test_worker_bootstrap_registers_dispatch_tasks_from_celery_entrypoint() -> None:
     """The production `celery -A app.worker.app` entrypoint must know our tasks."""
     import os

@@ -407,6 +407,7 @@ def test_core_domain_modules_import_without_database_env() -> None:
     assert result.returncode == 0, result.stderr
 
 
+@pytest.mark.slow
 def test_services_import_without_celery() -> None:
     """Every services module must import with Celery unavailable.
 

@@ -1821,6 +1821,7 @@ async def test_preview_cache_failures_are_fail_open(
     assert fake_gateway.existing_list_calls == 1
 
 
+@pytest.mark.slow
 async def test_preview_slow_cache_is_bounded_and_fail_open(
     session, fake_gateway, audit_events, enqueued_runs, listing_cache, monkeypatch
 ) -> None:
@@ -2558,6 +2559,7 @@ async def test_preview_enforces_bounded_deadline(
     assert "fewer unmatched" not in message.lower()
 
 
+@pytest.mark.slow
 async def test_base_url_change_resets_history_and_re_adds_on_new_server(
     tmp_path, fake_gateway, audit_events, enqueued_runs
 ) -> None:

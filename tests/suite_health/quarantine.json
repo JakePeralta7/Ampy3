@@ -1,0 +1,4 @@
+{
+  "policy": "Zero new flaky tests. Every quarantine entry needs a named owner, ISO expiry date, reason and @pytest.mark.quarantine on the test.",
+  "entries": []
+}

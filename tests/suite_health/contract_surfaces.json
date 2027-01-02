@@ -1,0 +1,558 @@
+{
+  "openapi": {
+    "DELETE /api/v1/integrations/{integration_id}/connections/{target_id}": [
+      "tests/test_integration_connection_api.py::test_delete_soft_disconnects"
+    ],
+    "DELETE /api/v1/match-rules/{rule_id}": [
+      "tests/test_match_rules.py::test_clone_generated_name_truncates_to_fit_column"
+    ],
+    "DELETE /api/v1/schedules/{sync_id}": [
+      "tests/test_schedule_service.py::test_delete_removes_the_row_and_reports_the_name"
+    ],
+    "DELETE /api/v1/settings/trusted-cas/{ca_id}": [
+      "tests/test_trusted_cas.py::test_api_crud_statuses_problem_details_and_no_content_echo"
+    ],
+    "DELETE /api/v1/tokens/{token_id}": [
+      "tests/test_api_tokens.py::test_revoke_is_owner_scoped_and_idempotent"
+    ],
+    "GET /api/auth/me": [
+      "tests/test_api_tokens.py::test_valid_bearer_read_passes_and_sets_token_identity"
+    ],
+    "GET /api/auth/oidc/callback": [
+      "tests/test_oidc_api.py::test_callback_success_claims_owner_creates_session_csrf_and_me"
+    ],
+    "GET /api/auth/oidc/config": [
+      "tests/test_oidc_api.py::test_default_off_config_probe_false_and_no_outbound_calls"
+    ],
+    "GET /api/auth/oidc/login": [
+      "tests/test_oidc_api.py::test_login_redirect_cookie_flags_and_pkce_state"
+    ],
+    "GET /api/auth/plex/callback": [
+      "tests/test_plex_pin_binding.py::test_callback_with_valid_binding_reaches_plex_and_succeeds"
+    ],
+    "GET /api/auth/plex/login": [
+      "tests/test_plex_pin_binding.py::test_login_stores_hashed_pin_binding_with_ttl"
+    ],
+    "GET /api/auth/plex/resources": [
+      "tests/test_plex_pin_binding.py::test_login_stores_hashed_pin_binding_with_ttl"
+    ],
+    "GET /api/v1/audit/logs": [
+      "tests/test_security_phase1.py::test_audit_logs_are_scoped_to_the_user"
+    ],
+    "GET /api/v1/explore/charts": [
+      "tests/test_explore_api.py::test_get_charts_maps_every_bucket"
+    ],
+    "GET /api/v1/explore/home": [
+      "tests/test_explore_api.py::test_get_home_maps_sections_and_links"
+    ],
+    "GET /api/v1/explore/moods": [
+      "tests/test_explore_api.py::test_moods_and_mood_playlists_route_to_the_provider"
+    ],
+    "GET /api/v1/explore/moods/{mood_id}/playlists": [
+      "tests/test_explore_api.py::test_moods_and_mood_playlists_route_to_the_provider"
+    ],
+    "GET /api/v1/explore/providers": [
+      "tests/test_explore_api.py::test_list_providers_returns_auth_required"
+    ],
+    "GET /api/v1/explore/search": [
+      "tests/test_explore_api.py::test_search_requires_a_non_empty_query_and_maps_errors"
+    ],
+    "GET /api/v1/integrations": [
+      "tests/test_integration_connection_api.py::test_list_integrations_is_metadata_only"
+    ],
+    "GET /api/v1/integrations/{integration_id}/connections": [
+      "tests/test_integration_connection_api.py::test_connections_list_one_secret_free_row_per_target"
+    ],
+    "GET /api/v1/integrations/{integration_id}/connections/{target_id}/tasks": [
+      "tests/test_integration_connection_api.py::test_tasks_listing_filters_by_state"
+    ],
+    "GET /api/v1/match-rules": [
+      "tests/test_match_rules.py::test_static_rule_routes_are_registered_before_the_id_route"
+    ],
+    "GET /api/v1/match-rules/nodes": [
+      "tests/test_match_rules.py::test_static_rule_routes_are_registered_before_the_id_route"
+    ],
+    "GET /api/v1/match-rules/template": [
+      "tests/test_match_rules.py::test_static_rule_routes_are_registered_before_the_id_route"
+    ],
+    "GET /api/v1/match-rules/{rule_id}": [
+      "tests/test_match_rules.py::test_static_rule_routes_are_registered_before_the_id_route"
+    ],
+    "GET /api/v1/playlists/": [
+      "tests/test_target_identity.py::test_jellyfin_search_playlists_paginates_and_filters"
+    ],
+    "GET /api/v1/playlists/search": [
+      "tests/test_target_identity.py::test_jellyfin_search_playlists_paginates_and_filters"
+    ],
+    "GET /api/v1/playlists/sources": [
+      "tests/test_sources_api.py::test_get_sources_lists_sources"
+    ],
+    "GET /api/v1/schedules/": [
+      "tests/test_schedule_service.py::test_create_persists_targets_and_arms_the_scheduler"
+    ],
+    "GET /api/v1/schedules/{sync_id}": [
+      "tests/test_schedule_service.py::test_update_is_scoped_to_the_owner"
+    ],
+    "GET /api/v1/settings/": [
+      "tests/test_settings_runtime_ui.py::test_put_settings_route_returns_restart_metadata_and_honors_null"
+    ],
+    "GET /api/v1/settings/setup-status": [
+      "tests/test_unconfigured_gate.py::test_setup_status_probe_reports_both_states_without_a_session"
+    ],
+    "GET /api/v1/settings/trusted-cas": [
+      "tests/test_trusted_cas.py::test_api_crud_statuses_problem_details_and_no_content_echo"
+    ],
+    "GET /api/v1/settings/trusted-cas/{ca_id}": [
+      "tests/test_trusted_cas.py::test_api_crud_statuses_problem_details_and_no_content_echo"
+    ],
+    "GET /api/v1/sources/": [
+      "tests/test_sources_api.py::test_get_sources_lists_sources"
+    ],
+    "GET /api/v1/syncs/status/{task_id}": [
+      "tests/test_security_phase1.py::test_sync_status_returns_task_status_for_owner"
+    ],
+    "GET /api/v1/syncs/unmatched-tracks": [
+      "tests/test_security_phase1.py::test_unmatched_tracks_are_scoped_to_the_user"
+    ],
+    "GET /api/v1/syncs/{sync_id}/diff": [
+      "tests/test_sync_diff_scoping.py::test_diff_requires_runs_of_the_same_sync"
+    ],
+    "GET /api/v1/syncs/{sync_id}/history": [
+      "tests/test_sync_pipeline.py::test_selects_runs_sharing_execution_id"
+    ],
+    "GET /api/v1/syncs/{sync_id}/open-url": [
+      "tests/test_playlist_delivery.py::test_open_url_returns_the_target_url"
+    ],
+    "GET /api/v1/syncs/{sync_id}/pipeline": [
+      "tests/test_sync_pipeline.py::test_selects_runs_sharing_execution_id"
+    ],
+    "GET /api/v1/syncs/{sync_id}/tracks": [
+      "tests/test_task13_performance.py::test_paginated_tracks_commit_does_not_delete_offpage_tracks"
+    ],
+    "GET /api/v1/system/version": [
+      "tests/test_openapi_contract.py::test_success_bodies_are_typed"
+    ],
+    "GET /api/v1/targets/": [
+      "tests/test_target_registry.py::test_importing_services_registers_all_targets"
+    ],
+    "GET /api/v1/targets/configured": [
+      "tests/test_target_registry.py::test_importing_services_registers_all_targets"
+    ],
+    "GET /api/v1/tokens": [
+      "tests/test_api_tokens.py::test_list_is_owner_scoped_and_never_returns_secrets"
+    ],
+    "GET /health": [
+      "tests/test_health.py::test_liveness_unchanged_and_shallow"
+    ],
+    "GET /health/ready": [
+      "tests/test_health.py::test_readiness_ready_shape_and_no_store"
+    ],
+    "GET /readyz": [
+      "tests/test_health.py::test_readiness_ready_shape_and_no_store"
+    ],
+    "POST /api/auth/logout": [
+      "tests/test_task11_security.py::test_logout_closes_user_sockets_and_rotates_csrf"
+    ],
+    "POST /api/auth/plex/setup": [
+      "tests/test_plex_pin_binding.py::test_login_stores_hashed_pin_binding_with_ttl"
+    ],
+    "POST /api/v1/integrations/{integration_id}/connections/{target_id}/preview": [
+      "tests/test_lidarr_integration.py::test_preview_classifies_candidates_without_persisting"
+    ],
+    "POST /api/v1/integrations/{integration_id}/connections/{target_id}/push": [
+      "tests/test_integration_connection_api.py::test_push_is_deduped_per_connection_minute"
+    ],
+    "POST /api/v1/integrations/{integration_id}/connections/{target_id}/resolve": [
+      "tests/test_lidarr_integration.py::test_resolve_by_mbid_returns_bounded_candidates_without_persisting"
+    ],
+    "POST /api/v1/integrations/{integration_id}/connections/{target_id}/retry": [
+      "tests/test_integration_connection_api.py::test_retry_resets_dead_deliveries_only"
+    ],
+    "POST /api/v1/integrations/{integration_id}/connections/{target_id}/test": [
+      "tests/test_integration_connection_api.py::test_test_endpoint_uses_draft_token_then_stored"
+    ],
+    "POST /api/v1/match-rules": [
+      "tests/test_match_rules.py::test_create_rule_rejects_invalid_yaml_before_touching_db"
+    ],
+    "POST /api/v1/match-rules/test": [
+      "tests/test_match_rules.py::test_node_graph_executor_emits_track_source_metadata"
+    ],
+    "POST /api/v1/match-rules/{rule_id}/clone": [
+      "tests/test_match_rules.py::test_clone_generated_name_truncates_to_fit_column"
+    ],
+    "POST /api/v1/schedules/": [
+      "tests/test_schedule_service.py::test_create_persists_targets_and_arms_the_scheduler"
+    ],
+    "POST /api/v1/schedules/bulk/delete": [
+      "tests/test_phase0_bulk_expire_probe.py::test_bulk_delete_endpoint_survives_expire_on_commit"
+    ],
+    "POST /api/v1/schedules/bulk/sync-now": [
+      "tests/test_schedules_sync_now.py::test_bulk_sync_now_skips_locked_schedules"
+    ],
+    "POST /api/v1/schedules/bulk/toggle-active": [
+      "tests/test_phase0_bulk_expire_probe.py::test_bulk_toggle_endpoint_survives_expire_on_commit"
+    ],
+    "POST /api/v1/schedules/scheduler/reload": [
+      "tests/test_phase0_bulk_expire_probe.py::test_bulk_toggle_endpoint_survives_expire_on_commit"
+    ],
+    "POST /api/v1/schedules/{sync_id}/sync-now": [
+      "tests/test_schedules_sync_now.py::test_single_sync_now_dispatches_and_logs_when_lock_free"
+    ],
+    "POST /api/v1/settings/rotate-secret-key": [
+      "tests/test_secret_key_rotation.py::test_rotation_re_encrypts_values_and_switches_key_after_commit"
+    ],
+    "POST /api/v1/settings/setup": [
+      "tests/test_secret_wrap_key.py::test_setup_stores_wrapped_master_key"
+    ],
+    "POST /api/v1/settings/trusted-cas": [
+      "tests/test_trusted_cas.py::test_api_crud_statuses_problem_details_and_no_content_echo"
+    ],
+    "POST /api/v1/sources/test": [
+      "tests/test_sources_api.py::test_test_source_anonymous_passes"
+    ],
+    "POST /api/v1/syncs/": [
+      "tests/test_security_phase2.py::test_trigger_sync_commits_the_new_sync_record"
+    ],
+    "POST /api/v1/syncs/{sync_id}/match-track": [
+      "tests/test_match_persist_parity.py::test_match_phase_has_no_dead_match_track"
+    ],
+    "POST /api/v1/targets/test": [
+      "tests/test_target_registry.py::test_importing_services_registers_all_targets"
+    ],
+    "POST /api/v1/tokens": [
+      "tests/test_api_tokens.py::test_create_stores_only_hash_and_defaults"
+    ],
+    "POST /api/v1/tokens/{token_id}/rotate": [
+      "tests/test_api_tokens.py::test_rotate_revokes_old_and_returns_new_plaintext_once"
+    ],
+    "PUT /api/v1/integrations/{integration_id}/connections/{target_id}": [
+      "tests/test_integration_connection_api.py::test_put_creates_connection_with_encrypted_write_only_token"
+    ],
+    "PUT /api/v1/match-rules/reorder": [
+      "tests/test_task11_security.py::test_reorder_route_body_bound"
+    ],
+    "PUT /api/v1/match-rules/{rule_id}": [
+      "tests/test_match_rules.py::test_update_default_rule_rejects_yaml_change"
+    ],
+    "PUT /api/v1/schedules/{sync_id}": [
+      "tests/test_schedules_update.py::test_adds_new_target_and_keeps_existing"
+    ],
+    "PUT /api/v1/settings/": [
+      "tests/test_settings_runtime_ui.py::test_put_settings_route_returns_restart_metadata_and_honors_null"
+    ]
+  },
+  "mcp_tools": {
+    "get_explore_charts": [
+      "mcp/ampy3-mcp/tests/test_operations.py::test_table_is_valid",
+      "mcp/ampy3-mcp/tests/test_read_tools.py::test_read_tool_executes_its_declared_operation"
+    ],
+    "get_explore_home": [
+      "mcp/ampy3-mcp/tests/test_operations.py::test_table_is_valid",
+      "mcp/ampy3-mcp/tests/test_read_tools.py::test_read_tool_executes_its_declared_operation"
+    ],
+    "get_match_rule": [
+      "mcp/ampy3-mcp/tests/test_operations.py::test_table_is_valid",
+      "mcp/ampy3-mcp/tests/test_read_tools.py::test_read_tool_executes_its_declared_operation"
+    ],
+    "get_match_rule_template": [
+      "mcp/ampy3-mcp/tests/test_operations.py::test_table_is_valid",
+      "mcp/ampy3-mcp/tests/test_read_tools.py::test_read_tool_executes_its_declared_operation"
+    ],
+    "get_me": [
+      "mcp/ampy3-mcp/tests/test_operations.py::test_table_is_valid",
+      "mcp/ampy3-mcp/tests/test_read_tools.py::test_read_tool_executes_its_declared_operation"
+    ],
+    "get_schedule": [
+      "mcp/ampy3-mcp/tests/test_operations.py::test_table_is_valid",
+      "mcp/ampy3-mcp/tests/test_read_tools.py::test_read_tool_executes_its_declared_operation"
+    ],
+    "get_sync_diff": [
+      "mcp/ampy3-mcp/tests/test_operations.py::test_table_is_valid",
+      "mcp/ampy3-mcp/tests/test_read_tools.py::test_read_tool_executes_its_declared_operation"
+    ],
+    "get_sync_open_url": [
+      "mcp/ampy3-mcp/tests/test_operations.py::test_table_is_valid",
+      "mcp/ampy3-mcp/tests/test_read_tools.py::test_read_tool_executes_its_declared_operation"
+    ],
+    "get_sync_pipeline": [
+      "mcp/ampy3-mcp/tests/test_operations.py::test_table_is_valid",
+      "mcp/ampy3-mcp/tests/test_read_tools.py::test_read_tool_executes_its_declared_operation"
+    ],
+    "get_sync_status": [
+      "mcp/ampy3-mcp/tests/test_operations.py::test_table_is_valid",
+      "mcp/ampy3-mcp/tests/test_read_tools.py::test_read_tool_executes_its_declared_operation"
+    ],
+    "get_version": [
+      "mcp/ampy3-mcp/tests/test_operations.py::test_table_is_valid",
+      "mcp/ampy3-mcp/tests/test_read_tools.py::test_read_tool_executes_its_declared_operation"
+    ],
+    "list_audit_logs": [
+      "mcp/ampy3-mcp/tests/test_operations.py::test_table_is_valid",
+      "mcp/ampy3-mcp/tests/test_read_tools.py::test_read_tool_executes_its_declared_operation"
+    ],
+    "list_configured_targets": [
+      "mcp/ampy3-mcp/tests/test_operations.py::test_table_is_valid",
+      "mcp/ampy3-mcp/tests/test_read_tools.py::test_read_tool_executes_its_declared_operation"
+    ],
+    "list_explore_moods": [
+      "mcp/ampy3-mcp/tests/test_operations.py::test_table_is_valid",
+      "mcp/ampy3-mcp/tests/test_read_tools.py::test_read_tool_executes_its_declared_operation"
+    ],
+    "list_explore_providers": [
+      "mcp/ampy3-mcp/tests/test_operations.py::test_table_is_valid",
+      "mcp/ampy3-mcp/tests/test_read_tools.py::test_read_tool_executes_its_declared_operation"
+    ],
+    "list_match_rule_nodes": [
+      "mcp/ampy3-mcp/tests/test_operations.py::test_table_is_valid",
+      "mcp/ampy3-mcp/tests/test_read_tools.py::test_read_tool_executes_its_declared_operation"
+    ],
+    "list_match_rules": [
+      "mcp/ampy3-mcp/tests/test_operations.py::test_table_is_valid",
+      "mcp/ampy3-mcp/tests/test_read_tools.py::test_read_tool_executes_its_declared_operation"
+    ],
+    "list_mood_playlists": [
+      "mcp/ampy3-mcp/tests/test_operations.py::test_table_is_valid",
+      "mcp/ampy3-mcp/tests/test_read_tools.py::test_read_tool_executes_its_declared_operation"
+    ],
+    "list_playlist_sources": [
+      "mcp/ampy3-mcp/tests/test_operations.py::test_table_is_valid",
+      "mcp/ampy3-mcp/tests/test_read_tools.py::test_read_tool_executes_its_declared_operation"
+    ],
+    "list_playlists": [
+      "mcp/ampy3-mcp/tests/test_operations.py::test_table_is_valid",
+      "mcp/ampy3-mcp/tests/test_read_tools.py::test_read_tool_executes_its_declared_operation"
+    ],
+    "list_schedules": [
+      "mcp/ampy3-mcp/tests/test_operations.py::test_table_is_valid",
+      "mcp/ampy3-mcp/tests/test_read_tools.py::test_read_tool_executes_its_declared_operation"
+    ],
+    "list_sources": [
+      "mcp/ampy3-mcp/tests/test_operations.py::test_table_is_valid",
+      "mcp/ampy3-mcp/tests/test_read_tools.py::test_read_tool_executes_its_declared_operation"
+    ],
+    "list_sync_history": [
+      "mcp/ampy3-mcp/tests/test_operations.py::test_table_is_valid",
+      "mcp/ampy3-mcp/tests/test_read_tools.py::test_read_tool_executes_its_declared_operation"
+    ],
+    "list_sync_tracks": [
+      "mcp/ampy3-mcp/tests/test_operations.py::test_table_is_valid",
+      "mcp/ampy3-mcp/tests/test_read_tools.py::test_read_tool_executes_its_declared_operation"
+    ],
+    "list_targets": [
+      "mcp/ampy3-mcp/tests/test_operations.py::test_table_is_valid",
+      "mcp/ampy3-mcp/tests/test_read_tools.py::test_read_tool_executes_its_declared_operation"
+    ],
+    "list_unmatched_tracks": [
+      "mcp/ampy3-mcp/tests/test_operations.py::test_table_is_valid",
+      "mcp/ampy3-mcp/tests/test_read_tools.py::test_read_tool_executes_its_declared_operation"
+    ],
+    "search_explore": [
+      "mcp/ampy3-mcp/tests/test_operations.py::test_table_is_valid",
+      "mcp/ampy3-mcp/tests/test_read_tools.py::test_read_tool_executes_its_declared_operation"
+    ],
+    "search_playlists": [
+      "mcp/ampy3-mcp/tests/test_operations.py::test_table_is_valid",
+      "mcp/ampy3-mcp/tests/test_read_tools.py::test_read_tool_executes_its_declared_operation"
+    ],
+    "bulk_delete_schedules": [
+      "mcp/ampy3-mcp/tests/test_operations.py::test_table_is_valid",
+      "mcp/ampy3-mcp/tests/test_write_tools.py::test_write_tool_executes_its_declared_operation"
+    ],
+    "bulk_sync_now": [
+      "mcp/ampy3-mcp/tests/test_operations.py::test_table_is_valid",
+      "mcp/ampy3-mcp/tests/test_write_tools.py::test_write_tool_executes_its_declared_operation"
+    ],
+    "bulk_toggle_schedules": [
+      "mcp/ampy3-mcp/tests/test_operations.py::test_table_is_valid",
+      "mcp/ampy3-mcp/tests/test_write_tools.py::test_write_tool_executes_its_declared_operation"
+    ],
+    "clone_match_rule": [
+      "mcp/ampy3-mcp/tests/test_operations.py::test_table_is_valid",
+      "mcp/ampy3-mcp/tests/test_write_tools.py::test_write_tool_executes_its_declared_operation"
+    ],
+    "create_match_rule": [
+      "mcp/ampy3-mcp/tests/test_operations.py::test_table_is_valid",
+      "mcp/ampy3-mcp/tests/test_write_tools.py::test_write_tool_executes_its_declared_operation"
+    ],
+    "create_schedule": [
+      "mcp/ampy3-mcp/tests/test_operations.py::test_table_is_valid",
+      "mcp/ampy3-mcp/tests/test_write_tools.py::test_write_tool_executes_its_declared_operation"
+    ],
+    "delete_match_rule": [
+      "mcp/ampy3-mcp/tests/test_operations.py::test_table_is_valid",
+      "mcp/ampy3-mcp/tests/test_write_tools.py::test_write_tool_executes_its_declared_operation"
+    ],
+    "delete_schedule": [
+      "mcp/ampy3-mcp/tests/test_operations.py::test_table_is_valid",
+      "mcp/ampy3-mcp/tests/test_write_tools.py::test_write_tool_executes_its_declared_operation"
+    ],
+    "match_track": [
+      "mcp/ampy3-mcp/tests/test_operations.py::test_table_is_valid",
+      "mcp/ampy3-mcp/tests/test_write_tools.py::test_write_tool_executes_its_declared_operation"
+    ],
+    "reload_scheduler": [
+      "mcp/ampy3-mcp/tests/test_operations.py::test_table_is_valid",
+      "mcp/ampy3-mcp/tests/test_write_tools.py::test_write_tool_executes_its_declared_operation"
+    ],
+    "reorder_match_rules": [
+      "mcp/ampy3-mcp/tests/test_operations.py::test_table_is_valid",
+      "mcp/ampy3-mcp/tests/test_write_tools.py::test_write_tool_executes_its_declared_operation"
+    ],
+    "sync_schedule_now": [
+      "mcp/ampy3-mcp/tests/test_operations.py::test_table_is_valid",
+      "mcp/ampy3-mcp/tests/test_write_tools.py::test_write_tool_executes_its_declared_operation"
+    ],
+    "test_match_rules": [
+      "mcp/ampy3-mcp/tests/test_operations.py::test_table_is_valid",
+      "mcp/ampy3-mcp/tests/test_write_tools.py::test_write_tool_executes_its_declared_operation"
+    ],
+    "trigger_sync": [
+      "mcp/ampy3-mcp/tests/test_operations.py::test_table_is_valid",
+      "mcp/ampy3-mcp/tests/test_write_tools.py::test_write_tool_executes_its_declared_operation"
+    ],
+    "update_match_rule": [
+      "mcp/ampy3-mcp/tests/test_operations.py::test_table_is_valid",
+      "mcp/ampy3-mcp/tests/test_write_tools.py::test_write_tool_executes_its_declared_operation"
+    ],
+    "update_schedule": [
+      "mcp/ampy3-mcp/tests/test_operations.py::test_table_is_valid",
+      "mcp/ampy3-mcp/tests/test_write_tools.py::test_write_tool_executes_its_declared_operation"
+    ]
+  },
+  "client_exports": {
+    "Ampy3Client": [
+      "clients/python/tests/test_public_api.py::test_every_exported_name_exists"
+    ],
+    "Ampy3ClientError": [
+      "clients/python/tests/test_public_api.py::test_every_exported_name_exists"
+    ],
+    "AsyncAmpy3Client": [
+      "clients/python/tests/test_public_api.py::test_every_exported_name_exists"
+    ],
+    "AsyncTransport": [
+      "clients/python/tests/test_public_api.py::test_every_exported_name_exists"
+    ],
+    "AuthenticationError": [
+      "clients/python/tests/test_public_api.py::test_every_exported_name_exists"
+    ],
+    "ConfigurationError": [
+      "clients/python/tests/test_public_api.py::test_every_exported_name_exists"
+    ],
+    "ConflictError": [
+      "clients/python/tests/test_public_api.py::test_every_exported_name_exists"
+    ],
+    "HttpxAsyncTransport": [
+      "clients/python/tests/test_public_api.py::test_every_exported_name_exists"
+    ],
+    "HttpxSyncTransport": [
+      "clients/python/tests/test_public_api.py::test_every_exported_name_exists"
+    ],
+    "MAX_TIMEOUT_SECONDS": [
+      "clients/python/tests/test_public_api.py::test_every_exported_name_exists"
+    ],
+    "NotFoundError": [
+      "clients/python/tests/test_public_api.py::test_every_exported_name_exists"
+    ],
+    "OPERATIONS": [
+      "clients/python/tests/test_public_api.py::test_every_exported_name_exists"
+    ],
+    "Operation": [
+      "clients/python/tests/test_public_api.py::test_every_exported_name_exists"
+    ],
+    "OperationRegistry": [
+      "clients/python/tests/test_public_api.py::test_every_exported_name_exists"
+    ],
+    "OperationResult": [
+      "clients/python/tests/test_public_api.py::test_every_exported_name_exists"
+    ],
+    "Page": [
+      "clients/python/tests/test_public_api.py::test_every_exported_name_exists"
+    ],
+    "PaginationKind": [
+      "clients/python/tests/test_public_api.py::test_every_exported_name_exists"
+    ],
+    "PermissionDeniedError": [
+      "clients/python/tests/test_public_api.py::test_every_exported_name_exists"
+    ],
+    "PreparedRequest": [
+      "clients/python/tests/test_public_api.py::test_every_exported_name_exists"
+    ],
+    "ProblemError": [
+      "clients/python/tests/test_public_api.py::test_every_exported_name_exists"
+    ],
+    "ProtocolError": [
+      "clients/python/tests/test_public_api.py::test_every_exported_name_exists"
+    ],
+    "RateLimitedError": [
+      "clients/python/tests/test_public_api.py::test_every_exported_name_exists"
+    ],
+    "RawResponse": [
+      "clients/python/tests/test_public_api.py::test_every_exported_name_exists"
+    ],
+    "Resources": [
+      "clients/python/tests/test_public_api.py::test_every_exported_name_exists"
+    ],
+    "RetryDecision": [
+      "clients/python/tests/test_public_api.py::test_every_exported_name_exists"
+    ],
+    "RetryPolicy": [
+      "clients/python/tests/test_public_api.py::test_every_exported_name_exists"
+    ],
+    "Scope": [
+      "clients/python/tests/test_public_api.py::test_every_exported_name_exists"
+    ],
+    "ServerError": [
+      "clients/python/tests/test_public_api.py::test_every_exported_name_exists"
+    ],
+    "SyncTransport": [
+      "clients/python/tests/test_public_api.py::test_every_exported_name_exists"
+    ],
+    "Timeout": [
+      "clients/python/tests/test_public_api.py::test_every_exported_name_exists"
+    ],
+    "TransportError": [
+      "clients/python/tests/test_public_api.py::test_every_exported_name_exists"
+    ],
+    "ValidationFailedError": [
+      "clients/python/tests/test_public_api.py::test_every_exported_name_exists"
+    ],
+    "__version__": [
+      "clients/python/tests/test_public_api.py::test_every_exported_name_exists"
+    ],
+    "aiter_all": [
+      "clients/python/tests/test_public_api.py::test_every_exported_name_exists"
+    ],
+    "default_registry": [
+      "clients/python/tests/test_public_api.py::test_every_exported_name_exists"
+    ],
+    "iter_all": [
+      "clients/python/tests/test_public_api.py::test_every_exported_name_exists"
+    ],
+    "models": [
+      "clients/python/tests/test_public_api.py::test_every_exported_name_exists"
+    ],
+    "normalize_base_url": [
+      "clients/python/tests/test_public_api.py::test_every_exported_name_exists"
+    ]
+  },
+  "events": {
+    "dashboard.snapshot": [
+      "tests/test_dashboard_realtime.py::test_snapshot_is_complete_ordered_and_sanitized"
+    ],
+    "dashboard.delta": [
+      "tests/test_dashboard_realtime.py::test_api_mutations_emit_owner_scoped_deltas"
+    ],
+    "dashboard.heartbeat": [
+      "tests/test_dashboard_realtime.py::test_ws_dashboard_heartbeat_and_snapshot_ordering"
+    ],
+    "/ws/syncs": [
+      "tests/test_security_phase1.py::test_ws_syncs_connects_without_auth_when_disabled"
+    ],
+    "/ws/pipeline/{sync_id}": [
+      "tests/test_security_phase1.py::test_ws_pipeline_allows_owner"
+    ],
+    "/ws/dashboard": [
+      "tests/test_dashboard_realtime.py::test_dashboard_route_connect_snapshot_over_real_transport"
+    ]
+  }
+}
