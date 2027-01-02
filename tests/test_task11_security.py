@@ -289,13 +289,30 @@ async def test_multifernet_fails_closed_without_secret(monkeypatch):
 # ── WebSocket origin / lifecycle ──────────────────────────────────────────
 
 
+class _FakeLoopClock:
+    def __init__(self) -> None:
+        self.now = 0.0
+
+    def time(self) -> float:
+        return self.now
+
+
 class FakeWebSocket:
-    def __init__(self, cookies=None, headers=None, url=None, wait=False, frame_delay=None):
+    def __init__(
+        self,
+        cookies=None,
+        headers=None,
+        url=None,
+        wait=False,
+        clock=None,
+        frame_step=0.0,
+    ):
         self.cookies = cookies or {}
         self.headers = headers or {}
         self.url = url
         self._wait = wait
-        self._frame_delay = frame_delay
+        self._clock = clock
+        self._frame_step = frame_step
         self.frames_received = 0
         self.accepted = False
         self.closed_code = None
@@ -310,12 +327,12 @@ class FakeWebSocket:
         self.closed_reason = reason
 
     async def receive_text(self):
-        if self._frame_delay is not None:
-            await asyncio.sleep(self._frame_delay)
+        if self._clock is not None:
+            self._clock.now += self._frame_step
             self.frames_received += 1
             return "ping"
         if self._wait:
-            await asyncio.sleep(60)
+            await asyncio.Event().wait()
             return ""
         raise RuntimeError("client went away")
 
@@ -358,6 +375,39 @@ async def test_ws_bad_origin_rejected_before_auth(monkeypatch):
     assert audit.await_args.args[0] == "security.websocket_rejected"
 
 
+def _install_fake_ws_clock(monkeypatch):
+    import asyncio as real_asyncio
+
+    clock = _FakeLoopClock()
+
+    class _Loop:
+        def time(self):
+            return clock.time()
+
+    class _AsyncioProxy:
+        CancelledError = real_asyncio.CancelledError
+        Task = real_asyncio.Task
+
+        @staticmethod
+        def get_running_loop():
+            return _Loop()
+
+        @staticmethod
+        async def wait_for(awaitable, timeout):
+            try:
+                return await real_asyncio.wait_for(awaitable, timeout)
+            except TimeoutError:
+                clock.now += float(timeout)
+                raise
+
+        @staticmethod
+        def create_task(coro, **kwargs):
+            return real_asyncio.create_task(coro, **kwargs)
+
+    monkeypatch.setattr(ws_api, "asyncio", _AsyncioProxy)
+    return clock
+
+
 async def test_ws_revalidation_closes_socket_on_session_loss(monkeypatch):
     monkeypatch.setattr(settings, "require_auth", True)
     monkeypatch.setattr(settings, "secret_key", "k" * 32)
@@ -374,40 +424,52 @@ async def test_ws_revalidation_closes_socket_on_session_loss(monkeypatch):
 
 
 async def test_ws_revalidation_not_starved_by_frequent_frames(monkeypatch):
-    """Round-1 regression: inbound frames must not defer revalidation.
+    """Protects: inbound frames faster than the revalidation interval must not
+    defer revalidation (the old timeout-only loop never fired). A fake loop
+    clock advances on each frame instead of sleeping on wall time.
 
-    The client sends a frame every 5ms (10x more often than the 50ms
-    revalidation interval), so no receive ever times out — the old
-    timeout-only revalidation would never fire. Session loss must still
-    close the socket within ~one interval.
+    Each frame advances the clock by 0.03s against a 0.05s interval: the first
+    frame is not yet due, the second is, so revalidation runs without any
+    receive timing out.
     """
     monkeypatch.setattr(settings, "require_auth", True)
     monkeypatch.setattr(settings, "secret_key", "k" * 32)
     monkeypatch.setattr(ws_api, "WS_REVALIDATION_INTERVAL_SECONDS", 0.05)
+    clock = _install_fake_ws_clock(monkeypatch)
     user = {"plex_user_id": "user-1", "username": "alice"}
     verify = AsyncMock(side_effect=[user, None])
     monkeypatch.setattr(ws_api, "verify_session", verify)
     manager = WebSocketConnectionManager()
     monkeypatch.setattr(ws_api, "get_websocket_manager", lambda: manager)
 
-    ws = FakeWebSocket(cookies={"ampy3_session": "x.y"}, frame_delay=0.005)
+    ws = FakeWebSocket(cookies={"ampy3_session": "x.y"}, clock=clock, frame_step=0.03)
     await asyncio.wait_for(ws_api.websocket_syncs(ws), timeout=5)
 
     assert ws.closed_code == ws_api.WS_CLOSE_UNAUTHORIZED
     # Initial auth + exactly the due revalidation (no per-frame DB hits).
     assert verify.await_count == 2
-    assert ws.frames_received >= 2  # frames really were arriving pre-close
+    assert ws.frames_received == 2
 
 
-def test_ws_revalidation_not_starved_by_frequent_frames_real_transport(monkeypatch):
-    """Same property over a real TestClient WebSocket transport."""
-    import time
-
-    from starlette.websockets import WebSocketDisconnect
+def test_ws_revalidation_closes_real_transport_socket(monkeypatch):
+    """Protects: session loss closes a real TestClient WebSocket transport with
+    the unauthorized code; a fake loop clock advances on receive instead of
+    polling send/sleep/deadline loops."""
+    from starlette.websockets import WebSocket, WebSocketDisconnect
 
     monkeypatch.setattr(settings, "require_auth", True)
     monkeypatch.setattr(settings, "secret_key", "k" * 32)
-    monkeypatch.setattr(ws_api, "WS_REVALIDATION_INTERVAL_SECONDS", 0.05)
+    monkeypatch.setattr(ws_api, "WS_REVALIDATION_INTERVAL_SECONDS", 1.0)
+    clock = _install_fake_ws_clock(monkeypatch)
+    original_receive = WebSocket.receive_text
+
+    async def receive_and_advance(self):
+        message = await original_receive(self)
+        clock.now += ws_api.WS_REVALIDATION_INTERVAL_SECONDS
+        return message
+
+    monkeypatch.setattr(WebSocket, "receive_text", receive_and_advance)
+
     user = {"plex_user_id": "user-1", "username": "alice"}
     verify = AsyncMock(side_effect=[user, None])
     monkeypatch.setattr(ws_api, "verify_session", verify)
@@ -415,21 +477,12 @@ def test_ws_revalidation_not_starved_by_frequent_frames_real_transport(monkeypat
     client = TestClient(main.app, raise_server_exceptions=False)
     client.cookies.set("ampy3_session", "x.y")
     disconnect_code = None
-    deadline = time.monotonic() + 3
     with client.websocket_connect("/api/v1/ws/syncs") as websocket:
-        while time.monotonic() < deadline:
-            try:
-                websocket.send_text("ping")
-            except WebSocketDisconnect as exc:
-                disconnect_code = exc.code
-                break
-            time.sleep(0.01)
-            if verify.await_count >= 2:
-                try:
-                    websocket.receive_text()
-                except WebSocketDisconnect as exc:
-                    disconnect_code = exc.code
-                    break
+        try:
+            websocket.send_text("ping")
+            websocket.receive_text()
+        except WebSocketDisconnect as exc:
+            disconnect_code = exc.code
 
     assert disconnect_code == ws_api.WS_CLOSE_UNAUTHORIZED
     assert verify.await_count == 2

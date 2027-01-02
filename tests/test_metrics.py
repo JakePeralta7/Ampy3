@@ -8,9 +8,7 @@ app.db.AsyncSessionLocal at a file-backed SQLite factory, which the
 endpoint's lazy refresh picks up on scrape.
 """
 
-import asyncio
 import re
-import time
 from contextlib import contextmanager, suppress
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -416,7 +414,10 @@ async def test_non_http_scopes_pass_through_unrecorded():
     assert "/__ws__" not in endpoints
 
 
-async def test_duration_stops_at_response_start():
+async def test_duration_stops_at_response_start(monkeypatch):
+    """Protects: HTTP request duration stops at response headers (TTFB) and
+    never includes streamed body time; the fake clock isolates the assertion
+    from wall-clock timing."""
     endpoint = "/__ttfb__"
     counter_labels = {"method": "GET", "endpoint": endpoint, "status": "200"}
     before_count = _red_count("ampy3_http_requests_total", **counter_labels)
@@ -428,12 +429,22 @@ async def test_duration_stops_at_response_start():
     )
     recorded_at_start: list[float] = []
 
+    import quoin_metrics.middleware as metrics_middleware
+
+    clock = [100.0]
+    monkeypatch.setattr(
+        metrics_middleware,
+        "time",
+        SimpleNamespace(perf_counter=lambda: clock[0]),
+    )
+
     async def app(scope, receive, send):
+        clock[0] = 100.25  # handler time before response headers
         await send({"type": "http.response.start", "status": 200, "headers": []})
         recorded_at_start.append(
             _red_count("ampy3_http_requests_total", **counter_labels) - before_count
         )
-        await asyncio.sleep(0.2)
+        clock[0] = 105.0  # streamed body time must not affect TTFB latency
         await send({"type": "http.response.body", "body": b"ok"})
 
     async def receive():
@@ -449,9 +460,7 @@ async def test_duration_stops_at_response_start():
         "path": endpoint,
         "route": SimpleNamespace(path=endpoint),
     }
-    started = time.perf_counter()
     await middleware(scope, receive, send)
-    elapsed = time.perf_counter() - started
     after_sum = _value(
         _registry_text(),
         "ampy3_http_request_duration_seconds_sum",
@@ -460,8 +469,7 @@ async def test_duration_stops_at_response_start():
     )
 
     assert recorded_at_start == [1.0]
-    assert elapsed >= 0.2
-    assert after_sum - before_sum < 0.2
+    assert after_sum - before_sum == pytest.approx(0.25)
 
 
 async def test_exception_before_response_records_500_and_reraises():

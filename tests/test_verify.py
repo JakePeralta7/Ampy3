@@ -163,7 +163,7 @@ def test_main_provisions_postgres_once_reuses_env_and_cleans_up(
             ("Ruff check", "ruff check ."),
             ("Web tests", "web", "pnpm test"),
             ("Pytest", "python -m pytest"),
-            ("Migration tests against PostgreSQL", "pytest migrations"),
+            ("Playwright critical journey (real backend)", "pnpm test:e2e:critical"),
         ],
     )
     monkeypatch.setattr(verify_tool, "_postgres_database", fake_database)
@@ -178,7 +178,7 @@ def test_main_provisions_postgres_once_reuses_env_and_cleans_up(
         "run:Web tests",
         "enter",
         "run:Pytest",
-        "run:Migration tests against PostgreSQL",
+        "run:Playwright critical journey (real backend)",
         "exit",
     ]
 
@@ -186,7 +186,7 @@ def test_main_provisions_postgres_once_reuses_env_and_cleans_up(
         "Ruff check",
         "Web tests",
         "Pytest",
-        "Migration tests against PostgreSQL",
+        "Playwright critical journey (real backend)",
     ]
     assert all(call[1] == ROOT for call in calls)
     assert all(call[3] is verify_tool._echo for call in calls)
@@ -275,5 +275,9 @@ def test_commands_table_keeps_the_ampy3_ci_step_shape() -> None:
     assert isinstance(verify_tool.COMMANDS, list)
     assert all(isinstance(entry, tuple) and len(entry) in (2, 3) for entry in verify_tool.COMMANDS)
     names = {entry[0] for entry in verify_tool.COMMANDS}
-    assert {"Pytest", "Migration tests against PostgreSQL", "Verify uv.lock is current"} <= names
+    assert {
+        "Pytest",
+        "Playwright critical journey (real backend)",
+        "Verify uv.lock is current",
+    } <= names
     assert all(isinstance(entry[-1], str) and entry[-1] for entry in verify_tool.COMMANDS)

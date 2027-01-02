@@ -11,7 +11,7 @@ the script behaves identically on Windows and Linux. Multi-line blocks
 stopping at the first failure so a failing line cannot be masked by a
 later passing one.
 
-The pytest, migration-test and critical-journey E2E steps need PostgreSQL.
+The pytest and critical-journey E2E steps need PostgreSQL.
 When AMPY3_TEST_DATABASE_URL is set it is used as-is (CI passes its service
 container). Otherwise this script starts a throwaway postgres container
 -- digest-pinned to the same image the CI service container uses -- on a
@@ -124,12 +124,6 @@ COMMANDS: list[tuple[str, ...]] = [
         "python tools/check_suite_health.py pr-gate "
         "--junit .suite-health/pytest.xml --coverage-json .suite-health/coverage.json",
     ),
-    (
-        "Migration tests against PostgreSQL",
-        "python -m pytest -q --tb=short tests/test_migrations.py "
-        "tests/test_phase0_deleted_revision_probe.py tests/test_phase0_bulk_expire_probe.py "
-        "tests/test_task7_dispatch.py tests/test_celery_e2e.py",
-    ),
     ("Verify uv.lock is current", "uv lock --check"),
     (
         "Verify exported lockfiles are current",
@@ -221,12 +215,11 @@ COMMANDS: list[tuple[str, ...]] = [
 TEST_DATABASE_URL_ENV = "AMPY3_TEST_DATABASE_URL"
 _PG_STEPS = {
     "Pytest",
-    "Migration tests against PostgreSQL",
     "Playwright critical journey (real backend)",
 }
 _READY_TIMEOUT_SECONDS = 90
 
-# The CI service container (ci.yml test/migration-tests jobs): user and
+# The CI service container (ci.yml test job): user and
 # database names below must stay in step with its env block.
 _TEST_DB_USER = "ci_test"
 _TEST_DB_NAME = "ampy3_test"

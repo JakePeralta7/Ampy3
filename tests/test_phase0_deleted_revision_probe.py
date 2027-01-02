@@ -17,7 +17,7 @@ Two facts shape the harness:
   ``test_restamp_to_baseline_rewrites_unknown_row``.
 * The full boot runs under ``init_db``'s PostgreSQL advisory lock, so the
   end-to-end test runs against PostgreSQL when ``AMPY3_TEST_DATABASE_URL`` is
-  configured (the CI migration job) and skips with that reason otherwise. The
+  configured (the CI test job) and skips with that reason otherwise. The
   schema it starts from is the 001 baseline schema (current ORM metadata minus
   tables added by later forward migrations), and the head revision is derived
   dynamically via ScriptDirectory.
@@ -142,7 +142,7 @@ async def test_restamp_to_baseline_rewrites_unknown_row(tmp_path, monkeypatch):
     reason=(
         "AMPY3_TEST_DATABASE_URL not set: full deleted-revision boot needs "
         "PostgreSQL for init_db's migration advisory lock; runs in the CI "
-        "migration job"
+        "test job"
     ),
 )
 async def test_init_db_boots_from_deleted_revision_stamp(monkeypatch):

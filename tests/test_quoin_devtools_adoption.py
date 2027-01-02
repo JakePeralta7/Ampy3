@@ -766,10 +766,7 @@ def test_postgres_gated_tests_use_the_shared_helper() -> None:
 def test_ci_and_verify_use_a_disposable_test_database_name() -> None:
     assert ampy3_verify._TEST_DB_NAME == "ampy3_test"
     ci = yaml.safe_load(CI_WORKFLOW.read_text(encoding="utf-8"))
-    for job_name, step_name in (
-        ("test", "Pytest"),
-        ("migration-tests", "Migration tests against PostgreSQL"),
-    ):
+    for job_name, step_name in (("test", "Pytest"),):
         job = ci["jobs"][job_name]
         assert job["services"]["postgres"]["env"]["POSTGRES_DB"] == "ampy3_test"
         step = next(step for step in job["steps"] if step.get("name") == step_name)

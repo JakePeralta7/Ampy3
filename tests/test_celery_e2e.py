@@ -8,7 +8,7 @@ with a fake source, fake target, and fake match engine — every other layer
 
 PostgreSQL-only because the pipeline takes ``pg_advisory_xact_lock`` and uses
 Postgres upserts in its claim path. Gated on ``AMPY3_TEST_DATABASE_URL``
-(the Task 6/13 pattern); the CI migration-tests job sets it and runs this
+(the Task 6/13 pattern); the CI test job sets it and runs this
 file. A dedicated throwaway database is created and dropped per test.
 """
 
@@ -42,7 +42,7 @@ TEST_DB_NAME = "ampy3_e2e_test"
 
 pytestmark = pytest.mark.skipif(
     not is_configured(),
-    reason="AMPY3_TEST_DATABASE_URL not set: Celery E2E needs PostgreSQL (CI migration job)",
+    reason="AMPY3_TEST_DATABASE_URL not set: Celery E2E needs PostgreSQL (CI test job)",
 )
 
 

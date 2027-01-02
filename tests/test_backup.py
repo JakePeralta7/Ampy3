@@ -4,7 +4,7 @@ Unit tests stub subprocess pg_dump (writing known bytes to the -f path the
 producer passes) and read manifest facts from a small SQLite database
 standing in for the configured Postgres. The integration test runs the
 real pg_dump/pg_restore pair when AMPY3_TEST_DATABASE_URL is set and both
-binaries are on PATH (the CI migration job shape); otherwise it skips.
+binaries are on PATH (the CI test job shape); otherwise it skips.
 """
 
 import hashlib
@@ -243,7 +243,7 @@ def _sync_url(raw: str, database: str | None = None) -> str:
     not is_configured() or shutil.which("pg_dump") is None or shutil.which("pg_restore") is None,
     reason=(
         "real-PG backup test needs AMPY3_TEST_DATABASE_URL and pg_dump/pg_restore "
-        "on PATH (CI migration job shape)"
+        "on PATH (CI test job shape)"
     ),
 )
 def test_real_postgres_dump_restore_round_trip(tmp_path):

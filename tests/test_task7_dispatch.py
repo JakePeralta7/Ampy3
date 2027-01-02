@@ -3,7 +3,7 @@
 Unit/simulated-redelivery tests run anywhere; the constraint-backed tests
 (second finalize, execution-scoped failure marking, claim dedupe) run
 against real PostgreSQL when ``AMPY3_TEST_DATABASE_URL`` is set (the CI
-migration job), following the Task 6 pattern — filter-blind fakes cannot
+test job), following the Task 6 pattern — filter-blind fakes cannot
 prove those paths.
 """
 
@@ -30,9 +30,7 @@ from app.models import (
 from app.worker import tasks as worker_tasks
 from tests.postgres import is_configured, require_sync_database_url
 
-SKIP_REASON = (
-    "AMPY3_TEST_DATABASE_URL not set: PostgreSQL constraint tests run in the CI migration job"
-)
+SKIP_REASON = "AMPY3_TEST_DATABASE_URL not set: PostgreSQL constraint tests run in the CI test job"
 
 
 def _pg_engine():

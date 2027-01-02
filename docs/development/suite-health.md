@@ -123,7 +123,48 @@ with bounded retry/backoff.
 Keep-list coverage (ADR 0023): authentication/authorization/CSRF/OIDC,
 migrations, backup/restore, retention/redaction, realtime dashboard,
 idempotency/concurrency, public OpenAPI/MCP/client contracts and critical
-journey E2E stay in the suite. No existing test was deleted in this change.
+journey E2E stay in the suite. No existing test was deleted in the AMPY3-3
+baseline change; the AMPY3-4 consolidation below records its own evidence.
+
+### AMPY3-4 consolidation evidence (2027-01-02)
+
+Re-measured after the low-severity efficiency pass: **125 backend test
+modules; 2770 tests collected**. Thresholds, floors, the 12 invariants and
+the 168 contract-surface entries are unchanged; `registers` still passes.
+
+Retired after two-part evidence (coverage delta + break probes; raw logs in
+the task worktree `evidence/`):
+
+- `tests/test_dispatch_reconcile_characterization.py` (6 whole-run snapshot
+  tests): `test_dispatch_reconcile.py` + `test_dispatch_reconcile_collaborators.py`
+  cover the identical `app/core/integrations/dispatch` executable-line set
+  (1301 statements / 205 missed before and after; 86 -> 80 passed) and fail
+  break probes for each snapshot scenario (create, update, resolve,
+  external-close, subtask create, cooldown flapping). Behavioral tests remain
+  the canonical coverage.
+- `tests/test_settings_secret_key.py` (3 trivial pydantic construction
+  checks): default/ignored-env coverage already lives in
+  `tests/test_settings_runtime_ui.py`, which fails a mutated `secret_key`
+  default break probe.
+- Duplicate `test_readiness_timeout_default_is_two_seconds` in
+  `tests/test_health.py`: `tests/test_readiness.py::test_default_timeout_is_two_seconds`
+  remains and fails a mutated `READY_TIMEOUT_SECONDS` break probe.
+
+Consolidated without test loss: the mirrored Plex/Jellyfin playlist-update
+fakes in `tests/test_task8_transport.py` now share one mixin (both per-target
+test suites stay; multiset-diff break probes fail for both).
+
+Deferred with rationale (see task handoff): `restoreMocks`/`clearMocks` web
+config (no Node/pnpm in the task worktree to measure safely), web
+`client.test.ts` fetch-stub vs MSW overlap, fragile pinned-hash/source-page
+items, and the nightly live MCP/DISPATCH lane. CI now runs PostgreSQL-gated
+tests only once, inside the `test` job (the duplicate `migration-tests` job
+and its `verify.py` mirror were removed, with a parity guard); the fake-clock
+timing tests replace wall-clock sleeps/assertions in the cited suites.
+`test_preview_slow_cache_is_bounded_and_fail_open` no longer needs
+`@pytest.mark.slow`: the event barrier runs it in 0.58s (was 2.60s at
+baseline), so the PR lane now includes it and the nightly slow lane has six
+tests.
 
 ### Contract surface vs tests
 

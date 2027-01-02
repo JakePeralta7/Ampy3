@@ -8,7 +8,6 @@ probes liveness while the CI smoke check keeps probing readiness.
 """
 
 import asyncio
-import time
 from contextlib import contextmanager, suppress
 from pathlib import Path
 
@@ -34,8 +33,8 @@ class _FakeConnectCM:
         self._engine = engine
 
     async def __aenter__(self):
-        if self._engine.delay:
-            await asyncio.sleep(self._engine.delay)
+        if self._engine.hang:
+            await asyncio.Event().wait()
         if self._engine.error is not None:
             raise self._engine.error
         return _FakeConnection()
@@ -47,9 +46,9 @@ class _FakeConnectCM:
 class _FakeEngine:
     """Minimal async-engine stand-in for the readiness DB leg."""
 
-    def __init__(self, *, error=None, delay=0.0):
+    def __init__(self, *, error=None, hang=False):
         self.error = error
-        self.delay = delay
+        self.hang = hang
 
     def connect(self):
         return _FakeConnectCM(self)
@@ -149,31 +148,22 @@ def test_readiness_never_raises_when_connect_raises(monkeypatch):
 # -- Readiness bound (2s, D6) ------------------------------------------------
 
 
-def test_readiness_timeout_default_is_two_seconds():
-    from app.readiness import READY_TIMEOUT_SECONDS
-
-    assert READY_TIMEOUT_SECONDS == 2.0
-
-
 def test_readiness_slow_dep_times_out_into_503(monkeypatch):
     from app.readiness import DatabaseProbe, ReadinessService
 
-    monkeypatch.setattr(db_module, "async_engine", _FakeEngine(delay=5.0))
+    monkeypatch.setattr(db_module, "async_engine", _FakeEngine(hang=True))
     monkeypatch.setattr(
         main.app.state,
         "readiness_service",
         ReadinessService(DatabaseProbe(lambda: db_module.async_engine), timeout=0.2),
         raising=False,
     )
-    started = time.monotonic()
     response = _client().get("/readyz")
-    elapsed = time.monotonic() - started
     assert response.status_code == 503
     assert response.json() == {
         "status": "not_ready",
         "checks": {"database": "unavailable"},
     }
-    assert elapsed < 2.0
 
 
 # -- SPA trap (D2) -----------------------------------------------------------

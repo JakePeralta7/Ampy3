@@ -191,7 +191,7 @@ def test_compose_web_and_worker_share_one_image():
 
 
 def test_postgres_image_is_pg19_and_digest_pinned_everywhere():
-    # Compose, the dev overlay, and both CI PostgreSQL services must share
+    # Compose, the dev overlay, and the CI PostgreSQL service must share
     # the same digest-pinned PostgreSQL 19 image. A major bump is deliberate:
     # update every location and this guard together so 18 cannot creep back.
     compose = yaml.safe_load((REPO_ROOT / "compose.yaml").read_text())
@@ -200,15 +200,39 @@ def test_postgres_image_is_pg19_and_digest_pinned_everywhere():
     images = {
         "compose.yaml": compose["services"]["postgres"]["image"],
         "compose.dev.yaml": dev_overlay["services"]["postgres"]["image"],
-        **{
-            f"ci.yml:{job}": ci["jobs"][job]["services"]["postgres"]["image"]
-            for job in ("test", "migration-tests")
-        },
+        **{f"ci.yml:{job}": ci["jobs"][job]["services"]["postgres"]["image"] for job in ("test",)},
     }
     pinned_pg19 = re.compile(r"postgres:19-alpine@sha256:[0-9a-f]{64}")
     for source, image in images.items():
         assert pinned_pg19.fullmatch(image), f"{source} must pin postgres:19-alpine by digest"
     assert len(set(images.values())) == 1, f"Postgres image drift across services: {images}"
+
+
+def test_ci_runs_postgres_gated_tests_once_in_test_job():
+    """Protects: PostgreSQL-gated migration, probe and E2E tests must run in the
+    main test job only; a separate migration-tests job re-ran the same files
+    and doubled CI time without adding coverage."""
+    ci = _ci()
+    assert "migration-tests" not in ci["jobs"]
+    test_job = ci["jobs"]["test"]
+    assert "postgres" in test_job["services"]
+    steps = test_job["steps"]
+    pytest_steps = [step for step in steps if step.get("name") == "Pytest"]
+    assert len(pytest_steps) == 1
+    pytest_step = pytest_steps[0]
+    assert "AMPY3_TEST_DATABASE_URL" in pytest_step["env"]
+    assert "--ignore" not in pytest_step["run"]
+    assert "tests/test_migrations.py" not in pytest_step["run"]
+    # No other job invokes the PG-gated migration/E2E files separately.
+    for name, job in ci["jobs"].items():
+        if name == "test" or not isinstance(job, dict):
+            continue
+        for step in job.get("steps", []):
+            run = step.get("run", "")
+            if not isinstance(run, str):
+                continue
+            for filename in ("test_migrations.py", "test_celery_e2e.py", "test_task7_dispatch.py"):
+                assert filename not in run, f"{name} re-runs {filename}"
 
 
 def test_ci_test_job_installs_matching_pg19_client_before_pytest():

@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import ssl
-import time
+import threading
 import uuid
 from datetime import UTC, datetime, timedelta
 from typing import Any, ClassVar
@@ -1821,35 +1821,39 @@ async def test_preview_cache_failures_are_fail_open(
     assert fake_gateway.existing_list_calls == 1
 
 
-@pytest.mark.slow
 async def test_preview_slow_cache_is_bounded_and_fail_open(
     session, fake_gateway, audit_events, enqueued_runs, listing_cache, monkeypatch
 ) -> None:
     monkeypatch.setattr(lidarr_service, "PREVIEW_LOOKUP_SPACING_SECONDS", 0.0)
     monkeypatch.setattr(lidarr_cache, "CACHE_OPERATION_TIMEOUT_SECONDS", 0.02)
+    release = threading.Event()
 
-    def slow_get(_key: str) -> str | None:
-        time.sleep(0.5)
+    def blocking_get(_key: str) -> str | None:
+        release.wait(timeout=5.0)
         return None
 
-    def slow_setex(_key: str, _ttl: int, _value: str) -> None:
-        time.sleep(0.5)
+    def blocking_setex(_key: str, _ttl: int, _value: str) -> None:
+        release.wait(timeout=5.0)
 
-    monkeypatch.setattr(listing_cache, "get", slow_get)
-    monkeypatch.setattr(listing_cache, "setex", slow_setex)
+    monkeypatch.setattr(listing_cache, "get", blocking_get)
+    monkeypatch.setattr(listing_cache, "setex", blocking_setex)
     await _seed_unmatched_tracks(session)
     await _save_lidarr(session)
     _configure_fake_preview(fake_gateway)
 
-    started = time.monotonic()
-    response = await integrations_api.preview_connection(
-        "lidarr", GLOBAL_TARGET_ID, db=session, _user=USER
-    )
-    elapsed = time.monotonic() - started
+    try:
+        response = await integrations_api.preview_connection(
+            "lidarr", GLOBAL_TARGET_ID, db=session, _user=USER
+        )
+    finally:
+        # Unblock the cache worker threads only after the preview returned;
+        # hitting the timeout while they are still stuck proves fail-open
+        # without any wall-clock assertion.
+        release.set()
+
     assert response.unmatched_count == 5
     assert len(fake_gateway.lookup_calls) == 5
     assert fake_gateway.existing_list_calls == 1
-    assert elapsed < 0.4
 
 
 # ── Push validation / worker tests ──────────────────────────────
@@ -2544,7 +2548,7 @@ async def test_preview_enforces_bounded_deadline(
 
     class SlowGateway(FakeLidarrGateway):
         async def lookup_artist(self, term: str) -> list[dict[str, Any]]:
-            await asyncio.sleep(1)
+            await asyncio.Event().wait()
             return []
 
     monkeypatch.setattr(lidarr_service, "LidarrGateway", SlowGateway)

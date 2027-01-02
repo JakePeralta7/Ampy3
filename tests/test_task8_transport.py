@@ -361,7 +361,9 @@ async def test_get_sync_target_unknown_is_422_and_unconfigured_is_409(monkeypatc
 # ── Plex multiset update + restore (primitive-level fake) ─────────
 
 
-class _PlexUpdateManager(PlexPlaylistManager):
+class _UpdateManagerMixin:
+    """Shared primitive-level playlist fake for Plex and Jellyfin update tests."""
+
     def __init__(self, initial: list[str]) -> None:
         super().__init__(None)  # type: ignore[arg-type]
         self.state = list(initial)
@@ -380,7 +382,7 @@ class _PlexUpdateManager(PlexPlaylistManager):
         self.remove_calls.append(list(item_ids))
         if self.partial_remove_on_call == len(self.remove_calls):
             # Partial clear: a 1-item demand removes nothing; a larger
-            # demand removes only the first copy.  Either way the returned
+            # demand removes only the first copy. Either way the returned
             # count is short of len(item_ids).
             if len(item_ids) > 1 and item_ids[0] in self.state:
                 self.state.remove(item_ids[0])
@@ -409,6 +411,10 @@ class _PlexUpdateManager(PlexPlaylistManager):
             return 0
         self.state.extend(item_ids)
         return len(item_ids)
+
+
+class _PlexUpdateManager(_UpdateManagerMixin, PlexPlaylistManager):
+    pass
 
 
 async def test_plex_update_uses_multiset_diff_for_duplicates():
@@ -524,52 +530,8 @@ async def test_plex_remove_two_duplicates_removes_both_entries():
 # ── Jellyfin multiset update + restore (primitive-level fake) ─────
 
 
-class _JellyfinUpdateManager(JellyfinPlaylistManager):
-    def __init__(self, initial: list[str]) -> None:
-        super().__init__(None)  # type: ignore[arg-type]
-        self.state = list(initial)
-        self.remove_calls: list[list[str]] = []
-        self.add_calls: list[list[str]] = []
-        self.fail_next_add = False
-        # 1-based call numbers on which to simulate per-item failures that
-        # the primitives swallow (short counts, partial state change).
-        self.partial_remove_on_call: int | None = None
-        self.partial_add_on_call: int | None = None
-
-    async def get_items_in_playlist(self, playlist_id: str) -> list[dict]:
-        return [{"item_id": item} for item in self.state]
-
-    async def remove_items_from_playlist(self, playlist_id: str, item_ids: list[str]) -> int:
-        self.remove_calls.append(list(item_ids))
-        if self.partial_remove_on_call == len(self.remove_calls):
-            # Partial clear (see _PlexUpdateManager): short count returned.
-            if len(item_ids) > 1 and item_ids[0] in self.state:
-                self.state.remove(item_ids[0])
-                return 1
-            return 0
-        demand = Counter(item_ids)
-        kept = []
-        for item in self.state:
-            if demand[item] > 0:
-                demand[item] -= 1
-            else:
-                kept.append(item)
-        removed = len(self.state) - len(kept)
-        self.state = kept
-        return removed
-
-    async def add_items_to_playlist(self, playlist_id: str, item_ids: list[str]) -> int:
-        self.add_calls.append(list(item_ids))
-        if self.partial_add_on_call == len(self.add_calls):
-            if item_ids:
-                self.state.append(item_ids[0])
-                return 1
-            return 0
-        if self.fail_next_add:
-            self.fail_next_add = False
-            return 0
-        self.state.extend(item_ids)
-        return len(item_ids)
+class _JellyfinUpdateManager(_UpdateManagerMixin, JellyfinPlaylistManager):
+    pass
 
 
 async def test_jellyfin_update_uses_multiset_diff_for_duplicates():

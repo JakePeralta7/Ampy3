@@ -17,7 +17,7 @@ raise); ``bulk_delete`` was intentionally left untouched.
 Dialect limits: the local tests run on SQLite/aiosqlite in-memory.
 Object-expiry semantics are SQLAlchemy-level, but the toggle path is also
 exercised against PostgreSQL when ``AMPY3_TEST_DATABASE_URL`` is configured
-(the CI migration job; skipped locally with that reason otherwise).
+(the CI test job; skipped locally with that reason otherwise).
 PostgreSQL enforces the ``scheduled_playlist_syncs.user_id`` FK, so the PG
 variant seeds the owning user row first.
 """
@@ -152,8 +152,7 @@ def _pg_async_url() -> str:
 @pytest.mark.skipif(
     not is_configured(),
     reason=(
-        "AMPY3_TEST_DATABASE_URL not set: PostgreSQL bulk-toggle variant "
-        "runs in the CI migration job"
+        "AMPY3_TEST_DATABASE_URL not set: PostgreSQL bulk-toggle variant runs in the CI test job"
     ),
 )
 async def test_bulk_toggle_endpoint_survives_expire_on_commit_on_postgres(audit_summaries):

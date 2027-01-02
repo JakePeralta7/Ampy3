@@ -1,7 +1,7 @@
 """Migration harness tests (single 0.1.0 ORM baseline).
 
 PostgreSQL-gated tests (skipped with a reason when
-``AMPY3_TEST_DATABASE_URL`` is unset; run by the CI migration job):
+``AMPY3_TEST_DATABASE_URL`` is unset; run by the CI test job):
 
 * fresh-database boot (``create_all`` + stamp head) schema equivalence;
 * unmanaged-tables boot (current-schema tables, no version stamp) stamps the
@@ -45,9 +45,7 @@ LEGACY_REVISION = "010_api_tokens"
 _POST_BASELINE_TABLES = frozenset(
     {"lidarr_artist_add", "lidarr_add_run", "lidarr_add_attempt", "trusted_cas"}
 )
-SKIP_REASON = (
-    "AMPY3_TEST_DATABASE_URL not set: PostgreSQL migration tests run in the CI migration job"
-)
+SKIP_REASON = "AMPY3_TEST_DATABASE_URL not set: PostgreSQL migration tests run in the CI test job"
 
 
 def _repo_root() -> Path:

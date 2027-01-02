@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-import time
 
 from fastapi.testclient import TestClient
 
@@ -22,14 +21,14 @@ from app.readiness import (
 
 
 class _Probe:
-    def __init__(self, *, result: str = OK, error: Exception | None = None, delay: float = 0.0):
+    def __init__(self, *, result: str = OK, error: Exception | None = None, hang: bool = False):
         self.result = result
         self.error = error
-        self.delay = delay
+        self.hang = hang
 
     async def database(self) -> str:
-        if self.delay:
-            await asyncio.sleep(self.delay)
+        if self.hang:
+            await asyncio.Event().wait()
         if self.error is not None:
             raise self.error
         return self.result
@@ -76,10 +75,8 @@ async def test_service_degrades_errors_to_unavailable():
 
 
 async def test_service_bounds_a_slow_probe():
-    service = ReadinessService(_Probe(delay=5.0), timeout=0.05)
-    started = time.monotonic()
+    service = ReadinessService(_Probe(hang=True), timeout=0.05)
     assert await service.database_status() == UNAVAILABLE
-    assert time.monotonic() - started < 1.0
 
 
 async def test_database_probe_reports_not_configured_without_engine():

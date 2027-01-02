@@ -754,15 +754,38 @@ async def test_cached_singleflight_coalesces_concurrent_fetches(fake_valkey, mon
 
     client = DeezerClient()
     calls = {"n": 0}
+    started = asyncio.Event()
+    release = asyncio.Event()
 
     async def slow_get(endpoint, params=None):  # noqa: ANN001
         calls["n"] += 1
-        await asyncio.sleep(0.05)
+        started.set()
+        await release.wait()
         return {"title": "Mix", "id": 1}
 
     monkeypatch.setattr(client, "_get", slow_get)
+    cache_reads = 0
+    second_read = asyncio.Event()
+    original_cache_get = client._cache_get
 
-    first, second = await asyncio.gather(client.get_playlist("1"), client.get_playlist("1"))
+    async def counting_cache_get(key):
+        nonlocal cache_reads
+        cache_reads += 1
+        value = await original_cache_get(key)
+        if cache_reads == 2:
+            second_read.set()
+        return value
+
+    monkeypatch.setattr(client, "_cache_get", counting_cache_get)
+
+    first_task = asyncio.create_task(client.get_playlist("1"))
+    await started.wait()
+    second_task = asyncio.create_task(client.get_playlist("1"))
+    # Let the second caller reach the in-flight lookup before releasing the
+    # fetch; no sleep-based window is involved.
+    await second_read.wait()
+    release.set()
+    first, second = await asyncio.gather(first_task, second_task)
 
     assert first == second == {"title": "Mix", "id": 1}
     assert calls["n"] == 1
@@ -776,19 +799,38 @@ async def test_cached_singleflight_propagates_error_and_retries(fake_valkey, mon
 
     client = DeezerClient()
     calls = {"n": 0}
+    started = asyncio.Event()
+    release = asyncio.Event()
 
     async def flaky_get(endpoint, params=None):  # noqa: ANN001
         calls["n"] += 1
-        await asyncio.sleep(0.02)
+        started.set()
+        await release.wait()
         if calls["n"] == 1:
             raise RuntimeError("upstream down")
         return {"title": "Mix"}
 
     monkeypatch.setattr(client, "_get", flaky_get)
+    cache_reads = 0
+    second_read = asyncio.Event()
+    original_cache_get = client._cache_get
 
-    results = await asyncio.gather(
-        client.get_playlist("2"), client.get_playlist("2"), return_exceptions=True
-    )
+    async def counting_cache_get(key):
+        nonlocal cache_reads
+        cache_reads += 1
+        value = await original_cache_get(key)
+        if cache_reads == 2:
+            second_read.set()
+        return value
+
+    monkeypatch.setattr(client, "_cache_get", counting_cache_get)
+
+    first_task = asyncio.create_task(client.get_playlist("2"))
+    await started.wait()
+    second_task = asyncio.create_task(client.get_playlist("2"))
+    await second_read.wait()
+    release.set()
+    results = await asyncio.gather(first_task, second_task, return_exceptions=True)
     assert all(isinstance(r, RuntimeError) for r in results)
     assert calls["n"] == 1
 
@@ -1053,7 +1095,7 @@ async def test_paginated_tracks_commit_does_not_delete_offpage_tracks():
 
 # ── PG-gated: window latest-per-target parity + retention cascade ──
 #
-# Runs only when AMPY3_TEST_DATABASE_URL is set (CI migration job, or a
+# Runs only when AMPY3_TEST_DATABASE_URL is set (CI test job, or a
 # throwaway local postgres:19-alpine); skipped with a reason otherwise,
 # following tests/test_migrations.py. Window functions and FK cascade
 # deletes are dialect behaviour the sqlite/fake tests cannot prove.
@@ -1063,8 +1105,7 @@ def _pg_sync_url() -> str:
     url = sync_database_url()
     if url is None:
         pytest.skip(
-            "AMPY3_TEST_DATABASE_URL not set: PostgreSQL semantics tests run "
-            "in the CI migration job"
+            "AMPY3_TEST_DATABASE_URL not set: PostgreSQL semantics tests run in the CI test job"
         )
     return url
 

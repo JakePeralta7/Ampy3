@@ -8,7 +8,7 @@ joined they flush only and an outer rollback discards their writes.
 SQLite tests exercise the mechanics against real sessions (the repo's
 established pattern, cf. test_pipeline_uow.py); the PostgreSQL-gated
 variant at the bottom repeats the atomicity proof on a real PG when
-AMPY3_TEST_DATABASE_URL is configured (CI migration job), and skips
+AMPY3_TEST_DATABASE_URL is configured (CI test job), and skips
 locally otherwise. Tier-S flows are untouched — existing suites
 (test_schedule_service, test_match_rules, test_secret_key_rotation,
 test_security_phase2 trigger_sync checkpoints) pin that.
@@ -535,8 +535,7 @@ def _pg_async_url() -> str:
 @pytest.mark.skipif(
     not is_configured(),
     reason=(
-        "AMPY3_TEST_DATABASE_URL not set: PostgreSQL service-UoW variant "
-        "runs in the CI migration job"
+        "AMPY3_TEST_DATABASE_URL not set: PostgreSQL service-UoW variant runs in the CI test job"
     ),
 )
 async def test_service_uow_atomicity_on_postgres(scheduler_spies):
