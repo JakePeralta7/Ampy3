@@ -243,7 +243,12 @@ jobs:
     timeout-minutes: 20
     env:
       # ADR 0023 diff coverage/new-test gate compare the branch to its base.
-      AMPY3_DIFF_BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+      # Tag pushes / new branch refs carry an all-zero event.before; treat it
+      # as absent so check_suite_health.py falls back to origin/main.
+      AMPY3_DIFF_BASE: >-
+        ${{ github.event.pull_request.base.sha ||
+        (github.event.before != '0000000000000000000000000000000000000000' &&
+        github.event.before) || '' }}
     services:
       postgres:
         image: postgres:19-alpine@sha256:6b82e2d3451fb17269ec8993e3aaad8e02f8d729c8c207a0a3cb83a3e938b6b8

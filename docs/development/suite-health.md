@@ -145,7 +145,9 @@ A new route, tool, export, event or WebSocket without a map entry fails
 ### New-test justification gate
 
 `pr-gate` inspects added test functions/specs against the base ref
-(`AMPY3_DIFF_BASE`, falling back to `origin/main`; missing base fails closed):
+(`AMPY3_DIFF_BASE`, falling back to `origin/main`; the all-zero SHA GitHub
+sends for tag/new-ref pushes is treated as absent so release gates fall back
+to `origin/main`, while a genuinely missing ref still fails closed):
 
 - Python: every newly added `test_*` function needs a docstring containing
   `Protects: <behaviour/failure mode>` and an observable assertion (`assert`,

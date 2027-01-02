@@ -97,6 +97,75 @@ def test_quarantine_requires_owner_expiry_reason_and_marker(tmp_path: Path) -> N
     assert [entry["owner"] for entry in entries] == ["maintainer"]
 
 
+def test_quarantine_marker_requires_decorator_not_docstring_or_name(tmp_path: Path) -> None:
+    """Protects: quarantine marker must be a decorator; fails on docstring/name-only matches."""
+    (tmp_path / "tests").mkdir()
+    test_file = tmp_path / "tests" / "test_quarantine_word.py"
+    test_file.write_text(
+        "def test_quarantine_docstring_only():\n"
+        '    """mentions quarantine in a docstring"""\n'
+        "    assert True\n",
+        encoding="utf-8",
+    )
+    entry = {
+        "test": "tests/test_quarantine_word.py::test_quarantine_docstring_only",
+        "owner": "maintainer",
+        "expires": "2027-03-01",
+        "reason": "tracked flake in upstream browser",
+    }
+    _write_json(
+        tmp_path / "tests" / "suite_health" / "quarantine.json",
+        {"entries": [entry]},
+    )
+    with pytest.raises(health.SuiteHealthError, match="lacks @pytest.mark.quarantine"):
+        health.validate_quarantine(tmp_path, today=date(2027, 1, 2))
+
+    test_file.write_text(
+        "import pytest\n\n"
+        '@pytest.mark.quarantine(reason="flake")\n'
+        "def test_quarantine_docstring_only():\n"
+        "    assert True\n",
+        encoding="utf-8",
+    )
+    entries = health.validate_quarantine(tmp_path, today=date(2027, 1, 2))
+    assert entries == [entry]
+
+
+def test_base_commit_treats_zero_sha_as_absent_and_falls_back_to_origin_main(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Protects: zero before SHA falls back to origin/main; fails if 40 zeros is a ref."""
+    calls: list[tuple[str, ...]] = []
+
+    def fake_git(root: Path, *args: str) -> str:
+        calls.append(args)
+        if args[:2] == ("rev-parse", "--verify"):
+            assert args[2] == "origin/main^{commit}"
+            return "origin-main-head\n"
+        if args[:1] == ("merge-base",):
+            assert args[1] == "origin/main"
+            return "merge-base-sha\n"
+        raise AssertionError(args)
+
+    monkeypatch.setattr(health, "_git", fake_git)
+    monkeypatch.setenv("AMPY3_DIFF_BASE", "0" * 40)
+    assert health._base_commit(Path("/tmp"), None) == "merge-base-sha"
+    assert health._base_commit(Path("/tmp"), "0" * 40) == "merge-base-sha"
+    assert len(calls) == 4
+
+
+def test_base_commit_fails_closed_for_missing_ref(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Protects: missing base refs still fail closed; fails if zero-SHA fallback hides them."""
+
+    def fake_git(root: Path, *args: str) -> str:
+        raise health.SuiteHealthError("git rev-parse --verify failed: unknown revision")
+
+    monkeypatch.setattr(health, "_git", fake_git)
+    monkeypatch.delenv("AMPY3_DIFF_BASE", raising=False)
+    with pytest.raises(health.SuiteHealthError, match="unknown revision"):
+        health._base_commit(Path("/tmp"), "refs/heads/does-not-exist")
+
+
 def test_invariants_register_covers_required_categories_and_tests() -> None:
     """Protects: each invariant category names a real test; fails on missing categories or refs."""
     invariants = health.validate_invariants(ROOT)
@@ -309,7 +378,8 @@ def test_global_coverage_floors_and_ci_wiring_are_preserved() -> None:
     ratchet_step = test_steps[names.index("Suite-health ratchets")]
     assert "check_suite_health.py pr-gate" in ratchet_step["run"]
     assert names.index("Pytest") < names.index("Suite-health ratchets")
-    assert "AMPY3_DIFF_BASE" in ci["jobs"]["test"]["env"]
+    base_expr = ci["jobs"]["test"]["env"]["AMPY3_DIFF_BASE"]
+    assert "0000000000000000000000000000000000000000" in base_expr
     assert any(step.get("with", {}).get("fetch-depth") == 0 for step in test_steps)
 
     vitest = (ROOT / "web" / "vitest.config.ts").read_text(encoding="utf-8")

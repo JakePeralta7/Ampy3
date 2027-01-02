@@ -146,6 +146,18 @@ def validate_config(config: dict[str, Any], root: Path = ROOT) -> None:
             raise SuiteHealthError(f"mutation floor must be 0..100 for {module!r}")
 
 
+def _has_quarantine_marker(node: ast.AST) -> bool:
+    if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+        return False
+    for decorator in node.decorator_list:
+        target = decorator.func if isinstance(decorator, ast.Call) else decorator
+        if isinstance(target, ast.Attribute) and target.attr == "quarantine":
+            return True
+        if isinstance(target, ast.Name) and target.id == "quarantine":
+            return True
+    return False
+
+
 def _resolve_python_symbol(module: ast.Module, symbol: str) -> ast.AST | None:
     parts = symbol.split("::")
 
@@ -230,8 +242,7 @@ def validate_quarantine(root: Path = ROOT, today: date | None = None) -> list[di
             tree = ast.parse(path.read_text(encoding="utf-8"))
             symbol = test.split("::", 1)[1]
             node = _resolve_python_symbol(tree, symbol)
-            source = ast.dump(node) if node is not None else ""
-            if "quarantine" not in source:
+            if node is None or not _has_quarantine_marker(node):
                 errors.append(f"quarantine[{index}] test lacks @pytest.mark.quarantine: {test}")
     if errors:
         raise SuiteHealthError("\n".join(errors))
@@ -469,7 +480,11 @@ def _git(root: Path, *args: str) -> str:
 
 
 def _base_commit(root: Path, base_ref: str | None) -> str:
-    ref = base_ref or os.environ.get("AMPY3_DIFF_BASE") or "origin/main"
+    ref = (base_ref or os.environ.get("AMPY3_DIFF_BASE") or "").strip()
+    # GitHub sends an all-zero before SHA for new refs/tag pushes; treat it as
+    # absent and fall back to origin/main. Genuinely missing refs still fail.
+    if not ref or ref == "0" * 40:
+        ref = "origin/main"
     _git(root, "rev-parse", "--verify", f"{ref}^{{commit}}")
     return _git(root, "merge-base", ref, "HEAD").strip()
 
