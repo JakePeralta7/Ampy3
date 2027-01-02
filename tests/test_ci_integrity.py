@@ -223,16 +223,36 @@ def test_ci_runs_postgres_gated_tests_once_in_test_job():
     assert "AMPY3_TEST_DATABASE_URL" in pytest_step["env"]
     assert "--ignore" not in pytest_step["run"]
     assert "tests/test_migrations.py" not in pytest_step["run"]
-    # No other job invokes the PG-gated migration/E2E files separately.
+    # All PostgreSQL-gated test modules must run only in the main test job;
+    # no other job may invoke them, carry the test DB URL, or run pytest
+    # against a PostgreSQL service.
+    pg_gated_files = (
+        "test_backup.py",
+        "test_celery_e2e.py",
+        "test_migrations.py",
+        "test_phase0_bulk_expire_probe.py",
+        "test_phase0_deleted_revision_probe.py",
+        "test_pipeline_uow.py",
+        "test_service_uow.py",
+        "test_task7_dispatch.py",
+        "test_task8_matching.py",
+        "test_task13_performance.py",
+    )
     for name, job in ci["jobs"].items():
         if name == "test" or not isinstance(job, dict):
             continue
+        assert "AMPY3_TEST_DATABASE_URL" not in (job.get("env") or {}), name
+        has_postgres_service = "postgres" in (job.get("services") or {})
         for step in job.get("steps", []):
             run = step.get("run", "")
+            env = step.get("env") or {}
+            assert "AMPY3_TEST_DATABASE_URL" not in env, name
             if not isinstance(run, str):
                 continue
-            for filename in ("test_migrations.py", "test_celery_e2e.py", "test_task7_dispatch.py"):
+            for filename in pg_gated_files:
                 assert filename not in run, f"{name} re-runs {filename}"
+            if has_postgres_service:
+                assert "pytest" not in run, f"{name} runs pytest against PostgreSQL"
 
 
 def test_ci_test_job_installs_matching_pg19_client_before_pytest():

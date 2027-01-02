@@ -1826,14 +1826,20 @@ async def test_preview_slow_cache_is_bounded_and_fail_open(
 ) -> None:
     monkeypatch.setattr(lidarr_service, "PREVIEW_LOOKUP_SPACING_SECONDS", 0.0)
     monkeypatch.setattr(lidarr_cache, "CACHE_OPERATION_TIMEOUT_SECONDS", 0.02)
+    entered = threading.Event()
+    finished = threading.Event()
     release = threading.Event()
 
     def blocking_get(_key: str) -> str | None:
-        release.wait(timeout=5.0)
+        entered.set()
+        release.wait()
+        finished.set()
         return None
 
     def blocking_setex(_key: str, _ttl: int, _value: str) -> None:
-        release.wait(timeout=5.0)
+        entered.set()
+        release.wait()
+        finished.set()
 
     monkeypatch.setattr(listing_cache, "get", blocking_get)
     monkeypatch.setattr(listing_cache, "setex", blocking_setex)
@@ -1842,13 +1848,17 @@ async def test_preview_slow_cache_is_bounded_and_fail_open(
     _configure_fake_preview(fake_gateway)
 
     try:
-        response = await integrations_api.preview_connection(
-            "lidarr", GLOBAL_TARGET_ID, db=session, _user=USER
+        # The bounded cache timeout must let the preview return while the
+        # blocked cache worker is still parked; if the timeout is removed or
+        # raised for any leg, wait_for fails this test fast instead of letting
+        # a worker-side timer mask the missing bound.
+        response = await asyncio.wait_for(
+            integrations_api.preview_connection("lidarr", GLOBAL_TARGET_ID, db=session, _user=USER),
+            timeout=1.0,
         )
+        assert entered.wait(timeout=1.0)
+        assert not finished.is_set()
     finally:
-        # Unblock the cache worker threads only after the preview returned;
-        # hitting the timeout while they are still stuck proves fail-open
-        # without any wall-clock assertion.
         release.set()
 
     assert response.unmatched_count == 5

@@ -45,7 +45,10 @@ pytest lane (`-m "not slow"`). They run in `.github/workflows/nightly.yml`
 (`slow-lane` job). After the change, the slow lane ran 7 passed in 24.12s
 wall; the PR lane ran 2743 passed, 26 skipped, 7 deselected with 85.03%
 coverage (JUnit testcase-time sum 85-105s across loaded-host runs; wall
-120-128s; budget 180s).
+120-128s; budget 180s). The baseline counts table above is the fixed
+`ef39658` collection (slow-marked tests included); the post-change PR-lane
+numbers include the suite-health tests added with this change, so the
+totals differ.
 
 ### Coverage
 
